@@ -49,11 +49,14 @@ func (s Store) checkedMergeSource(ctx context.Context, a queue.Admitting, claim 
 			return finalization.ErrInvalid
 		}
 		var source docstore.Ref
-		var parts []docstore.Ref
 		var sourceErr error
-		source, parts, found, sourceErr = readMergeCleanupSource(tx, claim, id)
+		source, found, sourceErr = readMergeCleanupSource(tx, claim, id)
 		if sourceErr != nil || !found || !remove {
 			return sourceErr
+		}
+		parts, err := transcriptPartRefs(tx, source)
+		if err != nil {
+			return err
 		}
 		marker, err := docstore.Doc("users", claim.Owner, "deleted_conversations", id)
 		if err != nil {
@@ -104,38 +107,37 @@ func checkSealedMerge(tx *docstore.Tx, claim finalization.MergeJob, row document
 	return mergeSources(row)
 }
 
-func readMergeCleanupSource(tx *docstore.Tx, claim finalization.MergeJob, id string) (docstore.Ref, []docstore.Ref, bool, error) {
+func readMergeCleanupSource(tx *docstore.Tx, claim finalization.MergeJob, id string) (docstore.Ref, bool, error) {
 	path, err := conversationRef(finalization.Ref{Owner: claim.Owner, ID: id})
 	if err != nil {
-		return path, nil, false, err
+		return path, false, err
 	}
 	var row document
 	found, err := tx.Get(path, &row)
 	if err != nil || !found {
-		return path, nil, false, err
+		return path, false, err
 	}
 	if field[bool](row, "deleted") && field[string](row, "sync_merged_into") == claim.Target {
-		return path, nil, false, nil
+		return path, false, nil
 	}
 	if field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[bool](row, "is_locked") ||
 		field[string](row, "merge_job_id") != claim.ID || field[string](row, "transcript_corrections_moved_to") != claim.Target {
-		return path, nil, false, finalization.ErrStale
+		return path, false, finalization.ErrStale
 	}
 	tombstone, err := docstore.Doc("users", claim.Owner, "deleted_conversations", id)
 	if err != nil {
-		return path, nil, false, err
+		return path, false, err
 	}
 	var marker document
 	deleted, err := tx.Get(tombstone, &marker)
 	if err != nil {
-		return path, nil, false, err
+		return path, false, err
 	}
 	if deleted {
-		return path, nil, false, finalization.ErrStale
+		return path, false, finalization.ErrStale
 	}
 
-	parts, err := transcriptPartRefs(tx, path, row)
-	return path, parts, err == nil, err
+	return path, true, nil
 }
 
 // CompleteMergeCleanup closes a sealed job only when no owned sources remain.
@@ -151,7 +153,7 @@ func (s Store) CompleteMergeCleanup(ctx context.Context, a queue.Admitting, clai
 			return err
 		}
 		for _, id := range sources {
-			_, _, found, checkErr := readMergeCleanupSource(tx, claim, id)
+			_, found, checkErr := readMergeCleanupSource(tx, claim, id)
 			if checkErr != nil {
 				return checkErr
 			}
@@ -170,13 +172,9 @@ func (s Store) CompleteMergeCleanup(ctx context.Context, a queue.Admitting, clai
 // queued for retirement and the marker fit.
 const maxCleanupParts = 300
 
-// transcriptPartRefs lists the transcript parts under a conversation that has or had them,
-// as transcript_multipart.parts_for_removal does. A parent with more than one commit can
-// erase is refused rather than deleted without them.
-func transcriptPartRefs(tx *docstore.Tx, path docstore.Ref, row document) ([]docstore.Ref, error) {
-	if !field[bool](row, transcriptparts.PresentField) && !transcriptparts.Is(row["transcript_segments"]) {
-		return nil, nil
-	}
+// transcriptPartRefs lists the transcript parts under a conversation. A parent with more
+// than one commit can erase is refused rather than deleted without them.
+func transcriptPartRefs(tx *docstore.Tx, path docstore.Ref) ([]docstore.Ref, error) {
 	rows, err := tx.ScanChildren(path, docstore.GroupScan{Collection: transcriptparts.Collection, Fields: []string{"blob_absent"}, Limit: maxCleanupParts})
 	if err != nil {
 		return nil, err
