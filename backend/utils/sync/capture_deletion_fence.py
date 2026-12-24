@@ -22,8 +22,12 @@ _DECISIONS = Counter(
 )
 
 
+def _control_failure(current, reason):
+    _DECISIONS.labels('control', current, reason).inc()
+
+
 def mode():
-    return capture_deletion_control.mode(get_data_plane_firestore_client)
+    return capture_deletion_control.mode(get_data_plane_firestore_client, _control_failure)
 
 
 def _reason(uid, row, meta, context):

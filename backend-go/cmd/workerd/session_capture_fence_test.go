@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -19,7 +21,7 @@ import (
 func capturePair(t *testing.T, mode string) (*recordFixture, sessionAdmissionWire) {
 	t.Helper()
 	f := openRecordFixture(t, nil)
-	f.store.ConfigureCaptureFence(clock.System{}, f.db.Store, nil)
+	f.store.ConfigureCaptureFence(clock.System{}, f.db.Store, nil, false)
 	f.store.CaptureFence.Mode = func(context.Context) string { return mode }
 	f.privacy.CaptureFence = f.store.CaptureFence
 	f.edge.admitUpload = f.privacy.Admit
@@ -158,7 +160,7 @@ func TestCaptureDeletionControl(t *testing.T) {
 			}
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		got := f.store.ConfigureCaptureFence(clock.System{}, f.docs.Store, nil).Current(ctx)
+		got := f.store.ConfigureCaptureFence(clock.System{}, f.docs.Store, nil, want == "unknown").Current(ctx)
 		cancel()
 		if got != want {
 			t.Fatalf("mode %s, want %s", got, want)
@@ -273,4 +275,49 @@ func TestCaptureDeletionAlreadyFlushed(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestCaptureDeletionColdFailure(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		f := openPendingFixture(t)
+		ref := f.docs.Raw.Collection("rollout_cohorts").Doc("_ramp_capture_deletion_fence")
+		if _, err := ref.Set(t.Context(), map[string]any{"schema_version": 1, "mode": "on"}); err != nil {
+			t.Fatal(err)
+		}
+		now := &clock.Fixed{T: time.Unix(1800000000, 0)}
+		reg := prometheus.NewRegistry()
+		control := f.store.ConfigureCaptureFence(now, f.docs.Store, reg, strict)
+		dead, cancel := context.WithCancel(t.Context())
+		cancel()
+		want := "off"
+		if strict {
+			want = "unknown"
+		}
+		if got := control.Current(dead); got != want || control.Blocks("admit", got) != strict {
+			t.Fatalf("cold: %s", got)
+		}
+		metrics, err := reg.Gather()
+		if err != nil || len(metrics) == 0 || metrics[0].GetName() != "omi_capture_deletion_control_failures_total" || metrics[0].Metric[0].GetCounter().GetValue() != 1 {
+			t.Fatalf("cold counter: %v %v", metrics, err)
+		}
+		now.T = now.T.Add(time.Second)
+		if control.Current(t.Context()) != want {
+			t.Fatal("refresh storm")
+		}
+		now.T = now.T.Add(time.Second)
+		if control.Current(t.Context()) != "on" {
+			t.Fatal("failed read cached past retry")
+		}
+		now.T = now.T.Add(30 * time.Second)
+		if control.Current(dead) != "on" {
+			t.Fatal("lost good decision")
+		}
+		if _, err := ref.Set(t.Context(), map[string]any{"schema_version": 1, "mode": "off"}); err != nil {
+			t.Fatal(err)
+		}
+		now.T = now.T.Add(2 * time.Second)
+		if control.Current(t.Context()) != "off" {
+			t.Fatal("rollback ignored")
+		}
+	}
 }

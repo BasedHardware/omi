@@ -20,41 +20,54 @@ import (
 
 // ConfigureCaptureFence shares a control between the outer upload check and
 // the commit checks. Only the reserved control document is globally readable.
-func (s *Store) ConfigureCaptureFence(now clock.Clock, docs *docstore.Store, registry *prometheus.Registry) pg.CaptureFence {
+func (s *Store) ConfigureCaptureFence(now clock.Clock, docs *docstore.Store, registry *prometheus.Registry, strict bool) pg.CaptureFence {
 	s.captureDocs = docs
 	ref, refErr := docstore.Doc("rollout_cohorts", "_ramp_capture_deletion_fence")
 	var mu sync.Mutex
 	var until time.Time
-	var mode string
+	var mode, cached string
 	counter := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_capture_deletion_wait_total", Help: "Ambiguous capture decisions, including retries."}, []string{"stage", "mode"})
+	failures := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_capture_deletion_control_failures_total", Help: "Failed capture guard control refreshes."}, []string{"phase", "mode"})
 	if registry != nil {
-		registry.MustRegister(counter)
+		registry.MustRegister(counter, failures)
 	}
 	s.CaptureFence = pg.CaptureFence{
 		Mode: func(ctx context.Context) string {
-			if refErr != nil {
-				return "unknown"
-			}
 			mu.Lock()
 			defer mu.Unlock()
 			if now.Now().Before(until) {
-				return mode
+				return cached
 			}
 			read, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
 			var doc map[string]any
-			found, err := docs.ReadGlobal(read, ref, &doc)
+			found, err := false, refErr
+			if err == nil {
+				found, err = docs.ReadGlobal(read, ref, &doc)
+			}
 			next, ok := doc["mode"].(string)
 			switch {
-			case err == nil && !found:
+			case err == nil && !found && !strict:
 				mode = "off"
-			case err == nil && ok && doc["schema_version"] == int64(1) && (next == "shadow" || next == "on" || next == "off"):
+			case err == nil && found && ok && doc["schema_version"] == int64(1) && (next == "shadow" || next == "on" || next == "off"):
 				mode = next
 			default:
+				phase := "warm"
 				if mode == "" {
-					mode = "unknown"
+					phase = "cold"
 				}
+				cached = mode
+				if cached == "" {
+					cached = "off"
+					if strict {
+						cached = "unknown"
+					}
+				}
+				failures.WithLabelValues(phase, cached).Inc()
+				until = now.Now().Add(2 * time.Second)
+				return cached
 			}
+			cached = mode
 			until = now.Now().Add(30 * time.Second)
 			return mode
 		},

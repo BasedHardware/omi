@@ -125,7 +125,7 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		ProtectedUID: protected, AccountWriterEnabled: os.Getenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED") == "true"}
 	batchEnabled := os.Getenv("BATCH_PIPELINE_ENABLED") == "true"
 	privacy := sessionprivacy.New(b.uploadPool)
-	privacy.CaptureFence = store.ConfigureCaptureFence(clock.System{}, b.docs, b.metrics)
+	privacy.CaptureFence = store.ConfigureCaptureFence(clock.System{}, b.docs, b.metrics, strings.EqualFold(strings.TrimSpace(os.Getenv("CAPTURE_DELETION_REQUIRE_CONTROL")), "true"))
 	intake := &syncintake.Store{OrdinaryOnly: b.mode == ModeRoutes,
 		DiscardRetry: sessionprivacy.New(b.uploadPool).DiscardRetry,
 		AllowRetry:   missingRetryGate(time.Now),

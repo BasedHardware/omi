@@ -394,6 +394,20 @@ def isolated_dynamic_controls(monkeypatch):
     monkeypatch.setattr(dream_control, '_refreshing', False)
 
 
+@pytest.fixture
+def cold_capture_control(monkeypatch):
+    from unittest.mock import Mock
+    from utils.sync import capture_deletion_fence as fence
+
+    control = fence.capture_deletion_control
+    client = Mock(side_effect=TimeoutError)
+    monkeypatch.delenv('CAPTURE_DELETION_REQUIRE_CONTROL', raising=False)
+    monkeypatch.setattr(control, '_until', 0)
+    monkeypatch.setattr(control, '_mode', None)
+    monkeypatch.setattr(fence, 'get_data_plane_firestore_client', client)
+    return client
+
+
 @pytest.fixture(autouse=True)
 def empty_rollout_cohorts(monkeypatch):
     """Inject an empty store without importing SDKs or scheduling real reads."""

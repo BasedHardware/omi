@@ -222,6 +222,32 @@ async def test_holds_with_legacy_spend_are_refused(held):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('strict', [False, True])
+async def test_cold_control_only_defers_a_hold_and_reservation_when_strict(
+    held, hook, cold_capture_control, monkeypatch, strict
+):
+    from unittest.mock import Mock
+
+    hook.row['seconds'] = 3
+    reserve = Mock()
+    monkeypatch.setattr(cap_hold_recovery, 'recording_units_per_hour', lambda lane: 3600)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'reserve', reserve)
+    monkeypatch.setattr(adapter, 'enabled_for', lambda *a, **kw: True)
+    if strict:
+        monkeypatch.setenv('CAPTURE_DELETION_REQUIRE_CONTROL', 'true')
+        with pytest.raises(cap_hold_recovery.HeldAdmissionDeferred, match='capture_deletion_pending'):
+            await cap_hold_recovery.recover_selected(UID, hook.snapshot)
+        assert held.calls == [] and hook.events == [('release', 'lease')]
+        reserve.assert_not_called()
+    else:
+        assert await cap_hold_recovery.recover_selected(UID, hook.snapshot)
+        reserve.assert_called_once()
+        assert reserve.call_args.kwargs['units'] == 3
+        assert len(held.calls) == 1 and hook.events[0][1]['state'] == 'batch_admitted'
+    cold_capture_control.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_capture_fence_before_batch_staging_preserves_audio_and_releases_lease(held, hook, monkeypatch):
     monkeypatch.setattr(adapter, 'enabled_for', lambda *a, **kw: True)
     monkeypatch.setattr(adapter.capture_deletion_fence, 'mode', lambda: 'on')

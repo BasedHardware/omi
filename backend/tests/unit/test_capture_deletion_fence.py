@@ -100,6 +100,55 @@ def test_stale_index_follows_donors_inside_the_assignment_transaction(monkeypatc
     assert store.rows == before
 
 
+@pytest.mark.parametrize('setting', [None, 'false', 'yes', 'true'])
+@pytest.mark.parametrize('failure', ['unavailable', 'invalid', 'missing'])
+def test_cold_control_wait_requires_an_independent_opt_in(cold_capture_control, monkeypatch, setting, failure):
+    if setting is not None:
+        monkeypatch.setenv('CAPTURE_DELETION_REQUIRE_CONTROL', setting)
+    strict = setting == 'true'
+    now = 100.0
+    monkeypatch.setattr(control, 'monotonic', lambda: now)
+    store = StrictFirestore()
+    key = ('rollout_cohorts', '_ramp_capture_deletion_fence')
+    if failure != 'unavailable':
+        cold_capture_control.side_effect = None
+        cold_capture_control.return_value = store
+    if failure == 'invalid':
+        store.rows[key] = {'schema_version': True, 'mode': 'on'}
+    count = fence._DECISIONS.labels('control', 'unavailable' if strict else 'off', 'cold_' + failure)
+    before = count._value.get()
+    assert fence.mode() == (None if strict else 'off')
+    assert fence.pending('synthetic', {}, {}) is strict
+    valid_missing = failure == 'missing' and not strict
+    assert count._value.get() == before + (0 if valid_missing else 1)
+    cold_capture_control.side_effect = None
+    cold_capture_control.return_value = store
+    store.rows[key] = {'schema_version': 1, 'mode': 'on'}
+    now += 29 if valid_missing else 1
+    assert fence.mode() == (None if strict else 'off')
+    cold_capture_control.assert_called_once()
+    now += 1
+    assert fence.mode() == 'on'
+
+
+@pytest.mark.parametrize('last_good', ['off', 'shadow', 'on'])
+def test_strict_missing_control_keeps_last_good_mode_and_retries(cold_capture_control, monkeypatch, last_good):
+    monkeypatch.setenv('CAPTURE_DELETION_REQUIRE_CONTROL', 'true')
+    now = 100.0
+    monkeypatch.setattr(control, 'monotonic', lambda: now)
+    key = ('rollout_cohorts', '_ramp_capture_deletion_fence')
+    store = StrictFirestore({key: {'schema_version': 1, 'mode': last_good}})
+    cold_capture_control.side_effect = None
+    cold_capture_control.return_value = store
+    assert fence.mode() == last_good
+    now += 30
+    del store.rows[key]
+    assert fence.mode() == last_good
+    now += 2
+    store.rows[key] = {'schema_version': 1, 'mode': 'off'}
+    assert fence.mode() == 'off'
+
+
 def test_shared_control_handles_rollback_and_cache_failure(monkeypatch):
     store = StrictFirestore()
     key = ('rollout_cohorts', '_ramp_capture_deletion_fence')
@@ -108,10 +157,7 @@ def test_shared_control_handles_rollback_and_cache_failure(monkeypatch):
     monkeypatch.setattr(control, '_until', 0)
     monkeypatch.setattr(control, '_mode', None)
     monkeypatch.setattr(fence, 'get_data_plane_firestore_client', lambda: store)
-    store.rows[key] = {'schema_version': True, 'mode': 'off'}
-    assert fence.mode() is None and fence.pending('u', {}, {})
-    del store.rows[key]
-    stamp += 30
+    monkeypatch.delenv('CAPTURE_DELETION_REQUIRE_CONTROL', raising=False)
     assert fence.mode() == 'off'
     store.rows[key] = {'schema_version': 1, 'mode': 'on'}
     stamp += 29
@@ -122,7 +168,7 @@ def test_shared_control_handles_rollback_and_cache_failure(monkeypatch):
     stamp += 30
     assert fence.mode() == 'on'
     store.rows[key]['mode'] = 'shadow'
-    stamp += 30
+    stamp += 2
     assert fence.mode() == 'shadow'
 
     def unavailable():

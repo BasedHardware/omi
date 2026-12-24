@@ -8,10 +8,20 @@ boundaries. This change leaves stored audio, retention and export rules alone.
 ## Control
 
 Go and Python read `rollout_cohorts/_ramp_capture_deletion_fence` with integer
-`schema_version` 1 and `mode` set to `off`, `shadow` or `on`. An absent document
-means off. Refresh after 30 seconds. An invalid or failed read keeps the last
-valid setting. Without a valid setting, defer. Apply both additive SQL migrations
-before activation. Leave the switch off until both services are ready.
+`schema_version` 1 and `mode` set to `off`, `shadow` or `on`. Refresh a valid setting after
+30 seconds. Keep the last good setting after a failed read and retry after
+two seconds. With no valid setting, failures default to off. Go counts failed
+refreshes in `omi_capture_deletion_control_failures_total` and Python records
+them under stage `control`. An absent document normally means off.
+
+Apply and verify both sessionprivacy columns **before starting this build**,
+including when off. The automatic additive installer skips privacy migrations.
+Check the full migration Job and preflight for both columns. Keep the control
+off for 24 hours while comparing 409s, 503s and latency. Observe shadow for
+24 hours. Before enforcement, set `CAPTURE_DELETION_REQUIRE_CONTROL=true`
+explicitly on both services. In that phase a missing document counts as a
+failed read and a cold failure defers admission. A valid explicit `off` still
+rolls back enforcement. Enabling enforcement needs separate approval.
 
 Shadow counts decisions and preserves the existing response. Go exposes
 `omi_capture_deletion_wait_total` and Python exposes `omi_capture_deletion_checks_total`.

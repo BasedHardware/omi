@@ -862,6 +862,24 @@ def silence_drops():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('strict', [False, True])
+async def test_cold_control_preserves_default_upload_and_only_waits_in_strict_mode(
+    vad_intake, cold_capture_control, monkeypatch, strict
+):
+    store, _, _, _ = vad_intake
+    if strict:
+        monkeypatch.setenv('CAPTURE_DELETION_REQUIRE_CONTROL', 'true')
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    if strict:
+        assert response.status_code == 503 and json.loads(response.body)['code'] == 'sync_capture_deletion_pending'
+        assert not any(table in {'jobs', 'content', 'queues', 'artifacts'} for table, _ in store.rows)
+    else:
+        assert response.status_code == 202 and json.loads(response.body)['status'] == 'processing'
+        assert len([table for table, _ in store.rows if table == 'jobs']) == 1
+    cold_capture_control.assert_called_once()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('lane', ['fresh', 'backfill'])
 async def test_untargeted_deleted_capture_waits_before_staging_or_receipt(vad_intake, monkeypatch, lane):
     store, _, classify, probe = vad_intake
