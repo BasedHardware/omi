@@ -21,6 +21,7 @@ from config.batch_pipeline_projection_rebuild import enabled as projection_debt_
 from database import (
     conversations as conversations_db,
     mobile_batch_guard,
+    mobile_late_marker,
     record_projection_rebuild,
     transcript_pointer,
 )
@@ -408,12 +409,31 @@ def tombstone_and_delete_empty_conversation(
                         return False
                     phase = str(session.get('lifecycle_phase') or 'in_progress')
                     if phase not in _TERMINAL_PHASES:
+                        updated_at = _now()
+                        late = {}
+                        # Only the quiet worker supplies both proofs without the orphan-repair override.
+                        if (
+                            require_expired_recording_lease
+                            and transaction_guard is not None
+                            and closed_empty_batch
+                            and not allow_empty_server_batch
+                        ):
+                            late = mobile_late_marker.empty_patch(
+                                client,
+                                transaction,
+                                conversation_ref,
+                                conversation,
+                                recording_session_id,
+                                session,
+                                updated_at,
+                            )
                         transaction.update(
                             session_ref,
                             {
+                                **late,
                                 'lifecycle_phase': 'discarded',
                                 'lifecycle_sequence': int(session.get('lifecycle_sequence') or 0) + 1,
-                                'updated_at': _now(),
+                                'updated_at': updated_at,
                             },
                         )
         if deleted_conversation is not None:

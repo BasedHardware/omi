@@ -23,7 +23,7 @@ from database.quiet_check_retirement import (
     stop_quiet_check_for_conversation,
 )
 from database._client import get_firestore_client
-from database import conversation_finalization_jobs as jobs_db, mobile_batch_guard
+from database import conversation_finalization_jobs as jobs_db, mobile_batch_guard, mobile_late_marker
 from database.go_conversation_purge import GO_SESSION_BINDING
 from models.conversation_continuity import continuation_timeout
 from config.capture_retention import RETAINED_AT
@@ -337,6 +337,8 @@ def _evaluate_quiet_check(
                 )
             )
         ):
+            if mobile_review:
+                mobile_late_marker.mark_pending(client, transaction, row_ref, row, now)
             if mobile_review or unknown_closed_lease:
                 transaction.update(row_ref, {'closed_batch_lease_review_at': now})
             reason = (

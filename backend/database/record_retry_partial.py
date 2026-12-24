@@ -60,6 +60,8 @@ class Candidate:
     row_digest: str
     session_digest: str
     row: dict = field(compare=False)
+    late_reason: str | None = field(default=None, kw_only=True)
+    late_files: tuple[str, ...] = field(default=(), kw_only=True)
 
 
 def valid_digest(value):
@@ -82,6 +84,10 @@ def read_authority(tx, uid, cid, session_id, source, device_id, content_id, *, e
     """Read the same live authorities on acquisition, each write check and final CAS."""
     if not enabled():
         return None
+    if expected and expected.late_reason:
+        from database.mobile_late_admission import recheck
+
+        return recheck(tx, expected)
     generation = assert_batch_write_allowed(
         tx.client,
         tx.transaction,
