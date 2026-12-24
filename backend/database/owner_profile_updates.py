@@ -5,6 +5,7 @@ from google.cloud import firestore
 from database._client import get_data_plane_firestore_client as get_firestore_client
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from utils.speakers.person_pool import SPEAKER_EMBEDDING_MODEL
 
 
 def get_user_speaker_embedding_recovery_state(uid: str):
@@ -37,7 +38,12 @@ def recover_user_speaker_embedding(uid: str, embedding: list, *, expected_update
         ):
             return False
         transaction.update(
-            ref, {'speaker_embedding': embedding, 'speaker_embedding_updated_at': datetime.now(timezone.utc)}
+            ref,
+            {
+                'speaker_embedding': embedding,
+                'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL,
+                'speaker_embedding_updated_at': datetime.now(timezone.utc),
+            },
         )
         return True
 
