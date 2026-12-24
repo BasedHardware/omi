@@ -6,7 +6,7 @@ words now waits for live bounds before paying for notes or registering batch
 work. Custom speech owes no batch registration.
 
 The [reconnect contract](../record-seal-and-scheduling.md#mobile-server-batch-reconnect-grace)
-describes the stamp and timeout race. Ten minutes allows ten nominal one-minute
+covers the producer's lease. Ten minutes allows ten nominal one-minute
 windows before a lost session would stall notes. Each timeout
 counts in `omi_record_live_audio_missing_total` and logs
 `event=server_batch_finalization outcome=missing_first_window`. Reconcile
@@ -15,6 +15,22 @@ The timeout neither deletes audio nor schedules repair. A successful first
 stamp preserves the original finish time. If retained chunks end before that
 finish, the existing [tail check](../../../utils/batch_pipeline/record_barrier.py)
 keeps the batch obligation pending.
+
+## The race
+
+After a Go upload moves a recording into processing or completion, the active
+producer may stamp its first committed window if the first-frame mark exists,
+both bounds are absent, the archive is open and the same finalization generation
+is queued or leased. The stamp preserves the recording clocks and lifecycle.
+A later pack cannot extend sealed bounds.
+
+When words arrive first, the finalizer yields without spending an attempt or
+running enrichment. After ten minutes from the first archive wait, the current
+lease may close a still-missing window in a transaction with the recording.
+A concurrent stamp wins a fresh registration check. If close wins, saved words
+proceed to notes. Received audio with a closed archive and no bounds remains
+identifiable for repair. A late first stamp is refused and earns no custody
+receipt. Audio-only recovery retains its own recheck schedule.
 
 No new switch. Roll out the listen writer with the finalizer. Reverting the
 writer restores the old refusal for unstamped windows. Historical repair is

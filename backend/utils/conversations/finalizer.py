@@ -244,6 +244,13 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     return await run_blocking(db_executor, delete_wins)
 
 
+def _live_wait_over(job: dict[str, Any] | None) -> bool:
+    started = parse_timestamp((job or {}).get('live_archive_wait_started_at'))
+    return bool(started) and (
+        datetime.now(timezone.utc) >= started + finalization_jobs_db.LIVE_ARCHIVE_FAST_RECHECK_WINDOW
+    )
+
+
 async def _registration_window(
     uid, conversation_id, row, job_id, generation, epoch
 ) -> Literal['ready', 'wait', 'expired']:
@@ -259,9 +266,7 @@ async def _registration_window(
         and not row.get('is_locked')
     ):
         return 'ready'
-    job = await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id)
-    started = parse_timestamp((job or {}).get('live_archive_wait_started_at'))
-    if not started or datetime.now(timezone.utc) < started + finalization_jobs_db.LIVE_ARCHIVE_FAST_RECHECK_WINDOW:
+    if not _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id)):
         return 'wait'
     from database.server_batch_audio import close_missing_window
 
