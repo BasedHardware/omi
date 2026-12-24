@@ -29,7 +29,7 @@ import { backfillCandidates, runBackfill, type BackfillProgress } from '../lib/s
 import type { CloudConversationLite } from '../lib/sync/outbox'
 import {
   applyFilters,
-  buildConversationQuery,
+  fetchAllConversations,
   groupConversationsByDate,
   hasActiveFilters,
   mergeableRows,
@@ -200,100 +200,116 @@ export function Conversations(): React.JSX.Element {
       setError(null)
       const out: ConversationRow[] = []
       let cloudLite: CloudConversationLite[] = []
-      // Null unless the cloud fetch succeeds; the merge poll only trusts a real
+      // Null unless a cloud fetch succeeds; the merge poll only trusts a real
       // fetch to decide whether the originals are gone.
       let cloudIds: Set<string> | null = null
-      try {
-        const r = await omiApi.get<CloudConversation[]>('/v1/conversations', {
-          params: buildConversationQuery(folderFilter, dateRange)
-        })
-        const list = Array.isArray(r.data) ? r.data : []
-        cloudLite = list
-        cloudIds = new Set(list.map((c) => c.id))
-        for (const c of list) {
-          const created = c.created_at ? new Date(c.created_at).getTime() : 0
-          out.push({
-            id: c.id,
-            title: c.structured?.title || 'Untitled conversation',
-            emoji: c.structured?.emoji || undefined,
-            subtitle: c.created_at ? new Date(c.created_at).toLocaleString() : '',
-            preview:
-              c.structured?.overview ||
-              summarize(c.transcript_segments).slice(0, 200) ||
-              '(no transcript)',
-            source: 'cloud',
-            starred: c.starred ?? undefined,
-            folderId: c.folder_id ?? null,
-            sortAt: created
+      // Folds the cloud rows loaded so far in with the local ones and publishes the
+      // result. Runs once per list page, so the newest rows paint as soon as the
+      // first page lands and each older page is appended when it arrives.
+      const commit = async (): Promise<void> => {
+        try {
+          // Reconcile: rows still awaiting sync whose cloud twin has now appeared
+          // (same started_at/finished_at we posted) are adopted as done — this is
+          // what dissolves a "Sync pending" row into its cloud conversation.
+          const localRows = reconcileSyncedLocals(
+            await window.omi.listLocalConversations(),
+            cloudLite,
+            (id, patch) => window.omi.updateLocalConversationSync(id, patch)
+          )
+          setLocals(localRows)
+          // Synced rows whose cloud twin is in this fetch are hidden (the cloud row
+          // is the real one); if the cloud fetch failed the local copy stays visible.
+          const loadedCloudIds = new Set(cloudLite.map((c) => c.id))
+          for (const c of hideSyncedLocals(localRows, loadedCloudIds)) out.push(localToRow(c))
+          // Opportunistic retry of rows still waiting (throttled inside; serial).
+          void retryUnsyncedConversations(localRows).then((anyDone) => {
+            if (anyDone) refreshCloudConversations()
           })
+        } catch (e) {
+          console.error('Failed to load local conversations:', e)
+        }
+        // Drop optimistic pendings the backend has now produced, then fold the rest in
+        // at the top so a just-finalized conversation shows instantly.
+        reconcilePending(out.filter((r) => r.source === 'cloud'))
+        // Hide any rows a concurrent cloud mutation has optimistically removed (delete
+        // undo-window / merge) so this fetch can't resurrect them.
+        const merged = removeRows(
+          [...getPendingConversations(), ...out].sort((a, b) => b.sortAt - a.sortAt),
+          suppressedIdsRef.current
+        )
+        // A superseded fetch (a newer loadAll already started) must not overwrite the
+        // fresher state.
+        if (!shouldCommit(gen, loadGenRef.current)) return
+        // Account-switch guard: if the signed-in account changed while this fetch was
+        // in flight, drop the result entirely — teardown already purged the outgoing
+        // account, and committing here would repopulate its conversations (in memory
+        // AND in the per-uid disk snapshot) under the new account's uid.
+        if (getCacheUid() !== originUid) return
+        // Cache-first resilience: a SILENT revalidation whose cloud fetch failed
+        // (offline cold start, transient blip) must not wipe the already-shown
+        // default-view rows — a hydrated cold-start snapshot or a prior load — down to
+        // local-only. Keep the last-known list on screen (the whole point of cache
+        // first). An explicit loading fetch (true cold start / filter change) still
+        // commits its result, and a new local recording still surfaces via the
+        // subscribeConversations live-refresh path.
+        const cloudFailed = cloudIds === null
+        if (
+          cloudFailed &&
+          !showLoading &&
+          isDefaultView(folderFilter, dateRange) &&
+          (conversationsCache.rows?.length ?? 0) > 0
+        ) {
+          setLoading(false)
+          return
+        }
+        // Only the default view is the canonical shared cache.
+        if (isDefaultView(folderFilter, dateRange)) {
+          publishConversationsCache(merged)
+          conversationsCache.loaded = true
+        }
+        setRows(merged)
+        setLoading(false)
+      }
+      let committed = false
+      try {
+        for await (const list of fetchAllConversations<CloudConversation>(
+          (params) =>
+            omiApi.get<CloudConversation[]>('/v1/conversations', { params }).then((r) => r.data),
+          folderFilter,
+          dateRange
+        )) {
+          cloudLite = list
+          cloudIds = new Set(list.map((c) => c.id))
+          out.length = 0
+          for (const c of list) {
+            const created = c.created_at ? new Date(c.created_at).getTime() : 0
+            out.push({
+              id: c.id,
+              title: c.structured?.title || 'Untitled conversation',
+              emoji: c.structured?.emoji || undefined,
+              subtitle: c.created_at ? new Date(c.created_at).toLocaleString() : '',
+              preview:
+                c.structured?.overview ||
+                summarize(c.transcript_segments).slice(0, 200) ||
+                '(no transcript)',
+              source: 'cloud',
+              starred: c.starred ?? undefined,
+              folderId: c.folder_id ?? null,
+              sortAt: created
+            })
+          }
+          await commit()
+          committed = true
+          // A newer load (refresh, account switch) owns the list now: stop paging.
+          if (!shouldCommit(gen, loadGenRef.current) || getCacheUid() !== originUid) return cloudIds
         }
       } catch (e) {
         const msg = (e as Error).message
         conversationsCache.error = msg
         setError(msg)
       }
-      try {
-        // Reconcile: rows still awaiting sync whose cloud twin has now appeared
-        // (same started_at/finished_at we posted) are adopted as done — this is
-        // what dissolves a "Sync pending" row into its cloud conversation.
-        const localRows = reconcileSyncedLocals(
-          await window.omi.listLocalConversations(),
-          cloudLite,
-          (id, patch) => window.omi.updateLocalConversationSync(id, patch)
-        )
-        setLocals(localRows)
-        // Synced rows whose cloud twin is in this fetch are hidden (the cloud row
-        // is the real one); if the cloud fetch failed the local copy stays visible.
-        const cloudIds = new Set(cloudLite.map((c) => c.id))
-        for (const c of hideSyncedLocals(localRows, cloudIds)) out.push(localToRow(c))
-        // Opportunistic retry of rows still waiting (throttled inside; serial).
-        void retryUnsyncedConversations(localRows).then((anyDone) => {
-          if (anyDone) refreshCloudConversations()
-        })
-      } catch (e) {
-        console.error('Failed to load local conversations:', e)
-      }
-      // Drop optimistic pendings the backend has now produced, then fold the rest in
-      // at the top so a just-finalized conversation shows instantly.
-      reconcilePending(out.filter((r) => r.source === 'cloud'))
-      // Hide any rows a concurrent cloud mutation has optimistically removed (delete
-      // undo-window / merge) so this fetch can't resurrect them.
-      const merged = removeRows(
-        [...getPendingConversations(), ...out].sort((a, b) => b.sortAt - a.sortAt),
-        suppressedIdsRef.current
-      )
-      // A superseded fetch (a newer loadAll already started) must not overwrite the
-      // fresher state — but still return its cloud ids so a caller can inspect them.
-      if (!shouldCommit(gen, loadGenRef.current)) return cloudIds
-      // Account-switch guard: if the signed-in account changed while this fetch was
-      // in flight, drop the result entirely — teardown already purged the outgoing
-      // account, and committing here would repopulate its conversations (in memory
-      // AND in the per-uid disk snapshot) under the new account's uid.
-      if (getCacheUid() !== originUid) return cloudIds
-      // Cache-first resilience: a SILENT revalidation whose cloud fetch failed
-      // (offline cold start, transient blip) must not wipe the already-shown
-      // default-view rows — a hydrated cold-start snapshot or a prior load — down to
-      // local-only. Keep the last-known list on screen (the whole point of cache
-      // first). An explicit loading fetch (true cold start / filter change) still
-      // commits its result, and a new local recording still surfaces via the
-      // subscribeConversations live-refresh path.
-      const cloudFailed = cloudIds === null
-      if (
-        cloudFailed &&
-        !showLoading &&
-        isDefaultView(folderFilter, dateRange) &&
-        (conversationsCache.rows?.length ?? 0) > 0
-      ) {
-        setLoading(false)
-        return cloudIds
-      }
-      // Only the default view is the canonical shared cache.
-      if (isDefaultView(folderFilter, dateRange)) {
-        publishConversationsCache(merged)
-        conversationsCache.loaded = true
-      }
-      setRows(merged)
-      setLoading(false)
+      // A first page that never arrived still shows the local rows under the error.
+      if (!committed) await commit()
       return cloudIds
     },
     [folderFilter, dateRange]
