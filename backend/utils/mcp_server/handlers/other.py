@@ -3,9 +3,10 @@
 from collections import Counter
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any, Dict, List, Optional, TypedDict
 
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
 
 import database.chat as chat_db
 import database.daily_summaries as daily_summaries_db
@@ -13,6 +14,7 @@ import database.goals as goals_db
 import database.screen_activity as screen_activity_db
 import database.users as users_db
 from database._client import db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
@@ -24,6 +26,12 @@ from utils.memory.product_authorization import (
 from utils.mcp_data import clean_chat_message, clean_person, clean_screen_activity_row
 from utils.mcp_memories import parse_mcp_bool, parse_mcp_int
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict, summary_read_payload
+from utils.other.list_budget import (
+    LIST_READ_DEFAULT_BUDGET_SECONDS,
+    LIST_READ_DEFAULT_MAX_DOCUMENTS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+)
 from utils.other.recap_window import MAX_SPAN, parse_utc
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone, offset_timestamp
 from utils.mcp_server.constants import (
@@ -153,9 +161,18 @@ def get_chat_messages(
         raise ToolExecutionError(str(e), code=-32602)
     filters: Dict[str, Any] = {}
     offset = resolve_offset_cursor(arguments, kind="get_chat_messages", uid=uid, filters=filters, offset=offset)
-    # The backend counts offset in visible (non-reported) rows, so a limit+1
-    # lookahead answers has_more exactly.
-    fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset)
+    # The backend scans visible offsets, which can exceed the default document allowance.
+    budget = ListReadBudget(
+        deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS,
+        max_documents=offset + LIST_READ_DEFAULT_MAX_DOCUMENTS,
+    )
+    try:
+        fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset, budget=budget)
+        budget.check()
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        raise ToolExecutionError(
+            'Chat messages temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
     page, consumed, has_more = offset_page(fetched, limit)
     result: Dict[str, Any] = {"messages": [clean_chat_message(m) for m in page]}
     if has_more:
