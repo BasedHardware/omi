@@ -334,7 +334,7 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 	want := map[string]bool{}
 	for i, state := range sessionstore.AudioStates() {
 		f.settle(state, false, keys[i])
-		if state == "no_retained_text" || state == "conflict" || state == "survivor_sync_off" {
+		if state == "no_retained_text" || state == "conflict" || state == "row_sync_off" {
 			want[keys[i]] = true
 		}
 	}

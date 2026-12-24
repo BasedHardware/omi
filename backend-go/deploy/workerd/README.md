@@ -69,8 +69,8 @@ GROUP BY 1;
 ```
 
 `conflict` (other audio has the piece's name), `no_retained_text` (its text
-is not in the conversation) and `survivor_sync_off` (merged into a conversation
-with cloud sync off) also have no saved copy. Keep the staged files of
+is not in the conversation) and `row_sync_off` (the conversation's row has cloud
+sync off) also have no saved copy. Keep the staged files of
 those pieces: exclude them from any earlier deletion by `audio_state`.
 
 If the backfill cannot finish in time, extend the 14-day exception in code and
