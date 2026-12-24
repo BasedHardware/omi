@@ -73,9 +73,14 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 
 // OverdueAudio claims the sessions whose save was never answered. It and
 // OwedAudio read the whole sessions table, so call them about once a minute.
+// Older workers cleared the slot on conflict. Claim those sessions too, after
+// scheduled work. The save itself discovers when staging has expired.
 func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
-			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND deleted_at IS NULL
+			SELECT uid,session_id FROM sessions s WHERE deleted_at IS NULL AND (
+				audio_retry_at<=$1 OR (audio_retry_at IS NULL AND kind='external_upload'
+				AND conversation_id IS NOT NULL AND flushed>0 AND EXISTS (
+					SELECT FROM session_chunks c WHERE c.audio_state='conflict' AND `+unsavedAudio+`)))
 			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
 			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval
@@ -183,12 +188,17 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 // freeAudio ends a session's save, or keeps the slot for the next one when it
 // reports pieces that no save has settled.
 func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time) (more bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
-		WHERE s.uid=$1 AND s.session_id=$2 AND c.audio_state IS NULL)`, target.UID, target.ID).Scan(&more)
+	var conflict bool
+	err = tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE c.audio_state IS NULL)>0,
+		count(*) FILTER (WHERE c.audio_state='conflict')>0 FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
+		WHERE s.uid=$1 AND s.session_id=$2`, target.UID, target.ID).Scan(&more, &conflict)
 	if err != nil {
 		return false, err
 	}
 	var next *time.Time
+	if conflict {
+		next = nonzero(now.Add(AudioRetry)) // Never immediately offer the same conflict in a loop.
+	}
 	if more {
 		next = &now
 		if s.Audio != nil {

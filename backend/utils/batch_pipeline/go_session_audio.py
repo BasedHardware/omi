@@ -19,7 +19,7 @@ from prometheus_client import Counter
 from config.batch_conversation_speakers import batch_unit_scope
 from config.refactor_modes import default_on
 from database import conversations as conversations_db
-from database import audio_purge, conversation_tombstones, session_audio_purge_jobs, transcript_pointer
+from database import audio_purge, conversation_tombstones, legal_holds, session_audio_purge_jobs, transcript_pointer
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
@@ -89,7 +89,7 @@ BATCH = 50
 SAVE_SECONDS = 45
 for _outcome in (*SETTLED, 'row_sync_off', 'failed'):
     PIECES.labels(_outcome)
-for _outcome in ('saved', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
+for _outcome in ('saved', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
 
 
@@ -399,9 +399,17 @@ class _Save:
         """The outcome, and the piece states that are still to be recorded."""
         try:
             outcome = self._run(pieces)
-        finally:
-            if self.unchecked:  # It stopped before the last look at the owner's settings.
-                self.check_owner()
+        except BaseException:
+            if self.unchecked:
+                try:
+                    self.check_owner()
+                except Exception as error:
+                    logger.error(
+                        'event=go_session_audio outcome=cleanup_failed exception_type=%s', type(error).__name__
+                    )
+            raise
+        if self.unchecked:
+            self.check_owner()
         return outcome, {} if outcome in ('merging', 'target_changed') else self.states
 
     def _run(self, pieces) -> str:
@@ -435,7 +443,7 @@ class _Save:
         refusal = self.check_owner()[0] if self.unchecked else None
         if moved := self._moved():
             return moved
-        if refusal == 'sync_off':
+        if refusal:
             return refusal
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
@@ -502,6 +510,10 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
                     work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline)
                     counts = work.counts
                     outcome, states = work.run(pieces)
+            except legal_holds.DestructiveOperationInProgress:
+                if not dry_run:
+                    SESSIONS.labels('gate_busy').inc()
+                raise  # Keep the task retry and leave the session owed.
             except BatchPrivacyBlocked:
                 outcome = 'blocked'  # A migration, a purge or a deletion grace period can still end.
     else:

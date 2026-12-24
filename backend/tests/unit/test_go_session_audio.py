@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 from itertools import count
 import json
@@ -18,11 +19,11 @@ import pytest
 from database import _client
 from routers import enrichment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.batch_pipeline import go_session, go_session_audio, record_projection_rebuild
+from utils.batch_pipeline import go_session, go_session_audio, piece_audio, record_projection_rebuild
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.conversations.speaker_grouping_storage import protect_segments
 from utils.encryption import derive_key
-from utils.other import storage
+from utils.other import audio_opus, storage
 
 UID = 'synthetic-owner'
 SESSION = 'bss_' + 'a' * 64
@@ -161,8 +162,6 @@ class _World:
         return found
 
     def name(self, key):
-        import hashlib
-
         owner = hashlib.sha256(UID.encode()).hexdigest()
         return f'batch-pipeline/batch_pipeline_dev/session-staging/owners/{owner}/{key}/audio'
 
@@ -275,7 +274,7 @@ def test_audio_files_never_stand_in_for_the_stored_objects(world):
     assert set(world.stored) == {'1790000000.000', '1790000010.000'}
 
 
-def _metadata(world, **changes):
+def stored_metadata(world, **changes):
     """What a save of the first piece stores, with some fields changed or, for None, missing."""
     save()
     (name,) = [n for n in world.bucket.names if '1790000000.000' in n]
@@ -288,8 +287,6 @@ def _metadata(world, **changes):
 
 OTHER_AUDIO = {
     'other content': {'sha256': 'x', 'pcm_sha256': 'y'},
-    'a shorter recording': {'v2_samples': '80000'},
-    'a longer recording': {'v2_samples': '160001'},
     'another start': {'v2_start': '1789999999.9'},
     'no content hash': {'sha256': None, 'pcm_sha256': None},
     'no length': {'v2_samples': None},
@@ -299,7 +296,7 @@ OTHER_AUDIO = {
 
 @pytest.mark.parametrize('case', OTHER_AUDIO)
 def test_other_audio_under_a_pieces_name_is_kept_and_the_piece_stays_owed(world, case):
-    name = _metadata(world, **OTHER_AUDIO[case])
+    name = stored_metadata(world, **OTHER_AUDIO[case])
     before = dict(world.bucket.metadata[name])
     conflicts = go_session_audio.PIECES.labels('conflict')._value.get()
     assert save() == {'conflict': 1, 'stored': 1, 'saved': 1}
@@ -318,7 +315,7 @@ def test_an_object_without_any_metadata_is_a_conflict(world):
 
 
 def test_live_capture_audio_with_the_same_encoded_bytes_counts_as_saved(world):
-    _metadata(world, pcm_sha256=None)
+    stored_metadata(world, pcm_sha256=None)
     assert save() == {'present': 1, 'stored': 1, 'saved': 1}
 
 
@@ -507,7 +504,7 @@ def test_one_unreadable_chunk_does_not_hold_back_the_others(world):
 
 def test_dry_run_checks_every_piece_and_writes_nothing(world):
     world.row['audio_files'] = [{'id': 'f'}]
-    name = _metadata(world)
+    name = stored_metadata(world)
     before, finished = json.dumps(sorted(map(str, world.client.rows.items()))), world.finished
     assert save(dry_run=True) == {'present': 1, 'stored': 1, 'saved': 1}
     world.bucket.metadata[name].pop('v2_samples')
@@ -625,3 +622,53 @@ def test_a_worker_without_the_route_is_retried_not_treated_as_gone(world):
     world.routed = False
     with pytest.raises(GoAdmissionUnavailable):
         go_session.unsaved_audio(UID, SESSION)
+
+
+def test_shorter_piece_is_covered(world):
+    stored_metadata(world, v2_samples='160001')
+    assert save() == {'present': 1, 'stored': 1, 'saved': 1}
+    assert world.states == dict.fromkeys(KEYS, 'saved')
+
+
+def test_conflict_appends_exact_samples_across_occupied_starts(world):
+    first = stored_metadata(world, v2_samples='80001')
+    before = dict(world.bucket.metadata[first])
+    assert save() == {'stored': 2, 'saved': 1}
+    tail = f'chunks/{UID}/{CID}/{START + 5:.3f}.opus'
+    assert world.bucket.metadata[first] == before
+    assert int(world.bucket.metadata[tail]['v2_samples']) == 79999
+    assert float(world.bucket.metadata[tail]['v2_start']) == START + 80001 / 16000
+    world.states.clear()
+    assert save() == {'present': 2, 'saved': 1}
+    world.bucket.metadata[tail]['v2_samples'] = '32000'
+    world.states.clear()
+    assert save() == {'stored': 1, 'present': 1, 'saved': 1}
+    last = world.bucket.metadata[f'chunks/{UID}/{CID}/{START + 7:.3f}.opus']
+    assert int(last['v2_samples']) == 47999
+    assert float(last['v2_start']) == START + 112001 / 16000
+    world.states.clear()
+    assert save() == {'present': 2, 'saved': 1}
+
+
+def test_tail_uses_only_the_suffix_and_sync_off_erases_only_that_generation(world):
+    name = stored_metadata(world, v2_samples='80000')
+    world.bucket.after = lambda *_: world.user.update(private_cloud_sync_enabled=False)
+    assert save() == {'stored': 0, 'sync_off': 1}
+    assert world.bucket.names == {name}
+    assert world.states == dict.fromkeys(KEYS, 'sync_off')
+
+
+def test_tail_keeps_the_exact_pcm_bytes_on_replay(world, monkeypatch):
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', audio_opus.encode_pcm_to_opus)
+    pcm = b'\x01\x00' * 80001 + b'\x02\x00' * 79999
+    created = []
+
+    def store(data):
+        return piece_audio.store(UID, CID, START, data, 'standard', created.append)
+
+    assert store(pcm[:160002]) == 'stored'
+    assert store(pcm) == 'stored'
+    assert store(pcm) == 'present'
+    assert len(created) == 2
+    assert created[1].metadata['sha256'] == hashlib.sha256(audio_opus.encode_pcm_to_opus(pcm[160002:])).hexdigest()
+    assert created[1].metadata['pcm_sha256'] == hashlib.sha256(pcm[160002:]).hexdigest()

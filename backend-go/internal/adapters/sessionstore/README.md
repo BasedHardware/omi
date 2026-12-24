@@ -35,14 +35,16 @@ A session owes a save of its playable audio while `sessions.audio_retry_at` is s
 audio sets it and asks Python for a save, unless one is already out: later revisions wait for its answer, and a save
 that never answers is asked for again after 15 minutes. Which pieces a save gets depends only on
 `session_chunks.audio_state`, never on capture time, so a piece that finishes late or moves to another session is
-included. NULL is a piece no save has settled.
+included. NULL is a piece no save has settled. The overdue scan also picks up published conflicts left
+with a NULL retry time by older workers. A conflict alone schedules a delayed retry, never an immediate offer.
+See `TestAudioConflictReopensOncePerRetryUntilSettled` in workerd.
 
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
-| `saved` | Stored under the conversation, or already there with the same start, length and content | No |
+| `saved` | Stored, including any missing tail, or covered by a longer span or matching content | No |
 | `no_words` | The piece contributed no text | No |
 | `no_retained_text` | None of its text is in the conversation | With the session's next save |
-| `conflict` | Its name holds other audio, or audio without a length or hash. It is left alone | With the session's next save |
+| `conflict` | An occupied start prevents confirming coverage. The object stays intact | After 15 minutes until resolved or staging is gone |
 | `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote | With the session's next save |
 | `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |

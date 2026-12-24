@@ -7,6 +7,7 @@ from typing import Any, Callable
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from pydub import AudioSegment
 
+from database.audio_timeline import parse_span_blob_metadata
 from utils import encryption
 from utils.other import storage
 from utils.sync.merge_audio import pcm16_16k_slice
@@ -46,11 +47,11 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 
-def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str] | None) -> str | None:
-    """None when no object has this name, else ``present`` or ``conflict``, from its stored metadata alone.
+def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str] | None) -> str | int | None:
+    """A match, a conflict, the number of samples to skip, or None for a free name.
 
-    Only the same start, length and content is ``present``. An object without the length or a digest proves
-    nothing, so it is a conflict. ``digests`` None (a dry run) compares start and length only.
+    Only a different length on the same sample clock proves partial coverage.
+    Equal lengths still require a digest match. A dry run estimates length only.
     """
     blob = bucket.blob(name)
     try:
@@ -58,13 +59,16 @@ def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str]
     except NotFound:
         return None
     stored = blob.metadata or {}
-    try:
-        same = abs(float(stored['v2_start']) - timestamp) <= TOLERANCE and (
-            abs(int(stored['v2_samples']) - samples) <= (0 if digests is not None else 1600)
-            and int(stored['v2_sample_rate']) == 16000
-        )
-    except (KeyError, TypeError, ValueError):
+    span = parse_span_blob_metadata(stored)
+    if not span or span['sample_rate'] != 16000:
         return 'conflict'
+    delta = abs(span['start'] - timestamp)
+    if digests is not None and span['samples'] != samples:
+        # A filename is rounded to milliseconds. Never infer a cut from a name collision alone.
+        if not delta < 0.5 / 16000:
+            return 'conflict'
+        return 'present' if span['samples'] > samples else span['samples']
+    same = delta <= TOLERANCE and abs(span['samples'] - samples) <= (0 if digests is not None else 1600)
     known = {stored.get('pcm_sha256'), stored.get('sha256')} - {None}
     return 'present' if same and (digests is None or known & digests) else 'conflict'
 
@@ -83,6 +87,20 @@ def store(
     ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
     """
     bucket = storage.get_private_cloud_sync_bucket()
+    offset = 0
+    while True:
+        at = timestamp + offset / 16000
+        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], level, on_created)
+        if not isinstance(result, int):
+            return result
+        offset += result
+        if f'{timestamp + offset / 16000:.3f}' == f'{at:.3f}':
+            return 'conflict'  # No distinct playback name for this sub-millisecond advance.
+
+
+def _store_at(
+    bucket, uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
+) -> str | int:
     opus = storage.encode_pcm_to_opus(pcm)
     digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
     samples = len(pcm) // 2

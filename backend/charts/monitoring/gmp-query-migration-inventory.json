@@ -1392,6 +1392,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=\"conflict\"}[30m])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_chunks_total"
+      ],
+      "owner_title": "Go Batch could not save audio at an occupied start time",
+      "owner_uid": "omi-go-session-audio-conflict",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_go_session_audio_purge_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],
@@ -7412,7 +7425,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 480
+    "query_consumers": 482
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

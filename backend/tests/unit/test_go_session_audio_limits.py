@@ -178,3 +178,44 @@ def test_an_erasure_that_is_refused_settles_nothing(world):
     with pytest.raises(legal_holds.LegalHoldActive):
         save()
     assert len(world.stored) == 2 and world.states == {} and world.finished == 0
+
+
+def test_busy_deletion_gate_refuses_upload_then_retry_finishes(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio.storage, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setenv('PROVIDER_MODE', 'test')
+    legal_holds.acquire_destructive_operation(
+        UID, kind='audio_conversation_deletion', token='peer', firestore_client=world.client
+    )
+
+    def refusals():
+        return next(iter(go_session_audio.SESSIONS.labels('gate_busy').collect())).samples[0].value
+
+    before = refusals()
+    with pytest.raises(legal_holds.DestructiveOperationInProgress) as refused:
+        save()
+    assert go_session_audio.transient(refused.value)
+    assert refusals() == before + 1
+    assert not world.stored and not world.states and not world.finished
+    legal_holds.finish_destructive_operation(
+        UID, kind='audio_conversation_deletion', token='peer', outcome='completed', firestore_client=world.client
+    )
+    assert save() == {'stored': 2, 'saved': 1}
+    assert world.finished == 1
+
+
+def test_final_unsupported_protection_keeps_obligation_and_skips_publish(world):
+    world.bucket.after = lambda _, at: world.user.update(data_protection_level='e2ee') if at == START + 10 else None
+    assert save() == {'stored': 2, 'unsupported_protection': 1}
+    assert not world.projected and any(k[0] == 'session_audio_purge_jobs' for k in world.client.rows)
+
+
+def test_cleanup_error_does_not_mask_fetch_error(world, monkeypatch, caplog):
+    def fail():
+        if len(world.fetches) == 2:
+            monkeypatch.setattr(go_session_audio, '_policy', lambda *_: 1 / 0)
+            raise ServiceUnavailable('original')
+
+    world.on_fetch = fail
+    with pytest.raises(ServiceUnavailable, match='original'):
+        save()
+    assert 'ZeroDivisionError' in caplog.text

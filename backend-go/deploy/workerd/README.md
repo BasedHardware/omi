@@ -68,7 +68,8 @@ WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS
 GROUP BY 1;
 ```
 
-`conflict` (other audio has the piece's name), `no_retained_text` (its text
+An unresolved `conflict` gets another save every 15 minutes until settled or staging is gone.
+`conflict` (an occupied start still prevents a save), `no_retained_text` (its text
 is not in the conversation), `row_sync_off` (the conversation's row has cloud
 sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
 also have no saved copy. Keep the staged files of
@@ -78,7 +79,7 @@ Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
 starts 25 sessions a minute and stops once 100 of them ended owed or in error.
 Start it only after every Python service that can hold the conversation purge
 lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
-task kind and both `omi-go-session-audio-*` alerts are live.
+task kind and all `omi-go-session-audio-*` alerts are live.
 
 If the backfill cannot finish in time, extend the 14-day exception in code and
 in the bucket first. Startup refuses a 14-day rule after the exception ends.

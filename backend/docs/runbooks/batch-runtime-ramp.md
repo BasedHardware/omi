@@ -163,11 +163,17 @@ A save ends after about 45 seconds and `workerd` asks for the next one at once, 
 one long recording counts as several saves.
 
 `omi-go-session-audio-unsaved-share` fires when more than 2% of the speech pieces
-handled in 6 hours ended as `no_retained_text`, `conflict` or `staged_missing`, at
+handled in 6 hours ended as `no_retained_text`, `conflict`, `row_sync_off` or `staged_missing`, at
 least 100 of them, for 30 minutes. A fault that stops every piece fires within an
 hour or so. One that stays just above 2% fires within 7 hours, and staged copies
 last 7 days or more. A smaller share never fires: read `audio_state` for it. The
 2% is provisional; set it from the first full day of saves.
+
+The separate `omi-go-session-audio-conflict` ticket watches for any unresolved conflict in 30 minutes
+for 5 minutes. Check the [piece counts](../../../backend-go/deploy/workerd/README.md) before staging expires.
+A retry counts again. Leave the stored object intact. A longer upload adds only the missing tail.
+`omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
+They retry without acknowledging the save.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of
