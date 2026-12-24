@@ -7,7 +7,8 @@ finalization job stays dead-lettered as history: a finished recording row owes n
 
 One transaction per recording clears the row's failure, resolves its attention item, and hands each card that
 lacks notes covering its end to the ordinary v3 sweep. The sweep writes full notes, makes a short task
-call, or no model call under the task word minimum. It writes no transcript, title, audio, sync or privacy field.
+call, or no model call under the task word minimum. It writes no transcript, title, audio, sync or privacy field, makes
+no tasks, and leaves the tasks a card has as they are: these conversations are past the app's three-day task limit.
 
 A recording is left whole, and counted by reason, if finishing any of its cards could send something outside Home and
 the notes. Deploy the quiet readers before running this script. A missing mark on readback stops the run.
@@ -54,7 +55,7 @@ from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database.conversation_finalization_jobs import FINALIZATION_JOBS_COLLECTION
-from database.conversations_v3 import merge_donors_have_tasks, user_conversations
+from database.conversations_v3 import user_conversations
 from database.firestore_index_registry import FINALIZATION_BYOK_ABANDONED_WINDOW_QUERY
 from database.conversations_v3_row_codec import decode_row
 from database.go_conversation_purge import GO_SESSION_BINDING
@@ -232,12 +233,6 @@ def repair_in_transaction(
             return 'skipped_over_card_limit', Counter(cards=len(failed), cards_left_over_card_limit=len(failed)), {}
         if released + len(patches) > max_cards:
             return 'over_cards', Counter(), {}
-    # An earlier retry may have produced tasks. The receipt keeps them: new notes, and no second set of tasks.
-    has_tasks = lambda cids: merge_donors_have_tasks(uid, cids, firestore_client=client, transaction=tx)
-    tasked = [cid for cid in patches if has_tasks([cid])] if has_tasks(patches) else []
-    for cid in tasked:
-        patches[cid]['tasks_due_date_held'] = 0
-    totals['cards_keeping_their_tasks'] = len(tasked)
     user = f'users/{uid}'
     item_path = f'{user}/processing_attention_items/{processing_attention.item_id(rid, row)}'
     item = _data(client.document(item_path).get(transaction=tx))
@@ -447,8 +442,6 @@ def _run(client, *, since, until, limit, apply, max_usd=None, proof=None, record
         'people': len(people),
         'cards': totals.pop('cards', 0),
         'cards_to_finish': totals.pop('cards_to_finish', 0),
-        'tasks': 'known only after the summary batch',
-        'tasks_due_date_held': 'known only after the summary batch',
         'estimated_usd': round(spent / 1e6, 4),
         'outside_messages': messages,
         **{key: int(value) for key, value in totals.items()},
