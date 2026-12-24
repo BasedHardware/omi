@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-delete-swipe.png",
+      "platform": "mobile-ios",
+      "description": "Home swipe shows the cloud warning despite a previous opt-out in the Flutter iPhone viewport.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-delete-selection.png",
+      "platform": "mobile-ios",
+      "description": "The three-conversation confirmation includes cloud scope and Undo finality in the Flutter iPhone viewport.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

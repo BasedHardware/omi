@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from utils.billing_flags import webhook_ledger_enabled
 from utils.observability.billing_ledger import record_outcome
+from utils.observability import checkout as checkout_metrics
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,9 @@ async def _ledger_call(run_db: Callable, function: Callable, *args, **kwargs):
 
 async def dispatch_with_ledger(event: dict, handler: Callable[[], Awaitable[dict]], run_db: Callable) -> dict:
     if not webhook_ledger_enabled():
-        return await handler()
+        result = await handler()
+        checkout_metrics.completion(event, deduplicated=False)
+        return result
     from database import stripe_event_ledger as ledger
 
     creator_app = bool((event.get('data', {}).get('object', {}).get('metadata') or {}).get('app_id'))
@@ -96,6 +99,8 @@ async def dispatch_with_ledger(event: dict, handler: Callable[[], Awaitable[dict
         # A 2xx without a durable receipt would make future duplicate suppression unsafe.
         raise HTTPException(status_code=503, detail='Billing event completion receipt unavailable') from None
     record_outcome('acknowledged' if succeeded else 'retryable_skip')
+    if succeeded:
+        checkout_metrics.completion(event, deduplicated=True)
     if out_of_order:
         record_outcome('out_of_order')
     return result

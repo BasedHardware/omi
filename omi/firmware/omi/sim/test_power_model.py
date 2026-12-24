@@ -108,6 +108,16 @@ class PowerModelTests(unittest.TestCase):
         self.assertIn("button 0", device.calls[1]["cfg"])
         self.assertEqual(pm.inv_poweroff_waits_release(out["boots"], out), [])
 
+    def test_only_startup_critical_poweroff_may_skip_the_release_wait(self):
+        def failures(log, armed):
+            boot = {"index": 1, "exit": "poweroff", "log": log,
+                    "state": {"button_held_at_poweroff": True, "button_wake_on_release": armed}}
+            return len(pm.inv_poweroff_waits_release([boot], {}))
+
+        self.assertEqual(failures(pm.STARTUP_CRITICAL, True), 0)
+        self.assertEqual(failures(pm.STARTUP_CRITICAL, False), 1)
+        self.assertEqual(failures("Entering system off", True), 1)
+
     def test_poweroff_waits_for_next_press(self):
         device = FakeDevice([("poweroff", 2000, {})])
         out = pm.run_power_model(scenario([{"t": 1000, "hold": 500}, {"t": 6000, "tap": [100]}], 9000), device)

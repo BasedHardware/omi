@@ -936,6 +936,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'continueWithoutDevice',
     'controlNotificationFrequency',
     'conversationCannotBeMerged',
+    'conversationDeleteCloudWarning',
     'conversationDeleted',
     'conversationDetails',
     'conversationDeveloperTools',
@@ -1313,6 +1314,13 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceOnboardingVoiceReplySubtitle',
     'deviceOnboardingVoiceReplyTitle',
     'deviceReadyToUse',
+    'deviceRecordingAfterSetup',
+    'deviceRecordingAutomatic',
+    'deviceRecordingAutomaticHint',
+    'deviceRecordingChoiceFailed',
+    'deviceRecordingChoiceTitle',
+    'deviceRecordingOnDemand',
+    'deviceRecordingOnDemandHint',
     'deviceRequirements',
     'deviceRightNow',
     'deviceSafeOnPhone',
@@ -2040,6 +2048,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'later',
     'latest',
     'latestVersion',
+    'leadAgentCopySetupPrompt',
+    'leadAgentStatusListening',
+    'leadAgentStatusQueuing',
+    'leadAgentStatusVoiceReady',
+    'leadAgentStatusWebhook',
+    'leadAgentTitle',
     'learnMore',
     'learnMoreAtOmiTraining',
     'learnMoreLink',
@@ -2946,6 +2960,22 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceNoSample',
     'personVoiceSection',
     'personWhyConfidence',
+    'personaSourcesAllow',
+    'personaSourcesAllowDetail',
+    'personaSourcesChangeLater',
+    'personaSourcesLater',
+    'personaSourcesNow',
+    'personaSourcesPublicOnly',
+    'personaSourcesPublicOnlyDetail',
+    'personaSourcesPublishTitle',
+    'personaSourcesSavedAllowed',
+    'personaSourcesSavedPublicOnly',
+    'personaSourcesSetting',
+    'personaSourcesSettingDetail',
+    'personaSourcesStateAllowed',
+    'personaSourcesStatePublicOnly',
+    'personaSourcesStateUnanswered',
+    'personaSourcesTitle',
     'personalGrowthJourney',
     'personalizingExperience',
     'phone',
@@ -4795,6 +4825,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'largeTimeGapDetected': ['gap'],
     'largeTimeGapsDetected': ['gaps'],
     'lastNEvents': ['count'],
+    'leadAgentDescription': ['name'],
+    'leadAgentNeedsSetup': ['name'],
+    'leadAgentSentDelivered': ['name'],
+    'leadAgentSentQueued': ['name'],
+    'leadAgentSentTo': ['name'],
     'leaveFlowStepOf': ['current', 'total'],
     'linkedToEvent': ['title'],
     'listeningWithDuration': ['duration'],
@@ -4905,6 +4940,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceNeedsSeconds': ['seconds', 'name'],
     'personVoiceNoSampleDetail': ['name'],
     'personVoiceRecognized': ['name'],
+    'personaSourcesPublicBody': ['name'],
+    'personaSourcesPublishBody': ['name'],
     'phoneFreeCallsRemaining': ['remaining', 'limit'],
     'phoneFreeCallsRemainingWithMax': ['remaining', 'limit', 'minutes'],
     'phoneKeptAudioTitle': ['duration'],
@@ -8980,6 +9017,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('conversationCannotBeMerged', localeName) ?? super.conversationCannotBeMerged;
 
   @override
+  String get conversationDeleteCloudWarning =>
+      RemoteCopy.active?.text('conversationDeleteCloudWarning', localeName) ?? super.conversationDeleteCloudWarning;
+
+  @override
   String get conversationDeleted =>
       RemoteCopy.active?.text('conversationDeleted', localeName) ?? super.conversationDeleted;
 
@@ -10576,6 +10617,34 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get deviceReadyToUse => RemoteCopy.active?.text('deviceReadyToUse', localeName) ?? super.deviceReadyToUse;
+
+  @override
+  String get deviceRecordingAfterSetup =>
+      RemoteCopy.active?.text('deviceRecordingAfterSetup', localeName) ?? super.deviceRecordingAfterSetup;
+
+  @override
+  String get deviceRecordingAutomatic =>
+      RemoteCopy.active?.text('deviceRecordingAutomatic', localeName) ?? super.deviceRecordingAutomatic;
+
+  @override
+  String get deviceRecordingAutomaticHint =>
+      RemoteCopy.active?.text('deviceRecordingAutomaticHint', localeName) ?? super.deviceRecordingAutomaticHint;
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      RemoteCopy.active?.text('deviceRecordingChoiceFailed', localeName) ?? super.deviceRecordingChoiceFailed;
+
+  @override
+  String get deviceRecordingChoiceTitle =>
+      RemoteCopy.active?.text('deviceRecordingChoiceTitle', localeName) ?? super.deviceRecordingChoiceTitle;
+
+  @override
+  String get deviceRecordingOnDemand =>
+      RemoteCopy.active?.text('deviceRecordingOnDemand', localeName) ?? super.deviceRecordingOnDemand;
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      RemoteCopy.active?.text('deviceRecordingOnDemandHint', localeName) ?? super.deviceRecordingOnDemandHint;
 
   @override
   String get deviceRequirements =>
@@ -13663,6 +13732,49 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get latestVersion => RemoteCopy.active?.text('latestVersion', localeName) ?? super.latestVersion;
+
+  @override
+  String get leadAgentCopySetupPrompt =>
+      RemoteCopy.active?.text('leadAgentCopySetupPrompt', localeName) ?? super.leadAgentCopySetupPrompt;
+
+  @override
+  String leadAgentDescription(String name) =>
+      RemoteCopy.active?.format('leadAgentDescription', localeName, [name]) ?? super.leadAgentDescription(name);
+
+  @override
+  String leadAgentNeedsSetup(String name) =>
+      RemoteCopy.active?.format('leadAgentNeedsSetup', localeName, [name]) ?? super.leadAgentNeedsSetup(name);
+
+  @override
+  String leadAgentSentDelivered(String name) =>
+      RemoteCopy.active?.format('leadAgentSentDelivered', localeName, [name]) ?? super.leadAgentSentDelivered(name);
+
+  @override
+  String leadAgentSentQueued(String name) =>
+      RemoteCopy.active?.format('leadAgentSentQueued', localeName, [name]) ?? super.leadAgentSentQueued(name);
+
+  @override
+  String leadAgentSentTo(String name) =>
+      RemoteCopy.active?.format('leadAgentSentTo', localeName, [name]) ?? super.leadAgentSentTo(name);
+
+  @override
+  String get leadAgentStatusListening =>
+      RemoteCopy.active?.text('leadAgentStatusListening', localeName) ?? super.leadAgentStatusListening;
+
+  @override
+  String get leadAgentStatusQueuing =>
+      RemoteCopy.active?.text('leadAgentStatusQueuing', localeName) ?? super.leadAgentStatusQueuing;
+
+  @override
+  String get leadAgentStatusVoiceReady =>
+      RemoteCopy.active?.text('leadAgentStatusVoiceReady', localeName) ?? super.leadAgentStatusVoiceReady;
+
+  @override
+  String get leadAgentStatusWebhook =>
+      RemoteCopy.active?.text('leadAgentStatusWebhook', localeName) ?? super.leadAgentStatusWebhook;
+
+  @override
+  String get leadAgentTitle => RemoteCopy.active?.text('leadAgentTitle', localeName) ?? super.leadAgentTitle;
 
   @override
   String get learnMore => RemoteCopy.active?.text('learnMore', localeName) ?? super.learnMore;
@@ -17452,6 +17564,78 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get personWhyConfidence =>
       RemoteCopy.active?.text('personWhyConfidence', localeName) ?? super.personWhyConfidence;
+
+  @override
+  String get personaSourcesAllow =>
+      RemoteCopy.active?.text('personaSourcesAllow', localeName) ?? super.personaSourcesAllow;
+
+  @override
+  String get personaSourcesAllowDetail =>
+      RemoteCopy.active?.text('personaSourcesAllowDetail', localeName) ?? super.personaSourcesAllowDetail;
+
+  @override
+  String get personaSourcesChangeLater =>
+      RemoteCopy.active?.text('personaSourcesChangeLater', localeName) ?? super.personaSourcesChangeLater;
+
+  @override
+  String get personaSourcesLater =>
+      RemoteCopy.active?.text('personaSourcesLater', localeName) ?? super.personaSourcesLater;
+
+  @override
+  String get personaSourcesNow => RemoteCopy.active?.text('personaSourcesNow', localeName) ?? super.personaSourcesNow;
+
+  @override
+  String personaSourcesPublicBody(String name) =>
+      RemoteCopy.active?.format('personaSourcesPublicBody', localeName, [name]) ?? super.personaSourcesPublicBody(name);
+
+  @override
+  String get personaSourcesPublicOnly =>
+      RemoteCopy.active?.text('personaSourcesPublicOnly', localeName) ?? super.personaSourcesPublicOnly;
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      RemoteCopy.active?.text('personaSourcesPublicOnlyDetail', localeName) ?? super.personaSourcesPublicOnlyDetail;
+
+  @override
+  String personaSourcesPublishBody(String name) =>
+      RemoteCopy.active?.format('personaSourcesPublishBody', localeName, [name]) ??
+      super.personaSourcesPublishBody(name);
+
+  @override
+  String get personaSourcesPublishTitle =>
+      RemoteCopy.active?.text('personaSourcesPublishTitle', localeName) ?? super.personaSourcesPublishTitle;
+
+  @override
+  String get personaSourcesSavedAllowed =>
+      RemoteCopy.active?.text('personaSourcesSavedAllowed', localeName) ?? super.personaSourcesSavedAllowed;
+
+  @override
+  String get personaSourcesSavedPublicOnly =>
+      RemoteCopy.active?.text('personaSourcesSavedPublicOnly', localeName) ?? super.personaSourcesSavedPublicOnly;
+
+  @override
+  String get personaSourcesSetting =>
+      RemoteCopy.active?.text('personaSourcesSetting', localeName) ?? super.personaSourcesSetting;
+
+  @override
+  String get personaSourcesSettingDetail =>
+      RemoteCopy.active?.text('personaSourcesSettingDetail', localeName) ?? super.personaSourcesSettingDetail;
+
+  @override
+  String get personaSourcesStateAllowed =>
+      RemoteCopy.active?.text('personaSourcesStateAllowed', localeName) ?? super.personaSourcesStateAllowed;
+
+  @override
+  String get personaSourcesStatePublicOnly =>
+      RemoteCopy.active?.text('personaSourcesStatePublicOnly', localeName) ?? super.personaSourcesStatePublicOnly;
+
+  @override
+  String get personaSourcesStateUnanswered =>
+      RemoteCopy.active?.text('personaSourcesStateUnanswered', localeName) ?? super.personaSourcesStateUnanswered;
+
+  @override
+  String get personaSourcesTitle =>
+      RemoteCopy.active?.text('personaSourcesTitle', localeName) ?? super.personaSourcesTitle;
 
   @override
   String get personalGrowthJourney =>

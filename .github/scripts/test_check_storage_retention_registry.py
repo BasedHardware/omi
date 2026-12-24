@@ -184,5 +184,34 @@ def f(db, uid):
             self.assertIn("invalid retention_class", err.getvalue())
 
 
+class OwnerDeclarationTest(unittest.TestCase):
+    REGISTRY = {"firestore_collections": {"declared": {"owner": "doc_id"}, "backlog": {"owner": "unreviewed"}}}
+
+    def _tree(self, tmp: str, source: str) -> Path:
+        database = Path(tmp) / "backend" / "database"
+        database.mkdir(parents=True)
+        (database / "store.py").write_text(source, encoding="utf-8")
+        return Path(tmp)
+
+    def test_an_undeclared_root_collection_fails_and_a_subcollection_does_not(self) -> None:
+        source = (
+            "NAME = 'by_constant'\n"
+            "db.collection('declared').document(uid).collection('nested')\n"
+            "client.collection(NAME)\n"
+            "get_firestore_client().collection('by_call')\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            errors = mod.check_owners(self._tree(tmp, source), self.REGISTRY, None)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("'by_call'", errors[0])
+        self.assertIn("'by_constant'", errors[1])
+
+    def test_unreviewed_is_a_closed_backlog(self) -> None:
+        before = 'firestore_collections:\n  declared: {"owner": "doc_id"}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            errors = mod.check_owners(self._tree(tmp, ""), self.REGISTRY, before)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("'backlog'", errors[0])
+
 if __name__ == "__main__":
     unittest.main()

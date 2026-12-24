@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import time
+from unittest.mock import patch
 
 import pytest
 from starlette.testclient import TestClient
@@ -205,6 +206,29 @@ async def test_timeout_returns_504():
     middleware = TimeoutMiddleware(Starlette(), methods_timeout={"GET": 0.001})
     response = await middleware.dispatch(_make_request(), _never_returns)
     assert response.status_code == 504
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'method, path, configured, expected',
+    [
+        ('GET', '/v2/sync-local-files/held-audio/seg-1/audio', 30, 60),
+        ('GET', '/v2/sync-local-files/held-audio/seg-2/audio', 90, 90),
+        ('GET', '/v2/sync-local-files/held-audio', 30, 30),
+        ('GET', '/v2/sync-local-files/held-audio/a/b/audio', 30, 30),
+        ('GET', '/v2/sync-local-files/held-audio/seg-1/audio/extra', 30, 30),
+        ('POST', '/v2/sync-local-files/held-audio/seg-1/audio', 15, 15),
+        ('POST', '/v2/sync-local-files/held-audio/commit', 15, 15),
+    ],
+)
+async def test_held_audio_download_timeout_scope(method, path, configured, expected):
+    async def immediate(request):
+        return Response()
+
+    middleware = TimeoutMiddleware(Starlette(), methods_timeout={method: configured})
+    with patch.object(asyncio, 'wait_for', wraps=asyncio.wait_for) as wait_for:
+        await middleware.dispatch(_make_request(method=method, path=path), immediate)
+    assert wait_for.await_args.kwargs['timeout'] == expected
 
 
 @pytest.mark.asyncio

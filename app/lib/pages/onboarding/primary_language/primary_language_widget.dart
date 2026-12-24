@@ -56,7 +56,6 @@ class _LanguageSelectorWidgetState extends State<LanguageSelectorWidget> {
   }
 
   void filterLanguages(String query) {
-    Logger.debug(query);
     setState(() {
       searchQuery = query.toLowerCase();
       if (query.isEmpty) {
@@ -68,7 +67,7 @@ class _LanguageSelectorWidgetState extends State<LanguageSelectorWidget> {
       }
 
       // Debug print to verify filtering
-      Logger.debug('Search query: $searchQuery, Found ${filteredLanguages.length} languages');
+      Logger.debug('Found ${filteredLanguages.length} languages');
       for (var lang in filteredLanguages) {
         Logger.debug('Filtered language: ${lang.key} (${lang.value})');
       }

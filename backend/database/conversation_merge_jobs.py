@@ -41,6 +41,33 @@ def _source(client: Any, uid: str, cid: str) -> Any:
     return client.collection('users').document(uid).collection('conversations').document(cid)
 
 
+def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
+    """Whether a merge, and not its owner, has deleted this source and its audio.
+
+    A merge writes no tombstone for a source, so nothing else refuses audio that arrives afterwards.
+    Only a job that reached source cleanup deletes sources. One that was rolled back proves nothing.
+    A sync bridge keeps its source row and its audio, and has no ``merge_job_id``.
+    """
+    client = client_for(firestore_client)
+    source = _source(client, uid, conversation_id).get(field_paths=['deleted', 'merge_job_id'], timeout=10)
+    if source.exists:
+        row = source.to_dict() or {}
+        merged = bool(row.get('deleted') and row.get('merge_job_id'))
+    else:
+        jobs = client.collection(COLLECTION).where(
+            filter=firestore.FieldFilter('conversation_ids', 'array_contains', conversation_id)
+        )
+        merged = any(
+            job.get('kind') == KIND
+            and job.get('uid') == uid
+            and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
+            for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(timeout=10))
+        )
+    owner = client.collection('users').document(uid)
+    tombstone = owner.collection('deleted_conversations').document(conversation_id)
+    return merged and not tombstone.get(timeout=10).exists
+
+
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')
@@ -222,7 +249,7 @@ def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
     return commit(client.transaction())
 
 
-def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
+def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None) -> dict | None:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
@@ -239,7 +266,8 @@ def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
         if row.get('kind') != KIND or row.get('status') not in {'queued', 'leased'}:
             return None
         due = row.get('reconcile_after_at')
-        if not isinstance(due, datetime) or due > now:
+        expired = isinstance(due, datetime) and due <= now
+        if not (expired if owner_epoch is None else owned(row, owner_epoch, now)):
             return None
         if row.get('phase') == 'source_cleanup':
             if int(row.get('attempt_count') or 0) >= 5:

@@ -34,6 +34,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deleteConversationTitle => 'Slet samtale?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopier i skyen slettes fra din konto og alle synkroniserede enheder. Sletningen er permanent, når tiden til at fortryde er udløbet.';
+
+  @override
   String get deleteConversationMessage => 'Dette vil også slette tilknyttede minder, opgaver og lydfiler.';
 
   @override
@@ -9054,7 +9058,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncStatusRetrying => 'Kunne ikke behandles — prøver igen';
 
   @override
-  String get syncStatusFailed => 'Mislykkedes — tryk på Prøv igen';
+  String get syncStatusFailed => 'Upload mislykkedes';
 
   @override
   String get syncStatusFileUnavailable => 'Filen er utilgængelig';
@@ -9336,6 +9340,28 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Slukker…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Tryk to gange på Omi efter opsætningen for at starte optagelsen.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Altid slået til';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi optager automatisk.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Kunne ikke bekræfte optagelsens status. Tjek forbindelsen, og prøv igen.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Hvornår skal Omi optage?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Efter behov';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Når telefonen er tilsluttet, kan du trykke to gange på Omis knap for at starte eller sætte optagelsen på pause.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Tilpas dobbelttryk';
@@ -14398,7 +14424,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncRejectionTooLarge => 'For stor';
 
   @override
-  String get syncCardUploadsPaused => 'Uploads er sat på pause et øjeblik — de fortsætter automatisk';
+  String get syncCardUploadsPaused => 'Uploads er sat på pause et øjeblik. De fortsætter automatisk.';
 
   @override
   String episodeContinues(Object title) {
@@ -15305,7 +15331,7 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi optager stadig.';
+  String get freeCapBody => 'Din gratis transskription i skyen er sat på pause.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15320,10 +15346,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get freeCapProWaiting => 'Transskriberer dine ventende optagelser';
 
   @override
-  String get planChoiceRowTitle => 'Omi optager stadig';
+  String get planChoiceRowTitle => 'Vælg, hvordan du vil fortsætte med at transskribere';
 
   @override
-  String get planChoiceRowSubtitle => 'Vælg, hvordan du vil fortsætte med at transskribere';
+  String get planChoiceRowSubtitle => 'Omi Pro eller på denne telefon';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Forbliver slået til, indtil du skifter tilbage.';
@@ -16039,7 +16065,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get homeLockedSubtitle => 'Gemt sikkert · lås op for at læse';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Opbevaret sikkert · opgrader for at behandle';
+  String get homeLockedSubtitleNoPlans => 'Gemt sikkert · behandling sat på pause';
 
   @override
   String get homeTakingLonger => 'Tager længere tid end sædvanligt';
@@ -17742,4 +17768,108 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
+
+  @override
+  String get leadAgentTitle => 'Primær agent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tryk på dit vedhæng og tal. $name modtager, hvad du siger, og svarer i sin egen chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name har endnu ikke gennemført stemmeopsætning. Kopier denne prompt og indsæt den i chatten med $name. Alt, hvad du siger inden da, venter.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopier prompt til stemmeopsætning';
+
+  @override
+  String get leadAgentStatusListening => 'Primær · Lytter';
+
+  @override
+  String get leadAgentStatusWebhook => 'Primær · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Primær · Sætter i kø offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Stemme klar';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Sendt til $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Sendt til $name · Leveret';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Sendt til $name · I kø';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

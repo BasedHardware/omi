@@ -28,7 +28,7 @@ except ImportError:
     OmegaConf = None
     open_dict = None
 
-from config.batch_pipeline_providers import provider_config
+from config.batch_pipeline_providers import phrase_canary_expired, provider_config
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from utils.batch_pipeline.word_validation import validate_words
 from diarizer import asr_spend
@@ -196,7 +196,8 @@ class ParakeetWords:
         ids = self._biasing_ids(samples, biasing)
         bound = self.boost[1].bound(ids) if self.boost is not None else nullcontext()
         # NeMo accepts float32 16kHz arrays: no file write, read or second decode.
-        with asr_spend.measure(torch, self.model, len(samples)) as outcomes, bound:
+        audio_seconds = sum(len(row) for row in samples) / SAMPLE_RATE
+        with asr_spend.measure(torch, self.model, len(samples), audio_seconds=audio_seconds) as outcomes, bound:
             if before_launch is not None:
                 before_launch()
             hypotheses = self.model.transcribe(
@@ -233,6 +234,8 @@ class ParakeetWords:
         if self.model.decoding.decoding.decoding_computer is not proxy:
             # A decoding rebuild dropped the proxy and the reserved multi-model.
             raise RuntimeError(phrase_boost.POLICY_VIOLATED)
+        if phrase_canary_expired():
+            biasing = None  # The cache can still hold entries after admission shuts.
         if biasing is not None and len(biasing) != len(samples):
             logger.warning('event=batch_asr_phrase_boost_cardinality samples=%d biasing=%d', len(samples), len(biasing))
             biasing = None

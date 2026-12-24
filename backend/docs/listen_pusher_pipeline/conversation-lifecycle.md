@@ -10,6 +10,10 @@ The [retention log](changes/2026-12-18-record-read-cost.md) reports
 `RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
 Neither mode deletes audio.
 
+Empty-row cleanup never deletes a row that carries `sync_batch_session_id`. Go sets that field
+before an upload's first words land and clears it when the upload held none, so the
+[row waits](changes/2026-12-23-go-bound-empty-row.md) for one or the other.
+
 
 ## Conversation ownership after End
 
@@ -52,6 +56,21 @@ runs in the normal conversation processing pass and does not mutate processing
 receipts.
 A persistence loss or losing fanout claim emits no vector or other canonical
 side effect. Completed fanout replays do not repeat the write.
+
+## First task capture
+
+The Python finalizer persists `task_capture_pending_job_id` with eligible first-time notes
+that contain action items. The matching job runs capture after winning the fanout
+claim, before integrations. An exception leaves capture retryable from the saved notes.
+The companion `task_capture_owner_job_id` keeps that job on the eager path even if
+lazy enrichment turns on before a retry, including after the task commit.
+Direct task creation clears the marker in the same transaction, so even deleting every
+task before a later retry cannot cause recreation. Desktop capture reuses each proposal's
+idempotency key and clears the marker after the proposals succeed. Unmarked notes have
+no capture obligation. Reprocessing a marked conversation consumes the same pending
+capture transaction. A stale writer cannot replace the winner's tasks.
+The [change note](changes/2026-12-22-finalization-task-capture.md) covers the rollout
+and regression cases.
 
 ## Duplicate captures across devices
 
@@ -114,89 +133,6 @@ all three of these, each overridable:
 - at least 15 shared trigrams (`CROSS_DEVICE_GROUP_MIN_SHARED_TRIGRAMS`);
 - containment of at least 0.25 (`CROSS_DEVICE_GROUP_MIN_CONTAINMENT`).
 
-**Complementary containment (`CAPTURE_GROUP_CONTAINMENT_MODE`, default `off`; retired 2026-11-28, was `shadow`).**
-Sparse ASR substitutions and interleaved turns can break enough exact trigrams
-to reject a complementary pair. The
-containment detector (`utils/conversations/capture_containment.py`) covers that
-complementary case: within the intersection of both wall windows it takes the
-capture with fewer in-window words, aligns each of its `is_user` utterances
-(8+ tokens) to a chronological bundle of one to three contiguous user segments
-on the other side (both ends within 12 seconds, and each member must end no
-later than the next begins), and accepts a pair only when
-a bounded ordered longest-common-subsequence match covers at least 0.8 of the
-utterance tokens and shares at
-least two distinct adjacent bigrams. Overlapping same-track variants remain
-competing candidates that can each be selected on their own; they are simply
-never concatenated into one bundle. Only ordered subsequences count as
-coverage — a fully reversed transcript still fails — while a partial reorder
-keeps whatever ordered subsequence survives; this is not bag-of-words overlap.
-The ordered LCS is optimal rather than the previous greedy difflib alignment,
-so it can resolve some ambiguous token alignments more optimally; every
-threshold remains shadow-mode and uncalibrated. A join additionally requires 40+ matched
-words, 20+ distinct matched tokens, 3+ distinct matched utterances, 45+ seconds
-of union duration of matched utterance intervals (not wall-span gaps), and
-matched coverage of at least 0.8 of the smaller side — always exact matched
-words divided by all in-window smaller-side words for the full population that
-authorizes a join; only the shadow path extrapolates from the strided sample
-described below. Every threshold is a deliberately conservative heuristic, not
-calibrated on real account data. All inputs are bounded and every bound fails
-closed with a specific label. The raw scan caps at 4,096 segments including
-out-of-window text (`bounds_segments`); character and word totals
-(524,288 / 64,000, `bounds_chars` / `bounds_words`) count only text wholly
-inside the intersection, and valid out-of-window text is skipped before any
-tokenization or accounting. Per-segment caps stay 2,048 characters, 128 words,
-and 90 seconds (`bounds_segment_chars`, `bounds_segment_words`,
-`bounds_segment_seconds`); candidate discovery fails at 16 bundles per
-utterance (`bounds_candidates`). Layout violations report separately:
-`layout_shape` for a malformed segment list, `layout_timing` for missing,
-non-numeric or boolean times, `layout_non_finite` for NaN/inf or oversized
-ints, `layout_out_of_window` for intervals wholly outside the capture window,
-`layout_window_slop` beyond a ±2 s tolerance (within it, endpoints clamp to the
-window), `layout_unplaced` for `audio_alignment` `unplaced` text, and
-`layout_overlap_ratio` when one track's redundant overlap exceeds half its
-placed duration — own-voice is one track, non-user tracks key on speaker id or
-bounded spelling, and exact time+word duplicates dedup after the ratio counts
-(one copy allowed, triples reject). Degenerate durations drop and count in the
-clamped `dropped_segments` log field. Every in-window
-string, including whitespace-only text, counts toward the character
-budgets; missing or non-`is_user` attribution, malformed timing, and speech
-outside the shared window are never evidence. Work per pair is additionally
-bounded end to end: candidate windows are located by index lookups over the
-sorted target starts rather than a full rescan, the two-shared-bigram half of
-the acceptance conjunction (the pair still needs the 0.8 ordered-LCS coverage)
-is evaluated before any alignment so lexically disjoint candidates never reach
-the DP, and four pair-wide budgets — 4,096 bundle-check span attempts, 128
-matcher calls, 16,384 summed compared tokens, and 262,144 summed LCS cells —
-bound discovery and all alignments together, so even candidates that never
-qualify cannot rescan the target; any projected overflow returns its specific
-bound label (`bounds_bundle_checks`, `bounds_matcher_calls`, `bounds_tokens`,
-`bounds_cells`) with no partial evidence. In `shadow` mode only, when the
-smaller side carries more than 32 eligible utterances, the matcher inspects a
-deterministic sample of at most 32 unique utterances strided evenly by
-cumulative eligible word mass — quantile positions over the running word total,
-including both endpoints, never a first-N prefix; repeated quantile hits on one
-utterance retain their multiplicity as its coverage weight — and extrapolates
-coverage as (sum of weight × per-utterance matched fraction / sum of weights) ×
-(eligible/total in-window words); rejected matches contribute zero. When the
-matcher inspects every eligible utterance, each weight equals the utterance's
-word count and the estimator reduces to the original matched/total ratio. The
-sampled coverage is a weighted heuristic estimate, not whole-transcript proof
-and not a raw matched/smaller ratio. The numeric evidence keeps `smaller_words`
-as the full in-window denominator while the matched fields count actual matched
-words in the sampled utterances only. Modes: `off` runs nothing new, `shadow`
-computes and logs the fixed content-free line
-`event=capture_group_containment mode=… phase=rule would_join=… reason=… basis=… dropped_segments=…`
-(labels and numbers only — never transcript, identifiers, or errors), and `on`
-authorizes the same `join_capture_group` writer with the detector's numeric
-evidence and the existing expected windows and transcript fingerprints — but
-only on a full-population decision: `on` never samples, so the matcher sees
-every eligible utterance (the unchanged pair-wide budgets can still abstain),
-the `basis` log label records `full` versus `sampled`, and the join condition
-requires `basis=full` so a sampled estimate can never authorize membership. The
-symmetric shared-speech path, its evidence, and its events are unchanged, and a
-detector fault cannot inhibit it. The mode is declared `shadow` on all six
-processing hosts — Cloud Run `backend`, `backend-sync`, `backend-sync-backfill`,
-`backend-integration`, and GKE `backend-listen` and `pusher`.
 
 ### Default-off deterministic shared speech
 
@@ -843,6 +779,11 @@ or raw exception text. `blocked_byok` is an explicit recovery state: durable
 offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
 
+An app webhook failure is retryable (`ExternalIntegrationFanoutError`) only for a
+retryable HTTP response, a request transport error or an open circuit. Local transport
+configuration and unexpected processing errors stay deterministic, so the terminal
+attempt never drops them as undeliverable.
+
 #### Keyed managed notes
 
 `LISTEN_FINALIZATION_NOTES_V2_ADMISSION` defaults off. Setting it to `on`
@@ -869,6 +810,10 @@ Interrupted Go handback keeps the submitted source revision and key, advances
 the owner epoch, and creates a Python continuation in the same transaction.
 The continuation GETs the committed result in the original caller scope.
 A newer source revision has a separate key.
+
+New notes, one-shot and agentic, follow one normalized output-language instruction
+(packet v2 keeps its account-preference authority); names and exact quotations are preserved. Reprocessing identical inputs reuses a
+validated checkpoint as saved, language included, and buys no new model call.
 
 #### Replay without changing listen admission
 
@@ -1320,7 +1265,8 @@ lineage remain evidence work under ANX step `fbreview-p4-task-integrity-1028`.
   canonical and excludes every other processed row from donor selection, then
   replans without those rows extending the interval. This closes the hole after
   the maximum hold: completed identities survive even when late audio connects
-  them. Explicit live targets remain canonical and the incoming content is still
+  them. That canonical is a processed retry anchor, else the earliest processed row
+  the incoming audio's own interval touches, else the earliest connected one. Explicit live targets remain canonical and the incoming content is still
   appended; protected processed captures retain their own notes.
   Redirected `sync_merged_into` donors transfer outbox
   custody through the existing cycle/depth-bounded resolver, including deep chains.
@@ -1380,6 +1326,26 @@ floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
 
+### Abandoned conversation audio purges
+
+A running `audio_conversation_deletion` gate refuses the account's audio writes and legal holds. Purges of
+replayable GCS prefixes set `audio_recover_at` on the gate, 90 seconds after acquisition, handoff or the last
+delete mark or clear. The conversation erasure reconciler checks four due accounts per tick (60 seconds by
+default), so an abandoned purge clears within about 150 seconds plus settlement when there is no backlog. The
+due time only schedules recovery. It never permits a write past a live gate.
+
+Non-cascade and developer deletes hand the running gate to a recoverable token for the prefix sweep, then take
+it back before deleting frames. Neither handoff admits writes or holds.
+
+Each delete records its bucket, path, generation and metageneration first, then runs with a 10-second timeout.
+Transient storage errors retry that exact version in place, within 30 seconds shared by the whole sweep. A
+timeout does not prove the server stopped, so recovery rotates the token and repeats that exact version.
+Success, absence or a failed precondition settles it. Otherwise the gate stays closed and a later tick retries.
+A late worker cannot clear the mark, delete another object or commit a route deletion.
+
+Unmarked gates, broader outer operations and canonical pack rewrites keep the six-hour bound. Before rolling
+back past the last recovery-capable worker, drain marked requests: older workers cannot settle a remote mark.
+
 ### Live conversation transcript and recap
 
 The authenticated live conversation row may include `v3_recording_ids`. The phone matches those source IDs against its active capture before showing on-device transcript lines in the detail. When the server transcript covers a line's time interval, it replaces that local line.
@@ -1392,9 +1358,15 @@ Live flushes on a v3 recording row skip the search-index sync: [change note](cha
 
 ## Oversized conversations
 
+When Firestore rejects the speaker-retraction source update of a delete for document size, retraction retries in a fresh transaction that requires the existing deletion tombstone and leaves the source for the hard-delete cascade. The tombstone already fences speaker publication.
+
 `CONVERSATION_HEADROOM_WRITES` defaults off. Roll out the readers first. With the switch on, the integration create-if-absent and summary claim transactions, v3 builder source patches and v3 on-open Notes patches target 32 KiB of parent headroom. Preexisting rows migrate only on a qualifying write. Indexed fields, exact claims, lease and delivery state remain inline. Conditional claims reread the stored revision to avoid publishing a hydrated client projection.
 
 * Transcript promotion also requires the owner's existing v3 multipart admission. The transaction writes the original protected turns in authenticated, digest-addressed Firestore parts, the tracking fingerprint and the parent together. It skips lake pointers, recurring links, locked and backfill-bound rows. It creates no lake copy. An indivisible turn may occupy one encrypted child up to 896 KiB. The inline tail may encode an empty list. Other parts retain their 384 KiB target, with 2 MiB decoded per part and 16 MiB overall. Promotion of an inline transcript is capped at 2 MiB of child writes. Unsupported sizes fail atomically.
 * `CONVERSATION_BINARY_EXTENSIONS` is an empty-by-default comma-separated list. Only admit opaque, unindexed top-level byte extensions with no raw consumers. Never list a domain field or a field with its own codec. A large compressible extension stays under its own key as a single-entry `_omi_binary_zlib_v1` map. Python restores it within a shared 1 MiB expansion limit. No production fields are admitted here.
 * Verify the Python conversation detail, list, export, search, agent and v3 builder, Notes, delivery, edit, migration, retirement and erasure paths on every serving and rollback image. Verify Go standard owner detail and list, plus any raw readers or maintenance jobs for admitted fields. Enhanced Go projection remains outside the standard adapter's support. Block activation where a reader cannot resolve a manifest, including pre-multipart Python and old Go detail. Do not use the historical binary for rollback.
 * Roll back by turning off headroom writes and keeping compatible readers. Do not rewrite parents, delete children or change retention. Existing conversation recursive erasure, v3 removal and account wipe cover the same child collection. Confirm full readback and erasure on an above-limit seed and both error-count windows after serving.
+
+## Lost device matches
+
+When a deletion hides a reopened upload, and when it does not: [deletion rule and timing sample](changes/2026-12-23-lost-device-match.md).

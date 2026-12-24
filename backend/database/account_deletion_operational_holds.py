@@ -12,6 +12,7 @@ from typing import Any, Callable, TypeGuard
 
 from google.api_core.exceptions import Forbidden, GoogleAPICallError, NotFound, PreconditionFailed
 
+from database import audio_purge
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.legal_holds import assert_account_deletion_permitted, assert_destructive_gate_still_ours
 
@@ -100,7 +101,7 @@ def delete_owner_bucket_prefix(
             if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
                 release_operational_hold_for_account_deletion(account_deletion_uid, blob)
         if real_gcs:
-            blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
+            audio_purge.delete_generation(blob)
         else:
             blob.delete()
     if any(
@@ -140,7 +141,7 @@ def _delete_conversation_bucket_prefix(
     for blob in list_versions():
         try:
             if real_gcs:
-                blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
+                audio_purge.delete_generation(blob)
             else:
                 blob.delete()
         except GoogleAPICallError as error:

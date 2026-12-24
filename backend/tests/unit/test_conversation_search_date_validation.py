@@ -328,6 +328,7 @@ conv.transcribing_hold.project = lambda row: row
 from database.conversations import is_soft_deleted as _real_is_soft_deleted  # noqa: E402
 
 conv.conversations_db.is_soft_deleted = _real_is_soft_deleted
+conv.deleted_ids = lambda uid, ids: set()
 
 
 def _client():

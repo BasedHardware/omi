@@ -34,6 +34,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deleteConversationTitle => 'Xóa cuộc trò chuyện?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Các bản sao trên đám mây sẽ bị xóa khỏi tài khoản và tất cả thiết bị đã đồng bộ của bạn. Sau khi hết thời gian hoàn tác, thao tác xóa sẽ có hiệu lực vĩnh viễn.';
+
+  @override
   String get deleteConversationMessage => 'Thao tác này cũng sẽ xóa các kỷ niệm, nhiệm vụ và tệp âm thanh liên quan.';
 
   @override
@@ -9069,7 +9073,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncStatusRetrying => 'Không xử lý được — đang thử lại';
 
   @override
-  String get syncStatusFailed => 'Thất bại — nhấn Thử lại';
+  String get syncStatusFailed => 'Tải lên thất bại';
 
   @override
   String get syncStatusFileUnavailable => 'Tệp không khả dụng';
@@ -9347,6 +9351,28 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Đang tắt…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Sau khi thiết lập, nhấn nút Omi hai lần để bắt đầu ghi âm.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Luôn bật';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi tự động ghi âm.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Không thể xác nhận trạng thái ghi âm. Hãy kiểm tra kết nối rồi thử lại.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Khi nào Omi nên ghi âm?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Khi cần';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Khi điện thoại đã kết nối, nhấn nút trên Omi hai lần để bắt đầu hoặc tạm dừng ghi âm.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Tùy chỉnh nhấn đúp';
@@ -14406,7 +14432,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncRejectionTooLarge => 'Quá lớn';
 
   @override
-  String get syncCardUploadsPaused => 'Tải lên tạm dừng trong chốc lát — sẽ tự động tiếp tục';
+  String get syncCardUploadsPaused => 'Tải lên tạm dừng trong chốc lát. Sẽ tự động tiếp tục.';
 
   @override
   String episodeContinues(Object title) {
@@ -15313,7 +15339,7 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi vẫn đang ghi âm.';
+  String get freeCapBody => 'Tính năng chép lời miễn phí trên đám mây đã tạm dừng.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15328,10 +15354,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get freeCapProWaiting => 'Chép lời các bản ghi đang chờ';
 
   @override
-  String get planChoiceRowTitle => 'Omi vẫn đang ghi âm';
+  String get planChoiceRowTitle => 'Chọn cách tiếp tục chép lời';
 
   @override
-  String get planChoiceRowSubtitle => 'Chọn cách tiếp tục chép lời';
+  String get planChoiceRowSubtitle => 'Omi Pro hoặc trên điện thoại này';
 
   @override
   String get freeCapPhoneSubtitle => 'Miễn phí. Giữ nguyên cho đến khi bạn chuyển lại.';
@@ -16049,7 +16075,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Được lưu trữ an toàn · Nâng cấp để xử lý';
+  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn · tạm dừng xử lý';
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';
@@ -17746,4 +17772,108 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
+
+  @override
+  String get leadAgentTitle => 'Agent chính';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Chạm vào Pendant và nói. $name sẽ nhận được những gì bạn nói và trả lời trong cuộc trò chuyện riêng của nó.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name chưa thiết lập giọng nói. Hãy sao chép prompt này và dán cho $name. Mọi thứ bạn nói trước đó sẽ đợi nó.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Sao chép prompt thiết lập giọng nói';
+
+  @override
+  String get leadAgentStatusListening => 'Chính · Đang nghe';
+
+  @override
+  String get leadAgentStatusWebhook => 'Chính · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Chính · Đang xếp hàng khi ngoại tuyến';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Giọng nói đã sẵn sàng';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Đã gửi tới $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Đã gửi tới $name · Đã nhận';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Đã gửi tới $name · Đang chờ';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

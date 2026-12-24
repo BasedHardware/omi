@@ -1,13 +1,16 @@
 """Expired unsigned originals go through the actual sync and playback routes with synthetic data."""
 
 from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
 import hashlib
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from database import record_wal_handoff as receipts
+from database.batch_engine_pin import EnginePin, EXTERNAL_PIN
+from routers import sync as router
 from tests.unit.test_record_wal_handoff import NS, world  # noqa: F401
 from tests.unit.test_record_wal_original import KEY, chunks, original_audio, selected_s1  # noqa: F401
 from tests.unit.test_record_wal_unsigned import (
@@ -42,9 +45,29 @@ def phone(selected, chunks, monkeypatch):
     return chunks
 
 
+MOVED_KEY = 'RECORD_WAL_RETAIN_PYTHON_RECORD_OWNER_KEY'
+
+
+def move_owner(phone, monkeypatch, engine):
+    monkeypatch.setenv(MOVED_KEY, QA_KEY)
+    pin = EnginePin(engine, 3)
+    phone.rows[OWNER].update(batch_engine=engine, batch_engine_epoch=pin.epoch, go_batch_external=True)
+    policy = replace(router.resolve_batch_policy(UID), live_admission_enabled=True)
+    monkeypatch.setattr(router, 'resolve_batch_policy', lambda *_: policy)
+    monkeypatch.setattr(router, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(cases.intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(cases.live, 'coverage_wait_memo_enabled', lambda: False)
+    monkeypatch.setattr(router.go_session_intake, 'external_record_enabled', lambda *a, **kw: True)
+    monkeypatch.setattr(router.go_session_intake, 'admission_pin', AsyncMock(return_value=pin))
+    monkeypatch.setattr(router.go_session_intake, 'record_wal_enabled', lambda *a, **kw: True)
+
+
+@pytest.mark.parametrize('route', ['python', 'to_go', 'go'])
 def test_old_phone_keeps_separate_playable_original_and_reuses_receipt(
-    phone, world, client, monkeypatch, original_audio
+    phone, world, client, monkeypatch, original_audio, route
 ):
+    if route != "python":
+        move_owner(phone, monkeypatch, route)
     before = deepcopy(phone.rows)
     counts = cases.outcomes()
     result = phone.unsigned(s1=True)
@@ -266,3 +289,126 @@ def test_unsigned_receipt_clocks_must_agree(phone, world, shift):
         assert response.status_code == 409 and world.bucket.attempts == 0 and phone.rows == before
     else:
         assert response.status_code == 202 and world.bucket.attempts == 1
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        'go_record',
+        'go_first',
+        'go_unit',
+        'foreign',
+        'foreign_intake',
+        'deleted',
+        'deleted_first',
+        'disabled',
+        'changed_key',
+        'cursor',
+        'wrong_epoch',
+        'wrong_route',
+        'missing_marker',
+        'processing_refused',
+        'consent',
+        'incomplete',
+        'missing_ledger',
+        'damaged',
+        'discovery_off',
+    ],
+)
+def test_moved_owner_does_not_authorize_a_recording(phone, world, monkeypatch, change):
+    move_owner(phone, monkeypatch, 'to_go')
+    rows = phone.rows
+    if change == 'go_record':
+        rows[phone.ledger]['engine'] = 'go'
+    elif change == 'go_first':
+        first_record, _ = cases.record_identity(UID, cases.ORIGIN)
+        rows[(*phone.ledger[:-1], first_record)] = {'engine': 'go'}
+    elif change == 'go_unit':
+        rows[cases.UNIT]['engine'] = 'go'
+    elif change == 'foreign':
+        rows[ROW_PATH]['owner_id'] = 'other'
+    elif change == 'foreign_intake':
+        rows[cases.INTAKE]['owner_id'] = 'other'
+    elif change in ('deleted', 'deleted_first'):
+        cid = CID if change == 'deleted' else cases.ORIGIN
+        rows[('users', UID, 'deleted_conversations', cid)] = dict(conversation_id=cid)
+    elif change == 'disabled':
+        monkeypatch.delenv(MOVED_KEY)
+    elif change == 'changed_key':
+        monkeypatch.setenv(MOVED_KEY, '1' * 64)
+    elif change == 'cursor':
+        rows[OWNER]['go_batch_handback_cursor'] = {}
+    elif change == 'wrong_epoch':
+        rows[OWNER]['batch_engine_epoch'] += 1
+    elif change == 'wrong_route':
+        rows[OWNER]['batch_engine'] = 'to_python'
+    elif change == 'missing_marker':
+        del rows[OWNER][EXTERNAL_PIN]
+    elif change == 'processing_refused':
+        rows.setdefault(('batch_pipeline_privacy', OWNER[1]), {})['go_user_refused'] = True
+    elif change == 'consent':
+        rows[('users', UID)]['private_cloud_sync_enabled'] = False
+    elif change == 'incomplete':
+        rows[phone.ledger]['status'] = 'processing'
+    elif change == 'missing_ledger':
+        del rows[phone.ledger]
+    elif change == 'discovery_off':
+        policy = replace(router.resolve_batch_policy(UID), live_admission_enabled=False)
+        monkeypatch.setattr(router, 'resolve_batch_policy', lambda *_: policy)
+    before = deepcopy(rows)
+    result = phone.unsigned(s1=True, data=phone.raw[:-1] if change == 'damaged' else phone.raw)
+    assert result.status_code in {400, 409, 503}, result.text
+    assert world.bucket.attempts == 0 and rows == before
+
+
+@pytest.mark.parametrize('change', ['consent', 'deletion', 'epoch', 'refusal', 'disabled', 'checksum'])
+def test_moved_owner_rechecks_before_ack(phone, world, monkeypatch, change):
+    move_owner(phone, monkeypatch, 'go')
+
+    def revoke():
+        if change == 'consent':
+            phone.rows[('users', UID)]['private_cloud_sync_enabled'] = False
+        elif change == 'deletion':
+            phone.rows[('users', UID, 'deleted_conversations', CID)] = dict(conversation_id=CID)
+        elif change == 'refusal':
+            phone.rows.setdefault(('batch_pipeline_privacy', OWNER[1]), {})['go_deleting'] = True
+        elif change == 'epoch':
+            phone.rows[OWNER]['batch_engine_epoch'] += 1
+        elif change == 'disabled':
+            monkeypatch.delenv(MOVED_KEY)
+
+    world.bucket.after_upload = revoke
+    if change == 'checksum':
+        monkeypatch.setattr(world.bucket, 'bad_checksum', True)
+    assert phone.unsigned(s1=True).status_code in {409, 503}
+    assert world.bucket.attempts == 1
+    assert not world.rows('wal_files')
+    assert not phone.rows[ROW_PATH].get('record_wal_original_ids_v1')
+
+
+@pytest.mark.parametrize('session', [cases.LATEST, 'unbound'])
+@pytest.mark.parametrize('variant', ['ordinary', 'recovered', 'lease', 'end', 'journal', 'coverage'])
+def test_route_change_leaves_non_rollover_batch_dispatch_intact(phone, world, monkeypatch, session, variant):
+    move_owner(phone, monkeypatch, 'to_go')
+    dispatched = AsyncMock(return_value=router.JSONResponse(status_code=202, content={'ordinary': True}))
+    monkeypatch.setattr(router, 'accept_batch_upload', dispatched)
+    params = dict(conversation_id=CID, recording_session_id=session)
+    headers = {}
+    if variant == 'lease':
+        monkeypatch.setattr(router.custody_lease, 'upload_session', lambda *_: 'in-use')
+    elif variant == 'end':
+        params['end_id'] = 'checkpoint'
+    elif variant == 'recovered':
+        headers['X-Omi-Upload-Recovered'] = '1'
+    elif variant == 'journal':
+        headers['X-Omi-Upload-Journal-Recovery'] = 'recovered'
+    elif variant == 'coverage':
+        headers['X-Omi-Wal-Coverage-Recovery'] = 'opaque'
+    before = deepcopy(phone.rows)
+    for key in ('', QA_KEY):
+        monkeypatch.setenv(MOVED_KEY, key)
+        result = phone.unsigned(s1=True, params=params, headers=headers)
+        assert result.status_code == 202 and result.json() == {'ordinary': True}, result.text
+        dispatched.assert_awaited_once()
+        dispatched.reset_mock()
+    assert world.bucket.attempts == 0 and phone.rows == before

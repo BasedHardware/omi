@@ -17,6 +17,9 @@ import time
 NAMESPACE = "prod-omi-backend"
 TARGET = "prod-omi-batch-pipeline-worker"
 T4_TARGET = TARGET + "-t4"
+# SCA-9157: the fixed phrase-boost canary (chart phraseBoostCanary) must run the same build as the
+# primary; this writer never moves it, so an active one refuses the roll like an active T4.
+PB_TARGET = TARGET + "-pb"
 REPOSITORY = "gcr.io/based-hardware/batch-pipeline-worker"
 RESOURCES = "deployments,statefulsets,daemonsets,jobs,cronjobs,horizontalpodautoscalers"
 IMAGE = re.compile(re.escape(REPOSITORY) + r"@sha256:[a-f0-9]{64}\Z")
@@ -273,11 +276,50 @@ def consumers(items):
     return sorted(bindings, key=lambda b: (b["kind"], b["name"], b["field"], b["container"]))
 
 
-def snapshot(run=kubectl):
+def history_gc(binding, items):
+    """A bound Job that the same read proves its CronJob's history limit deleted.
+
+    A run on a superseded image is bound (see cronjob_history), and when it fails the CronJob's
+    failedJobsHistoryLimit deletes the oldest failed run (SCA-10762, run 51461695496). Its binding
+    may only vanish: nothing in the read carries its UID or name, and a CronJob it is named after is
+    still listed (that CronJob stays bound, so its template cannot have moved).
+    """
+    if binding["kind"] != "Job":
+        return False
+    if any(o["metadata"].get("uid") == binding["uid"] or (o["kind"] == "Job" and o["metadata"]["name"] == binding["name"])
+           for o in items):
+        return False
+    return any(o["kind"] == "CronJob" and re.fullmatch(re.escape(o["metadata"]["name"]) + r"-\d+", binding["name"])
+               for o in items)
+
+
+def require_consumers(expected, items, message):
+    """The read's bindings must equal expected, less only Jobs that CronJob history GC removed.
+    Any added or changed binding refuses."""
+    live = bindings(items)
+    missing = list(expected)
+    for binding in live:
+        require(binding in missing, message)
+        missing.remove(binding)
+    require(all(history_gc(b, items) for b in missing), message)
+    return live
+
+
+def require_state(actual, expected, items, message):
+    require(actual["target"] == expected["target"], message)
+    require_consumers(expected["consumers"], items, message)
+
+
+def snapshot_items(run=kubectl):
     obj = run("get", "deployment", TARGET, "-o", "json")
     state, _ = target_state(obj)
-    shared = bindings(run("get", RESOURCES, "-o", "json")["items"])
-    return obj, {"target": state, "consumers": shared}
+    items = run("get", RESOURCES, "-o", "json")["items"]
+    return obj, {"target": state, "consumers": bindings(items)}, items
+
+
+def snapshot(run=kubectl):
+    obj, state, _ = snapshot_items(run)
+    return obj, state
 
 
 def patch_for(obj, image, allow_same=False, *, target=TARGET):
@@ -330,18 +372,41 @@ def rollback_target(receipt):
     return receipt.get("rollback_target", receipt["before"])
 
 
+# A list read of the canary by name: empty, not an error, when the chart has it off.
+PB_LIST = ("get", "deployments", f"--field-selector=metadata.name={PB_TARGET}", "-o", "json")
+
+
+def require_pb_inactive(canaries, setting):
+    """SCA-9157: Helm renders <target>-pb from the primary's live env (depth included), and only Helm does.
+
+    A writer that moves only the primary's runtime settings would leave an active canary decoding on the old
+    ones, so it refuses until the canary is scaled to 0 or the chart turns phraseBoostCanary off. `canaries`
+    holds the -pb Deployment when it exists (a None entry or an empty list means it does not)."""
+    for obj in canaries:
+        if obj and obj["metadata"]["name"] == PB_TARGET and obj["spec"].get("replicas", 1) > 0:
+            raise ValueError(
+                f"active phrase-boost canary {PB_TARGET} would keep the old {setting}: "
+                "scale it to 0 or turn phraseBoostCanary off first"
+            )
+
+
 def require_t4_serves(workloads, image):
     # Replica counts are excluded from identity hashes, so an activated T4 fallback is checked
     # directly wherever the worker image is asserted (before the write and after the roll).
+    messages = {
+        T4_TARGET: "active T4 fallback must already serve the candidate",
+        PB_TARGET: "active phrase-boost canary must already serve the candidate: "
+        "stop the canary and verify its pods drained first",
+    }
     for sibling in workloads:
-        if sibling["kind"] == "Deployment" and sibling["metadata"]["name"] == T4_TARGET:
+        if sibling["kind"] == "Deployment" and sibling["metadata"]["name"] in messages:
             if sibling["spec"].get("replicas", 1) > 0:
                 spec = pod_spec(sibling)
                 require(
                     all(c["image"] == image for c in spec["containers"] if c["name"] == "worker")
                     and any(c["name"] == "worker" for c in spec["containers"])
                     and all(img == image for img in worker_images(spec).values()),
-                    "active T4 fallback must already serve the candidate",
+                    messages[sibling["metadata"]["name"]],
                 )
 
 
@@ -368,13 +433,21 @@ def require_companion_serves(obj, actual, image):
 def preflight(baseline, image, run, rollback_receipt=None, allow_same=False):
     """Every gate the writer applies before its first API write; shared by deploy and dry-run."""
     if rollback_receipt is not None:
+        # The baseline may lack Jobs that CronJob history GC removed since the forward roll; the live
+        # read below must prove each such removal against the receipt.
+        missing = list(rollback_receipt["consumers"])
+        for binding in baseline["consumers"]:
+            require(binding in missing, "rollback baseline must match the saved release receipt")
+            missing.remove(binding)
         require(
-            baseline == {"target": rollback_receipt["after"], "consumers": rollback_receipt["consumers"]},
+            baseline["target"] == rollback_receipt["after"] and all(b["kind"] == "Job" for b in missing),
             "rollback baseline must match the saved release receipt",
         )
         require(image == rollback_receipt["before"]["image"], "rollback must restore the recorded prior image")
-    obj, actual = snapshot(run)
-    require(actual == baseline, "target or shared-consumer drift from admitted baseline")
+    obj, actual, items = snapshot_items(run)
+    require_state(actual, baseline, items, "target or shared-consumer drift from admitted baseline")
+    if rollback_receipt is not None:
+        require_consumers(rollback_receipt["consumers"], items, "rollback baseline must match the saved release receipt")
     patch = patch_for(obj, image, allow_same=allow_same)
     require_companion_serves(obj, actual, image)
     require_t4_serves(run("get", RESOURCES, "-o", "json")["items"], image)
@@ -410,7 +483,7 @@ def deploy(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
     )
     # Re-read siblings immediately before the CAS write. They are never mutated here.
     final = run("get", RESOURCES, "-o", "json")["items"]
-    require(bindings(final) == baseline["consumers"], "consumer drift")
+    require_consumers(baseline["consumers"], final, "consumer drift")
     require_t4_serves(final, image)
     result = run("patch", "deployment", TARGET, "--type=json", "-p", json.dumps(patch), "-o", "json")
     require(
@@ -492,7 +565,7 @@ def dry_run(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
         require(identity == actual["target"], "prior-image admission changed the live identity")
         result["prior_image_admission"] = {"admitted": True, "image": live_image, "patch": patch, "noop": True}
     final = run("get", RESOURCES, "-o", "json")["items"]
-    require(bindings(final) == baseline["consumers"], "consumer drift")
+    require_consumers(baseline["consumers"], final, "consumer drift")
     require_t4_serves(final, image)
     private_json(receipt_path, result)
     print(json.dumps(result), flush=True)
@@ -545,8 +618,9 @@ def verify(receipt, run=kubectl, *, rollback_digest=None):
     run = guarded(run)
     if rollback_digest:
         wait_for_rollback(receipt["after"], rollback_digest, run)
-    _, actual = snapshot(run)
-    require(actual == {"target": receipt["after"], "consumers": receipt["consumers"]}, "post-roll runtime/consumer drift")
+    _, actual, items = snapshot_items(run)
+    expected = {"target": receipt["after"], "consumers": receipt["consumers"]}
+    require_state(actual, expected, items, "post-roll runtime/consumer drift")
     require_t4_serves(run("get", RESOURCES, "-o", "json")["items"], receipt["after"]["image"])
 
 

@@ -128,3 +128,41 @@ func TestBodyAADMatchesPython(t *testing.T) {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
+
+// TestGoWrittenPartsReadByAPIReader: the API reader opens what the Go session writer
+// stores (platform/transcriptparts/testdata/go_written_vectors.json, also read by Python in
+// backend/tests/unit/test_go_written_multipart_transcript.py).
+func TestGoWrittenPartsReadByAPIReader(t *testing.T) {
+	data, err := os.ReadFile("../../../../platform/transcriptparts/testdata/go_written_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Secret   string          `json:"secret"`
+		Owner    string          `json:"owner"`
+		Manifest json.RawMessage `json:"manifest"`
+		Parts    []string        `json:"parts_b64"`
+		Segments json.RawMessage `json:"segments"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := fromWire(t, v.Manifest).(map[string]any)
+	want, isList := fromWire(t, v.Segments).([]any)
+	if !ok || !isList {
+		t.Fatal("malformed vector")
+	}
+	var parts []any
+	for _, encoded := range v.Parts {
+		blob, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, blob)
+	}
+	fields := map[string]any{"data_protection_level": "enhanced", "transcript_segments": m, "transcript_segments_compressed": true}
+	got := Transcript(crypt.New(v.Secret), v.Owner, fields, func(map[string]any) ([]any, error) { return parts, nil })
+	if got.Form != formMultipart || got.Outcome != outcomeOK || !same(got.Segments, want) {
+		t.Fatalf("got %s/%s with %d segments, want ok with %d", got.Form, got.Outcome, len(got.Segments), len(want))
+	}
+}

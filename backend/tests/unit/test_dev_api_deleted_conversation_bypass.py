@@ -75,6 +75,7 @@ class TestDevApiDeletedConversationGuard:
 
     def test_get_conversation_allows_active(self, monkeypatch):
         """GET /v1/dev/user/conversations/{id} returns active conversation."""
+        monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: set())
         monkeypatch.setattr(
             conversations_db,
             'get_conversation',

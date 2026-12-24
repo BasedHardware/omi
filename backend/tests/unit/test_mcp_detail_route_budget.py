@@ -283,4 +283,4 @@ def test_recurring_voice_hydration_uses_budgeted_reads_not_a_transaction(monkeyp
     assert len(owner_gets) == 1
     assert 0 < owner_gets[0]['timeout'] <= 5
     assert 'transaction' not in owner_gets[0]
-    assert budget.docs_scanned == 1
+    assert budget.docs_scanned == 2  # Card and visibility check.

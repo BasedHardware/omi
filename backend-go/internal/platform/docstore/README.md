@@ -20,3 +20,14 @@ error when the marker cannot be read, and takes no locks. A write inside it fail
 | Rule | Test |
 | --- | --- |
 | Reads see documents only while the marker allows; a deleting owner is refused before the callback; a write fails and does not land; an ended guard is refused. | `TestFencedReadSeesDocumentsOnlyWhileTheMarkerAllowsAndNeverWrites` |
+
+# Size rejections
+
+A write over Firestore's 1 MiB document limit is a `DocumentSizeError`. A write with one field
+value over 1,048,487 bytes stays a rejected `CallError` and also matches `ErrFieldSize`. Neither
+keeps the server's message.
+
+| Rule | Test |
+| --- | --- |
+| A document size rejection keeps only a digest of the path it names. | `TestNamedSizeRejectionPreservesOnlyBoundedIdentity` |
+| A field size rejection is rejected, matches `ErrFieldSize` and keeps no message text. Other invalid arguments do not match. | `TestFieldSizeRejectionStaysRejectedAndIsMarked` |

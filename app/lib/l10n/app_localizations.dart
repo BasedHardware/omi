@@ -237,6 +237,12 @@ abstract class AppLocalizations {
   /// **'Delete Conversation?'**
   String get deleteConversationTitle;
 
+  /// Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.'**
+  String get conversationDeleteCloudWarning;
+
   /// Message for delete confirmation dialog
   ///
   /// In en, this message translates to:
@@ -16890,7 +16896,7 @@ abstract class AppLocalizations {
   /// No description provided for @syncStatusFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed — tap Retry'**
+  /// **'Upload failed'**
   String get syncStatusFailed;
 
   /// No description provided for @syncStatusFileUnavailable.
@@ -16956,7 +16962,7 @@ abstract class AppLocalizations {
   /// Status card: items that need user attention
   ///
   /// In en, this message translates to:
-  /// **'{count} recording{count, plural, =1{} other{s}} need attention'**
+  /// **'{count, plural, =1{1 recording needs attention} other{{count} recordings need attention}}'**
   String syncCardNeedsAttention(int count);
 
   /// No description provided for @syncFlowIntro.
@@ -17372,6 +17378,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Turning off…'**
   String get deviceOnboardingStatusTurningOff;
+
+  /// Manual recording summary. The physical button works after leaving the tutorial.
+  ///
+  /// In en, this message translates to:
+  /// **'After setup, double tap Omi to start recording.'**
+  String get deviceRecordingAfterSetup;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Always on'**
+  String get deviceRecordingAutomatic;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi records automatically.'**
+  String get deviceRecordingAutomaticHint;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t confirm the recording state. Check your connection and try again.'**
+  String get deviceRecordingChoiceFailed;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'When should Omi record?'**
+  String get deviceRecordingChoiceTitle;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand'**
+  String get deviceRecordingOnDemand;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'With your phone connected, double tap Omi to start or pause.'**
+  String get deviceRecordingOnDemandHint;
 
   /// Tutorial step 4 title — configure the device double-tap action
   ///
@@ -25644,7 +25692,7 @@ abstract class AppLocalizations {
   /// Upload cooldown copy for a per-account dispatch hold, not server capacity
   ///
   /// In en, this message translates to:
-  /// **'Uploads paused for a moment — they\'ll resume automatically'**
+  /// **'Uploads paused for a moment. They will resume automatically.'**
   String get syncCardUploadsPaused;
 
   /// Pill under the live duration: this capture continues the previous episode.
@@ -26973,10 +27021,10 @@ abstract class AppLocalizations {
   /// **'Resets {date}'**
   String freeMinutesResets(String date);
 
-  /// Body of the free-plan cap sheet
+  /// Explain that free cloud transcription has paused. Do not imply recording is active.
   ///
   /// In en, this message translates to:
-  /// **'Omi is still recording.'**
+  /// **'Your free cloud transcription has paused.'**
   String get freeCapBody;
 
   /// Product name of the paid plan; keep the brand name
@@ -27003,16 +27051,16 @@ abstract class AppLocalizations {
   /// **'Transcribes your waiting recordings'**
   String get freeCapProWaiting;
 
-  /// Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi is still recording'**
-  String get planChoiceRowTitle;
-
-  /// Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop.
+  /// Home row and sheet title asking how to continue transcribing after the free cloud allowance runs out. No full stop.
   ///
   /// In en, this message translates to:
   /// **'Choose how to keep transcribing'**
+  String get planChoiceRowTitle;
+
+  /// Home row subtitle naming the two choices: Omi Pro or transcription on this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi Pro or on this phone'**
   String get planChoiceRowSubtitle;
 
   /// Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back
@@ -28245,10 +28293,10 @@ abstract class AppLocalizations {
   /// **'Kept safe · unlock to read'**
   String get homeLockedSubtitle;
 
-  /// Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'.
+  /// Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading.
   ///
   /// In en, this message translates to:
-  /// **'Kept safe · upgrade to process'**
+  /// **'Kept safe · processing paused'**
   String get homeLockedSubtitleNoPlans;
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
@@ -30974,6 +31022,180 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore didn’t finish'**
   String get playRestoreUnavailableTitle;
+
+  /// Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead Agent'**
+  String get leadAgentTitle;
+
+  /// Under the Lead Agent switch: what turning it on does. {name} is the agent's product name, such as OpenClaw.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap your pendant and talk. {name} gets what you say and replies in its own chat.'**
+  String leadAgentDescription(String name);
+
+  /// In a connected agent's sheet, above the Copy Voice Setup Prompt button. {name} is the agent's product name, such as OpenClaw.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} hasn\'t set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.'**
+  String leadAgentNeedsSetup(String name);
+
+  /// Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Voice Setup Prompt'**
+  String get leadAgentCopySetupPrompt;
+
+  /// Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead · Listening'**
+  String get leadAgentStatusListening;
+
+  /// Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead · Webhook'**
+  String get leadAgentStatusWebhook;
+
+  /// Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead · Queuing offline'**
+  String get leadAgentStatusQueuing;
+
+  /// Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice ready'**
+  String get leadAgentStatusVoiceReady;
+
+  /// Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name}'**
+  String leadAgentSentTo(String name);
+
+  /// Small label under a voice message in chat: the AI agent has received it. {name} is the agent's product name. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name} · Delivered'**
+  String leadAgentSentDelivered(String name);
+
+  /// Small label under a voice message in chat: it is waiting until the AI agent comes online. {name} is the agent's product name. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name} · Queued'**
+  String leadAgentSentQueued(String name);
+
+  /// Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Let Your Persona Use Private Data?'**
+  String get personaSourcesTitle;
+
+  /// Title of the same sheet when the owner is about to make their AI persona public. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Make Your Persona Public?'**
+  String get personaSourcesPublishTitle;
+
+  /// First sentences of the sheet for a persona that is already public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'“{name}” is public. People who chat with it can learn from anything it uses.'**
+  String personaSourcesPublicBody(String name);
+
+  /// Follows personaSourcesPublicBody. 'That' is anything the persona uses.
+  ///
+  /// In en, this message translates to:
+  /// **'Right now that can include your private memories and recent conversations.'**
+  String get personaSourcesNow;
+
+  /// Body of the sheet shown before a persona is made public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Once “{name}” is public, people who chat with it can learn from anything it uses. Choose what that is.'**
+  String personaSourcesPublishBody(String name);
+
+  /// Button: the persona may use only public data. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Use Public Data Only'**
+  String get personaSourcesPublicOnly;
+
+  /// Explains the Use Public Data Only choice. X is the social network.
+  ///
+  /// In en, this message translates to:
+  /// **'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.'**
+  String get personaSourcesPublicOnlyDetail;
+
+  /// Button: the persona may also use private memories and conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Private Data'**
+  String get personaSourcesAllow;
+
+  /// Explains the Allow Private Data choice.
+  ///
+  /// In en, this message translates to:
+  /// **'Also your private memories and recent conversations. Other people may find out what\'s in them.'**
+  String get personaSourcesAllowDetail;
+
+  /// Small text under the choices for a persona that is already public. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.'**
+  String get personaSourcesLater;
+
+  /// Small text under the choices when publishing a persona or changing the setting. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'You can change this later in Settings, under Data & Privacy.'**
+  String get personaSourcesChangeLater;
+
+  /// Short message after choosing public data only.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Omi is rewriting your persona.'**
+  String get personaSourcesSavedPublicOnly;
+
+  /// Short message after allowing private data.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Your persona can use private data.'**
+  String get personaSourcesSavedAllowed;
+
+  /// Section title in Settings, Data & Privacy, above the owner's public AI personas. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Public Persona'**
+  String get personaSourcesSetting;
+
+  /// Line under the Public Persona section title. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'What people can learn from your persona'**
+  String get personaSourcesSettingDetail;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses public memories and X posts only'**
+  String get personaSourcesStatePublicOnly;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Can use private memories and conversations'**
+  String get personaSourcesStateAllowed;
+
+  /// State of one persona in the settings list when its owner has not answered.
+  ///
+  /// In en, this message translates to:
+  /// **'Not chosen yet. Can use recent conversations'**
+  String get personaSourcesStateUnanswered;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

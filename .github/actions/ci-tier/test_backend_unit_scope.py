@@ -233,6 +233,15 @@ class Workflow(unittest.TestCase):
         self.assertIn('scripts/changed-files "$base" "$head"', planner)
         self.assertIn('git rev-parse HEAD', planner)
 
+    def test_a_main_push_plans_its_shards_over_the_rotation_each_shard_runs(self):
+        planner = SHARD_PLANNER.read_text(encoding="utf-8")
+        main = planner[planner.index("\n  main)"):planner.index("\n  all)")]
+        self.assertIn('--rotation "${UNIT_ROTATION:?', main)
+        self.assertIn('plan_shards "$selected_tests" true', main)
+        self.assertIn("UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}", TEXT)
+        self.assertIn('BACKEND_UNIT_FORCE_TYPECHECK=1 bash scripts/run-unit-ci.sh '
+                      '--changed-files "$UNIT_CHANGED_FILES" --rotation "$UNIT_ROTATION"', TEXT)
+
     def test_the_scope_step_may_read_pull_request_files(self):
         permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]
         self.assertIn("  pull-requests: read\n", permissions)
@@ -245,7 +254,7 @@ class Workflow(unittest.TestCase):
         pull_request = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertIn("ready_for_review", pull_request)
         draft_guard = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-        for job_name in ("ci-tier", "backend-unit-shard", "backend-unit-guardrails", "backend-unit-suite"):
+        for job_name in ("ci-tier", "backend-unit-shard", "backend-unit-suite"):
             block = re.search(
                 rf"(?ms)^  {re.escape(job_name)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
                 TEXT,
@@ -334,7 +343,7 @@ class MergeGroupDiff(unittest.TestCase):
             self.assertIn("merge_group_changed_files.sh", text)
             self.assertNotIn('changed-files --null "$MERGE_GROUP_BASE_SHA"', text)
         self.assertIn("\n  merge_group:\n    types: [checks_requested]\n", go)
-        self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1'", EMULATOR)
+        self.assertIn("github.event_name == 'merge_group' && '0' || '1'", EMULATOR)
 
     def test_the_group_diff_reads_the_checkout_base_ref_without_a_network_fetch(self):
         # Same root cause as the emulator pull-request diff: a full-history
@@ -343,17 +352,77 @@ class MergeGroupDiff(unittest.TestCase):
         self.assertNotIn("git fetch", self.SCRIPT.read_text(encoding="utf-8"))
 
 
-class EmulatorWorkflow(unittest.TestCase):
-    """The proof check reports on every pull request instead of going absent."""
+def emulator_condition(condition, event, applies="", draft=False):
+    """Evaluate one of the emulator workflow's job or step conditions."""
+    text = str(condition).strip().removeprefix("${{").removesuffix("}}").strip()
+    for name, value in (("github.event_name", event), ("needs.scope.outputs.applies", applies),
+                        ("steps.checkout.outcome", "success")):
+        text = text.replace(name, repr(value))
+    text = text.replace("!github.event.pull_request.draft", str(not draft)).replace("always()", "True")
+    text = text.replace("!cancelled()", "True")  # these cases describe runs nobody superseded
+    text = " ".join(text.replace("&&", " and ").replace("||", " or ").split())
+    return bool(eval(text, {"__builtins__": {}}))  # a leftover name raises, so an unknown term fails the test
 
-    def test_the_scope_step_gates_the_proofs_and_keeps_the_check_reporting(self):
-        self.assertIn("\n      - id: scope\n", EMULATOR)
-        # The scope job decides once; proof shards start only where it applies.
-        self.assertIn("applies: ${{ steps.scope.outputs.applies }}", EMULATOR)
-        self.assertIn("needs.scope.outputs.applies != 'false'", EMULATOR)
-        self.assertIn("steps.pr-diff.outputs.changed_files_file", EMULATOR)
-        self.assertIn("--paths-preset emulator-proofs", EMULATOR)
-        self.assertNotIn("steps.merge-group-scope", EMULATOR)      # one decision for both events
+
+class EmulatorWorkflow(unittest.TestCase):
+    """The proofs run in merge groups and nightly; the check reports on every pull request."""
+
+    JOBS = yaml.safe_load(EMULATOR)["jobs"]
+
+    def steps(self, event):
+        return [step for step in self.JOBS["scope"]["steps"]
+                if "if" not in step or emulator_condition(step["if"], event)]
+
+    def gate(self, scope, applies, proofs):
+        (step,) = self.JOBS["emulator-proofs-gate"]["steps"]
+        return subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True, env=dict(
+            os.environ, SCOPE_RESULT=scope, APPLIES=applies, PROOFS_RESULT=proofs)).returncode
+
+    def test_a_pull_request_reports_success_without_running_the_proofs(self):
+        (step,) = self.steps("pull_request")        # no checkout, diff or proof setup
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "output"
+            subprocess.run(["bash", "-e", "-c", step["run"]], check=True, capture_output=True,
+                           env=dict(os.environ, GITHUB_OUTPUT=str(output)))
+            self.assertEqual(output.read_text(), "applies=false\n")
+        self.assertEqual(self.JOBS["scope"]["outputs"]["applies"],
+                         f"${{{{ steps.{step['id']}.outputs.applies || steps.scope.outputs.applies }}}}")
+        for applies in ("false", "true", ""):
+            self.assertFalse(emulator_condition(self.JOBS["emulator-proofs"]["if"], "pull_request", applies))
+        # The required check is a job that runs and passes: not skipped, not absent.
+        gate = self.JOBS["emulator-proofs-gate"]
+        self.assertEqual(gate["name"], "Backend emulator proofs")
+        self.assertEqual(gate["needs"], ["scope", "emulator-proofs"])
+        for job in ("scope", "emulator-proofs-gate"):
+            self.assertTrue(emulator_condition(self.JOBS[job]["if"], "pull_request"))
+        self.assertNotIn("paths", yaml.load(EMULATOR, Loader=yaml.BaseLoader)["on"]["pull_request"])
+        self.assertEqual(self.gate("success", "false", "skipped"), 0)
+
+    def test_merge_groups_and_nightly_still_run_the_proofs(self):
+        proofs = self.JOBS["emulator-proofs"]
+        self.assertEqual([step.get("id") for step in self.steps("merge_group")],
+                         ["checkout", "merge-group-diff", "scope"])
+        # The scope reads the diff and two scripts; the whole backend tree is not an input.
+        self.assertEqual(self.steps("merge_group")[0]["with"]["sparse-checkout"].split(), [".github", "scripts"])
+        # The nightly caller is scheduled or dispatched and has no diff: no answer means the proofs apply.
+        for event in ("schedule", "workflow_dispatch"):
+            self.assertEqual([step.get("id") for step in self.steps(event)], ["checkout"])
+        for event in ("merge_group", "schedule", "workflow_dispatch"):
+            for applies, runs in (("true", True), ("", True), ("false", False)):
+                self.assertEqual(emulator_condition(proofs["if"], event, applies), runs, (event, applies))
+            for job in ("scope", "emulator-proofs-gate"):
+                self.assertTrue(emulator_condition(self.JOBS[job]["if"], event))
+        self.assertIn("ubuntu-slim", self.JOBS["scope"]["runs-on"])
+        self.assertIn("vars.EMULATOR_AFFECTED_ONLY || 'on'", EMULATOR)
+        self.assertIn("steps.proofs.outputs.selection", EMULATOR)
+        self.assertLess(EMULATOR.index("if ! run_deal timing"), EMULATOR.index("for deal in 1 2 3"))
+        self.assertIn("steps.merge-group-diff.outputs.changed_files_file", EMULATOR)
+
+    def test_the_gate_fails_closed(self):
+        self.assertEqual(self.gate("success", "true", "success"), 0)
+        for case in (("failure", "false", "skipped"), ("success", "", "skipped"), ("success", "true", "skipped"),
+                     ("success", "true", "failure"), ("success", "true", "cancelled"), ("success", "false", "failure")):
+            self.assertNotEqual(self.gate(*case), 0, case)
 
     def test_token_permissions_stay_read_only(self):
         permissions = EMULATOR[EMULATOR.index("\npermissions:"):EMULATOR.index("\nenv:")]
@@ -363,97 +432,35 @@ class EmulatorWorkflow(unittest.TestCase):
         self.assertNotIn("pull_request_target", EMULATOR)
         self.assertNotIn("workflow_dispatch", EMULATOR[EMULATOR.index("\non:"):EMULATOR.index("\nconcurrency:")])
 
-    def test_pull_request_diff_reads_the_checkout_base_ref_without_a_network_fetch(self):
-        """Run 50423874951 attempt 1: a redundant base fetch timed out the scope job.
-
-        The pull_request checkout already fetched every branch head at
-        fetch-depth 0, so re-fetching origin/$BASE_REF in the diff step added
-        a network call that a transient github.com egress outage turned into
-        a five-minute step timeout on a clean commit; attempt 2 of the same
-        commit passed. Run the real step with an unreachable origin and require
-        it to read the changed paths from the checkout's local base ref.
-        """
-        document = yaml.safe_load(EMULATOR)
-        steps = document["jobs"]["scope"]["steps"]
-        checkout = next(step for step in steps if step.get("id") == "checkout")
-        self.assertIn("'0'", str(checkout["with"]["fetch-depth"]))
-        pr_diff = next(step for step in steps if step.get("id") == "pr-diff")
-        script = pr_diff["run"]
-        self.assertNotIn("git fetch", script)
-
+    def test_group_selection_includes_protected_proofs_and_off_runs_all(self):
+        script = self.steps("merge_group")[-1]["run"]
+        select = next(step["run"] for step in self.JOBS["emulator-proofs"]["steps"] if step.get("id") == "proofs")
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            repo = root / "repo"
-            repo.mkdir()
-            local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split()
-            env = {key: value for key, value in os.environ.items() if key not in [*local_vars, "GIT_NAMESPACE"]}
-            env["GIT_CONFIG_NOSYSTEM"] = "1"
-
-            def git(*argv):
-                done = subprocess.run(["git", "-C", str(repo), *argv], env=env,
-                                      capture_output=True, text=True, check=True)
-                return done.stdout.strip()
-
-            subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=env)
-            git("config", "user.name", "Workflow test")
-            git("config", "user.email", "workflow-test@example.invalid")
-            git("config", "core.hooksPath", "/nonexistent-omi-test-hooks")
-            git("config", "commit.gpgsign", "false")
-            (repo / "scripts").mkdir()
-            changed_files_helper = repo / "scripts/changed-files"
-            changed_files_helper.write_bytes((HERE.parents[2] / "scripts/changed-files").read_bytes())
-            changed_files_helper.chmod(0o755)
-            (repo / "backend/database").mkdir(parents=True)
-            (repo / "backend/database/seed.py").write_text("seed\n", encoding="utf-8")
-            (repo / "README.md").write_text("base\n", encoding="utf-8")
-            git("add", ".")
-            git("commit", "-qm", "base")
-            base = git("rev-parse", "HEAD")
-            git("update-ref", "refs/remotes/origin/main", base)
-            # Same shape as a full-history checkout: the base branch ref is
-            # present locally, while a network fetch would fail immediately.
-            git("remote", "add", "origin", "https://127.0.0.1:9/omi.git")
-            git("switch", "-qc", "feature")
-            (repo / "backend/database/users.py").write_text("changed\n", encoding="utf-8")
-            git("add", "--", "backend/database/users.py")
-            git("commit", "-qm", "feature")
-            head = git("rev-parse", "HEAD")
-
-            output = root / "github-output"
-            done = subprocess.run(
-                ["bash", "-e", "-c", script],
-                cwd=repo,
-                env={**env, "BASE_REF": "main", "HEAD_SHA": head,
-                     "RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(output)},
-                capture_output=True, text=True, timeout=15,
-            )
-            self.assertEqual(done.returncode, 0, done.stderr)
-            declared = next(line.split("=", 1)[1] for line in output.read_text().splitlines()
-                            if line.startswith("changed_files_file="))
-            self.assertEqual(Path(declared).read_bytes(), b"backend/database/users.py\0")
-
-    def test_the_scope_step_argv_runs_the_cli(self):
-        # Run the step's exact argument list: argparse must accept it on every
-        # pull_request and merge_group run (a missing required flag exits 2 and
-        # fails the required check).
-        self.assertIn("--workflow .github/workflows/backend-emulator-proofs.yml", EMULATOR)
-        for files, expected in ((["backend/database/users.py"], "true"), (["README.md"], "false")):
-            with tempfile.TemporaryDirectory() as temp:
-                changed = Path(temp) / "changed.nul"
-                changed.write_bytes(b"".join(name.encode() + b"\0" for name in files))
-                output = Path(temp) / "output"
-                done = subprocess.run(
-                    [os.sys.executable, str(HERE / "backend_unit_scope.py"),
-                     "--event", "pull_request",
-                     "--workflow", str(WORKFLOW.with_name("backend-emulator-proofs.yml")),
-                     "--paths-preset", "emulator-proofs",
-                     "--merge-group-filter", "pull_request",
-                     "--changed-files-file", str(changed)],
-                    env=dict(os.environ, GITHUB_OUTPUT=str(output)),
-                    capture_output=True, text=True,
-                )
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertIn(f"applies={expected}\n", output.read_text(), files)
+            changed = Path(temp) / "changed.nul"
+            changed.write_bytes(b"README.md\0")
+            for switch in ("on", "off"):
+                output = Path(temp) / switch
+                subprocess.run(["bash", "-ec", script], cwd=WORKFLOW.parents[2], check=True,
+                               env=dict(os.environ, GITHUB_OUTPUT=str(output), CHANGED_FILES_FILE=str(changed),
+                                        EMULATOR_AFFECTED_ONLY=switch))
+                result = output.read_text()
+                self.assertIn("applies=true", result)
+                if switch == "off":
+                    self.assertNotIn("paths=", result)
+                    continue
+                subprocess.run(["bash", "-ec", select], cwd=WORKFLOW.parents[2], check=True,
+                               env=dict(os.environ, GITHUB_OUTPUT=str(output), RUNNER_TEMP=temp,
+                                        GROUP_PATHS=result.split("paths=")[1].strip()))
+                selection = output.read_text().split("selection=")[1].strip().split(",")
+                inventory = subprocess.check_output(
+                    ["bash", "backend/scripts/run-emulator-proofs.sh", "--inventory"],
+                    cwd=WORKFLOW.parents[2], text=True).splitlines()
+                self.assertLess(len(selection), len(inventory))
+                for index, line in enumerate(inventory):
+                    if line.startswith(("allowance-held recording release", "allowance parking", "v3 builder pass")):
+                        self.assertNotIn(str(index), selection, line)
+                    if re.search(r"privacy|custod|deletion|erasur|purge|wipe|memory visibility", line, re.I):
+                        self.assertIn(str(index), selection, line)
 
     def test_superseded_pull_request_run_leaves_the_gate_skipped(self):
         document = yaml.safe_load(EMULATOR)

@@ -7,6 +7,7 @@ from pathlib import Path
 import logging
 
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
+from config.record_wal_identity import MAX_FILES
 from database import record_wal_handoff as receipts
 from database.record_wal_capacity import CapacityExceeded
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -22,7 +23,6 @@ from utils.sync.content_id import compute_sync_content_id, sync_content_id_from_
 logger = logging.getLogger(__name__)
 SETTLEMENT_METHOD = 'record_envelope_v2'
 
-MAX_FILES = 20
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_BUNDLE_BYTES = 160 * 1024 * 1024
 MAX_FRAMES = 200000

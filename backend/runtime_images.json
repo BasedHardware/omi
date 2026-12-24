@@ -207,6 +207,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -449,6 +450,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -648,6 +650,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -849,6 +852,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -1103,6 +1107,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -1812,7 +1817,8 @@
         "typing_extensions",
         "typing_extensions.TypeAliasType",
         "ulid",
-        "ulid.ULID"
+        "ulid.ULID",
+        "yaml"
       ],
       "dependency_probe_exclusions": {
         "omi_plugin_sdk": "models.structured imports the SDK only when a full checkout is present; job images use its built-in fallback."

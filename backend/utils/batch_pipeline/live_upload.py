@@ -63,11 +63,13 @@ from database.sync_record_wait_cache import (
     remember_coverage_wait,
     remember_recovery_waits,
 )
+from utils.batch_pipeline import record_wal_device_shadow
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
+from config import mobile_late_upload
 from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
@@ -75,7 +77,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -278,10 +280,9 @@ def _replay_context_mismatch(row, owner, user, pin, source, device) -> ReplayMis
     return next((cause for failed, cause in checks if failed), None)
 
 
-# Conversation-level waits: any WAL for the conversation gets the same answer
-# until record state changes. Content-level waits (coverage, receipts) are not
-# memoized here, since another WAL of the same conversation may already be provable.
-_MEMOIZED_WAITS = frozenset({RecordUploadWait.RECORD_JOBS_MISSING, RecordUploadWait.RESERVATION_PENDING})
+# A missing job can appear before the next file arrives. Reusing that wait
+# across files would reject new audio before archival and coverage checks.
+_MEMOIZED_WAITS = frozenset({RecordUploadWait.RESERVATION_PENDING})
 
 
 async def _handoff_failure_branch(error: Exception) -> str:
@@ -305,10 +306,16 @@ async def _handoff_failure_branch(error: Exception) -> str:
 
 
 async def conversation_pending(reason: RecordUploadWait, uid: str, conversation_id: str | None):
-    response = _pending(reason, _record_key(uid, conversation_id), path='conversation', memo='miss')
-    if reason in _MEMOIZED_WAITS and isinstance(conversation_id, str) and conversation_id:
-        await run_blocking(db_executor, remember_record_wait, uid, conversation_id, reason.value)
-        response.retry_conversation = conversation_id
+    cacheable = reason in _MEMOIZED_WAITS
+    response = _pending(
+        reason, _record_key(uid, conversation_id), path='conversation', memo='miss' if cacheable else 'off'
+    )
+    if isinstance(conversation_id, str) and conversation_id:
+        if cacheable:
+            await run_blocking(db_executor, remember_record_wait, uid, conversation_id, reason.value)
+        # Keep the signed retry protocol for a verified multipart upload.
+        if cacheable or reason == RecordUploadWait.RECORD_JOBS_MISSING:
+            response.retry_conversation = conversation_id
     return response
 
 
@@ -329,22 +336,14 @@ async def memoized_record_wait(uid, conversation_id) -> JSONResponse | None:
     if record_wal_handoff.handoff_enabled():
         return None
     cached = await run_blocking(db_executor, cached_record_wait, uid, conversation_id)
-    if cached is None:
+    if cached not in _MEMOIZED_WAITS:
         return None
     try:
         if await run_blocking(db_executor, record_wal_handoff.receipts.has_receipts, uid, conversation_id):
             return None
     except Exception:
         return None  # Unknown receipt state must reach durable discovery, never a stale refusal.
-    try:
-        reason = RecordUploadWait(cached)
-    except ValueError:
-        return None
-    return (
-        _pending(reason, _record_key(uid, conversation_id), path='conversation', memo='hit')
-        if reason in _MEMOIZED_WAITS
-        else None
-    )
+    return _pending(RecordUploadWait(cached), _record_key(uid, conversation_id), path='conversation', memo='hit')
 
 
 def _pcm(wav):
@@ -388,6 +387,10 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
 
 
 def _covered(paths, jobs, artifacts):
+    return _covered_units(decode_units(paths), jobs, artifacts, _unproven)
+
+
+def _covered_units(units, jobs, artifacts, unproven):
     # Input bundles and raw captures can have different chunk boundaries. Match
     # their actual sample intervals and bytes, never just timestamps or text.
     record = [
@@ -396,7 +399,7 @@ def _covered(paths, jobs, artifacts):
     ]
     # A long recording can have 128 units. Keep one source unit at a time and
     # fetch only intersections, rather than retaining many hours of decoded PCM.
-    for unit in decode_units(paths):
+    for unit in units:
         pcm = _pcm(unit.wav)
         consumed = 0
         for item in record:
@@ -409,20 +412,20 @@ def _covered(paths, jobs, artifacts):
             offset = round((cursor - item.capture_at) * 16000) * 2
             if offset < 0:
                 # The WAL has audio before (or between) the record's units.
-                return _unproven('wal_audio_outside_record')
+                return unproven('wal_audio_outside_record')
             source = _pcm(artifacts.fetch_audio(item))
             length = min(len(source) - offset, len(pcm) - consumed)
             if length <= 0:
-                return _unproven('record_unit_exhausted')
+                return unproven('record_unit_exhausted')
             if memoryview(source)[offset : offset + length] != memoryview(pcm)[consumed : consumed + length]:
-                return _unproven('audio_bytes_differ')
+                return unproven('audio_bytes_differ')
             consumed += length
             del source
             if consumed == len(pcm):
                 break
         if consumed != len(pcm):
             # The record ends (or has no unit) before this WAL unit does.
-            return _unproven('wal_audio_past_record')
+            return unproven('wal_audio_past_record')
     return True
 
 
@@ -749,8 +752,10 @@ async def _registered_record_response(
     replay_pin=None,
     rollover_target=None,
     rollover_skip=None,
+    late_funded=False,
     rollover_s1=False,
     rollover_unsigned=None,
+    measurement_clock=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -825,6 +830,37 @@ async def _registered_record_response(
         if snapshot is None or conversation_id is None:
             return _pending(RecordUploadWait.TARGET_UNRESOLVED) if policy.live_record_enabled else None
         row = snapshot.to_dict() or {}
+    if (
+        expired
+        and recording_session_id
+        and conversation_id
+        and client_device_id
+        and not byok_enabled
+        and replay_pin is None
+        and not coverage_recovery_handle
+        and before_coverage is not None
+        and late_funded is True
+        and (rollover_skip is None or (rollover_skip == 'skip_target' and not rollover_target))
+        and mobile_late_upload.enabled()
+        and (not row or row.get('closed_batch_lease_review_at'))
+    ):
+        from utils.batch_pipeline.retry_partial_upload import attempt
+
+        if await attempt(
+            store,
+            uid,
+            conversation_id,
+            recording_session_id,
+            source,
+            client_device_id,
+            content_id,
+            paths,
+            continuation=False,
+            late_archive=before_coverage,
+        ):
+            # A job is not a custody receipt. Keep the original until the
+            # normal replay proves coverage.
+            return _pending(RecordUploadWait.RECORD_JOBS_MISSING, waiting_for_jobs=True)
     if row.get('record_lane_owner') != OWNER:
         if row.get('record_lane_owner') == 'legacy_final_pass_v1':
             # The upload follows a prior durable owner whether the re-home
@@ -904,6 +940,19 @@ async def _registered_record_response(
         or row.get('source') != source
         or row.get('client_device_id') != client_device_id
     ):
+        if expired and not row.get('deleted') and row.get('source') == source:
+            # Only the device differs. Count what the server holds; the answer never changes.
+            await record_wal_device_shadow.observe(
+                store=store,
+                uid=uid,
+                cid=conversation_id,
+                content_id=content_id,
+                paths=paths,
+                source=source,
+                device=client_device_id,
+                session_id=recording_session_id,
+                artifacts=lambda: artifacts_for(store),
+            )
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
@@ -1019,7 +1068,9 @@ async def _registered_record_response(
                 outcome = 'skip_missing_binding'
             elif not rollover_target or rollover_target != conversation_id:
                 outcome = rollover_skip or 'skip_target'
-            elif replay_pin is not None:
+            elif replay_pin is not None and not (
+                rollover_s1 and rollover_unsigned is not None and rollover_unsigned.matches_moved_owner(uid, replay_pin)
+            ):
                 outcome = 'skip_pin_or_checkpoint'
             elif prior:
                 outcome = 'skip_prior'
@@ -1071,11 +1122,42 @@ async def _registered_record_response(
                     )
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            probe = await record_wal_rollover_shadow.observe(
+                *proof_args,
+                first=(binding or {}).get('conversation_id'),
+                paths=paths,
+                artifacts=lambda: artifacts_for(store),
+                covered=_covered_units,
+                excluded=bool(
+                    prior
+                    or coalesced
+                    or positioned
+                    or coverage_recovery_handle
+                    or recovery_file_ids
+                    or claims
+                    or not jobs
+                    or len(jobs) > 4
+                ),
+            )
+            if probe:
+                setattr(response, 'rollover_probe', probe)
             if proof is not None and outcome == 'not_attested':
                 setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
+            if binding and replay_pin is None:
+                refused_speech.launch(
+                    clock=measurement_clock,
+                    store=store,
+                    uid=uid,
+                    sid=recording_session_id,
+                    cid=conversation_id,
+                    source=source,
+                    device=client_device_id,
+                    content_id=content_id,
+                    paths=paths,
+                )
             return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)
