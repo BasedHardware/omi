@@ -4053,7 +4053,8 @@
             "held_recording",
             "held_recording_detail",
             "free_minutes_warning",
-            "held_audio"
+            "held_audio",
+            "home_next_launch"
           ]
         },
         "currentPlan": {
@@ -5001,7 +5002,8 @@
             "held_recording",
             "held_recording_detail",
             "free_minutes_warning",
-            "held_audio"
+            "held_audio",
+            "home_next_launch"
           ]
         }
       },
