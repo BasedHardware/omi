@@ -241,6 +241,7 @@ type Metadata struct {
 	Locked            bool         `json:"is_locked"`
 	Fresh             bool         `json:"fresh"`
 	UntrustedCapture  bool         `json:"untrusted_capture"`
+	RecoveryID        string       `json:"recovery_id,omitempty"`
 	VendorSpans       []SpeechSpan `json:"vendor_spans,omitempty"`
 	VendorSkip        bool         `json:"vendor_skip,omitempty"`
 	// Funding is set by the edge from the owner proof. A request body that

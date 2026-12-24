@@ -44,10 +44,6 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 	return err
 }
 
-// bindingKeys tie a chunk to its recording. A second attempt keeps them: a saved
-// match is what stops a deleted recording from coming back.
-const bindingKeys = "ARRAY['conversation_id','untrusted_capture','client_device_id','device_target','device_unsaved_since']"
-
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
 // that upload's audio, route and metadata, and no trace of the earlier hold.
 // received_at stays, because deletions are compared with when the audio first came.
