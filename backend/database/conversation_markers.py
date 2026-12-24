@@ -41,7 +41,7 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
     standard_tail = (
         budget is not None and budget.standard_conversation_page and budget.remaining_seconds <= BATCH_READ_SECONDS
     )
-    if standard_tail:
+    if budget is not None and standard_tail:
         budget.used_deadline_queries = True
         # A standard page needs at most two queries for its usual 50 IDs.
         # Skip the extra probe, without switching to a slower point-read stream.
@@ -55,7 +55,7 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
         for attempt in range(2):
             try:
                 timeout = 2.0 if budget is None else min(2.0, budget.remaining_seconds / 2)
-                if standard_tail:
+                if budget is not None and standard_tail:
                     # The retry shares the deadline. Never reserve time beyond it.
                     timeout = min(BATCH_READ_SECONDS, budget.remaining_seconds)
                 if timeout <= 0:
