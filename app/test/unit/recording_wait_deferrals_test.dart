@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -200,6 +201,137 @@ void main() {
     await waits.defer({file}, 30);
     expect(restart().blocksRecovery(file), isFalse);
     expect(restart().isParked(old), isTrue);
+  });
+
+  group('coalesced writes', () {
+    late DateTime now;
+    late List<(Duration, void Function())> timers;
+    RecordingWaitDeferrals restart() => RecordingWaitDeferrals(() => now, persist: true);
+    // Holds the write window's timer: these tests decide whether the process lives to see it.
+    Future<void> hold(Future<void> Function() body) =>
+        runZoned(body, zoneSpecification: ZoneSpecification(createTimer: (self, parent, zone, duration, callback) {
+          if (duration == Duration.zero) return parent.createTimer(zone, duration, callback);
+          timers.add((duration, callback));
+          return parent.createTimer(zone, const Duration(days: 1), () {})..cancel();
+        }));
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'uid': 'first'});
+      await SharedPreferencesUtil.init();
+      now = DateTime.utc(2026, 12, 22);
+      timers = [];
+    });
+
+    test(
+        'a park, a daily probe and an opt-out are on disk when the call returns, with every wait before them',
+        () => hold(() async {
+              final waits = restart();
+              await waits.defer({'wal:a'}, 600);
+              await waits.defer({'wal:b'}, 600);
+              expect(restart().isWaiting('wal:a'), isTrue, reason: 'the first wait is written at once');
+              expect(restart().isWaiting('wal:b'), isFalse, reason: 'the second shares the window');
+              await waits.defer({'wal:off'}, null, park: true);
+              expect(restart().isParked('wal:off'), isTrue);
+              expect(restart().isWaiting('wal:b'), isTrue);
+              await waits.defer({'wal:daily'}, null, park: true, allowDailyRetry: true);
+              expect(restart().blocksRecovery('wal:daily'), isTrue);
+              await waits.parkRefusal('first', {'wal:refused'});
+              expect(restart().isParked('wal:refused'), isTrue);
+              await waits.clear({'wal:off'});
+              expect(restart().isParked('wal:off'), isFalse, reason: 'a lifted park is written at once too');
+            }));
+
+    for (final retry in [true, false]) {
+      test(
+          'a 503 after 72 hours is written at once inside an open window, daily retry = $retry',
+          () => hold(() async {
+                WalTemporary503Retry.readFlag = (_) => !retry;
+                addTearDown(() => WalTemporary503Retry.readFlag = null);
+                final waits = restart();
+                await waits.defer({'wal:old'}, 30);
+                now = now.add(const Duration(hours: 72));
+                await waits.defer({'wal:other'}, 30);
+                await waits.defer({'wal:shared'}, 600);
+                expect(restart().isWaiting('wal:shared'), isFalse, reason: 'the window is open');
+                bool? storedFirst;
+                waits.onExpired503 = (_, {required parked}) => storedFirst = restart().blocksRecovery('wal:old');
+                await waits.defer({'wal:old'}, 30);
+                expect(storedFirst, isTrue, reason: 'reported only once it is on disk');
+                expect(restart().isParked('wal:old'), !retry);
+                expect(restart().isDailyProbe('wal:old'), retry);
+                expect(restart().isWaiting('wal:shared'), isTrue);
+                now = now.add(const Duration(hours: 24));
+                expect(restart().isWaiting('wal:old'), !retry);
+              }));
+    }
+
+    test(
+        'the window closes with one write and the next quiet wait is immediate again',
+        () => hold(() async {
+              final waits = restart();
+              for (var i = 0; i < 50; i++) {
+                await waits.defer({'wal:$i'}, 600);
+              }
+              expect(timers, hasLength(1));
+              expect(timers.single.$1, RecordingWaitDeferrals.saveWindow);
+              now = now.add(RecordingWaitDeferrals.saveWindow);
+              timers.single.$2();
+              await pumpEventQueue();
+              expect(restart().isWaiting('wal:49'), isTrue);
+              now = now.add(RecordingWaitDeferrals.saveWindow);
+              await waits.defer({'wal:quiet'}, 600);
+              expect(restart().isWaiting('wal:quiet'), isTrue);
+              expect(timers, hasLength(1));
+            }));
+
+    test(
+        'signing out drops unwritten waits: the window never writes over that account',
+        () => hold(() async {
+              final waits = restart();
+              await waits.defer({'wal:a'}, 600);
+              await waits.defer({'wal:b'}, 600);
+              await SharedPreferencesUtil().saveString('uid', 'second');
+              await restart().parkRefusal('first', {'wal:late'});
+              timers.single.$2();
+              await pumpEventQueue();
+              expect(waits.isWaiting('wal:b'), isFalse);
+              await SharedPreferencesUtil().saveString('uid', 'first');
+              expect(restart().isParked('wal:late'), isTrue, reason: 'the late refusal stays');
+              expect(restart().isWaiting('wal:b'), isFalse);
+            }));
+  });
+
+  test('waits say when they end and count early releases', () async {
+    final now = DateTime.utc(2026, 12, 22);
+    final waits = RecordingWaitDeferrals(() => now);
+    expect(waits.waitEndsAt('wal:a'), isNull);
+    await waits.defer({'wal:a'}, 1800);
+    expect(waits.waitEndsAt('wal:a'), now.add(const Duration(seconds: 1800)).millisecondsSinceEpoch);
+    await waits.defer({'wal:off'}, null, park: true);
+    expect(waits.waitEndsAt('wal:off'), isNull, reason: 'only an event ends a park');
+    final releases = waits.releases;
+    await waits.clear({'wal:none'});
+    expect(waits.releases, releases);
+    await waits.clear({'wal:a'});
+    expect(waits.releases, releases + 1);
+  });
+
+  test('a large backlog hashes each wait key once', () async {
+    final waits = RecordingWaitDeferrals(() => DateTime.utc(2026, 12, 22));
+    await waits.defer({'wal:other'}, 600);
+    void scan() {
+      for (var i = 0; i < 6800; i++) {
+        waits.isWaiting('wal:hash_$i');
+        waits.isWaiting('group:hash_$i');
+      }
+    }
+
+    scan();
+    final hashes = RecordingWaitDeferrals.keyHashesForTesting;
+    for (var i = 0; i < 5; i++) {
+      scan();
+    }
+    expect(RecordingWaitDeferrals.keyHashesForTesting - hashes, 0, reason: 'was 13,600 per scan');
   });
 
   test('a daily file still parks on an explicit privacy or BYOK refusal', () async {

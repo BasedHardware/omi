@@ -4,9 +4,10 @@ import 'dart:math';
 import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
-import 'package:path/path.dart' as path;
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 
 /// Paces repeat custody probes for one recording. The WAL ledger owns audio and
 /// acknowledgment. This state only controls when the gate can send another POST.
@@ -19,6 +20,12 @@ class RecordingWaitDeferrals {
   static const _parkAfter = Duration(hours: 72);
   static const _parked = -1;
   static const _prefKey = recordingWaitsKey;
+
+  /// A server that keeps refusing answers about once a second, and every answer wrote the whole map (up to
+  /// the size of the backlog). Later transient waits in this window share one write. A process death loses
+  /// at most that much pacing: the file is offered once more and paced again. A park, an opt-out or a daily
+  /// probe is always written before its call returns.
+  static const saveWindow = Duration(seconds: 10);
 
   /// The wait length stored on a park whose refusal is known, or already confirmed by a check. Any other
   /// length on a park without an account hold came from a build that kept no reason. It lives in the wait
@@ -58,6 +65,7 @@ class RecordingWaitDeferrals {
     if (owner != _owner || owner.isEmpty || (enabled && owner == _enabledOwner)) return false;
     _revision++;
     _enabledOwner = enabled ? owner : null;
+    if (enabled) releases++;
     return enabled && _accountHolds.isNotEmpty;
   }
 
@@ -88,18 +96,29 @@ class RecordingWaitDeferrals {
     return matched;
   }
 
+  /// Bumped when a wait ends before its deadline, so rows it held may be sent now.
+  int releases = 0;
+
   int _maxDeadlineMs = 0;
   bool _hasParked = false;
   String? _owner;
   int? _ownerSession;
 
-  static final _storageKeys = <String, String>{};
+  // Two generations: a backlog asks for a file and a group key per WAL on every scan, and one map cleared
+  // at its cap threw away every key a large backlog needed again, so each scan hashed all of them.
+  static const _keyGeneration = 16384;
+  static var _storageKeys = <String, String>{};
+  static var _olderStorageKeys = <String, String>{};
+
+  /// Keys hashed so far, for tests.
+  @visibleForTesting
+  static int keyHashesForTesting = 0;
 
   static String? key({String? recordingGroup, String? filePath}) {
     if (recordingGroup != null) return 'group:$recordingGroup';
     // The server can resolve a recording using its audio interval. Keep that
     // fallback local to the WALs sent in the refusal, without pausing imports.
-    if (filePath != null && filePath.isNotEmpty) return 'wal:${path.basename(filePath)}';
+    if (filePath != null && filePath.isNotEmpty) return 'wal:${WalCoverageWaits.basename(filePath)}';
     return null;
   }
 
@@ -107,8 +126,16 @@ class RecordingWaitDeferrals {
   static String _storageKey(String key) {
     final known = _storageKeys[key];
     if (known != null) return known;
-    if (_storageKeys.length >= 8192) _storageKeys.clear();
-    return _storageKeys[key] = sha256.convert(utf8.encode(key)).toString();
+    if (_storageKeys.length >= _keyGeneration) {
+      _olderStorageKeys = _storageKeys;
+      _storageKeys = {};
+    }
+    return _storageKeys[key] = _olderStorageKeys[key] ?? _hash(key);
+  }
+
+  static String _hash(String key) {
+    keyHashesForTesting++;
+    return sha256.convert(utf8.encode(key)).toString();
   }
 
   bool get hasActiveWaits {
@@ -177,6 +204,7 @@ class RecordingWaitDeferrals {
           : (deadlineMs: _parked, baseSeconds: _answeredPark, firstMs: first);
       files++;
     }
+    if (allowed && files > 0) releases++;
     return files;
   }
 
@@ -212,6 +240,16 @@ class RecordingWaitDeferrals {
     return deadline != null && deadline > now && deadline - now <= _maxBaseSeconds * 1000;
   }
 
+  /// When [key]'s wait can end by itself, in epoch milliseconds. Null when it holds nothing now or only an
+  /// event ([releases]) can end it.
+  int? waitEndsAt(String? key) {
+    if (key == null || !isWaiting(key)) return null;
+    final id = _storageKey(key);
+    final deadline = _waits[id]!.deadlineMs;
+    if (deadline != _parked) return deadline;
+    return _enabledOwner == null ? null : _accountHolds[id]?.nextMs;
+  }
+
   // While a response is in flight the next login can already be using this
   // ledger. A late refusal belongs only to the original account.
   RecordingWaitDeferrals _forOwner(String owner) {
@@ -223,27 +261,58 @@ class RecordingWaitDeferrals {
 
   /// Persist a refusal and any available proof in one write. Never reopen the
   /// file here. A missed digest or a prior permanent refusal keeps the park.
-  Future<void> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
-    if (keys.isEmpty) return;
+  /// Returns the keys this call parked with no proof, for [attachProof].
+  Future<Set<String>> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
+    final unproven = <String>{};
+    if (keys.isEmpty) return unproven;
     final target = _forOwner(owner);
     final now = _now().millisecondsSinceEpoch;
+    // An unwritten change from an earlier failed save is written here too.
+    var changed = target._dirty;
     for (final key in keys) {
       final id = _storageKey(key);
-      if (fingerprints == null) target._accountHolds.remove(id);
+      if (fingerprints == null && target._accountHolds.remove(id) != null) changed = true;
       if (target._waits[id]?.deadlineMs == _parked) {
-        if (!target._accountHolds.containsKey(id)) target._markAnswered(id);
+        if (!target._accountHolds.containsKey(id) && target._waits[id]!.baseSeconds != _answeredPark) {
+          target._markAnswered(id);
+          changed = true;
+        }
         continue;
       }
+      changed = true;
       target._daily.remove(id);
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
       if (fingerprints?[key] case final fingerprint?) {
         target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
       } else {
+        // The refusal is known even if its proof never arrives, so this file is never asked about.
         target._markAnswered(id);
+        unproven.add(key);
       }
     }
+    if (!changed) return unproven;
     target._recomputeMaxDeadline();
     await target._save();
+    return unproven;
+  }
+
+  /// Adds the opt-out proof to [parked], the keys [parkRefusal] just returned. Proof takes time to compute and
+  /// can fail, so the park is stored first and stays without it. An older park is never given one: it may be
+  /// a permanent refusal.
+  Future<void> attachProof(String owner, Set<String> parked, Map<String, String> fingerprints) async {
+    final target = _forOwner(owner);
+    var changed = false;
+    for (final key in parked) {
+      final id = _storageKey(key);
+      final fingerprint = fingerprints[key];
+      if (fingerprint == null || target._waits[id]?.deadlineMs != _parked) continue;
+      if (target._accountHolds.containsKey(id)) continue;
+      target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
+      changed = true;
+      // Sync was confirmed on while the proof was computed: the row may be checked now.
+      if (target._due(id)) target.releases++;
+    }
+    if (changed) await target._save();
   }
 
   /// Only a fresh refusal after 72 hours parks a file. Time spent offline
@@ -264,11 +333,13 @@ class RecordingWaitDeferrals {
     final hint = seconds <= 0 ? defaultWaitSeconds : min(seconds, _maxBaseSeconds);
     final retry503 = WalTemporary503Retry.enabled;
     var expired503 = 0;
+    var transientOnly = true;
     for (final key in keys) {
       if (dailyProbe && key.startsWith('group:')) continue;
       final id = _storageKey(key);
       final previous = _waits[id];
       if (previous != null && previous.deadlineMs == _parked) {
+        transientOnly = false;
         final hold = _accountHolds[id];
         if (hold == null) continue;
         if (park && !allowDailyRetry) {
@@ -290,11 +361,12 @@ class RecordingWaitDeferrals {
       // permanent refusal. Explicit privacy and BYOK parks still win.
       if (terminal && !park && !allowDailyRetry && !_daily.contains(id)) expired503++;
       if ((terminal && (allowDailyRetry || (retry503 && !park))) || (!park && _daily.contains(id))) {
+        transientOnly = false;
         _daily.add(id);
         _waits[id] = (deadlineMs: now + _maxBaseSeconds * 1000, baseSeconds: _maxBaseSeconds, firstMs: first);
         continue;
       }
-      _daily.remove(id);
+      if (_daily.remove(id) || terminal) transientOnly = false;
       final base = min(_maxBaseSeconds, max(hint, (previous?.baseSeconds ?? 0) * 2));
       final jitter = base >= maxServerWaitSeconds ? 0 : min(_maxBaseSeconds - base, base ~/ 4);
       _waits[id] = (
@@ -304,7 +376,7 @@ class RecordingWaitDeferrals {
       );
     }
     _recomputeMaxDeadline();
-    await _save();
+    await (transientOnly ? _saveTransient() : _save());
     if (expired503 > 0) onExpired503?.call(expired503, parked: !retry503);
   }
 
@@ -331,16 +403,19 @@ class RecordingWaitDeferrals {
     if (keys.isEmpty) return;
     _loadOwner();
     if (_waits.isEmpty) return;
-    var changed = false;
+    var changed = false, transientOnly = true;
     for (final key in keys) {
       final id = _storageKey(key);
-      _daily.remove(id);
-      _accountHolds.remove(id);
-      if (_waits.remove(id) != null) changed = true;
+      if (isWaiting(key)) releases++;
+      final daily = _daily.remove(id), hold = _accountHolds.remove(id);
+      if (daily || hold != null) transientOnly = false;
+      final wait = _waits.remove(id);
+      if (wait != null) changed = true;
+      if (wait?.deadlineMs == _parked) transientOnly = false;
     }
     if (changed) {
       _recomputeMaxDeadline();
-      await _save();
+      await (transientOnly ? _saveTransient() : _save());
     }
   }
 
@@ -363,6 +438,13 @@ class RecordingWaitDeferrals {
     _ownerSession = prefs.accountSession;
     _owner = owner;
     _revision++;
+    releases++;
+    // Unwritten transient waits of the previous session are dropped, never written late: sign-out keeps
+    // only parks, and a late refusal may already have parked a file in that account's stored row.
+    _dirty = false;
+    _trailingSave?.cancel();
+    _trailingSave = null;
+    _savedAt = null;
     _enabledOwner = null;
     _parkChecks = [];
     _nextParkCheckMs = 0;
@@ -425,13 +507,39 @@ class RecordingWaitDeferrals {
     }
   }
 
+  bool _dirty = false;
+  DateTime? _savedAt;
+  Timer? _trailingSave;
+
+  /// The first transient wait in a while is written at once; the rest of [saveWindow] shares one write.
+  Future<void> _saveTransient() async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    _dirty = true;
+    if (_trailingSave != null) return;
+    final savedAt = _savedAt;
+    final since = savedAt == null ? null : _now().difference(savedAt);
+    if (since == null || since.isNegative || since >= saveWindow) {
+      await _save();
+      return;
+    }
+    _trailingSave = Timer(saveWindow - since, () {
+      _trailingSave = null;
+      if (_dirty && _owner == prefs.uid && _ownerSession == prefs.accountSession) unawaited(_save());
+    });
+  }
+
   /// Whether the ledger reached storage.
   Future<bool> _save() async {
     final prefs = _prefs;
     final owner = _owner;
     if (prefs == null || owner == null || owner.isEmpty) return false;
+    _trailingSave?.cancel();
+    _trailingSave = null;
+    _savedAt = _now();
+    _dirty = false;
     try {
-      return await prefs.saveString(
+      final saved = await prefs.saveString(
         _ownerKey(owner),
         jsonEncode({
           if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
@@ -452,8 +560,11 @@ class RecordingWaitDeferrals {
           if (_failedHolds.isNotEmpty) 'failedHolds': _failedHolds.toList(),
         }),
       );
+      if (!saved && owner == _owner) _dirty = true;
+      return saved;
     } catch (_) {
       // Keep pacing in memory when storage is unavailable.
+      if (owner == _owner) _dirty = true;
       return false;
     }
   }

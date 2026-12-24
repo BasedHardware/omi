@@ -1346,30 +1346,47 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         unavailable = 'Transcript revision is temporarily unavailable'
         get_all = client.get_all
 
-        def delayed_stream(clock, *, after_parent):
+        from database.firestore_retry import FIRESTORE_NO_RETRY
+
+        markers = owner.collection('deleted_conversations')
+
+        def delayed_stream(clock, *, stall):
             def get(references, **kwargs):
-                is_parent = all(ref.parent == card.parent for ref in references)
                 for snapshot in get_all(references, **kwargs):
-                    if is_parent == after_parent:
+                    if all(ref.parent == stall for ref in references):
                         clock[0] += 31.0
-                        if not is_parent:
+                        if stall == markers:
+                            assert kwargs['retry'] is FIRESTORE_NO_RETRY
+                            assert 0 < kwargs['timeout'] <= 2.0
+                        if stall == children:
                             assert kwargs['retry'] is None
                             assert 0 < kwargs['timeout'] <= 30.0
                     yield snapshot
 
             return get
 
-        for after_parent, expected_reads in ((True, 1), (False, 2)):
+        # The parent must authorize the marker read, and both must authorize
+        # child hydration. No next read is allowed once that deadline expires.
+        for stall, expected_reads in ((card.parent, 1), (markers, 2), (children, 3)):
             with monkeypatch.context() as stage:
                 clock = [100.0]
                 stage.setattr(transcript_multipart, 'monotonic', lambda: clock[0])
-                stage.setattr(client, 'get_all', delayed_stream(clock, after_parent=after_parent))
+                stage.setattr(client, 'get_all', delayed_stream(clock, stall=stall))
                 read(expected_reads, error=unavailable)
+
+        # A live parent can still have a deletion marker. Check it even on
+        # stale cursors and locked cards, before revealing either condition.
+        marker = markers.document(card.id)
+        marker.set({'id': card.id})
+        try:
+            read(2, error='Conversation not found')
+        finally:
+            marker.delete()
 
         with monkeypatch.context() as stage:
             clock = [100.0]
             stage.setattr(transcript_multipart, 'monotonic', lambda: clock[0])
-            read(4)
+            read(6)
             deadline = transcript_multipart.ReadDeadline.start()
             clock[0] += 30.0
 
@@ -1391,23 +1408,40 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
 
         with monkeypatch.context() as stage:
             stage.setattr(client, 'get_all', after_child_fetch(lambda: card.update({'is_locked': True})))
-            read(4, error='paid plan is required', concurrent_writes=1)
+            read(6, error='paid plan is required', concurrent_writes=1)
         card.update({'is_locked': False})
 
         with monkeypatch.context() as stage:
             stage.setattr(
                 client, 'get_all', after_child_fetch(lambda: account_marker.set({'wipe_status': 'pending_deletion'}))
             )
-            read(4, error='Conversation not found', concurrent_writes=1)
+            read(6, error='Conversation not found', concurrent_writes=1)
         account_marker.delete()
 
-        page = read(4)
+        with monkeypatch.context() as stage:
+            stage.setattr(client, 'get_all', after_child_fetch(lambda: marker.set({'id': card.id})))
+            try:
+                read(6, error='Conversation not found', concurrent_writes=1)
+            finally:
+                marker.delete()
+
+        def incomplete_fence(references, **kwargs):
+            for snapshot in get_all(references, **kwargs):
+                if len(references) > 1 and snapshot.reference == marker:
+                    continue
+                yield snapshot
+
+        with monkeypatch.context() as stage:
+            stage.setattr(client, 'get_all', incomplete_fence)
+            read(6, error=unavailable)
+
+        page = read(6)
         cursor = page['next_cursor']
         assert cursor
         previous_revision = card.get().update_time
         card.update({'structured.title': 'Updated title', 'structured.overview': 'Updated notes'})
         assert card.get().update_time != previous_revision
-        continued = read(4, cursor)
+        continued = read(6, cursor)
         assert [turn['id'] for turn in continued['conversation']['transcript_segments']] == [tail['id']]
 
         max_segments, max_chars = detail._conversation_fetch_bounds(options)
@@ -1419,19 +1453,19 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
             revision=previous_revision.isoformat(),
         )
         restart = 'Discard previous pages and restart'
-        read(1, old_cursor, restart)
+        read(2, old_cursor, restart)
 
         key = part({**first, 'speaker_id': 77})
         manifest['parts'] = [key]
         card.update({'transcript_segments': manifest})
-        read(1, cursor, restart)
-        cursor = read(4)['next_cursor']
+        read(2, cursor, restart)
+        cursor = read(6)['next_cursor']
         assert cursor
 
         manifest['tail'] = encode_fixture(uid, [{**tail, 'text': 'Corrected tail'}])['transcript_segments']
         card.update({'transcript_segments': manifest})
-        read(1, cursor, restart)
-        cursor = read(4)['next_cursor']
+        read(2, cursor, restart)
+        cursor = read(6)['next_cursor']
         assert cursor
 
         correction = {
@@ -1446,30 +1480,30 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         active_overlay = review_store.encode_doc(uid, {'source': [correction]})
         undone_overlay = review_store.encode_doc(uid, {'source': [{**correction, 'undone': True}]})
         card.update({'has_transcript_corrections': True, 'transcript_correction_overlay': active_overlay})
-        read(1, cursor, restart)
-        cursor = read(4)['next_cursor']
-        assert read(4, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        read(2, cursor, restart)
+        cursor = read(6)['next_cursor']
+        assert read(6, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
         card.update({'transcript_correction_overlay': undone_overlay})
-        read(1, cursor, restart)
+        read(2, cursor, restart)
 
         legacy_overlay.set(active_overlay)
         card.update({'transcript_correction_overlay': firestore.DELETE_FIELD})
-        cursor = read(5)['next_cursor']
-        assert read(5, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        cursor = read(7)['next_cursor']
+        assert read(7, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
         legacy_overlay.set(undone_overlay)
-        read(2, cursor, restart)
-        cursor = read(5)['next_cursor']
-        assert read(5, cursor)['conversation']['transcript_segments'][0]['text'] == 'Corrected tail'
+        read(3, cursor, restart)
+        cursor = read(7)['next_cursor']
+        assert read(7, cursor)['conversation']['transcript_segments'][0]['text'] == 'Corrected tail'
         assert card.get().get('transcript_segments') == manifest
 
         card.update({'has_transcript_corrections': firestore.DELETE_FIELD})
-        cursor = read(4)['next_cursor']
+        cursor = read(6)['next_cursor']
         card.update({'is_locked': True})
-        read(1, cursor, 'paid plan is required')
+        read(2, cursor, 'paid plan is required')
         card.update({'is_locked': False})
         children.document(key).delete()
-        read(2, error=unavailable)
-        read(2, cursor, unavailable)
+        read(3, error=unavailable)
+        read(3, cursor, unavailable)
 
         def unavailable_rest_detail():
             transcript_pointer.clear_memo()
@@ -1477,23 +1511,23 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
                 asyncio.run(rest.get_conversation_by_id(card.id, uid=uid))
             assert error.value.status_code == 503
             assert 'Retry-After' in (error.value.headers or {})
-            return Operations(2, 0)
+            return Operations(3, 0)
 
         def unavailable_search():
             transcript_pointer.clear_memo()
             with pytest.raises(ToolExecutionError, match=unavailable) as error:
                 search.search_transcripts(uid, {'conversation_id': card.id, 'query': 'tail', 'timezone': 'UTC'})
             assert error.value.code == -32603
-            return Operations(2, 0)
+            return Operations(3, 0)
 
         measure_operations(unavailable_rest_detail)
         measure_operations(unavailable_search)
 
         card.update({'transcript_segments': {**manifest, 'parts': ['invalid']}})
-        read(1, error=unavailable)
+        read(2, error=unavailable)
         card.update({'transcript_segments': encode_fixture(uid, [first, tail])['transcript_segments']})
-        read(1, cursor, restart)
-        assert read(1)['next_cursor']
+        read(2, cursor, restart)
+        assert read(2)['next_cursor']
 
         card.update({'deleted': True})
         read(1, cursor, 'Conversation not found')

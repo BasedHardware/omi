@@ -283,18 +283,22 @@ void main() {
   // Astra pre-release review of #28889, finding 6: the Standard batch budget reads this.
   test('unacknowledged disk audio counts refused and future-dated rows the session view leaves out', () {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final refused = _makeWal(timerStart: now - 60, status: WalStatus.uploadRejected)
+    Wal batch(Wal wal, int bytes) => wal
+      ..filePath = 'audio_omimobilebatch_$bytes.bin'
+      ..storageTotalBytes = bytes;
+    final refused = batch(_makeWal(timerStart: now - 60, status: WalStatus.uploadRejected), 1)
       ..uploadRejectionReason = WalUploadRejection.tooLarge; // HTTP 413, still on disk
-    final futureDated = _makeWal(timerStart: now + 3600); // the clock rolled back after capture
-    final unsent = _makeWal(timerStart: now - 30);
+    final futureDated = batch(_makeWal(timerStart: now + 3600), 10); // the clock rolled back after capture
+    final unsent = batch(_makeWal(timerStart: now - 30), 100);
     sync.testWals = [
       refused,
       futureDated,
       unsent,
-      _makeWal(timerStart: now - 90, status: WalStatus.synced),
-      _makeWal(timerStart: now - 20, storage: WalStorage.mem),
+      batch(_makeWal(timerStart: now - 90, status: WalStatus.synced), 1000),
+      batch(_makeWal(timerStart: now - 20, storage: WalStorage.mem), 10000),
+      _makeWal(timerStart: now - 20, status: WalStatus.uploadRejected)..storageTotalBytes = 100000, // a pendant row
     ];
     expect(sync.getSessionUnsyncedWals(0), [unsent], reason: 'the session view: unsent and not in the future');
-    expect(sync.unacknowledgedDiskWals(), unorderedEquals([refused, futureDated, unsent]));
+    expect(sync.unacknowledgedBatchUsage, (files: 3, bytes: 111));
   });
 }
