@@ -16,7 +16,7 @@ A Python-custody owner is answered from any earlier content receipt, which only 
 takes the full route. ``SYNC_EARLY_SESSION_CONFLICT_ENABLED`` (ops kill, default on) turns this off.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import logging
 import re
 from typing import Any
@@ -28,7 +28,7 @@ from config import mobile_late_upload, record_seal_rules, record_wal_rollover_sh
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.go_batch import byok_sync_route_contains, go_decision, session_log_configured, step0_session_cohort_contains
 from config.go_routing import Decision
-from config.policy import resolve_batch_policy
+from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, SETTLED_FIELD
 from config.record_wal_packet_diff import selected_old_original_owner, selected_unsigned_owner
@@ -37,7 +37,7 @@ from database import sync_capture_clock
 from database.batch_engine_pin import read_pin, requires_python_byok
 from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
 from database.batch_pipeline_store import FirestoreStore, FirestoreTransaction
-from database.sync_content_documents import has_deciding_receipt
+from database.late_upload_receipts import has_deciding_receipt
 from utils.batch_pipeline import go_session_intake, live_upload, record_wal_duplicate
 from utils.executors import db_executor, run_blocking
 from utils.observability.reasons import SyncCaptureTimeReason
@@ -53,7 +53,6 @@ from utils.wal_source_positions import record_upload_claims
 
 logger = logging.getLogger(__name__)
 
-SWITCH = 'SYNC_EARLY_SESSION_CONFLICT_ENABLED'
 OUTCOMES = Counter(
     'omi_sync_early_session_conflict_total',
     'Uploads answered by the early session-mismatch check, or passed to the full route by the first reason',
@@ -97,6 +96,7 @@ def _request_can_qualify(
     names: Sequence[str],
     evidence_header: str | None,
     capture_claims: Mapping[str, Any],
+    resolve_policy: Callable[[str], BatchUnitPolicy],
     trailing_slack: float,
 ) -> bool:
     if not (_plain_id(conversation_id) and _plain_id(recording_session_id) and conversation_id != '-'):
@@ -113,7 +113,7 @@ def _request_can_qualify(
         or record_wal_rollover_shadow.sampling()
         or step0_session_cohort_contains(uid)
         or not session_log_configured()
-        or not go_session_intake.external_record_enabled(uid, resolve_batch_policy(uid), established=True)
+        or not go_session_intake.external_record_enabled(uid, resolve_policy(uid), established=True)
     )
 
 
@@ -180,6 +180,7 @@ async def _decide(
     names: Sequence[str],
     evidence_header: str | None,
     capture_claims: Mapping[str, Any],
+    resolve_policy: Callable[[str], BatchUnitPolicy],
     trailing_slack: float,
 ) -> tuple[str | None, bool]:
     if not _request_can_qualify(
@@ -189,6 +190,7 @@ async def _decide(
         names,
         evidence_header,
         capture_claims,
+        resolve_policy,
         trailing_slack,
     ):
         return 'request', False
@@ -211,7 +213,7 @@ async def refusal(*, qualifies: bool, names: Sequence[str], **request: Any) -> J
     """The full route's own ``session_mismatch`` answer when it is certain, else None. Never raises."""
     reason: str | None
     bound = False
-    if not default_on(SWITCH):
+    if not default_on('SYNC_EARLY_SESSION_CONFLICT_ENABLED'):
         reason = 'disabled'
     elif not qualifies:
         reason = 'request'

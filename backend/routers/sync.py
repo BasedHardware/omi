@@ -1244,6 +1244,7 @@ async def sync_local_files_v2(
         names=filenames,
         evidence_header=x_omi_capture_evidence,
         capture_claims=capture_claims,
+        resolve_policy=resolve_batch_policy,
         trailing_slack=SESSION_CLAIM_TRAILING_SLACK_SECONDS,
     )
     if refusal is not None:

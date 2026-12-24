@@ -261,6 +261,14 @@ CASES = {
     'go_owns_this_recording': Case(
         409, 'receipt', 'record_capture_conflict', _put(lambda: RECORD, {**GO_RECEIPT, 'kind': 'native_record'})
     ),
+    'more_receipts_than_the_check_reads': Case(
+        409,
+        'receipt',
+        'record_capture_conflict',
+        lambda rows: rows.update(
+            {_ledger(f'sibling{n}'): {'dispatch_protocol': 'batch_v1', 'record_content_id': RECORD} for n in range(4)}
+        ),
+    ),
     'retained_merge': Case(
         409, 'record', 'record_capture_privacy_blocked', _patch(ROW_KEY, **{MERGE_TARGET_FIELD: 'survivor'})
     ),
@@ -374,8 +382,7 @@ def send(client, monkeypatch, clock):
             patch.setattr(go_session_intake, '_default_pin_store', lambda: store('batch_pipeline_prod'))
             patch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
             policy = BatchUnitPolicy(batch_enabled=True)
-            for module in (router, early):
-                patch.setattr(module, 'resolve_batch_policy', lambda uid: policy)
+            patch.setattr(router, 'resolve_batch_policy', lambda uid: policy)
             patch.setattr(router, 'ramp_admission_policy', lambda uid, policy, **_: policy)
             patch.setattr(router, 'resolve_transcription_allowance', lambda *_, **__: Mock(managed=True, reason='paid'))
             patch.setattr(router, 'has_transcription_credits', lambda *_, **__: True)
