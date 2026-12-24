@@ -18,19 +18,17 @@ bool walPastServerSyncLookback(Wal wal, int nowSeconds) =>
 /// local-only speech. Only playback copies, server-confirmed audio
 /// (`serverAudio`, or legacy rows with a completed upload), and non-local-result
 /// recordings past the 60-day server cutoff (`serverSyncLookbackSeconds`) are
-/// safe; `onDeviceConversation` audio is protected at any age, and `<60d`
-/// `onDeviceOnly`, `transcript_only`, transport-only (`syncedAt == 0`), and
+/// safe. On-device results and transcript-only audio stay protected at any age. Recent
+/// `onDeviceOnly`, transport-only (`syncedAt == 0`), and
 /// `uploadedAt == 0` rows stay on the phone until removed via "Delete everything".
 bool walSafeForFreeUpSpace(Wal wal, {int? nowSeconds}) {
   if (wal.storage != WalStorage.disk || wal.status != WalStatus.synced) return false;
   if (wal.playbackCopy) return true;
-  if (wal.onDeviceConversation != null) return false;
+  if (wal.onDeviceConversation != null || wal.hasOnlyTranscriptEvidence) return false;
   if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
   final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
   if (walPastServerSyncLookback(wal, now)) return true;
   if (wal.onDeviceOnly) return false;
-  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
-  if (wal.releasedByTranscriptOnly) return false;
   return wal.syncedAt > 0 && wal.uploadedAt > 0;
 }
 

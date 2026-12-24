@@ -13,9 +13,7 @@ import 'package:omi/services/wals/wal.dart';
 /// STT backups (`onDeviceOnly` with `onDeviceConversation == null`, whose live transcript is
 /// strictly confirmed on the server) always keep at least [confirmationGraceSeconds] even under
 /// cap or low-disk pressure.
-/// Audio released only because the saved transcript seems to cover it ([Wal.releasedByTranscriptOnly])
-/// may be the last copy of words the server never received: it does not expire at [days] but at
-/// [transcriptOnlyRetentionSeconds], and the cap and low disk take it last.
+/// A transcript can cover gaps in the audio. Its phone copy stays protected at any age or disk pressure.
 /// Custody (waiting, uploading, failed, refused), on-device pending, Transcribe Later holds,
 /// transport-only `syncedAt == 0` rows and local-only runner results are never selected (CUSTODY rule 2).
 class LocalAudioRetention {
@@ -38,9 +36,9 @@ class LocalAudioRetention {
   static bool transcriptOnlyAgeProtected(Wal wal, int nowSeconds) =>
       wal.releasedByTranscriptOnly && wal.timerStart + wal.seconds > nowSeconds - transcriptOnlyRetentionSeconds;
 
-  /// Kept past the ordinary age limit; only the cap and low disk may still remove it.
+  /// Only speech without text is subject to the cap while protected from age-based removal.
   static bool ageProtected(Wal wal, int nowSeconds) =>
-      speechAgeProtected(wal, nowSeconds) || transcriptOnlyAgeProtected(wal, nowSeconds);
+      speechAgeProtected(wal, nowSeconds) || wal.hasOnlyTranscriptEvidence;
 
   static const defaultCapBytes = 2 * 1024 * 1024 * 1024;
 
@@ -116,8 +114,7 @@ class LocalAudioRetention {
         wal.filePath?.endsWith('.bin') == true &&
         age >= defaultDays * Duration.secondsPerDay &&
         age >= confirmationGraceSeconds &&
-        !ageProtected(wal, nowSeconds) &&
-        (!wal.releasedByTranscriptOnly || age >= transcriptOnlyRetentionSeconds);
+        !ageProtected(wal, nowSeconds);
   }
 
   /// Whether retention may ever delete [wal].
@@ -125,6 +122,7 @@ class LocalAudioRetention {
     if (wal.storage != WalStorage.disk) return false;
     // A playback copy is never custody: always deletable, and deleted first.
     if (wal.playbackCopy) return true;
+    if (wal.hasOnlyTranscriptEvidence) return false;
     return wal.status == WalStatus.synced &&
         wal.syncedAt > 0 &&
         wal.onDeviceConversation == null &&
@@ -183,13 +181,8 @@ class LocalAudioRetention {
       (wal.playbackCopy || wal.syncedAt <= nowSeconds - confirmationGraceSeconds) &&
       !ageProtected(wal, nowSeconds);
 
-  /// Under the cap and low disk: ordinary copies, then uploads whose speech gave no text, then audio
-  /// the server never confirmed.
-  static int _pressureRank(Wal wal) => wal.releasedByTranscriptOnly
-      ? 2
-      : wal.speechDetectedNoText
-          ? 1
-          : 0;
+  /// Reclaim ordinary copies before uploads with detected speech but no text.
+  static int _pressureRank(Wal wal) => wal.speechDetectedNoText ? 1 : 0;
 
   /// Playback copies before confirmed audio, then the oldest recording first.
   static int _oldestFirst(Wal a, Wal b) {

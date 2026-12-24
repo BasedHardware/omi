@@ -75,7 +75,7 @@ void main() {
     }
     expect(eligible(_wal(80, confirmedDaysAgo: 7)), isTrue);
     expect(eligible(_wal(80, confirmedDaysAgo: 60)..markSpeechDetectedNoText()), isTrue);
-    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isFalse);
   });
 
   group('selection', () {

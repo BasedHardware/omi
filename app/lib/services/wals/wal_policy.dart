@@ -766,9 +766,9 @@ extension _WalConversationCompletion on LocalWalSyncImpl {
 /// server cutoff (`serverSyncLookbackSeconds`) returns true. Pending `miss`,
 /// in-flight `uploaded`, refused (`uploadRejected`, `corrupted`,
 /// `unsupportedAudio`, `outsideRecoveryWindow` <60d), transport-only
-/// (`syncedAt == 0`), and `transcript_only` (<60d) WALs return false.
+/// (`syncedAt == 0`), and transcript-only WALs of any age return false.
 bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
-  if (wal.playbackCopy || wal.onDeviceConversation != null) return false;
+  if (wal.playbackCopy || wal.onDeviceConversation != null || wal.hasOnlyTranscriptEvidence) return false;
   final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
   if (walPastServerSyncLookback(wal, now) &&
       (wal.status == WalStatus.synced ||
@@ -779,8 +779,6 @@ bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
   }
   if (wal.status != WalStatus.synced) return false;
   if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
-  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
-  if (wal.releasedByTranscriptOnly) return false;
   return wal.syncedAt > 0 && wal.uploadedAt > 0;
 }
 

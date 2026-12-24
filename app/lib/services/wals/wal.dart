@@ -970,6 +970,9 @@ class Wal implements CustodyIndexRow {
       (_audioEvidence == WalAudioEvidence.transcriptOnly ||
           _audioEvidence == null && conversationId != null && uploadedAt == 0 && !_speechDetectedNoText);
 
+  /// Protect explicit evidence even on a row missing a legacy sync timestamp.
+  bool get hasOnlyTranscriptEvidence => _audioEvidence == WalAudioEvidence.transcriptOnly || releasedByTranscriptOnly;
+
   bool _keptForTranscriptRecovery;
   bool get keptForTranscriptRecovery => _keptForTranscriptRecovery;
   set keptForTranscriptRecovery(bool value) {
