@@ -103,19 +103,37 @@ async def test_go_words_wait_for_the_recording_to_close(harness, monkeypatch, in
 
 
 @pytest.mark.asyncio
-async def test_live_audio_that_lands_during_the_wait_is_registered(harness, monkeypatch):  # noqa: F811
-    missing = {listen_reconnect.FIELD: None}
+@pytest.mark.parametrize('producer', [True, False])
+@pytest.mark.parametrize('lands_first', [True, False])
+async def test_live_audio_landing_as_the_wait_ends_is_used_or_counted(
+    harness, monkeypatch, producer, lands_first  # noqa: F811
+):
+    """The live commit and the close are transactions on one row, so one is first. Neither order loses audio silently."""
+    missing = {'record_audio_closed': None} if producer else {listen_reconnect.FIELD: None}
+    if producer:  # An open row's own session may commit late only after its first frame was marked.
+        missing['server_batch_audio_received'] = True
     store, paid, registrations, _ = _worker(harness, monkeypatch, ConversationStatus.processing, missing, record=True)
     _, row = harness
+    count = finalizer.RECORD_LIVE_AUDIO_MISSING._value.get()
+
+    def lands():
+        token = 'live' if producer else None
+        return server_batch_audio.note_server_batch_audio('u', 'n', 1, 58, producer_token=token, firestore_client=store)
+
     assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
     store.rows[JOB]['live_archive_wait_started_at'] = datetime.now(timezone.utc) - timedelta(minutes=11)
-    assert server_batch_audio.note_server_batch_audio('u', 'n', 1, 58, firestore_client=store) is True
-    # The admission snapshot is older than the commit. The close must see it and leave the audio owed.
-    assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
-    assert not paid and not store.rows[ROW].get('server_batch_audio_closed')
-    row.update(store.rows[ROW])
+    if lands_first:
+        assert lands() is True
+        # The admission snapshot is older than the commit. The close must see it and leave the audio owed.
+        assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
+        assert not paid and not store.rows[ROW].get('server_batch_audio_closed')
+        row.update(store.rows[ROW])
     assert await _finalize() is finalizer.ConversationFinalizationDisposition.completed
-    assert [r['server_batch_audio_end'] for r in registrations] == [58]
+    assert [r['server_batch_audio_end'] for r in registrations] == ([58] if lands_first else [])
+    assert finalizer.RECORD_LIVE_AUDIO_MISSING._value.get() == count + (not lands_first)
+    if not lands_first:
+        assert lands() is False  # The phone keeps audio that was never acknowledged.
+        assert 'server_batch_audio_start' not in store.rows[ROW]
 
 
 LATE = {'server_batch_audio_received': True, 'record_upload_revision': 1}
