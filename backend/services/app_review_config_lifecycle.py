@@ -50,6 +50,7 @@ APPLE_APP_ID = '6502156163'
 ANDROID_PACKAGE = 'com.friend.ios'
 APPLE_API = 'https://api.appstoreconnect.apple.com/v1'
 PLAY_API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications'
+APPLE_REVIEW_STATES = frozenset({'WAITING_FOR_REVIEW', 'IN_REVIEW'})
 APPLE_CLEAR_STATES = frozenset({'PENDING_DEVELOPER_RELEASE', 'READY_FOR_SALE', 'REJECTED'})
 DEFAULT_TTL = timedelta(days=14)
 SECRET_NAMES = {
@@ -133,6 +134,39 @@ def _remove_review_hidden(hidden: list[Any], entry: dict[str, Any]) -> bool:
     return len(hidden) != before
 
 
+def _new_record(platform: str, version: str, version_code: str | None, now: datetime, source: str) -> dict[str, Any]:
+    row = {
+        'platform': platform,
+        'version': version,
+        'submitted_at': _iso(now),
+        'expires_at': _iso(now + DEFAULT_TTL),
+        'state': 'active',
+        'source': source,
+    }
+    return row if version_code is None else {**row, 'version_code': version_code}
+
+
+def _track_listed_hide(
+    hidden: list[Any],
+    entries: list[dict[str, Any]],
+    platform: str,
+    version: str,
+    version_code: str | None,
+    now: datetime,
+) -> None:
+    """Give a hide that is already listed a deadline when its receipt is missing. Never adds a hide."""
+    if not any(_same_visible_version(item, version) for item in hidden):
+        return
+    if any(
+        entry.get('platform') == platform
+        and entry.get('version_code') == version_code
+        and _same_visible_version(entry.get('version'), version)
+        for entry in entries
+    ):
+        return
+    entries.append(_new_record(platform, version, version_code, now, 'reconciliation'))
+
+
 def record_submission_config(
     config: dict[str, Any],
     *,
@@ -164,16 +198,7 @@ def record_submission_config(
         entry for entry in entries if not (entry.get('platform') == platform and entry.get('version') == version)
     ]
     row: dict[str, Any] = (
-        dict(previous)
-        if previous is not None
-        else {
-            'platform': platform,
-            'version': version,
-            'submitted_at': _iso(now),
-            'expires_at': _iso(now + DEFAULT_TTL),
-            'state': 'active',
-            'source': 'submission',
-        }
+        dict(previous) if previous is not None else _new_record(platform, version, version_code, now, 'submission')
     )
     # Replayed receipts for an active lease must not extend its deadline.
     if version_code is not None:
@@ -206,13 +231,17 @@ def expire_config_entries(config: dict[str, Any], *, now: datetime) -> tuple[dic
     return result, expired
 
 
-def reconcile_ios_config(config: dict[str, Any], *, version_states: dict[str, str]) -> tuple[dict[str, Any], int]:
-    """Clear hides and records of versions that left review. Returns config, clears."""
+def reconcile_ios_config(
+    config: dict[str, Any], *, version_states: dict[str, str], now: datetime
+) -> tuple[dict[str, Any], int]:
+    """Clear hides of versions that left review and track listed ones. Returns config, clears."""
     hidden = _hidden(config)
     entries = _entries(config)
     clears = 0
 
     for version, state in version_states.items():
+        if state in APPLE_REVIEW_STATES:
+            _track_listed_hide(hidden, entries, 'ios', version, None, now)
         if state not in APPLE_CLEAR_STATES:
             continue
         before_hidden = len(hidden)
@@ -236,12 +265,15 @@ def reconcile_android_config(
     *,
     production_codes: set[str],
     pending_versions_by_code: dict[str, str] | None = None,
+    now: datetime | None = None,
 ) -> tuple[dict[str, Any], int]:
-    """Clear hides and records once production is completed. Returns config, clears."""
+    """Clear hides once production is completed and track listed ones. Returns config, clears."""
     hidden = _hidden(config)
     entries = _entries(config)
     clears = 0
     pending_versions_by_code = pending_versions_by_code or {}
+    for code, version in pending_versions_by_code.items():
+        _track_listed_hide(hidden, entries, 'android', version, code, now or _now_utc())
 
     kept: list[dict[str, Any]] = []
     for entry in entries:
@@ -520,8 +552,11 @@ def run_app_review_config_sweep(*, now: datetime | None = None) -> dict[str, int
             if platform == 'ios':
                 states = _apple_versions()
                 before = _firestore_config(platform)
-                _, clears = reconcile_ios_config(before, version_states=states)
-                _update_config(platform, lambda config: reconcile_ios_config(config, version_states=states)[0])
+                _, clears = reconcile_ios_config(before, version_states=states, now=current)
+                _update_config(
+                    platform,
+                    lambda config: reconcile_ios_config(config, version_states=states, now=current)[0],
+                )
             else:
                 codes, pending_versions = _play_production_state()
                 before = _firestore_config(platform)
@@ -529,6 +564,7 @@ def run_app_review_config_sweep(*, now: datetime | None = None) -> dict[str, int
                     before,
                     production_codes=codes,
                     pending_versions_by_code=pending_versions,
+                    now=current,
                 )
                 if updated != before:
                     _update_config(
@@ -537,6 +573,7 @@ def run_app_review_config_sweep(*, now: datetime | None = None) -> dict[str, int
                             config,
                             production_codes=codes,
                             pending_versions_by_code=pending_versions,
+                            now=current,
                         )[0],
                     )
             summary['cleared'] += clears

@@ -6,8 +6,10 @@ customers. Do not hide a build by hand because it is in review.
 
 Successful manual promotion and daily-train submissions still emit receipts. A
 receipt records the submission with a 14-day deadline and leaves `hidden_versions`
-unchanged. The sweep only removes: once a version is live, terminal or past its
-deadline, it drops the matching hide and record.
+unchanged. The sweep never adds a hide either. It drops a listed hide and its record
+once the version is live or terminal. Past the deadline it drops the hide and keeps
+the record as expired. A listed hide without a record gets one, with a fresh
+deadline, when the sweep sees that version in review.
 
 For Android, only a production release with `status == "completed"` counts as live.
 
