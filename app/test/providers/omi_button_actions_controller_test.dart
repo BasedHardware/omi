@@ -49,6 +49,7 @@ class _NoSocketCaptureProvider extends CaptureProvider {
     super.speakerHaptic,
     super.deviceConnectionLoader,
     super.inProgressConversationLoader,
+    super.processInProgressConversation,
   });
 
   @override
@@ -91,6 +92,11 @@ class _ButtonLink implements DeviceConnection {
 
 class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
   int sendCount = 0;
+  int finishes = 0;
+
+  @override
+  void onLiveFinalized() => finishes++;
+
   void Function()? firstChunk;
 
   @override
@@ -307,6 +313,28 @@ void main() {
     expect(provider.hasVoiceCommandSessionForTesting, isFalse);
     expect(actions.sendCount, 1);
     provider.dispose();
+  });
+
+  test('each double tap pulses immediately while a repeated Finish stays suppressed', () async {
+    final link = _ButtonLink();
+    addTearDown(link.events.close);
+    final actions = _RecordingCaptureExternalActions();
+    final provider = _NoSocketCaptureProvider(
+      deviceConnectionLoader: (_) async => link,
+      externalActions: actions,
+      processInProgressConversation: () async => null,
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    await provider.streamButton('test-id');
+
+    link.events.add([2, 0, 0, 0]);
+    expect(link.pulses, [1]);
+    await Future<void>.delayed(Duration.zero);
+    link.events.add([2, 0, 0, 0]);
+    expect(link.pulses, [1, 1]);
+    await Future<void>.delayed(Duration.zero);
+    expect(actions.finishes, 1);
   });
 
   test('a temporary listener miss on resume does not silence the connected button', () async {
