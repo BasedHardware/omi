@@ -68,6 +68,8 @@ def capture_snapshot(capture: dict) -> dict:
         snapshot[MARKER] = True
     if (capture.get('external_data') or {}).get(PREVIEW_CUSTODY_MARKER) is True:
         snapshot[PREVIEW_CUSTODY_MARKER] = True
+    if (capture.get('external_data') or {}).get('listen_python_socket') is True:
+        snapshot['listen_python_socket'] = True
     return snapshot
 
 

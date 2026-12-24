@@ -906,6 +906,19 @@ class LiveConversationController:
             external_data['recording_origin_id'] = self.host.client_conversation_id
         if getattr(request, 'screen_evidence_pass', False):
             external_data['screen_evidence_pass'] = True
+        if server_batch_requested and getattr(request, 'local_preview', False):
+            # Preserve the initial choice through rotation. A reconnect takes its
+            # decision from the stored recording, never from the current ramp.
+            if server_batch_continuation:
+                socket_only = (previous_batch_record_capture or {}).get('listen_python_socket') is True
+            elif not rollover:
+                from database.python_preview_socket import use_socket
+
+                socket_only = await self.host.persistence.call(use_socket, request.uid)
+            else:
+                socket_only = False
+            if socket_only is True:
+                external_data['listen_python_socket'] = True
         onboarding_session_id = resolve_onboarding_provenance_marker(self.host)
         if onboarding_session_id:
             # This marker reflects the backend's own onboarding-admission

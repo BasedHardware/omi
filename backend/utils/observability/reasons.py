@@ -884,6 +884,7 @@ class LocalPreviewOutcome(StrEnum):
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
+    PYTHON_SOCKET = 'python_socket'
     POLICY_ERROR = 'policy_error'
 
 

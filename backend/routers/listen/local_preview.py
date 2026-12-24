@@ -90,6 +90,11 @@ def local_preview_reason(host) -> str:
     except Exception as error:
         logger.warning('Local preview batch policy failed type=%s', type(error).__name__)
         return 'policy_error'
+    if (
+        getattr(host, 'server_batch_only', False) is True
+        and (getattr(host, 'batch_record_capture', None) or {}).get('listen_python_socket') is True
+    ):
+        return LocalPreviewOutcome.PYTHON_SOCKET.value
     return ADMITTED
 
 
