@@ -71,7 +71,8 @@ func checkTenantKey(t *testing.T, name string, plans map[string]uploadPlanNode) 
 }
 
 // A poll reads its upload's chunks through the upload index, never every chunk
-// of the owner.
+// of the owner. An expired chunk also probes the owner's deletions by key; a
+// bitmap index scan names only its index, so that one is allowed by name.
 func checkUploadLookup(t *testing.T, name string, plans map[string]uploadPlanNode) {
 	t.Helper()
 	for mode, plan := range plans {
@@ -82,7 +83,8 @@ func checkUploadLookup(t *testing.T, name string, plans map[string]uploadPlanNod
 				lookup = true
 			case n.Relation == "session_chunks" && n.Type == "Seq Scan",
 				n.Relation == "session_chunks" && n.Index != "",
-				n.Index != "" && n.Index != "session_upload_lookup" && n.Relation == "" && n.Type == "Bitmap Index Scan":
+				n.Index != "" && n.Index != "session_upload_lookup" && n.Index != "session_privacy_purges_pkey" &&
+					n.Relation == "" && n.Type == "Bitmap Index Scan":
 				t.Errorf("%s %s: %s on session_chunks %s", name, mode, n.Type, n.Index)
 			}
 		})

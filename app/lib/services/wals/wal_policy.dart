@@ -37,20 +37,6 @@ const int maxRetainedCaptureWalCount = 720;
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 const int lowPhoneStorageWarningBytes = 2 * minFreeDiskReserveBytes;
 
-@visibleForTesting
-Future<int?> freeDiskBytesForPath(String path, {required bool isIOS}) async {
-  if (isIOS) {
-    try {
-      return await const MethodChannel('com.omi/disk_space')
-          .invokeMethod<int>('getFreeDiskSpaceForPath', {'path': path});
-    } on MissingPluginException {
-      // Older iOS hosts only have the disk_space_2 plugin.
-    }
-  }
-  final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
-  return mb == null ? null : (mb * 1024 * 1024).round();
-}
-
 class _FreeDiskProbe {
   Future<int?>? inFlight;
   String? path;
@@ -59,8 +45,9 @@ class _FreeDiskProbe {
 
 final _freeDiskProbes = Expando<_FreeDiskProbe>();
 
-// Concurrent callers (admission, retention, playback copy) share one volume query: each result is only
-// ever used against reservations accounted at the time, never cached past the query (M6B: 0.32%).
+// Concurrent callers (admission, retention, playback copy) share one answer, checked against the reservations
+// accounted at that time. [FreeDiskSpace] keeps an answer only while the space above the cleanup floor cannot
+// run out; at or below that floor every call asks the volume.
 extension _FreeDiskBytes on LocalWalSyncImpl {
   Future<int?> _freeDiskBytes() {
     final probe = _freeDiskProbes[this] ??= _FreeDiskProbe();
@@ -73,7 +60,7 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
     if (override != null) return override();
     try {
       final path = probe.path ??= (await getApplicationDocumentsDirectory()).path;
-      return await freeDiskBytesForPath(path, isIOS: Platform.isIOS);
+      return await FreeDiskSpace.instance.bytes(path);
     } catch (e) {
       Logger.debug('LocalWalSync: free disk probe failed: $e');
       return null;
@@ -82,7 +69,7 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
 }
 
 extension FreeDiskProbeTesting on LocalWalSyncImpl {
-  /// Free-space volume queries issued so far.
+  /// Free-space probes this ledger issued so far; [FreeDiskSpace] may answer one without a volume query.
   @visibleForTesting
   int get freeDiskProbesForTesting => _freeDiskProbes[this]?.queries ?? 0;
   @visibleForTesting
@@ -252,106 +239,21 @@ class _TrackedFrameList extends ListBase<WalFrame> {
   List<WalFrame> sublist(int start, [int? end]) => _items.sublist(start, end);
 }
 
-/// Per-ledger cached hotpath slices over [_activeWals], invalidated whenever
-/// the list reference, its structural revision, or any tracked WAL's persisted
-/// fields change.
-class _ActiveWalSlicesCache {
-  WalTrackedList? activeWals;
-  int revision = -1;
-  int changes = -1;
-  List<Wal> memWals = const [];
-  List<Wal> commitDiskWals = const [];
-  List<Wal> transcriptReleasedWals = const [];
-  List<Wal> autoUploadCandidates = const [];
-  List<Wal> clockRetryWals = const [];
-  String? pendantDeviceId;
-  int pendantMemFrames = 0;
-  bool pendantValid = false;
-}
-
-final _activeWalSlices = Expando<_ActiveWalSlicesCache>();
-
-/// Times the active-WAL slices were rebuilt (one visit of every row), for tests.
-@visibleForTesting
-int walSliceBuildsForTesting = 0;
+final _activeWalSlices = Expando<WalActiveSlices>();
 
 extension _PendantBufferPolicy on LocalWalSyncImpl {
   bool get _hasPendantDeviceId => _deviceId != null && _deviceId!.isNotEmpty && _deviceId != 'phone';
 
-  _ActiveWalSlicesCache _walSlices() {
-    var cache = _activeWalSlices[this];
-    if (cache == null) {
-      cache = _ActiveWalSlicesCache();
-      _activeWalSlices[this] = cache;
-    }
-    final active = _activeWals;
-    final rev = active.revision;
-    final chg = _indexInventory.changes;
-    if (identical(cache.activeWals, active) && cache.revision == rev && cache.changes == chg) {
-      return cache;
-    }
-    final mem = <Wal>[];
-    final commitDisk = <Wal>[];
-    final transcriptReleased = <Wal>[];
-    final autoUpload = <Wal>[];
-    final clockRetry = <Wal>[];
-    walSliceBuildsForTesting++;
-    for (final wal in active) {
-      final storage = wal.storage;
-      if (storage == WalStorage.mem) {
-        mem.add(wal);
-      } else if (storage == WalStorage.disk && !wal.holdForUser && (!wal.onDeviceOnly || wal.isLinkedAudioKept)) {
-        final status = wal.status;
-        if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
-          commitDisk.add(wal);
-        } else if (wal.releasedByTranscriptOnly) {
-          transcriptReleased.add(wal);
-        }
-        if (wal.canAttemptCloudUpload && (status == WalStatus.uploadRejected || wal.retryCount < walMaxAutoRetries)) {
-          autoUpload.add(wal);
-        }
-      }
-      if (storage == WalStorage.disk &&
-          !wal.onDeviceOnly &&
-          !wal.holdForUser &&
-          (wal.status == WalStatus.miss || wal.status == WalStatus.uploadRejected)) {
-        clockRetry.add(wal);
-      }
-    }
-    cache
-      ..activeWals = active
-      ..revision = rev
-      ..changes = chg
-      ..memWals = mem
-      ..commitDiskWals = commitDisk
-      ..transcriptReleasedWals = transcriptReleased
-      ..autoUploadCandidates = autoUpload
-      ..clockRetryWals = clockRetry
-      ..pendantValid = false;
-    return cache;
-  }
+  WalActiveSlices _walSlices() => (_activeWalSlices[this] ??= WalActiveSlices(_indexInventory))..sync(_activeWals);
 
-  List<Wal> _memWals() => _walSlices().memWals;
-  List<Wal> _commitCandidateDiskWals() => _walSlices().commitDiskWals;
-  List<Wal> _transcriptReleasedWals() => _walSlices().transcriptReleasedWals;
-  List<Wal> _autoUploadCandidateWals() => _walSlices().autoUploadCandidates;
+  // Live views: read them before the next await, and change no row of the ledger while iterating.
+  Iterable<Wal> _memWals() => _walSlices().mem;
+  Iterable<Wal> _commitCandidateDiskWals() => _walSlices().commitDisk;
+  Iterable<Wal> _transcriptReleasedWals() => _walSlices().transcriptReleased;
+  Iterable<Wal> _autoUploadCandidateWals() => _walSlices().autoUpload;
 
-  int _countPendantBuffered() {
-    if (!_hasPendantDeviceId) return 0;
-    final cache = _walSlices();
-    final deviceId = _deviceId;
-    if (!cache.pendantValid || cache.pendantDeviceId != deviceId) {
-      var memCount = 0;
-      for (final wal in cache.memWals) {
-        if (wal.device == deviceId) memCount += wal.totalFrames;
-      }
-      cache
-        ..pendantDeviceId = deviceId
-        ..pendantMemFrames = memCount
-        ..pendantValid = true;
-    }
-    return _trackedFrames.threeByteKeyCount + cache.pendantMemFrames;
-  }
+  int _countPendantBuffered() =>
+      _hasPendantDeviceId ? _trackedFrames.threeByteKeyCount + _walSlices().memFrames(_deviceId!) : 0;
 }
 
 extension PendantBufferPolicyTesting on LocalWalSyncImpl {
@@ -381,6 +283,33 @@ class WalRetentionRisk {
   /// freed now. The count cap never refuses a frame: under it audio stays durably admitted and a
   /// parked uplink (locked_uplink_park) keeps uploading only in its bursts.
   bool get refusesAudio => reason != countCapReason;
+}
+
+extension _DrainWaits on LocalWalSyncImpl {
+  /// When a refused row's next daily or weekly retry comes due, for a row the drain may not send yet.
+  int _refusalRetryAt(Wal wal, int nowSeconds) {
+    if (wal.status != WalStatus.uploadRejected || wal.uploadRefusalLastAttemptAt == 0) {
+      return SyncUploadDrain.untilChanged;
+    }
+    for (final interval in const [86400, 7 * 86400]) {
+      final at = wal.uploadRefusalLastAttemptAt + interval;
+      if (at > nowSeconds && wal.refusalRetryDue(at)) return at * 1000;
+    }
+    return SyncUploadDrain.untilChanged;
+  }
+
+  /// The earliest time a wait that holds [wal] now can end by itself. Early is safe (the drain only asks
+  /// again); late would leave sendable audio for a later pass.
+  int _waitEndsAt(Wal wal, WalCoverageTurn coverage, int nowSeconds) {
+    final group = recordingWaitGroupKey(wal);
+    final ends = [
+      coverage.nextChangeAt(LocalWalSyncImpl._coverageName(wal)),
+      _uploadGate.recordingWaitEndsAt(filePath: wal.filePath),
+      if (group != null) _uploadGate.recordingWaitEndsAt(recordingGroup: group),
+      if (wal.recordWaitHolds(nowSeconds)) wal.recordWaitUntil * 1000,
+    ].whereType<int>();
+    return ends.isEmpty ? SyncUploadDrain.untilChanged : max(ends.reduce(min), SyncUploadDrain.unbounded + 1);
+  }
 }
 
 /// The capture manifest is immutable per conversation, so claiming one for a
@@ -622,11 +551,11 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
 
   Future<bool> reserveClockRecoveryBudget(List<Wal> batch, int generation, int nowSeconds) async {
     if (walCaptureTimeClass(batch.first, nowSeconds) == WalCaptureTimeClass.unknown) return _isCurrent(generation);
-    // Only rows still waiting to upload can be unknown-clock candidates. The cached slice is rebuilt only when a
+    // Only rows still waiting to upload can be unknown-clock candidates. The cached slice changes only when a
     // tracked row changes, so a valid batch no longer visits the whole retained history (M5: 2.9% of locked CPU).
     // The clock class depends on now, so it is evaluated here, over the slice.
     final waiting = _walSlices()
-        .clockRetryWals
+        .clockRetry
         .where((wal) => walCaptureTimeClass(wal, nowSeconds) == WalCaptureTimeClass.unknown)
         .toList();
     if (waiting.isEmpty) return _isCurrent(generation);
@@ -731,10 +660,10 @@ final _walsByFilePath = Expando<({(WalTrackedList, int, int, int, int) key, Map<
 
 /// Lookup/proof helpers shared by native custody producers.
 extension UnacknowledgedDiskWals on LocalWalSyncImpl {
-  /// Audio on disk the server has not acknowledged: unsent rows and refused ones (a refusal may be
-  /// retried), whatever their start time, so a clock rollback or a refusal never frees budget.
-  Iterable<Wal> unacknowledgedDiskWals() => _wals.where(
-      (w) => w.storage == WalStorage.disk && (w.status == WalStatus.miss || w.status == WalStatus.uploadRejected));
+  /// Phone batch audio on disk the server has not acknowledged: the batch buffer's published usage. Unsent
+  /// and refused rows both count (a refusal may be retried), whatever their start time, so a clock rollback
+  /// or a refusal never frees budget. Kept as rows change: a buffer at budget asks for it all night (SCA-9445).
+  ({int files, int bytes}) get unacknowledgedBatchUsage => _walSlices().unacknowledgedBatch;
 }
 
 extension NativeCustodyInventory on LocalWalSyncImpl {

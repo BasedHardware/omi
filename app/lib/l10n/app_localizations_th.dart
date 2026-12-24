@@ -9304,6 +9304,28 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'กำลังปิดเครื่อง…';
 
   @override
+  String get deviceRecordingAfterSetup => 'หลังตั้งค่าเสร็จ กดปุ่ม Omi สองครั้งเพื่อเริ่มบันทึก';
+
+  @override
+  String get deviceRecordingAutomatic => 'เปิดตลอดเวลา';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi บันทึกเสียงอัตโนมัติ';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'ยืนยันสถานะการบันทึกไม่ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'ให้ Omi บันทึกเสียงเมื่อใด';
+
+  @override
+  String get deviceRecordingOnDemand => 'เมื่อต้องการ';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'เมื่อเชื่อมต่อกับโทรศัพท์แล้ว กดปุ่ม Omi สองครั้งเพื่อเริ่มหรือหยุดบันทึกเสียงชั่วคราว';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'ตั้งค่าการแตะสองครั้ง';
 
   @override

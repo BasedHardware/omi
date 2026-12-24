@@ -5,7 +5,7 @@ import base64
 import tempfile
 from datetime import datetime
 from itertools import chain
-from typing import IO, Any, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
+from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
@@ -17,6 +17,7 @@ from utils.retrieval.frame_request_storage import download_frame_request_pixels
 from database.users import get_people, get_user_profile
 from services.users.export_audio import ExportAudio
 from services.users import data_export_iterators as _export_iterators
+from services.users import data_export_registry as registry
 from services.users.data_export_iterators import (
     PortabilityScopedIterator,
     SpooledExportIterator,
@@ -40,88 +41,13 @@ JsonRecord = dict[str, Any]
 
 _iter_user_subcollection = _export_iterators.iter_user_subcollection
 _iter_user_nested_subcollection = _export_iterators.iter_user_nested_subcollection
+_iter_user_child_collections = _export_iterators.iter_user_child_collections
+_list_user_collections = _export_iterators.list_user_collections
 database_client = _export_iterators.database_client
 
 
 class PortabilityExportIncomplete(RuntimeError):
     """A retained user-data object could not be included in the export."""
-
-
-# Primary/user-visible task intelligence records. Derived projections, leases,
-# idempotency receipts, and outboxes are intentionally excluded: they are
-# implementation state, not additional user-authored product data.
-TASK_EXPORT_COLLECTIONS = (
-    'candidates',
-    'goals',
-    'workstreams',
-    'staged_tasks',
-    'task_recurrence_inbox',
-    'task_feedback',
-    'task_outcomes',
-    'task_interventions',
-    'task_attention_overrides',
-    'task_context_snapshots',
-    'task_open_loop_snapshots',
-    'chat_first_proactive_intents',
-    'chat_first_dead_letters',
-    'chat_first_deferrals',
-)
-
-# User-visible history/evidence nested beneath its owning Goal or Workstream.
-# Projection heads, mutation receipts, leases, and outboxes stay excluded as
-# rebuildable implementation state.
-TASK_NESTED_EXPORT_COLLECTIONS = (
-    ('goal_events', 'goals', 'events'),
-    ('goal_history', 'goals', 'goal_history'),
-    ('workstream_events', 'workstreams', 'events'),
-    ('workstream_artifact_refs', 'workstreams', 'artifact_refs'),
-    ('workstream_continuation_checkpoints', 'workstreams', 'continuation_checkpoints'),
-)
-
-# The daily memory sweep persists bounded model output in user-owned
-# subcollections. These rows contain transcript-derived candidates and must
-# be included in export even though they are not product-facing collections.
-MEMORY_SWEEP_EXPORT_COLLECTIONS = (
-    'daily_memory_sweep_sources',
-    'daily_memory_sweep_daily_summary_staged',
-    'daily_memory_sweep_onboarding_staged',
-    'daily_memory_sweep_model_invocations',
-)
-
-# JIT is user-visible product history, not disposable implementation state.
-# Export the content-free feedback and proactivity ledgers so a portability
-# export can reconstruct what was shown, reserved, and explicitly corrected.
-JIT_EXPORT_COLLECTIONS = (
-    'jit_trigger_feedback',
-    'jit_proactivity_events',
-    'jit_proactivity_daily_budgets',
-    'jit_proactivity_candidate_turns',
-)
-
-# Review decisions and corrections are retained user-owned memory history.
-# Pending/accepted rows can contain candidate text, evidence, corrections, and
-# explicit user reasons, so they belong in portability export rather than being
-# treated as rebuildable projections. Privacy-scrubbed rows remain portable as
-# content-free audit history.
-MEMORY_REVIEW_EXPORT_COLLECTIONS = (
-    'memory_review_queue',
-    'memory_corrections',
-)
-
-# Account-lifetime canonical ledger history and lineage authority. These rows
-# are retained independently of the user-facing MemoryDB projection and must
-# remain portable, including content-free tombstones and receipts.
-MEMORY_LEDGER_EXPORT_COLLECTIONS = (
-    'memory_items',
-    'memory_operations',
-    'memory_commits',
-    'memory_deletion_receipts',
-    'memory_source_replacements',
-    'memory_ledger_reopens',
-    'memory_lineage',
-    'memory_historical_overrides',
-    'memory_evidence',
-)
 
 
 # Lossless, explicitly-marked marker for a value JSON cannot represent natively.
@@ -330,6 +256,63 @@ def _filter_export_records(rows: Iterable[Mapping[str, Any]]) -> Generator[Mappi
             yield row
 
 
+def _section_rows(uid: str, path: str, whole: Collection[str]) -> Iterator[Mapping[str, Any]]:
+    """Every row of one declared collection, decoded as declared, without speech from outside ``whole``."""
+    entry = cast(registry.Export, registry.USER_COLLECTIONS[path])
+    parent, _, child = path.partition('/')
+    rows = _iter_user_nested_subcollection(uid, parent, child) if child else _iter_user_subcollection(uid, path)
+    decoded = (registry.decode_row(uid, entry, row) for row in rows)
+    return (row for item in decoded if (row := registry.without_cut_speech(entry, item, whole)) is not None)
+
+
+def _yield_section(name: str, sections: Mapping[str, Iterable[Mapping[str, Any]]]) -> Iterator[str]:
+    yield f'  {json.dumps(name)}: {{\n'
+    for index, (key, rows) in enumerate(sections.items()):
+        yield f"    {json.dumps(key)}: "
+        yield from _yield_json_array(rows)
+        yield ",\n" if index < len(sections) - 1 else "\n"
+    yield '  },\n'
+
+
+def _yield_nested_records(uid: str, found: set[str], conversation_ids: Sequence[str]) -> Iterator[str]:
+    """Walk every declared parent once, writing the subcollections that have no section of their own."""
+    yield '  "nested_records": [\n'
+    first = True
+    for parent in registry.PARENTS:
+        wanted = {
+            child
+            for child in registry.children(parent)
+            if getattr(registry.USER_COLLECTIONS[f'{parent}/{child}'], 'section', None) == 'nested_records'
+        }
+        # Deleted, cut, failed and quarantined conversations are not whole in the file, so nothing below them is.
+        rows = _iter_user_child_collections(
+            uid, parent, wanted, found, parent_ids=conversation_ids if parent == 'conversations' else None
+        )
+        for child, row in rows:
+            if row is None:
+                yield '\n'
+                continue
+            path = f'{parent}/{child}'
+            record = registry.decode_row(uid, cast(registry.Export, registry.USER_COLLECTIONS[path]), row)
+            if _is_hidden_export_record(record):
+                continue
+            if not first:
+                yield ",\n"
+            first = False
+            yield "    " + _dumps_record({**record, 'collection_path': path}, indent=4)
+    yield "\n  ]"
+
+
+def _export_manifest(found: set[str]) -> JsonRecord:
+    """What this user has that the file does not carry, by collection name only."""
+    return {
+        'left_out': {
+            path: reason for path in sorted(found) if isinstance(reason := registry.USER_COLLECTIONS.get(path), str)
+        },
+        'undeclared': sorted(path for path in found if path not in registry.USER_COLLECTIONS),
+    }
+
+
 def _iter_user_data_export_from_spool(
     uid: str, memories_spool: IO[str] | None, audio: ExportAudio | None = None, *, recheck: bool = False
 ) -> Iterator[str]:
@@ -363,6 +346,7 @@ def _iter_user_data_export_from_spool(
     )
     claim_status_cache: dict[str, str] = {}
     anchor_by_device: dict[str, datetime | None] = {}
+    whole_conv_ids: list[str] = []
 
     def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
@@ -458,6 +442,9 @@ def _iter_user_data_export_from_spool(
             if not first:
                 yield ",\n"
             first = False
+            # Below or beside a cut conversation, no raw transcript, quote or correction has a trustworthy boundary.
+            if visible.row is conv and isinstance(conv_id, str) and conv_id:
+                whole_conv_ids.append(conv_id)
             yield "    " + _dumps_record(visible.row, indent=4)
     finally:
         raw_conversations.close()
@@ -468,14 +455,13 @@ def _iter_user_data_export_from_spool(
             audio.complete = not incomplete
         return
 
+    whole = frozenset(whole_conv_ids)
+
     # Durable JIT receipts are user data too. They contain no pixels, but the
     # bounded derived vision description and lifecycle metadata remain part of
     # an exhaustive portability export.
-    for collection_name, export_name in (
-        ("frame_vision_receipts", "frame_vision_receipts"),
-        ("conversation_keyframe_jobs", "conversation_keyframe_jobs"),
-    ):
-        rows = _iter_user_subcollection(uid, collection_name)
+    for export_name, path in registry.section('top').items():
+        rows = iter(_section_rows(uid, path, whole))
         first_row = next(rows, None)
         if first_row is not None:
             yield f'  "{export_name}": '
@@ -496,28 +482,20 @@ def _iter_user_data_export_from_spool(
             yield chunk
     yield ',\n'
 
-    yield '  "memory_review_data": {\n'
-    for index, collection_name in enumerate(MEMORY_REVIEW_EXPORT_COLLECTIONS):
-        yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
-        yield ",\n" if index < len(MEMORY_REVIEW_EXPORT_COLLECTIONS) - 1 else "\n"
-    yield '  },\n'
-
-    yield '  "memory_ledger_data": {\n'
-    for index, collection_name in enumerate(MEMORY_LEDGER_EXPORT_COLLECTIONS):
-        yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
-        yield ",\n" if index < len(MEMORY_LEDGER_EXPORT_COLLECTIONS) - 1 else "\n"
-    yield '  },\n'
+    for section_name in ('memory_review_data', 'memory_ledger_data'):
+        yield from _yield_section(
+            section_name,
+            {
+                key: _filter_export_records(_section_rows(uid, path, whole))
+                for key, path in registry.section(section_name).items()
+            },
+        )
 
     # JIT rows are content-free control/history records, but remain part of
     # the user's retained product history and therefore must be portable.
-    yield '  "jit_data": {\n'
-    for index, collection_name in enumerate(JIT_EXPORT_COLLECTIONS):
-        yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_iter_user_subcollection(uid, collection_name))
-        yield ",\n" if index < len(JIT_EXPORT_COLLECTIONS) - 1 else "\n"
-    yield '  },\n'
+    yield from _yield_section(
+        'jit_data', {key: _section_rows(uid, path, whole) for key, path in registry.section('jit_data').items()}
+    )
 
     # Soft-dismissed people stay in the user's portable archive even though
     # normal product and MCP reads hide them.
@@ -532,27 +510,14 @@ def _iter_user_data_export_from_spool(
     yield from _yield_json_array(iter_all_action_items(uid))
     yield ",\n"
 
-    yield '  "task_data": {\n'
-    task_export_sections = [
-        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
-        for collection_name in TASK_EXPORT_COLLECTIONS
-    ]
-    task_export_sections.extend(
-        (
-            export_name,
-            _filter_export_records(_iter_user_nested_subcollection(uid, parent_collection_name, child_collection_name)),
+    for section_name in ('task_data', 'other_data'):
+        yield from _yield_section(
+            section_name,
+            {
+                key: _filter_export_records(_section_rows(uid, path, whole))
+                for key, path in registry.section(section_name).items()
+            },
         )
-        for export_name, parent_collection_name, child_collection_name in TASK_NESTED_EXPORT_COLLECTIONS
-    )
-    task_export_sections.extend(
-        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
-        for collection_name in MEMORY_SWEEP_EXPORT_COLLECTIONS
-    )
-    for index, (collection_name, records) in enumerate(task_export_sections):
-        yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(records)
-        yield ",\n" if index < len(task_export_sections) - 1 else "\n"
-    yield "  },\n"
 
     yield '  "chat_messages": [\n'
     first = True
@@ -674,6 +639,11 @@ def _iter_user_data_export_from_spool(
             yield from _yield_json_array(chain((first_frame,), frame_rows))
     finally:
         frame_rows.close()
+
+    found = set(_list_user_collections(uid))
+    yield ",\n"
+    yield from _yield_nested_records(uid, found, whole_conv_ids)
+    yield ',\n  "export_manifest": ' + _dumps(_export_manifest(found), indent=2)
 
     yield "\n"
 

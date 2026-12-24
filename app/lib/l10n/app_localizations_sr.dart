@@ -9359,6 +9359,29 @@ class AppLocalizationsSr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Искључивање…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'Након подешавања двапут притисните дугме на уређају Omi да бисте почели снимање.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Увек укључено';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi снима аутоматски.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Није могуће потврдити стање снимања. Проверите везу и покушајте поново.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Када да Omi снима?';
+
+  @override
+  String get deviceRecordingOnDemand => 'По потреби';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Кад је телефон повезан, двапут притисните дугме на уређају Omi за почетак или паузу снимања.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Прилагодите двоструки додир';
 
   @override

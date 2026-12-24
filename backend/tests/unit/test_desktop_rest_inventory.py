@@ -301,8 +301,8 @@ def test_conversation_id_hydration_backfills_legacy_missing_ids():
     helper_end = source.index('# **************************************', helper_start)
     helper_source = source[helper_start:helper_end]
 
-    assert "data.setdefault('id', doc.id)" in helper_source
-    assert "conversations_by_id[str(data['id'])] = data" in helper_source
+    assert "data['id'] = doc.id" in helper_source
+    assert "conversations_by_id[doc.id] = data" in helper_source
 
 
 def test_desktop_rest_inventory_is_nonempty():

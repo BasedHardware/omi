@@ -837,10 +837,6 @@ overlay:
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
-          # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
-          # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
-          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: 'shadow', category: rollout}
-          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
@@ -1697,6 +1693,14 @@ overlay:
             category: rollout
           DREAM_AGENT_TOKENS_PER_MINUTE:
             value: '2000000'
+            category: rollout
+          # SCA-3654: Dream evidence-reuse shadow on a stable percent of Dream-eligible owners (David 2026-12-20).
+          # Measurement only: live results stay authoritative and the stored state is fingerprints plus vote booleans.
+          # Rollback: MODE 'off' stops the comparison; PERCENT '0' selects no owner.
+          # Production runs about 17 qualifying scheduled passes a day (Dec 14-20 telemetry), so N starts at 100.
+          DREAM_EVIDENCE_REUSE_MODE: {value: 'shadow', category: rollout}
+          DREAM_EVIDENCE_REUSE_PERCENT:
+            value: '100'
             category: rollout
           DREAM_AGENT_CANARY_UID:
             value: dream-canary-prod-01

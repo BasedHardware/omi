@@ -3,7 +3,7 @@
  * the Firebase-authed axios client for POST/GET, and the main-process SQLite
  * outbox rows via window.omi.updateLocalConversationSync.
  */
-import axios from 'axios'
+import axios, { type AxiosRequestConfig } from 'axios'
 import { omiApi } from '../apiClient'
 import { auth } from '../firebase'
 import { getPreferences } from '../preferences'
@@ -32,15 +32,6 @@ const RETRYABLE: ConversationSyncState[] = ['pending', 'posting', 'failed', 'unc
 // 'unconfirmed' (the app died mid-POST: ambiguous by definition).
 const inFlight = new Set<string>()
 
-// Aborts this window's uploads when sign-out is about to delete their recordings.
-let uploads = new AbortController()
-
-/** Stop every upload in flight here, including one waiting to retry. */
-export function cancelUploads(): void {
-  uploads.abort()
-  uploads = new AbortController()
-}
-
 /** Classify an axios failure for the outbox: an HTTP error RESPONSE proves the
  * server did not create the conversation (→ definite, safe to re-post); no
  * response (timeout / connection drop) is ambiguous. */
@@ -58,11 +49,15 @@ function classifyPostError(e: unknown): SyncFailure {
 async function postFromSegments(
   req: FromSegmentsRequest,
   owner: string | undefined,
-  signal: AbortSignal
+  ticket: number | null
 ): Promise<{ id: string }> {
   let id: string | undefined
-  // A retry waits, then signs with the current account: never send to a different one.
-  const config = { signal, __canSend: () => auth.currentUser?.uid === owner }
+  // A retry waits, then signs with the current account: never send to a different one,
+  // or once sign-out has paused uploads.
+  const config: AxiosRequestConfig & { __canSend: () => Promise<boolean> } = {
+    __canSend: async () =>
+      (await window.omi.mayUpload(ticket)) && auth.currentUser?.uid === owner
+  }
   try {
     const r = await omiApi.post<{ id?: string }>(FROM_SEGMENTS_PATH, req, config)
     id = r.data?.id
@@ -112,7 +107,7 @@ async function driveOutbox(
   manual: boolean
 ): Promise<SyncOutcome> {
   const owner = auth.currentUser?.uid
-  const { signal } = uploads
+  let ticket: number | null = null
   const original = row.segments ?? []
   const segments = recordingRecoveryEnabled() ? compactSegments(original) : original
   const compacted = segments !== original
@@ -126,7 +121,7 @@ async function driveOutbox(
       cloudId: row.cloudId
     },
     {
-      post: (req) => postFromSegments(req, owner, signal),
+      post: (req) => postFromSegments(req, owner, ticket),
       listRecent: listRecentCloud,
       persist: (id, patch) =>
         window.omi.updateLocalConversationSync(
@@ -136,10 +131,13 @@ async function driveOutbox(
             : patch
         ),
       // Reset the attempt cap only when the manual retry wins the database claim.
-      claim: (id) => window.omi.claimConversationForPosting(id, manual)
+      claim: async (id) => {
+        ticket = await window.omi.beginUpload()
+        return ticket !== null && window.omi.claimConversationForPosting(id, manual)
+      }
     },
     getPreferences().language
-  )
+  ).finally(() => (ticket === null ? undefined : window.omi.endUpload()))
   if (compacted && out.status !== 'skipped') {
     trackRecordingRecovery(
       {

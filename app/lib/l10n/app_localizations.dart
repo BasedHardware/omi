@@ -17379,6 +17379,48 @@ abstract class AppLocalizations {
   /// **'Turning off…'**
   String get deviceOnboardingStatusTurningOff;
 
+  /// Manual recording summary. The physical button works after leaving the tutorial.
+  ///
+  /// In en, this message translates to:
+  /// **'After setup, double tap Omi to start recording.'**
+  String get deviceRecordingAfterSetup;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Always on'**
+  String get deviceRecordingAutomatic;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi records automatically.'**
+  String get deviceRecordingAutomaticHint;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t confirm the recording state. Check your connection and try again.'**
+  String get deviceRecordingChoiceFailed;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'When should Omi record?'**
+  String get deviceRecordingChoiceTitle;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand'**
+  String get deviceRecordingOnDemand;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'With your phone connected, double tap Omi to start or pause.'**
+  String get deviceRecordingOnDemandHint;
+
   /// Tutorial step 4 title — configure the device double-tap action
   ///
   /// In en, this message translates to:

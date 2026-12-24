@@ -9342,6 +9342,28 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Slukker…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Tryk to gange på Omi efter opsætningen for at starte optagelsen.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Altid slået til';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi optager automatisk.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Kunne ikke bekræfte optagelsens status. Tjek forbindelsen, og prøv igen.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Hvornår skal Omi optage?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Efter behov';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Når telefonen er tilsluttet, kan du trykke to gange på Omis knap for at starte eller sætte optagelsen på pause.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Tilpas dobbelttryk';
 
   @override

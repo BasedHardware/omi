@@ -9344,6 +9344,29 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Vypína sa…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Po nastavení spustíte nahrávanie dvojitým stlačením tlačidla Omi.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vždy zapnuté';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi nahráva automaticky.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Stav nahrávania sa nepodarilo potvrdiť. Skontrolujte pripojenie a skúste to znova.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kedy má Omi nahrávať?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Podľa potreby';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Keď je telefón pripojený, dvojitým stlačením tlačidla na Omi spustíte alebo pozastavíte nahrávanie.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Prispôsobiť dvojité ťuknutie';
 
   @override

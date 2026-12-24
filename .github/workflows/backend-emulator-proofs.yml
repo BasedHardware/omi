@@ -21,7 +21,7 @@ name: Backend Emulator Proofs
 # 50213151646: 1288s of proofs), the longest required check in the queue. A
 # scope job decides once; one proof job runs the three deals of
 # run-emulator-proofs.sh (EMULATOR_PROOF_SHARD) side by side, each with its
-# own emulator and Redis, then the proofs that assert elapsed time; and the lightweight gate job carries the required
+# own emulator and Redis, after the proofs that assert elapsed time; and the lightweight gate job carries the required
 # check name and fails closed unless the scope job succeeded and every deal
 # passed (or the change is out of scope and the proofs were skipped). Until
 # 2026-12-22 each deal had its own four-core runner and ran one proof at a
@@ -40,7 +40,7 @@ on:
   # proofs" check always reports; the scope job answers "does not apply" there.
   # A `paths` filter or a job skipped on pull requests would leave the check
   # absent or merely skipped (#27478, SCA-6392). For a merge group the scope is
-  # the `emulator-proofs` preset in .github/actions/ci-tier/backend_unit_scope.py.
+  # affected proofs plus the protected floor in select_emulator_proofs.py.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -67,11 +67,12 @@ jobs:
     if: >-
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Backend emulator proofs scope
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' && 'ubuntu-slim' || 'ubuntu-latest' }}
     # Checkout and its recovery (10 + 10) and the diff (3).
     timeout-minutes: 30
     outputs:
       applies: ${{ steps.pull-request-scope.outputs.applies || steps.scope.outputs.applies }}
+      paths: ${{ steps.scope.outputs.paths }}
 
     steps:
       - id: pull-request-scope
@@ -184,19 +185,19 @@ jobs:
         # Every path the group adds to the base branch, not only the last
         # entry's own diff: this commit's checks merge the entries ahead of it.
         run: bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
-      # Anything unresolved applies, and the proof job stays skipped only on a
-      # literal false.
       - id: scope
         if: github.event_name == 'merge_group'
-        name: Decide whether the emulator proofs apply
+        name: Pass merge-group paths to the proof checkout
         env:
-          EVENT_NAME: ${{ github.event_name }}
           CHANGED_FILES_FILE: ${{ steps.merge-group-diff.outputs.changed_files_file }}
+          EMULATOR_AFFECTED_ONLY: ${{ vars.EMULATOR_AFFECTED_ONLY || 'on' }}
         run: |
-          python3 .github/actions/ci-tier/backend_unit_scope.py \
-            --workflow .github/workflows/backend-emulator-proofs.yml \
-            --paths-preset emulator-proofs \
-            --merge-group-filter pull_request
+          echo "applies=true" >> "$GITHUB_OUTPUT"
+          # Preserve NUL delimiters. Oversized diffs, missing output and the
+          # kill switch all leave the proof runner on its full-suite default.
+          if [[ "$EMULATOR_AFFECTED_ONLY" == on && $(wc -c < "$CHANGED_FILES_FILE") -le 49152 ]]; then
+            echo "paths=$(base64 < "$CHANGED_FILES_FILE" | tr -d '\n')" >> "$GITHUB_OUTPUT"
+          fi
 
   # Never on a pull request. Elsewhere a missing scope output (nightly
   # workflow_call has no diff) means the proofs apply, so they skip on a literal
@@ -279,6 +280,15 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
+
+      - name: Select affected and protected emulator proofs
+        id: proofs
+        if: github.event_name == 'merge_group' && needs.scope.outputs.paths != ''
+        env:
+          GROUP_PATHS: ${{ needs.scope.outputs.paths }}
+        run: |
+          printf '%s' "$GROUP_PATHS" | base64 --decode > "$RUNNER_TEMP/group-paths.nul"
+          python3 backend/scripts/select_emulator_proofs.py "$RUNNER_TEMP/group-paths.nul" >> "$GITHUB_OUTPUT"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
@@ -425,9 +435,11 @@ jobs:
       # its config, runs the command, and shuts down -- so a failing proof cannot
       # leave a stray emulator holding the port. Each deal has its own emulator and
       # Redis, the two services proofs share, as when each deal had its own runner.
-      # Proofs that assert elapsed time then run with the runner to themselves.
+      # Proofs that assert elapsed time run first with the runner to themselves.
       # Every deal runs to the end, so one red proof does not hide another.
       - name: Run emulator proofs
+        env:
+          EMULATOR_PROOF_SELECTION: ${{ steps.proofs.outputs.selection }}
         run: |
           # Download the emulator once; concurrent first starts would race for it.
           firebase setup:emulators:firestore
@@ -451,6 +463,11 @@ jobs:
               'bash backend/scripts/run-emulator-proofs.sh'
           )
           failed=0
+          # The roughly 290s timing deal must run alone to avoid load-sensitive failures.
+          if ! run_deal timing 8088; then
+            echo "::error::emulator timing proofs failed"
+            failed=1
+          fi
           pids=()
           for deal in 1 2 3; do
             run_deal "$deal/3" "$(( 8084 + deal ))" > "$RUNNER_TEMP/proof-deal-$deal.log" 2>&1 &
@@ -465,10 +482,6 @@ jobs:
               failed=1
             fi
           done
-          if ! run_deal timing 8088; then
-            echo "::error::emulator timing proofs failed"
-            failed=1
-          fi
           exit "$failed"
 
   # The required check (ruleset 28966904): its name must stay exactly

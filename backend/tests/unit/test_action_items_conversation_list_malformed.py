@@ -13,6 +13,8 @@ import importlib.util
 import os
 import sys
 import types
+
+import pytest
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -109,6 +111,13 @@ finally:
     _restore_stubbed_modules(_stubbed_modules_snapshot)
     if _remove_python_multipart_stub:
         sys.modules.pop('python_multipart', None)
+
+
+@pytest.fixture(autouse=True)
+def _visible_sources(monkeypatch):
+    # The import finder above replaces every utility with a mock.
+    monkeypatch.setattr(ai_mod, 'removed_action_item_sources', lambda uid, ids: set())
+    monkeypatch.setattr(ai_mod, 'visible_action_items', lambda uid, rows, **kwargs: rows)
 
 
 def _valid(aid, completed=False):

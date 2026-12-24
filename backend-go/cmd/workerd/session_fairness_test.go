@@ -26,10 +26,10 @@ func TestPublishPassSkipsParkedPrefixAndSweepsExpired(t *testing.T) {
 	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
 	now := time.Now()
 	for i := 1; i <= 32; i++ {
-		s.records.park(sessionprivacy.PublicationTarget{UID: "owner", ID: strconv.Itoa(i)}, now)
+		s.records.park(sessionprivacy.PublicationCandidate{UID: "owner", ID: strconv.Itoa(i)}, now)
 	}
 	stale := sessionprivacy.PublicationTarget{UID: "owner", ID: "gone"}
-	s.records.park(stale, now.Add(-2*recordHandoffPark))
+	s.records.park(sessionprivacy.PublicationCandidate{PublicationTarget: stale}, now.Add(-2*publicationForget))
 	if err := s.publish(ctx); err != nil {
 		t.Fatal(err)
 	}

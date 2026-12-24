@@ -9381,6 +9381,29 @@ class AppLocalizationsKn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'ಆಫ್ ಆಗುತ್ತಿದೆ…';
 
   @override
+  String get deviceRecordingAfterSetup => 'ಸೆಟಪ್ ನಂತರ ರೆಕಾರ್ಡಿಂಗ್ ಪ್ರಾರಂಭಿಸಲು Omi ಬಟನ್ ಅನ್ನು ಎರಡು ಬಾರಿ ಒತ್ತಿರಿ.';
+
+  @override
+  String get deviceRecordingAutomatic => 'ಯಾವಾಗಲೂ ಆನ್';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ಸ್ವಯಂಚಾಲಿತವಾಗಿ ರೆಕಾರ್ಡ್ ಮಾಡುತ್ತದೆ.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'ರೆಕಾರ್ಡಿಂಗ್ ಸ್ಥಿತಿಯನ್ನು ಖಚಿತಪಡಿಸಲಾಗಲಿಲ್ಲ. ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi ಯಾವಾಗ ರೆಕಾರ್ಡ್ ಮಾಡಬೇಕು?';
+
+  @override
+  String get deviceRecordingOnDemand => 'ಅಗತ್ಯವಿದ್ದಾಗ';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'ಫೋನ್ ಸಂಪರ್ಕದಲ್ಲಿದ್ದಾಗ, ರೆಕಾರ್ಡಿಂಗ್ ಪ್ರಾರಂಭಿಸಲು ಅಥವಾ ವಿರಾಮಗೊಳಿಸಲು Omi ಬಟನ್ ಅನ್ನು ಎರಡು ಬಾರಿ ಒತ್ತಿ.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'ಡಬಲ್ ಟ್ಯಾಪ್ ಕಸ್ಟಮೈಸ್ ಮಾಡಿ';
 
   @override

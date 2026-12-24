@@ -46,9 +46,8 @@ func (s Store) checkedMergeSource(ctx context.Context, a queue.Admitting, claim 
 		if !slices.Equal(sources, claim.Sources) || !slices.Contains(sources, id) {
 			return finalization.ErrInvalid
 		}
-		var source docstore.Ref
-		var sourceErr error
-		source, found, sourceErr = readMergeCleanupSource(tx, claim, id)
+		source, data, sourceErr := readMergeCleanupSource(tx, claim, id)
+		found = data != nil
 		if sourceErr != nil || !found || !remove {
 			return sourceErr
 		}
@@ -56,7 +55,9 @@ func (s Store) checkedMergeSource(ctx context.Context, a queue.Admitting, claim 
 		if err != nil {
 			return err
 		}
-		if err := tx.Set(marker, document{"conversation_id": id, "deleted_at": now, "sync_merged_into": claim.Target}); err != nil {
+		payload := docstore.ConversationTombstone(id, data, now)
+		payload["sync_merged_into"] = claim.Target
+		if err := tx.Set(marker, payload); err != nil {
 			return err
 		}
 		return tx.Delete(source)
@@ -95,37 +96,37 @@ func checkSealedMerge(tx *docstore.Tx, claim finalization.MergeJob, row document
 	return mergeSources(row)
 }
 
-func readMergeCleanupSource(tx *docstore.Tx, claim finalization.MergeJob, id string) (docstore.Ref, bool, error) {
+func readMergeCleanupSource(tx *docstore.Tx, claim finalization.MergeJob, id string) (docstore.Ref, document, error) {
 	path, err := conversationRef(finalization.Ref{Owner: claim.Owner, ID: id})
 	if err != nil {
-		return path, false, err
+		return path, nil, err
 	}
 	var row document
 	found, err := tx.Get(path, &row)
 	if err != nil || !found {
-		return path, false, err
+		return path, nil, err
 	}
 	if field[bool](row, "deleted") && field[string](row, "sync_merged_into") == claim.Target {
-		return path, false, nil
+		return path, nil, nil
 	}
 	if field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[bool](row, "is_locked") ||
 		field[string](row, "merge_job_id") != claim.ID || field[string](row, "transcript_corrections_moved_to") != claim.Target {
-		return path, false, finalization.ErrStale
+		return path, nil, finalization.ErrStale
 	}
 	tombstone, err := docstore.Doc("users", claim.Owner, "deleted_conversations", id)
 	if err != nil {
-		return path, false, err
+		return path, nil, err
 	}
 	var marker document
 	deleted, err := tx.Get(tombstone, &marker)
 	if err != nil {
-		return path, false, err
+		return path, nil, err
 	}
 	if deleted {
-		return path, false, finalization.ErrStale
+		return path, nil, finalization.ErrStale
 	}
 
-	return path, true, nil
+	return path, row, nil
 }
 
 // CompleteMergeCleanup closes a sealed job only when no owned sources remain.
@@ -141,11 +142,11 @@ func (s Store) CompleteMergeCleanup(ctx context.Context, a queue.Admitting, clai
 			return err
 		}
 		for _, id := range sources {
-			_, found, checkErr := readMergeCleanupSource(tx, claim, id)
+			_, source, checkErr := readMergeCleanupSource(tx, claim, id)
 			if checkErr != nil {
 				return checkErr
 			}
-			if found {
+			if source != nil {
 				return finalization.ErrStale
 			}
 		}
