@@ -32,7 +32,7 @@ def eligible(row):
     )
 
 
-def card_patch(card, rid):
+def card_patch(card):
     patch = {'v3_process_failed': False, 'v3_process_failure_reason': None, 'summary_retryable': False}
     end, through = card.get('finished_at'), card.get('summary_covers_through')
     if card.get('v3_notes_written') and isinstance(end, datetime) and isinstance(through, datetime) and through >= end:
@@ -43,9 +43,8 @@ def card_patch(card, rid):
         'v3_process_pending': True,
         'v3_process_attempts': 0,
         'v3_process_retry_after': None,
-        # The background processor reuses coverage even without a notes receipt.
+        # The ordinary pass writes no notes for a card it reads as covered.
         'summary_covers_through': None,
-        'v3_retry_recording': rid,
     }
 
 
@@ -75,14 +74,12 @@ def release(tx, ref, uid, row, now, limited):
     return changes
 
 
-def _changes(tx, ref, uid, row, now):
-    """Return staged updates. The caller commits these with the claim, including in Retry All."""
-    client = get_firestore_client()
-    rid = ref.id
-    job_id = row.get('finalization_job_id')
+def _refused(tx, client, uid, rid, row):
+    """Why this recording's failure must stay: another cause, another job, or a deletion."""
     if not can_release(row):
-        return []
-    job = client.collection(FINALIZATION_JOBS_COLLECTION).document(job_id).get(transaction=tx).to_dict() or {}
+        return True
+    job = client.collection(FINALIZATION_JOBS_COLLECTION).document(row['finalization_job_id'])
+    job = job.get(transaction=tx).to_dict() or {}
     if (
         job.get('status') != 'dead_letter'
         or job.get('uid') != uid
@@ -91,52 +88,70 @@ def _changes(tx, ref, uid, row, now):
         or job.get('finalization_revision') != row.get('finalization_revision')
         or job.get('last_failure_code') not in SUMMARY_RETRYABLE_FAILURE_CODES
     ):
-        return []
+        return True
     try:
         assert_batch_write_allowed(client, tx, uid, conversation_ids=[rid], live=True, allow_token_mint=False)
     except BatchPrivacyBlocked:
+        return True
+    return False
+
+
+def _owes_notes(card):
+    return (
+        eligible(card)
+        and card.get('v3_derived')
+        and card.get('v3_process_failed')
+        and card.get('v3_process_failure_reason') == 'transcription'
+        and not card.get('v3_process_pending')
+    )
+
+
+def _changes(tx, ref, uid, row, now):
+    """Return staged updates. The caller commits these with the claim, including in Retry All.
+
+    One card can hold several failed recordings, and any one of them keeps it failed. They are released together:
+    apart, each would wait for the others. A recording's failure is cleared only with all its cards at hand, because
+    nothing looks for them afterwards.
+    """
+    client = get_firestore_client()
+    if _refused(tx, client, uid, ref.id, row):
         return []
     hold = client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=tx)
     if (legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'):
         return []
 
-    ids = {c['conversation_id'] for c in row.get('claims') or [] if c.get('conversation_id')}
-    if not ids or len(ids) > MAX_CARDS:
-        return []
-    cards = {}
-    for snap in client.get_all([ref.parent.document(cid) for cid in ids], transaction=tx):
-        card = snap.to_dict() or {}
-        if (
-            eligible(card)
-            and card.get('v3_derived')
-            and not card.get('home_hidden')
-            and card.get('v3_process_failed')
-            and card.get('v3_process_failure_reason') == 'transcription'
-            and not card.get('v3_process_pending')
-            and rid in (card.get('v3_recording_ids') or [])
-        ):
-            cards[snap.reference.id] = card
-    if not cards:
-        return []
+    def load(ids):
+        snaps = client.get_all([ref.parent.document(i) for i in sorted(ids)], transaction=tx) if ids else []
+        return {snap.reference.id: snap.to_dict() or {} for snap in snaps}
+
+    released, blocked, seen, owed, fresh = {ref.id: row}, set(), {ref.id}, {}, {ref.id: row}
+    claimed = set()
+    while fresh:
+        ids = {c['conversation_id'] for r in fresh.values() for c in r.get('claims') or [] if c.get('conversation_id')}
+        ids -= claimed
+        claimed |= ids
+        if len(claimed) > MAX_CARDS:
+            return []
+        cards = {cid: card for cid, card in load(ids).items() if _owes_notes(card)}
+        owed.update(cards)
+        linked = load({r for card in cards.values() for r in card.get('v3_recording_ids') or []} - seen)
+        seen |= linked.keys()
+        failed = {r: source for r, source in linked.items() if policy.transcription_failed(source)}
+        fresh = {r: source for r, source in failed.items() if not _refused(tx, client, uid, r, source)}
+        released.update(fresh)
+        blocked |= {r for r, source in linked.items() if r not in fresh and (r in failed or not eligible(source))}
+
     tombstones = client.collection('users').document(uid).collection('deleted_conversations')
-    deleted = {
-        s.reference.id for s in client.get_all([tombstones.document(cid) for cid in cards], transaction=tx) if s.exists
-    }
-    others = {r for card in cards.values() for r in card['v3_recording_ids']} - {rid}
-    blocked = set()
-    if others:
-        for snap in client.get_all([ref.parent.document(r) for r in others], transaction=tx):
-            source = snap.to_dict() or {}
-            if not eligible(source) or policy.transcription_failed(source):
-                blocked.add(snap.reference.id)
-    candidates = [
-        cid for cid, card in cards.items() if cid not in deleted and not blocked.intersection(card['v3_recording_ids'])
-    ]
-    if not candidates:
-        return []
-    for snap in client.get_all([leases.lease_ref(client, uid, 'summary-' + cid) for cid in candidates], transaction=tx):
+    marks = client.get_all([tombstones.document(cid) for cid in sorted(owed)], transaction=tx) if owed else []
+    deleted = {snap.reference.id for snap in marks if snap.exists}
+    writable = {cid: c for cid, c in owed.items() if cid not in deleted and not blocked & set(c['v3_recording_ids'])}
+    if owed.keys() - deleted and not writable:
+        return []  # A recording this can't release still holds every card.
+    busy = [leases.lease_ref(client, uid, 'summary-' + cid) for cid in sorted(writable)]
+    for snap in client.get_all(busy, transaction=tx) if busy else []:
         if ((snap.to_dict() or {}).get('until') or now) > now:
             return []  # Leave the whole recording retryable while another writer owns a card.
-    return [(ref, {'finalization_status': 'completed', 'summary_retryable': False})] + [
-        (ref.parent.document(cid), card_patch(cards[cid], rid)) for cid in candidates
+    done = {'finalization_status': 'completed', 'summary_retryable': False}
+    return [(ref.parent.document(r), done) for r in released] + [
+        (ref.parent.document(cid), card_patch(card)) for cid, card in writable.items()
     ]

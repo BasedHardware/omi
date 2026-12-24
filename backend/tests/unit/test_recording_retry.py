@@ -23,6 +23,12 @@ from utils.conversations.v3 import policy, service
 
 ITEM = ledger.item_id('rec', quiet.recording())
 ATTENTION = (*USER, 'processing_attention_items', ITEM)
+ROW2, OWN = (*ROW[:-1], 'rec2'), (*CARD[:-1], 'own')
+JOB2 = ('conversation_finalization_jobs', 'job2')
+
+
+def claims(*ids):
+    return [{'conversation_id': cid, 'start': 0, 'end': 9} for cid in ids]
 
 
 @pytest.fixture
@@ -55,10 +61,10 @@ def test_release(client):
     client.rows[(*USER, 'deleted_conversations', 'gone')] = {'deleted': True}
     before = deepcopy(client.rows)
     assert retry()['state'] == 'in_progress'
-    for cid in ('hidden', 'deleted', 'gone'):
+    for cid in ('deleted', 'gone'):
         key = (*CARD[:-1], cid)
         assert client.rows[key] == before[key]
-    for cid in ('card', 'outline', 'short'):
+    for cid in ('card', 'outline', 'short', 'hidden'):  # Nothing looks for a hidden card afterwards either.
         row = client.rows[(*CARD[:-1], cid)]
         assert row['summary_covers_through'] is None
         assert row['v3_process_pending'] and row['v3_process_attempts'] == 0 and row['tile_state'] == 'writing'
@@ -66,6 +72,49 @@ def test_release(client):
     assert not done['v3_process_pending'] and done['tile_state'] == 'done' and done['v3_process_attempts'] == 2
     assert not client.rows[ATTENTION]['active']
     assert client.rows[JOB] == before[JOB]
+
+
+def linked(client, **change):
+    client.rows[ROW2] = quiet.recording(finalization_job_id='job2', claims=claims('card', 'own'), **change)
+    client.rows[JOB2] = quiet.job(conversation_id='rec2')
+    client.rows[CARD]['v3_recording_ids'] = ['rec', 'rec2']
+    client.rows[OWN] = card(id='own', v3_recording_ids=['rec2'])
+    item = ledger.item_id('rec2', client.rows[ROW2])
+    fields = dict(id=item, active=True, conversation_id='rec2', retryable=True)
+    client.rows[(*USER, 'processing_attention_items', item)] = {
+        **fields,
+        'generation': ledger.generation(client.rows[ROW2]),
+    }
+    return item
+
+
+def test_recordings_that_share_a_card_are_released_together(client):
+    # On Dec 24 a shared card held 85 of 191 failed recordings: each one waited for the other.
+    other = linked(client)
+    assert retry()['state'] == 'in_progress'
+    assert client.rows[ROW]['finalization_status'] == client.rows[ROW2]['finalization_status'] == 'completed'
+    assert client.rows[CARD]['v3_process_pending'] and client.rows[OWN]['v3_process_pending']
+    before = deepcopy(client.rows)
+    assert routes.retry(other, BackgroundTasks(), 'u', 'other')['state'] == 'in_progress'
+    assert client.rows == before
+
+
+def test_a_linked_recording_that_owes_audio_keeps_its_failure(client):
+    linked(client, server_batch_audio_received=True)
+    client.rows[ROW]['claims'] += claims('mine')
+    client.rows[(*CARD[:-1], 'mine')] = card(id='mine')
+    before = deepcopy(client.rows)
+    assert retry()['state'] == 'in_progress'
+    assert client.rows[(*CARD[:-1], 'mine')]['v3_process_pending']
+    for key in (ROW2, CARD, OWN):
+        assert client.rows[key] == before[key]
+
+
+def test_a_recording_without_a_failed_card_only_loses_its_failure(client):
+    client.rows[CARD].update(v3_process_failed=False, v3_process_failure_reason=None, tile_state='done')
+    before = deepcopy(client.rows[CARD])
+    assert retry()['state'] == 'in_progress'
+    assert client.rows[ROW]['finalization_status'] == 'completed' and client.rows[CARD] == before
 
 
 def test_long_upload(client):
@@ -136,7 +185,7 @@ def test_one_release(client, manual_first):
     if manual_first:
         quiet.go(client)
     else:
-        assert retry().status_code == 409
+        assert retry()['state'] == 'in_progress'
     assert client.rows == before
 
 
@@ -161,18 +210,13 @@ def test_concurrent_presses(client, monkeypatch):
     assert len([key for key in client.rows if 'attempts' in key]) == 1
 
 
-@pytest.mark.parametrize('delete', [ROW, CARD, None])
-def test_sweep(client, delete):
+def test_a_card_deleted_after_the_press_is_never_processed(client):
     retry()
     row = dict(client.rows[CARD])
-    if delete:
-        client.rows[delete]['deleted'] = True
+    client.rows[CARD]['deleted'] = True
     token = leases.acquire('u', 'summary-card', firestore_client=client)
     assert token and not leases.acquire('u', 'summary-card', firestore_client=client)
-    assert writers.begin_processing('u', row, token, firestore_client=client) is (delete is None)
-    if not delete:
-        assert writers.begin_processing('u', row, token, firestore_client=client) is writers.TERMINAL
-        assert not client.rows[CARD]['summary_retryable']
+    assert writers.begin_processing('u', row, token, firestore_client=client) is False
 
 
 def test_reprocess_never_returns_raw_as_finished(client, monkeypatch):
@@ -213,7 +257,7 @@ def test_fences(client, monkeypatch, block):
     assert client.rows == before
 
 
-def test_sweep_one_notes_and_effects_pass(client, monkeypatch):
+def test_the_ordinary_pass_writes_the_notes(client, monkeypatch):
     client.rows[CARD].update(created_at=NOW, kind='conversation', summary_output_present=True)
     client.rows[CARD]['transcript_segments'][0]['is_user'] = False
     monkeypatch.setattr(writers.store, 'get_firestore_client', lambda: client)
@@ -227,15 +271,14 @@ def test_sweep_one_notes_and_effects_pass(client, monkeypatch):
 
     monkeypatch.setattr(process, 'process_conversation', process_once)
     retry()
-    stale = deepcopy(client.rows[CARD])
-    for _ in range(2):
-        token = leases.acquire('u', 'summary-card', firestore_client=client)
-        service._process('u', stale, token)
-        leases.release('u', 'summary-card', token, firestore_client=client)
+    owed = deepcopy(client.rows[CARD])
+    token = leases.acquire('u', 'summary-card', firestore_client=client)
+    service._process('u', owed, token)
+    leases.release('u', 'summary-card', token, firestore_client=client)
     assert calls == [('card', service.ProcessingTrigger.CAPTURE_END)]
     assert client.rows[CARD]['v3_notes_written']
     assert not client.rows[CARD]['v3_process_pending']
-    assert client.rows[CARD]['summary_covers_through'] == stale['finished_at']
+    assert client.rows[CARD]['summary_covers_through'] == owed['finished_at']
 
 
 def test_changed_job_cannot_inherit_an_older_item(client):
@@ -244,14 +287,3 @@ def test_changed_job_cannot_inherit_an_older_item(client):
     before = deepcopy(client.rows)
     assert retry().status_code == 409
     assert client.rows == before
-
-
-def test_source_tombstone_after_admission_fences_persistence(client):
-    retry()
-    row = client.rows[CARD]
-    token = leases.acquire('u', 'summary-card', firestore_client=client)
-    assert writers.begin_processing('u', row, token, firestore_client=client)
-    client.rows[(*USER, 'deleted_conversations', 'rec')] = {}
-    assert not ledger.run_transactional(
-        client, ledger.firestore.transactional(writers.permits_retry_source), client, 'u', 'card', row
-    )

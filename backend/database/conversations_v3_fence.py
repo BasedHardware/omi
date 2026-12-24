@@ -5,8 +5,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from database.conversation_queue_flow import stage_conversation_flow
-from database.conversation_effect_fence import ConversationEffectFenced, require_conversation_not_tombstoned
-from models.finalization_owner import python_owns_finalization
 from typing import Any
 
 from utils.conversations.v3 import policy
@@ -114,29 +112,6 @@ def wake_repairs(uid, repairs):
             wake_native_manual_ready(uid, cid, revision, rearm=True)
 
 
-def permits_retry_source(transaction, client, uid, cid, derived):
-    """Check the recording again both before paid work and at notes persistence."""
-    rid = derived.get('v3_retry_recording')
-    if not rid:
-        return True
-    try:
-        require_conversation_not_tombstoned(transaction, client, uid, rid)
-        require_conversation_not_tombstoned(transaction, client, uid, cid)
-    except ConversationEffectFenced:
-        return False
-    ref = client.collection('users').document(uid).collection('conversations').document(rid)
-    source = ref.get(transaction=transaction).to_dict() or {}
-    return bool(
-        rid in (derived.get('v3_recording_ids') or [])
-        and not derived.get('is_deleted')
-        and source.get('recording')
-        and not any(source.get(k) for k in ('deleted', 'is_deleted', 'discarded', 'sync_merged_into', 'is_locked'))
-        and source.get('data_protection_level') != 'private'
-        and python_owns_finalization(source)
-        and not policy.transcription_failed(source)
-    )
-
-
 def permits_native_source(transaction, client, uid, derived, *, repairs=None):
     """Reject a stale native notes attempt and give its exact source back to the builder once.
 
@@ -186,8 +161,6 @@ def permits_native_source(transaction, client, uid, derived, *, repairs=None):
 
 
 def permits(transaction, client, uid, cid, derived, *, repairs=None):
-    if not permits_retry_source(transaction, client, uid, cid, derived):
-        return False
     fence = current()
     if fence is None:
         return permits_native_source(transaction, client, uid, derived, repairs=repairs)

@@ -390,7 +390,8 @@ def claim_in_transaction(
     )
     failed_recording = row.get('recording') and row.get('finalization_status') == 'dead_letter'
     if owned and row.get('recording') and attention_ref is not None and not failed_recording:
-        raise ClaimRejected('not_retryable')
+        # Released with a recording that shares its conversation: its notes are already on their way.
+        return {'operation_id': current_ref.id + ':linked', 'state': 'in_progress'}, False
     if failed_recording and recording_release is None:
         # Automatic summary retry cannot repair a recording or authorize its normal effects.
         raise ClaimRejected('not_retryable')
