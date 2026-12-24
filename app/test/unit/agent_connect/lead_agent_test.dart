@@ -58,6 +58,15 @@ void main() {
     expect(LeadAgentState.instance.isActive, isFalse);
   });
 
+  test('a key made elsewhere can lead, and its agent is found by key', () async {
+    FakeAgentBackend server(AppChannel channel) => FakeAgentBackend(
+        channel: channel, keys: {'Bot': used, 'Other': used}, manualKeys: {'Bot', 'Other'}, leadKeyId: 'key-Bot');
+    final connections = await server(AppChannel.beta).service().load();
+    expect(connections.leadAgent!.manualKeyId, 'key-Bot');
+    expect([for (final agent in connections.customAgents) agent.name], ['Bot'], reason: 'the other takes no voice');
+    expect((await server(AppChannel.store).service().load()).customAgents, isEmpty);
+  });
+
   test('the App Store build never asks for a Lead Agent or sets one', () async {
     final server = backend(channel: AppChannel.store, lead: 'key-OpenClaw');
     final service = server.service();

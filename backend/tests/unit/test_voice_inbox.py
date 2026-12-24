@@ -321,6 +321,8 @@ def test_guide_is_public_markdown_with_a_listener_that_compiles(db):
 
 def test_guide_asks_for_a_reply_that_quotes_the_received_test():
     test_section = VOICE_INBOX_GUIDE.split('## 3. Test it')[1].split('## Security')[0]
+    assert 'curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test' in test_section
+    assert 'Use `POST`, not `GET`' in test_section
     assert '`"ok": true` only means Omi sent the test' in test_section
     assert 'reply to the user in your own chat and quote what it received' in test_section
 

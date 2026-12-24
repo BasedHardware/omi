@@ -162,6 +162,14 @@ WantedBy=default.target
 ## 3. Test it
 
 With your listener or webhook running, call `POST /v1/mcp/voice-inbox/test`. It adds nothing to the user's chat.
+Use `POST`, not `GET`: a `GET` here returns 405.
+
+```bash
+curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test -H "Authorization: Bearer $OMI_API_KEY"
+```
+
+Each API key has its own delivery setup. Test with the key the user picks as their Lead Agent; if you
+set up a different key, tell the user that key's exact name.
 
 `"ok": true` only means Omi sent the test. It does not show that your handler received it or acted on it.
 

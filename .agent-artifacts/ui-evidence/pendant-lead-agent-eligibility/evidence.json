@@ -21,6 +21,13 @@
       "description": "Connected Muse sheet in light mode",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-manual-voice-key-ready.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent on TestFlight: a key made elsewhere, Grok bot hosted, shows Voice ready · Webhook under Other Agents",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
