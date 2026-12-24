@@ -9284,6 +9284,28 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'מכבה…';
 
   @override
+  String get deviceRecordingAfterSetup => 'בסיום ההגדרה, לחצו פעמיים על כפתור Omi כדי להתחיל להקליט.';
+
+  @override
+  String get deviceRecordingAutomatic => 'תמיד פעיל';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi מקליט אוטומטית.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'לא ניתן לאמת את מצב ההקלטה. בדקו את החיבור ונסו שוב.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'מתי Omi יקליט?';
+
+  @override
+  String get deviceRecordingOnDemand => 'לפי הצורך';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'כשהטלפון מחובר, לחצו פעמיים על הכפתור של Omi כדי להתחיל או להשהות את ההקלטה.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'התאמת הקשה כפולה';
 
   @override
@@ -17612,4 +17634,47 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
+
+  @override
+  String get leadAgentTitle => 'סוכן ראשי';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'הקש על התליון ודבר. $name מקבל את מה שאתה אומר ועונה בצ\'אט משלו.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל $name. כל מה שתגיד לפני כן ימתין לו.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'העתק פרומפט הגדרת קול';
+
+  @override
+  String get leadAgentStatusListening => 'ראשי · מאזין';
+
+  @override
+  String get leadAgentStatusWebhook => 'ראשי · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'ראשי · בתור אופליין';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'הקול מוכן';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'נשלח אל $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'נשלח אל $name · נמסר';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'נשלח אל $name · בתור';
+  }
 }

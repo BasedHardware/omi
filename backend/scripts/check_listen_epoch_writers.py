@@ -440,6 +440,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "(2) deleted patch (:88) only applies to merge sources fenced status=='merging' (review_overlay_merge.py:73); without a merge job, expected={} (:44); donors fenced deleted (:80)",
     ),
+    'backend/database/mobile_late_marker.py::mark_pending': _writer(
+        NOT_LIVE,
+        'Updates only recording_sessions/{sid}.mobile_late_upload after an expired lease. No conversation write.',
+    ),
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,
         'Deletes an empty in_progress row (fenced status in_progress/processing :313; transaction.delete :375)',
@@ -508,6 +512,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/action_items.py::_batch_mutation_response': _writer(
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
+    ),
+    'backend/routers/apps.py::create_app': _writer(
+        NOT_LIVE,
+        'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
     ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
@@ -846,7 +854,7 @@ def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
 
 def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
     lines = source.splitlines()
-    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    helpers: dict[str, ast.AST] = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     found = {}
     for name, unit in _units(tree):
         start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])

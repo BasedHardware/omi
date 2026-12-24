@@ -58,6 +58,9 @@ from pathlib import Path
 
 import yaml
 
+import verify_mobile_release_admission as ADMISSION
+from prepare_mobile_patch import RELEASE_TOOLING
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "mobile-app-checks.yml"
 BUILD_GRADLE_PATH = REPO_ROOT / "app" / "android" / "app" / "build.gradle"
@@ -73,6 +76,9 @@ POSTHOG_ANDROID_CLOSED_RANGE = "[3.51.0,4.0.0]"
 # preinstall the pinned NDK instead of relying on AGP's unretried download.
 NDK_JOBS = ("android-compile-smoke", "android-unit-tests", "android-emulator-checks")
 NDK_CACHE_WRITER = "android-emulator-checks"
+PR_ANDROID_CLAUSE = (
+    " || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')"
+)
 NDK_CACHE_PATH = "/usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}"
 NDK_CACHE_KEY = "${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}"
 NDK_INSTALL_RUN = 'install_android_ndk.py --ndk-version "$NDK_VERSION"'
@@ -510,9 +516,15 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 # Manual re-mint always runs the writer. For the other events,
                 # readers and the writer must use the same path selectors.
                 self.assertTrue(writer_condition.startswith(manual + " || "))
+                # Android Compile Smoke is the exception on pull requests: it
+                # does not run there (SCA-9202), so it only lacks that clause.
+                expected = without_manual(writer_condition)
+                if job_id == "android-compile-smoke":
+                    self.assertTrue(expected.endswith(PR_ANDROID_CLAUSE))
+                    expected = expected.removesuffix(PR_ANDROID_CLAUSE)
                 self.assertEqual(
                     without_manual(reader_condition),
-                    without_manual(writer_condition),
+                    expected,
                     f"{job_id}: its non-manual selectors differ from {NDK_CACHE_WRITER}'s",
                 )
 
@@ -568,6 +580,245 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 f"{path.relative_to(REPO_ROOT)}: the closed range "
                 f"{POSTHOG_ANDROID_CLOSED_RANGE} includes 4.0.0; use an exact 3.x pin",
             )
+
+
+class MobileReleaseWorkflowContractTests(unittest.TestCase):
+    """What release admission relies on in the workflow and its aggregate."""
+
+    def test_workflow_publishes_the_documented_aggregate_contract(self) -> None:
+        workflow = (REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
+        self.assertIn("name: Mobile Release Eligibility", workflow)
+        self.assertIn("if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}", workflow)
+        self.assertIn("success|skipped", workflow)
+        for job_id in (
+            "changes",
+            "generated-files",
+            "analyze-and-test",
+            "journeys-hermetic",
+            "android-compile-smoke",
+            "android-unit-tests",
+            "android-emulator-checks",
+            "ios-compile-check",
+            "dart-tests-kiritimati",
+            "dart-tests-pago-pago",
+        ):
+            self.assertIn(f"      - {job_id}", workflow)
+
+        parsed = yaml.safe_load(workflow)
+        queue_job = parsed["jobs"]["android-emulator-checks-merge-group"]
+        self.assertEqual(queue_job["name"], ADMISSION.ANDROID_QUEUE_CHECK_NAME)
+        self.assertEqual([step.get("name") for step in queue_job["steps"]].count(ADMISSION.ANDROID_EMULATOR_STEP), 1)
+        # OTA candidates retain the base workflow and its trigger contract in test_main_push_ci_economy.py.
+        for job_id in (
+            "journeys-hermetic",
+            "android-compile-smoke",
+            "android-unit-tests",
+            "dart-tests-kiritimati",
+            "dart-tests-pago-pago",
+        ):
+            with self.subTest(job_id=job_id):
+                condition = parsed["jobs"][job_id]["if"]
+                self.assertIn("merge_group", condition)
+                self.assertIn("workflow_dispatch", condition)
+        aggregate_env = parsed["jobs"]["mobile-release-eligibility"]["steps"][0]["env"]
+        for key in (
+            "JOURNEYS_EXPECTED",
+            "ANDROID_COMPILE_EXPECTED",
+            "ANDROID_UNIT_EXPECTED",
+            "DART_TIMEZONE_EXPECTED",
+        ):
+            with self.subTest(expected=key):
+                self.assertIn("merge_group", aggregate_env[key])
+                self.assertIn("workflow_dispatch", aggregate_env[key])
+        for job_id in ("dart-tests-kiritimati", "dart-tests-pago-pago"):
+            self.assertNotIn("github.event_name == 'push'", parsed["jobs"][job_id]["if"])
+        self.assertIn("workflow_dispatch", parsed["jobs"]["android-emulator-checks"]["if"])
+        self.assertIn("always()", parsed["jobs"]["mobile-release-eligibility"]["if"])
+        self.assertIn("github.event_name == 'schedule'", parsed["jobs"]["post-merge-failure-issues"]["if"])
+        self.assertNotIn("github.event_name == 'push'", parsed["jobs"]["post-merge-failure-issues"]["if"])
+
+        detect_changes = (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", detect_changes)
+        self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', detect_changes)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', detect_changes)
+        self.assertIn('FILES=$(scripts/changed-files "$DIFF_SPEC")', detect_changes)
+
+    def test_job_selection_matches_what_the_aggregate_requires(self) -> None:
+        jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text())["jobs"]
+        expected = jobs["mobile-release-eligibility"]["steps"][0]["env"]
+
+        def selected(condition: str, event: str, nightly: str = "", ref: str = "refs/heads/main") -> bool:
+            # Every path selector is true: an app change that owns all the lanes.
+            text = re.sub(r"needs\.changes\.outputs\.\w+", "'true'", condition.removeprefix("${{").removesuffix("}}"))
+            for name, value in (
+                ("needs.changes.result", "success"),
+                ("inputs.nightly_main_sha", nightly),
+                ("github.event_name", event),
+                ("github.ref", ref),
+            ):
+                text = text.replace(name, repr(value))
+            text = text.replace("!cancelled()", "True").replace("!startsWith(", "not startsWith(")
+            text = text.replace("&&", " and ").replace("||", " or ")
+            # A leftover name raises, so an unknown term fails the test.
+            return bool(eval(" ".join(text.split()), {"__builtins__": {}, "startsWith": str.startswith}))
+
+        everywhere = {"pull_request", "push", "schedule", "workflow_dispatch", "nightly"}
+        lanes = {
+            "android-compile-smoke": ("ANDROID_COMPILE_EXPECTED", everywhere - {"pull_request"}),
+            "android-unit-tests": ("ANDROID_UNIT_EXPECTED", everywhere),
+            "android-emulator-checks": ("EMULATOR_EXPECTED", everywhere),
+            "journeys-hermetic": ("JOURNEYS_EXPECTED", everywhere),
+            "dart-tests-kiritimati": ("DART_TIMEZONE_EXPECTED", everywhere - {"pull_request", "push"}),
+            "dart-tests-pago-pago": ("DART_TIMEZONE_EXPECTED", everywhere - {"pull_request", "push"}),
+        }
+        for job_id, (key, events) in lanes.items():
+            for event in sorted(everywhere):
+                with self.subTest(job_id=job_id, event=event):
+                    # The nightly workflow calls this one from its own schedule or a manual run.
+                    names = ("schedule", "workflow_dispatch") if event == "nightly" else (event,)
+                    for name in names:
+                        args = (name, "a" * 40 if event == "nightly" else "")
+                        self.assertEqual(selected(jobs[job_id]["if"], *args), event in events)
+                        self.assertEqual(selected(expected[key], *args), event in events)
+
+        # A manual run on a phone patch branch drops the far-timezone suites and
+        # nothing else. Every other manual run, and a nightly call, keep them.
+        patch_ref = "refs/heads/release/ota-6152be913da3-3dd19350e9bb"
+        others = ("refs/heads/main", "refs/heads/release/ota", "refs/heads/x/release/ota-1", "refs/tags/release/ota-1")
+        for job_id, (key, _) in lanes.items():
+            for condition in (jobs[job_id]["if"], expected[key]):
+                with self.subTest(job_id=job_id, condition=condition):
+                    self.assertEqual(
+                        selected(condition, "workflow_dispatch", ref=patch_ref), not job_id.startswith("dart-tests-")
+                    )
+                    self.assertTrue(selected(condition, "workflow_dispatch", "a" * 40, patch_ref))
+                    for ref in others:
+                        self.assertTrue(selected(condition, "workflow_dispatch", ref=ref), ref)
+        self.assertTrue(selected(jobs["analyze-and-test"]["if"], "workflow_dispatch", ref=patch_ref))
+
+    def test_emulator_action_script_cannot_mask_native_failure_with_passing_smoke(self):
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
+        step = next(
+            step
+            for step in workflow["jobs"]["android-emulator-checks"]["steps"]
+            if "android-emulator-runner@" in step.get("uses", "")
+        )
+        script = step["with"]["script"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            python = root / "python3"
+            python.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$1" >> "$ACCEPTANCE_CALLS"\ncase "$1" in *android_fgs_probe.py) exit "$NATIVE_EXIT";; *) exit "$SMOKE_EXIT";; esac\n'
+            )
+            python.chmod(0o755)
+            for native, smoke in ((5, 0), (0, 5), (0, 0)):
+                calls = root / "calls"
+                calls.unlink(missing_ok=True)
+                env = dict(
+                    os.environ,
+                    PATH=str(root) + os.pathsep + os.environ["PATH"],
+                    ANDROID_HOME="/fixture/sdk",
+                    ACCEPTANCE_CALLS=str(calls),
+                    NATIVE_EXIT=str(native),
+                    SMOKE_EXIT=str(smoke),
+                )
+                result = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, native == smoke == 0, result.stderr)
+                self.assertEqual(len(calls.read_text().splitlines()), 1 if native else 2)
+
+    def test_selected_emulator_failure_or_skip_blocks_actual_aggregate_script(self) -> None:
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
+        script = workflow["jobs"]["mobile-release-eligibility"]["steps"][0]["run"]
+        environment = dict(
+            os.environ,
+            EVENT_NAME="pull_request",
+            CHANGES_RESULT="success",
+            FULL_CI="true",
+            EMULATOR_EXPECTED="true",
+        )
+        environment.update(
+            GENERATED_EXPECTED="false",
+            JOURNEYS_EXPECTED="false",
+            ANDROID_COMPILE_EXPECTED="false",
+            ANDROID_UNIT_EXPECTED="false",
+            IOS_EXPECTED="false",
+            DART_TIMEZONE_EXPECTED="false",
+        )
+        for name in (
+            "GENERATED_FILES_RESULT",
+            "ANALYZE_AND_TEST_RESULT",
+            "JOURNEYS_RESULT",
+            "ANDROID_COMPILE_RESULT",
+            "ANDROID_UNIT_RESULT",
+            "IOS_COMPILE_RESULT",
+            "DART_TIMEZONE_KIRITIMATI_RESULT",
+            "DART_TIMEZONE_PAGO_PAGO_RESULT",
+        ):
+            environment[name] = "success"
+        environment["DART_TIMEZONE_EXPECTED"] = "false"
+        for result in ("failure", "cancelled", "skipped", "", "success"):
+            with self.subTest(result=result):
+                environment["ANDROID_EMULATOR_RESULT"] = result
+                command = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True)
+                self.assertEqual(command.returncode == 0, result == "success", command.stderr)
+        environment.update(EMULATOR_EXPECTED="false", ANDROID_EMULATOR_RESULT="skipped")
+        self.assertEqual(subprocess.run(["bash", "-c", script], env=environment, capture_output=True).returncode, 0)
+
+    def test_selected_mobile_jobs_cannot_be_skipped_or_fail_in_merge_group_aggregate(self):
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
+        script = workflow["jobs"]["mobile-release-eligibility"]["steps"][0]["run"]
+        base = dict(
+            os.environ,
+            CHANGES_RESULT="success",
+            FULL_CI="true",
+            DART_EXPECTED="false",
+            GENERATED_EXPECTED="false",
+            JOURNEYS_EXPECTED="false",
+            ANDROID_COMPILE_EXPECTED="false",
+            ANDROID_UNIT_EXPECTED="false",
+            EMULATOR_EXPECTED="false",
+            IOS_EXPECTED="false",
+            DART_TIMEZONE_EXPECTED="false",
+        )
+        result_names = (
+            "GENERATED_FILES_RESULT",
+            "ANALYZE_AND_TEST_RESULT",
+            "JOURNEYS_RESULT",
+            "ANDROID_COMPILE_RESULT",
+            "ANDROID_UNIT_RESULT",
+            "ANDROID_EMULATOR_RESULT",
+            "IOS_COMPILE_RESULT",
+            "DART_TIMEZONE_KIRITIMATI_RESULT",
+            "DART_TIMEZONE_PAGO_PAGO_RESULT",
+        )
+        base.update({name: "success" for name in result_names})
+        selections = (
+            ("GENERATED_EXPECTED", "GENERATED_FILES_RESULT"),
+            ("DART_EXPECTED", "ANALYZE_AND_TEST_RESULT"),
+            ("JOURNEYS_EXPECTED", "JOURNEYS_RESULT"),
+            ("ANDROID_COMPILE_EXPECTED", "ANDROID_COMPILE_RESULT"),
+            ("ANDROID_UNIT_EXPECTED", "ANDROID_UNIT_RESULT"),
+            ("EMULATOR_EXPECTED", "ANDROID_EMULATOR_RESULT"),
+            ("IOS_EXPECTED", "IOS_COMPILE_RESULT"),
+            ("DART_TIMEZONE_EXPECTED", "DART_TIMEZONE_KIRITIMATI_RESULT"),
+            ("DART_TIMEZONE_EXPECTED", "DART_TIMEZONE_PAGO_PAGO_RESULT"),
+        )
+        for expected, result_name in selections:
+            for result in ("failure", "skipped"):
+                with self.subTest(expected=expected, result_name=result_name, result=result):
+                    environment = dict(base, **{expected: "true", result_name: result})
+                    command = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True)
+                    self.assertNotEqual(command.returncode, 0, command.stdout)
+
+    def test_files_copied_into_patch_candidates_never_read_this_workflow(self) -> None:
+        # A candidate keeps its store build's mobile-app-checks.yml, so a copied
+        # test that opens the workflow fails there once main's version moves on.
+        for path in RELEASE_TOOLING:
+            if path.endswith(".py"):
+                with self.subTest(path=path):
+                    source = (REPO_ROOT / path).read_text(encoding="utf-8")
+                    self.assertNotIn('ROOT / ".github/workflows/mobile-app-checks.yml"', source)
+        self.assertNotIn(str(Path(__file__).resolve().relative_to(REPO_ROOT)), RELEASE_TOOLING)
 
 
 if __name__ == "__main__":

@@ -353,7 +353,7 @@ class CaptureHealthThinSampleTests(unittest.TestCase):
 
 def firebase_row(build="1700", **kwargs):
     return dict({"build": build, "installs": 100, "native_fatals": 0, "fatal_installs": 0,
-                 "anr_installs": 0, "age_minutes": 5}, **kwargs)
+                 "anr_installs": 0, "age_minutes": 5, "session_age_minutes": 5, "unattributed_errors": 0}, **kwargs)
 
 
 class AndroidNativeTests(unittest.TestCase):
@@ -377,6 +377,46 @@ class AndroidNativeTests(unittest.TestCase):
         unreadable = self.evaluate(FakePlayVitalsClient(error=RuntimeError("503")), build="1901",
                                    rows=[firebase_row("1901", installs=35)])
         self.assertTrue(train.hop_held(unreadable, 48))
+
+    def test_quiet_thin_vitals_can_use_fresh_clean_installs_for_one_hop(self):
+        for users in (0, 10, 19):
+            rows = [_vitals_row("1783", "userPerceivedCrashRate", 0, users)] if users else []
+            client = FakePlayVitalsClient(hourly_crash_rows=rows)
+            with self.subTest(users=users):
+                verdict = self.evaluate(client, rows=[firebase_row("1783", installs=20, age_minutes=120, session_age_minutes=120)])
+                self.assertEqual(verdict.action, "proceed")
+                self.assertFalse(verdict.overridden)
+                self.assertIn(f"{users} users", verdict.summary)
+                self.assertIn("minimum met by 20 Firebase installs", verdict.summary)
+                self.assertNotIn("minimum met by", self.evaluate(client, stage="admit").summary)
+
+    def test_thin_vitals_needs_independent_clean_firebase_evidence(self):
+        for sample in (dict(installs=19), dict(age_minutes=121), dict(session_age_minutes=121),
+                       dict(session_age_minutes=-1), dict(session_age_minutes=None),
+                       dict(anr_installs=1), dict(fatal_installs=1), dict(unattributed_errors=1)):
+            with self.subTest(sample=sample):
+                rows = [firebase_row("1783", **sample), firebase_row("1727")]
+                verdict = self.evaluate(FakePlayVitalsClient(), rows=rows)
+                self.assertTrue(verdict.should_hold)
+                self.assertTrue(train.hop_held(verdict, 48))
+        self.assertTrue(self.evaluate(FakePlayVitalsClient(), rows=[firebase_row("1783", native_fatals=1)]).should_halt)
+
+    def test_clean_firebase_cannot_replace_incomplete_play_reads(self):
+        client = FakePlayVitalsClient()
+        with patch.object(client, "metric_set", return_value={}):
+            self.assertTrue(self.evaluate(client).should_hold)
+        with patch.object(client, "query_metric_set", return_value={"nextPageToken": "more"}):
+            self.assertTrue(self.evaluate(client).should_hold)
+
+    def test_clean_firebase_never_masks_thin_play_errors(self):
+        for client in (
+            FakePlayVitalsClient(hourly_anr_rows=[_vitals_row("1783", "userPerceivedAnrRate", .001, 10)]),
+            FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1783", "userPerceivedCrashRate", .1, 5)]),
+            FakePlayVitalsClient(issues=[health.VitalsErrorIssue("CRASH", 1, 1, "", "Java")]),
+        ):
+            self.assertTrue(self.evaluate(client).should_hold)
+        signal = health.VitalsErrorIssue("CRASH", 1, 1, "", "SIGILL")
+        self.assertTrue(self.evaluate(FakePlayVitalsClient(issues=[signal])).should_halt)
 
     def sherpa_verdict(self, *, build="1795", stage="hop", client=None, sample=None, proof=None):
         incident = dict(installs="1", accounts="1", prior_accounts="1", prior_matches="173",
@@ -514,6 +554,29 @@ class AndroidNativeTests(unittest.TestCase):
         crash = health.VitalsErrorIssue("CRASH", 1, 1, "SIGABRT", "")
         self.assertTrue(self.evaluate(FakePlayVitalsClient(issues=[crash], error=RuntimeError("503"))).should_halt)
 
+    def test_firebase_freshness_uses_both_receipts_separately_from_incident_time(self):
+        def read(project, sql):
+            sql = " ".join(sql.split())
+            for dataset in ("firebase_sessions", "firebase_crashlytics"):
+                table = f"`{project}.{dataset}.com_friend_ios_ANDROID_REALTIME`"
+                self.assertIn(f"SELECT MAX(received_timestamp) FROM {table}", sql)
+                self.assertIn(f"FROM {table} WHERE event_timestamp >=", sql)
+            self.assertIn("OR instance_id IS NULL, NULL, event_timestamp)) AS latest_install", sql)
+            self.assertIn("TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), latest_install, MINUTE) AS session_age_minutes", sql)
+            self.assertIn("LEAST(", sql)
+            return [firebase_row("1783", age_minutes=120)]
+
+        for stage in ("admit", "hop"):
+            result = health.check_android_crashlytics("1783", stage=stage, baseline_build=None, env={}, bq_query=read)
+            self.assertEqual(result.action, "proceed", result.reason)
+            for age in (None, -1, 121):
+                with self.subTest(stage=stage, age=age):
+                    result = health.check_android_crashlytics(
+                        "1783", stage=stage, baseline_build=None, env={},
+                        bq_query=lambda *_: [firebase_row("1783", age_minutes=age)],
+                    )
+                    self.assertEqual(result.action, "hold")
+
     def test_firebase_ndk_and_anr_are_independent_vetoes(self):
         client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1783", "userPerceivedCrashRate", 0, 200)])
         for row in (firebase_row("1783", native_fatals=1, installs=0), firebase_row("1783", anr_installs=4)):
@@ -532,6 +595,15 @@ class AndroidNativeTests(unittest.TestCase):
                                         vitals_client=client, posthog_runner=FakePostHog([], []))
         self.assertEqual(verdict.action, "hold")
         self.assertFalse(verdict.overridden)
+
+
+def healthy_store(platform):
+    if platform == "android":
+        return {"env": {}}
+    return dict(
+        env={"CRASHLYTICS_BQ_PROJECT": "test"},
+        bq_query=lambda *_: [{"build_version": "1700", "total_installs": 40, "crashed_installs": 0}],
+    )
 
 
 class EvaluateAndOverrideTests(unittest.TestCase):
@@ -575,8 +647,8 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         for platform in ("ios", "android"):
             for runner in (None, FakePostHog([], [], error=RuntimeError("503"))):
                 with self.subTest(platform=platform, runner=runner), redirect_stdout(io.StringIO()) as output:
-                    admit = health.evaluate_build(platform, "1700", stage="admit", env={}, vitals_client=client, posthog_runner=runner)
-                    hop = health.evaluate_build(platform, "1700", stage="hop", env={}, vitals_client=client, posthog_runner=runner)
+                    admit = health.evaluate_build(platform, "1700", stage="admit", vitals_client=client, posthog_runner=runner, **healthy_store(platform))
+                    hop = health.evaluate_build(platform, "1700", stage="hop", vitals_client=client, posthog_runner=runner, **healthy_store(platform))
                     self.assertTrue(train.hop_held(admit, 24))
                     self.assertEqual(hop.action, "hold")
                     self.assertTrue(train.hop_held(hop, 11.99))
@@ -593,11 +665,12 @@ class EvaluateAndOverrideTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 self.assertTrue(train.hop_held(verdict, 48))
                 self.assertEqual(output.getvalue(), "")
-        both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient(),
-                                     bq_query=lambda *_: [firebase_row(installs=19)])
-        with redirect_stdout(io.StringIO()) as output:
-            self.assertTrue(train.hop_held(both, 12))
-            self.assertEqual(output.getvalue(), "")
+        for installs in (19, 100):
+            both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient(),
+                                         bq_query=lambda *_: [firebase_row(installs=installs)])
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertTrue(train.hop_held(both, 12))
+                self.assertEqual(output.getvalue(), "")
 
     def test_capture_breach_halts_both_platforms_even_after_deadline_and_thin_data_passes(self):
         client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])
@@ -614,7 +687,7 @@ class EvaluateAndOverrideTests(unittest.TestCase):
                 self.assertEqual(hop.action, "halt")
                 self.assertTrue(train.hop_held(hop, 24))
                 thin = FakePostHog([[os_name, "1700", "1.0.606", 2, 2]], [])
-                clean = health.evaluate_build(platform, "1700", env={}, posthog_runner=thin, vitals_client=client)
+                clean = health.evaluate_build(platform, "1700", posthog_runner=thin, vitals_client=client, **healthy_store(platform))
                 self.assertEqual(clean.action, "proceed")
                 self.assertFalse(train.hop_held(clean, 6))
 
@@ -623,16 +696,16 @@ class EvaluateAndOverrideTests(unittest.TestCase):
             return health.evaluate_build("ios", "1700", stage="hop", env={"CRASHLYTICS_BQ_PROJECT": "test"},
                                          posthog_runner=FakePostHog([], []), bq_query=lambda *_: rows)
         candidate = {"build_version": "1700", "total_installs": 100, "crashed_installs": 10}
-        self.assertEqual(judge([]).action, "proceed")
+        self.assertEqual(judge([]).action, "hold")
         self.assertEqual(judge([candidate]).action, "proceed")
         older = {"build_version": "1600", "total_installs": 1000, "crashed_installs": 100}
         previous = {"build_version": "1699", "total_installs": 100, "crashed_installs": 1}
         self.assertEqual(judge([older, previous, candidate]).action, "halt")
 
     def test_crashlytics_bq_evaluates_real_metrics_and_holds_when_unavailable(self):
-        # Unset -> non-blocking disabled
+        # An unconfigured reader cannot prove a release healthy.
         off = health.check_crashlytics_bq("ios", "1695", env={})
-        self.assertEqual(off.action, "proceed")
+        self.assertEqual(off.action, "hold")
         self.assertFalse(off.details["enabled"])
         # Enabled + query error -> hold (never false proceed)
         err = health.check_crashlytics_bq(
@@ -676,6 +749,8 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         self.assertIn("OK", good.reason)
         self.assertIn("application.build_version", seen_sql[0])
         self.assertIn("instance_id", seen_sql[0])
+        self.assertIn("firebase_sessions.com_friend_app_with_wearable_ios12_IOS_REALTIME", seen_sql[0])
+        self.assertIn("firebase_crashlytics.com_friend_app_with_wearable_ios12_IOS_REALTIME", seen_sql[0])
 
     def test_weighted_pendant_count_alone_never_satisfies_raw_sample_floor(self):
         # 10 raw observed pendant users at 2% = 500 weighted, which must NOT trigger ratio comparison!
@@ -701,11 +776,31 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("failed syncing", msg)
 
-    def test_ios_admit_passes_when_crashlytics_not_enabled_and_beta_thin(self):
-        runner = FakePostHog(pendant=[], wedges=[])
-        verdict = health.evaluate_build("ios", "1695", stage="admit", env={}, posthog_runner=runner)
-        self.assertEqual(verdict.action, "proceed")
-        self.assertFalse(verdict.should_hold)
+    def test_ios_missing_crash_data_holds_both_stages_even_after_capture_deadline(self):
+        for stage in ("admit", "hop"):
+            for project, rows in (
+                ("", []), ("test", []),
+                ("test", [{"build_version": "1690", "total_installs": 50, "crashed_installs": 0}]),
+                ("test", [{"build_version": "1695", "total_installs": 0, "crashed_installs": 0}]),
+                ("test", [{"build_version": "1695", "total_installs": 50}]),
+            ):
+                with self.subTest(stage=stage, project=project, rows=rows):
+                    verdict = health.evaluate_build(
+                        "ios", "1695", stage=stage, env={"CRASHLYTICS_BQ_PROJECT": project},
+                        posthog_runner=FakePostHog([], []), bq_query=lambda *_: rows,
+                    )
+                    self.assertTrue(verdict.should_hold)
+                    self.assertTrue(train.hop_held(verdict, 48))
+
+    def test_ios_admission_reports_crash_counts_on_thin_sample(self):
+        for stage, expected in (("admit", "hold"), ("hop", "proceed")):
+            result = health.check_crashlytics_bq(
+                "ios", "1695", stage=stage, env={"CRASHLYTICS_BQ_PROJECT": "test"},
+                bq_query=lambda *_: [{"build_version": "1695", "total_installs": 15, "crashed_installs": 0}],
+            )
+            self.assertEqual(result.action, expected)
+            self.assertEqual(result.details["total_installs"], 15)
+            self.assertEqual(result.details["crashed_installs"], 0)
 
 
 class PostHogCanarySyncTests(unittest.TestCase):

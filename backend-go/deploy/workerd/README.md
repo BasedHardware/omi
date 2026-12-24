@@ -45,10 +45,43 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days by January 5 at 14:00 UTC after checking for dependent
-inputs older than seven days. Seven days remains valid throughout. The
-exception ends January 6 at 00:00 UTC and does not itself modify GCS.
+Restore seven days between January 5 at 18:00 UTC and January 6 at 00:00 UTC, from
+SCA-10711 only, once no pending or reserved chunk's stored copy is older than 6 days
+20 hours. Until 14:00 UTC a release still reopens older copies, and it can take two
+hours to make them claimable. If the count is not zero, extend the window first. Seven
+days remains valid throughout. The exception ends January 6 at 00:00 UTC and does not
+itself modify GCS.
+`expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
+January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
+deletes expired audio a paying owner could still get back, so deploy the earlier date in
+`expiredFence` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
+
+**Do not restore seven days until the Go audio backfill has finished.** Until
+Python saves a recording under `chunks/`, which has no delete rule, the staged
+copy is the only one. The backfill must also finish before the first kept copy
+is 14 days old. Finished means both of these:
+
+1. `max(omi_go_batch_session_audio_unsaved)` is near 0: it counts the sessions
+   that owe a save now.
+2. This query returns no row for `not saved` that has not been explained:
+
+```sql
+SELECT COALESCE(c.audio_state, 'not saved') AS state, count(*) AS pieces, count(DISTINCT s.session_id) AS recordings,
+       min(c.received_at) + interval '14 days' AS first_expiry
+FROM sessions s JOIN session_chunks c USING (uid, session_id)
+WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL
+  AND c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked', false)
+GROUP BY 1;
+```
+
+`conflict` (other audio has the piece's name), `no_retained_text` (its text
+is not in the conversation) and `row_sync_off` (the conversation's row has cloud
+sync off) also have no saved copy. Keep the staged files of
+those pieces: exclude them from any earlier deletion by `audio_state`.
+
+If the backfill cannot finish in time, extend the 14-day exception in code and
+in the bucket first. Startup refuses a 14-day rule after the exception ends.
 
 ## Development
 

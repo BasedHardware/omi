@@ -12,6 +12,7 @@ from config import listen_merge_drain
 from database import _client, conversation_tombstones, go_conversation_purge, raw_live_route_writes, raw_live_routes
 from database import conversation_merge_jobs as jobs, listen_audio_writers as writers, recording_sessions
 from database.conversation_merge_policy import UploadPending
+from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
 from database.record_audio import fence_record_audio_removal
 from routers.listen.conversations import _LifecyclePlan
 from tests.unit.fixtures.listen_merge import SOURCES, attempt as attempt
@@ -50,6 +51,9 @@ def recording(world, monkeypatch, drain):
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: False)
     for module in (writers, jobs):
         monkeypatch.setattr(module, 'get_firestore_client', lambda: db)
+    # Only a successful merge removes a source in this fixture. The real lookup uses a
+    # projection and a 10s timeout that StrictFirestore does not implement.
+    monkeypatch.setattr(jobs, 'merged_away', lambda uid, cid: not conversations.document(cid).get().exists)
     monkeypatch.setattr(conversation_tombstones, 'db', db)
     monkeypatch.setattr(
         conversation_tombstones, 'is_deleted', lambda uid, cid: ('users', uid, 'deleted_conversations', cid) in db.rows
@@ -383,6 +387,22 @@ def test_crash_uncertainty(recording, monkeypatch):
         jobs.renew(job['job_id'], 1, phase='target_started')
 
 
+def test_guarded_source_deletion_also_schedules_later_audio_erasure(recording):
+    job = recording.admit()
+    assert jobs.claim(job['job_id'])
+    assert jobs.renew(job['job_id'], 1, phase='target_started')
+    recording.rows[(jobs.COLLECTION, job['job_id'])]['phase'] = 'source_cleanup'
+    target = job['merge_target_id']
+    recording.source['transcript_corrections_moved_to'] = target
+    claim = jobs.CleanupClaim(job['job_id'], 1, target)
+    go_conversation_purge.delete_document(
+        recording.db, recording.ref, UID, CID, target, erase_later=True, merge_claim=claim
+    )
+    assert not recording.ref.get().exists
+    (erasure,) = [row for key, row in recording.rows.items() if key[0] == SESSION_AUDIO_COLLECTION]
+    assert erasure['uid'] == UID and erasure['conversation_ids'] == [CID]
+
+
 def test_atomic_deletion_rejects_changed_revision_or_claim(recording):
     job = recording.admit()
     assert jobs.claim(job['job_id'])
@@ -395,7 +415,8 @@ def test_atomic_deletion_rejects_changed_revision_or_claim(recording):
     assert not fence_record_audio_removal(UID, CID, firestore_client=db, merge_claim=claim)
     recording.source.update({writers.WRITERS: {}, writers.REVISION: 2})
     with pytest.raises(RuntimeError, match='claim changed'):
-        go_conversation_purge.delete_document(db, recording.ref, UID, CID, target, merge_claim=claim)
+        go_conversation_purge.delete_document(db, recording.ref, UID, CID, target, erase_later=True, merge_claim=claim)
+    assert not any(key[0] == SESSION_AUDIO_COLLECTION for key in recording.rows)
     recording.source.pop(writers.WRITERS)
     recording.source.pop(writers.REVISION)
     recording.source['merge_job_id'] = 'different'

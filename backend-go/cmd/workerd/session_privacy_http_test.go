@@ -41,15 +41,58 @@ func TestSessionPrivacyUsesComputeAudienceAndSubject(t *testing.T) {
 		token string
 		want  int
 	}{{"", 401}, {"other", 403}, {"trusted", 400}} {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPrivacyPath, strings.NewReader(`{"version":1}`))
-		if tc.token != "" {
-			r.Header.Set("Authorization", "Bearer "+tc.token)
+		for _, path := range []string{"", "/conversation-delete", "/conversation-close"} {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPrivacyPath+path, strings.NewReader(`{"version":1}`))
+			if tc.token != "" {
+				r.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Errorf("%s token %q got %d, want %d", path, tc.token, w.Code, tc.want)
+			}
 		}
+	}
+}
+
+func TestConversationCloseAnswersWhetherSpeechWaits(t *testing.T) {
+	s, privacy, pool, q := openSessionHTTPTestStores(t)
+	validate := func(context.Context, string, string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{Issuer: "accounts.google.com", Subject: "trusted"}, nil
+	}
+	mux := http.NewServeMux()
+	registerSessionPrivacy(mux, batchComputeEndpoint{caller: authorizeBatchCompute(validate, "worker-audience", "trusted")}, privacy)
+	var chunk session.Chunk
+	if err := q.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+		chunk = admitPrivacyTestChunk(t, s, sc.Admitting(), 100, session.GPU)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(want int) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPrivacyPath+"/conversation-close",
+			strings.NewReader(fmt.Sprintf(`{"version":1,"uid":"owner","conversation_id":%q}`, chunk.SessionID)))
+		r.Header.Set("Authorization", "Bearer token")
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-		if w.Code != tc.want {
-			t.Errorf("token %q got %d, want %d", tc.token, w.Code, tc.want)
+		if w.Code != want {
+			t.Fatalf("close = %d, want %d", w.Code, want)
 		}
+	}
+	ask(http.StatusConflict)
+	if _, err := pool.Exec(t.Context(), "UPDATE session_chunks SET state='complete'"); err != nil {
+		t.Fatal(err)
+	}
+	ask(http.StatusNoContent)
+	// Audio right after the closed session starts its own.
+	if err := q.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+		if later := admitPrivacyTestChunk(t, s, sc.Admitting(), 101, session.GPU); later.SessionID == chunk.SessionID {
+			t.Fatal("new audio joined a closed session")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

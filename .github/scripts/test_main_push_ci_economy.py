@@ -76,9 +76,11 @@ PUSH_RANGE_WORKFLOW_GROUPS = {
 }
 
 TRIMMED_MAIN_PUSH_WORKFLOWS = {
-    "backend-checks.yml": {"workflow_call", "pull_request"},
+    "backend-checks.yml": {"workflow_call"},
     "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "schedule", "workflow_dispatch"},
-    "openapi-contract.yml": {"workflow_call", "pull_request", "workflow_dispatch"},
+    "openapi-contract.yml": {"workflow_call", "workflow_dispatch"},
+    "desktop-backend-contracts.yml": {"workflow_call"},
+    "runtime_image_contracts.yml": {"workflow_call", "workflow_dispatch"},
     "backend-emulator-proofs.yml": {"workflow_call", "pull_request", "merge_group"},
 }
 
@@ -90,20 +92,17 @@ PER_SHA_PUSH_EVIDENCE_GROUPS = {
 }
 
 DRAFT_SKIP_WORKFLOWS = {
-    "backend-checks.yml",
+    "repo-checks.yml",
     "backend-unit-tests.yml",
     "backend-hermetic-e2e.yml",
     "backend-emulator-proofs.yml",
     "backend-go-checks.yml",
     "mobile-pr-checks.yml",
-    "desktop-backend-contracts.yml",
     "desktop-checks.yml",
     "desktop-swift-ci.yml",
     "desktop-windows-ci.yml",
     "web-checks.yml",
-    "openapi-contract.yml",
     "role_images.yml",
-    "runtime_image_contracts.yml",
 }
 DRAFT_GUARD = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 # Detector jobs that never claim a runner for a draft (SCA-9202).
@@ -116,7 +115,7 @@ DRAFT_SKIP_DETECTORS = {
 }
 # detect-changes output -> pull_request-filtered workflow whose jobs it gates.
 PULL_REQUEST_PATH_FILTERS = {
-    "has_backend_runtime_env": "backend-checks.yml",
+    "has_backend_runtime_env": "repo-checks.yml",
     "hermetic_applies": "backend-hermetic-e2e.yml",
 }
 PUSH_ONLY_JOBS = {
@@ -124,7 +123,7 @@ PUSH_ONLY_JOBS = {
     "backend-hermetic-e2e.yml": {"post-merge-failure-issues"},
     "desktop-swift-ci.yml": {"post-merge-failure-issue"},
     "mobile-pr-checks.yml": {"route"},
-    "runtime_image_contracts.yml": {"image-smoke"},
+    "repo-checks.yml": {"main-push-manifest"},
 }
 
 # workflow file -> push paths minimum set. These mirror the detect-changes /
@@ -248,7 +247,7 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 pattern = re.compile(re.search(selectors[output], action).group(1))
                 selected = [path for path in tracked if pattern.search(path)]
                 self.assertTrue(selected)
-                paths = load_workflow(name)["on"]["pull_request"]["paths"]
+                paths = load_workflow(name)["on"]["pull_request"].get("paths", ["**"])
                 self.assertEqual([path for path in selected if not covers(paths, [path])], [])
 
     def test_heavy_workflows_collapse_superseded_main_pushes(self):
@@ -300,6 +299,14 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         )
         self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
         self.assertIn("github.event_name == 'push' && github.ref", concurrency["group"])
+
+    def test_backend_unit_guardrails_leave_main_pushes_to_the_merge_group(self):
+        # The group runs them on the same SHA before it lands; a nightly call
+        # must still win over the event name (SCA-9202).
+        full_ci = load_workflow("backend-unit-tests.yml")["jobs"]["ci-tier"]["outputs"]["full_ci"]
+        clauses = full_ci.removeprefix("${{ ").removesuffix(" }}").split(" || ")
+        self.assertEqual(clauses[0], "inputs.nightly_main_sha != '' && 'true'")
+        self.assertIn("(github.event_name == 'push' && 'false')", clauses)
 
     def test_backend_go_publisher_keeps_main_pushes_without_running_checks(self):
         workflow = load_workflow("backend-go-checks.yml")
@@ -355,6 +362,14 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         self.assertIn("github.event_name != 'push'", jobs["hygiene"]["if"])
         self.assertIn("github.event_name != 'push'", jobs["formatting"]["if"])
         self.assertEqual("read", workflow["permissions"]["pull-requests"])
+        self.assertIn("has_backend_runtime_env", jobs["changes"]["outputs"])
+        steps = jobs["hygiene"]["steps"]
+        self.assertEqual(sum(step.get("uses", "").startswith("actions/checkout@") for step in steps), 1)
+        for command in ("pre-deploy-check.sh", "export_openapi.py", "runtime-image-source-closure",
+                        "pytest backend/testing/contracts", "desktop-core-harness.sh"):
+            matched = [step for step in steps if command in step.get("run", "")]
+            self.assertTrue(matched, command)
+            self.assertTrue(all(step.get("if") for step in matched))
 
         run_step = next(
             step for step in jobs["main-push-manifest"]["steps"]

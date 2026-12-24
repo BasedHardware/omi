@@ -9200,6 +9200,27 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '正在关机…';
 
   @override
+  String get deviceRecordingAfterSetup => '设置完成后，双击 Omi 按钮开始录音。';
+
+  @override
+  String get deviceRecordingAutomatic => '始终开启';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi 会自动录音。';
+
+  @override
+  String get deviceRecordingChoiceFailed => '无法确认录音状态。请检查连接后重试。';
+
+  @override
+  String get deviceRecordingChoiceTitle => '何时让 Omi 录音？';
+
+  @override
+  String get deviceRecordingOnDemand => '按需录音';
+
+  @override
+  String get deviceRecordingOnDemandHint => '连接手机后，连按两次 Omi 按钮即可开始或暂停录音。';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => '自定义双击';
 
   @override
@@ -17448,4 +17469,47 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '恢复未完成';
+
+  @override
+  String get leadAgentTitle => '主导智能体';
+
+  @override
+  String leadAgentDescription(String name) {
+    return '轻点您的吊坠即可说话。$name 会接收您说的话，并在自己的聊天中回复。';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name 尚未设置语音。请复制此提示词并粘贴给 $name。在此之前您说的话都会先等待它。';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => '复制语音设置提示词';
+
+  @override
+  String get leadAgentStatusListening => '主导 · 正在聆听';
+
+  @override
+  String get leadAgentStatusWebhook => '主导 · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => '主导 · 离线排队中';
+
+  @override
+  String get leadAgentStatusVoiceReady => '语音已就绪';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '已发送给 $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '已发送给 $name · 已送达';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '已发送给 $name · 排队中';
+  }
 }

@@ -88,7 +88,7 @@ func TestRetryFastAPI(t *testing.T) {
 		}
 	}
 	conversation := "cache:" + base64.StdEncoding.EncodeToString([]byte("sync:record_wait:v1:owner:target"))
-	set(conversation, `{"reason":"record_jobs_missing"}`)
+	set(conversation, `{"reason":"reservation_pending"}`)
 	set("sync:record_coverage_wait:v2:"+strings.Repeat("b", 64), "1")
 	set(fixtures.RecoveryKey, "1799900000")
 	cases := map[string]probeCase{}
@@ -122,6 +122,8 @@ func TestRetryFastAPI(t *testing.T) {
 	}
 	check("coverage", "", 401)
 	check("coverage", "another-owner", 204)
+	set(conversation, `{"reason":"record_jobs_missing"}`)
+	check("conversation", "owner", 204)
 	set(conversation, `{"reason":"audio_coverage_unproven"}`)
 	check("conversation", "owner", 204)
 	set(conversation, `{"reason":"reservation_pending"}`)

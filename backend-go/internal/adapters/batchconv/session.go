@@ -136,22 +136,9 @@ func initializationError(attempts int, err error) error {
 }
 
 func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, user docstore.Ref, row session.Session, original map[string]any, target *session.Conversation) error {
-	var policy map[string]any
-	found, lookupErr := s.read(tx, path, user, &policy)
-	if lookupErr != nil {
-		return lookupErr
-	}
-	if !found {
-		return session.ErrInitializeRefused
-	}
-	level := value[string](policy, "data_protection_level")
-	if level == "" {
-		level = "enhanced"
-	}
-	cloudSync, configured := policy["private_cloud_sync_enabled"]
-	if (original["data_protection_level"] == "enhanced" && level != "enhanced") || (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
-		(configured && cloudSync != true) {
-		return errors.Join(ErrPrivacy, session.ErrInitializeRefused)
+	policy, level, policyErr := s.ownerPolicy(tx, path, user, original)
+	if policyErr != nil {
+		return policyErr
 	}
 	ref, refErr := docstore.Doc("users", row.UID, "conversations", row.ID)
 	if refErr != nil {

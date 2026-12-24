@@ -354,8 +354,7 @@ func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL
-		AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`, row.UID, row.ID)
+		WHERE c.uid=$1 AND c.session_id=$2 AND `+transcribed, row.UID, row.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -419,10 +418,20 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil {
 		return err
 	}
-	if err = tx.Commit(ctx); err == nil && len(handles) > 0 && s.ReceiptCandidates != nil {
+	offer, err := s.oweAudio(ctx, tx, row, now)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	if len(handles) > 0 && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, a.Tenant(), handles)
 	}
-	return err
+	if offer {
+		s.Audio.OfferAudio(ctx, a, AudioTarget{UID: row.UID, ID: row.ID, Revision: row.Revision, Published: now})
+	}
+	return nil
 }
 
 type emptyDiscarder interface {

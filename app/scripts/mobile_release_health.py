@@ -15,15 +15,14 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - Require Firebase Android fatal and ANR reads, including NDK signals.
    - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
-     gates the build before upload). Later hops require at least 20 Play Vitals users.
+     gates the build before upload). For hops with quiet, thin Vitals, require
+     fresh Firebase data from at least 20 clean installs of the exact build.
    - Any thin window (<20 users) whose observed crash/ANR rate is already above
      the absolute floor halts admission and holds hops, even when another
      window is eligible and calm.
-2. iOS Crashlytics BigQuery (ready-to-enable hook):
-   - When `CRASHLYTICS_BQ_PROJECT` is unset, reports `not_enabled` without blocking.
-   - When `CRASHLYTICS_BQ_PROJECT` is set, queries the exported `firebase_crashlytics`
-     / `firebase_sessions` tables for per-build crash-free session rate (halting on
-     breach, holding on query errors, allowing thin hop samples).
+2. iOS Crashlytics BigQuery:
+   - Read realtime sessions and fatal crashes for the exact build.
+   - Hold on missing configuration, missing data, stale exports or query errors.
 3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
    - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
      for rate comparisons while enforcing all sample-size floors on raw observed user counts.
@@ -97,6 +96,7 @@ CAPTURE_OVERRIDE_ENV = capture_health.OVERRIDE_ENV
 VITALS_MAX_PAGES = 10
 SHERPA_DECODE_ISSUE = "94919e2bb34fa4c41345e3a2f0120cd3"
 CRASHLYTICS_MIN_SESSIONS = 20
+ANDROID_FIREBASE_MAX_AGE_MINUTES = 120
 CRASHLYTICS_CRASH_RATE_FLOOR = 0.025  # 2.5%
 CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
 
@@ -409,17 +409,19 @@ def _query_all_vitals_rows(client: PlayVitalsClient, metric_set: str, body: dict
         if not token:
             break
         req_body = {**body, "pageToken": token}
+    else:
+        raise ReleaseHealthError("Incomplete Play Vitals pagination")
     return rows
 
 
-def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsMetrics], dict[str, VitalsMetrics], date]:
+def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsMetrics], dict[str, VitalsMetrics], date | None]:
     """Fetch DAILY (7d) and HOURLY (24h) Play Vitals per versionCode."""
     crash_meta = client.metric_set("crashRateMetricSet")
     anr_meta = client.metric_set("anrRateMetricSet")
 
     daily_stats: dict[str, VitalsMetrics] = {}
     hourly_stats: dict[str, VitalsMetrics] = {}
-    latest_day = datetime.now(timezone.utc).date()
+    latest_day = None
 
     # DAILY (trailing 7 days up to each metric set's freshness)
     crash_daily: dict[str, tuple[float, int]] = {}
@@ -556,7 +558,8 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
         a_rate, a_users = anr_hourly.get(vc, (None, 0))
         hourly_stats[vc] = VitalsMetrics(c_rate, a_rate, max(c_users, a_users), "HOURLY")
 
-    return daily_stats, hourly_stats, latest_day
+    complete = crash_daily_end and anr_daily_end and crash_hourly_end and anr_hourly_end
+    return daily_stats, hourly_stats, latest_day if complete else None
 
 
 def _pick_vitals_baseline(
@@ -770,8 +773,8 @@ def check_play_vitals(
     else:
         issue_error = ""
     try:
-        daily_stats, hourly_stats, _ = fetch_play_vitals_stats(client)
-        quiet = not issues and all(
+        daily_stats, hourly_stats, latest_day = fetch_play_vitals_stats(client)
+        quiet = latest_day is not None and not issues and all(
             value in (None, 0)
             for row in (daily_stats.get(build), hourly_stats.get(build)) if row
             for value in (row.crash_rate, row.anr_rate)
@@ -894,18 +897,19 @@ def check_android_crashlytics(
     sql = f"""
         WITH sessions AS (
           SELECT application.build_version AS build, COUNT(DISTINCT IF({test_device}, NULL, instance_id)) AS installs,
-                 MAX(event_timestamp) AS latest
+                 MAX(IF({test_device} OR instance_id IS NULL, NULL, event_timestamp)) AS latest_install
           FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
           WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
           GROUP BY build
         ), errors AS (
           SELECT application.build_version AS build,
-                 MAX(event_timestamp) AS last_event,
                  COUNTIF((is_fatal OR error_type='FATAL') AND (
                    REGEXP_CONTAINS(CONCAT(IFNULL(issue_title,''), ' ', IFNULL(blame_frame.library,'')),
-                                   r'(?i)SherpaOnnx|libsherpa-onnx|SIGABRT')
+                                   r'(?i)SherpaOnnx|libsherpa-onnx|SIGABRT|SIGILL')
                    OR EXISTS (SELECT 1 FROM UNNEST(threads) t WHERE t.crashed AND STARTS_WITH(t.signal_name, 'SIG'))
                  )) AS native_fatals,
+                 COUNTIF((is_fatal OR error_type IN ('FATAL', 'ANR')) AND NOT {test_device}
+                         AND installation_uuid IS NULL) AS unattributed_errors,
                  COUNT(DISTINCT IF((is_fatal OR error_type='FATAL') AND NOT {test_device}, installation_uuid, NULL)) AS fatal_installs,
                  COUNT(DISTINCT IF(error_type='ANR' AND NOT {test_device}, installation_uuid, NULL)) AS anr_installs
           FROM `{project}.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
@@ -914,7 +918,15 @@ def check_android_crashlytics(
         )
         SELECT build, COALESCE(installs,0) AS installs, COALESCE(native_fatals,0) AS native_fatals,
                COALESCE(fatal_installs,0) AS fatal_installs, COALESCE(anr_installs,0) AS anr_installs,
-               TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), LEAST(MAX(latest) OVER (), MAX(last_event) OVER ()), MINUTE) AS age_minutes
+               COALESCE(unattributed_errors,0) AS unattributed_errors,
+               TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), latest_install, MINUTE) AS session_age_minutes,
+               -- Late uploads prove delivery even when the incident predates the rate window.
+               TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), LEAST(
+                 (SELECT MAX(received_timestamp) FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
+                  WHERE received_timestamp BETWEEN TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR) AND CURRENT_TIMESTAMP()),
+                 (SELECT MAX(received_timestamp) FROM `{project}.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
+                  WHERE received_timestamp BETWEEN TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR) AND CURRENT_TIMESTAMP())
+               ), MINUTE) AS age_minutes
         FROM sessions FULL JOIN errors USING (build)
     """
     try:
@@ -932,7 +944,8 @@ def check_android_crashlytics(
                 return CheckResult("crashlytics_bq", "halt", f"Android {build}: Crashlytics NDK fatal")
             # Retain the raw fatal install in the ordinary rate gate below.
             incident = "known Sherpa recurrence on one install, "
-        if not rows or int(rows[0]["age_minutes"]) > 120:
+        age = rows[0].get("age_minutes") if rows else None
+        if age is None or not 0 <= int(age) <= ANDROID_FIREBASE_MAX_AGE_MINUTES:
             return CheckResult("crashlytics_bq", "hold", "Android Firebase exports unavailable or stale")
         n = int(candidate["installs"]) if candidate else 0
         if not n:
@@ -943,7 +956,9 @@ def check_android_crashlytics(
             baseline = max((k for k in stats if k.isdigit() and int(k) < int(build)
                             and int(stats[k]["installs"]) >= VITALS_BASELINE_MIN_USERS), key=int, default=None)
         base = stats.get(baseline) if baseline else None
-        details = {"installs": n, "baseline": baseline}
+        details = {"installs": n, "baseline": baseline,
+                   "session_age_minutes": int(candidate["session_age_minutes"]),
+                   "unattributed_errors": int(candidate["unattributed_errors"])}
         breaches = []
         for metric, floor in (("anr_installs", ANR_RATE_FLOOR), ("fatal_installs", CRASH_RATE_FLOOR)):
             count = int(candidate[metric])
@@ -968,27 +983,17 @@ def check_crashlytics_bq(
     env: Mapping[str, str] | None = None,
     bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> CheckResult:
-    """iOS Crashlytics BigQuery reader (ready-to-enable).
-
-    Stays non-blocking (`enabled=False`) while `CRASHLYTICS_BQ_PROJECT` is unset.
-    Once `CRASHLYTICS_BQ_PROJECT` is configured, queries exported Crashlytics
-    sessions & fatal crashes by build_number:
-    - halts on crash-rate breach (> max(2x baseline, 2.5%) with >= 20 sessions),
-    - holds on query errors, but a thin sample alone never holds a hop,
-    - compares hops with the nearest sampled older build.
-    """
+    """Require a measured build for each hop and at least 20 installs for admission."""
     env = os.environ if env is None else env
     project = (env.get("CRASHLYTICS_BQ_PROJECT") or "").strip()
-    if not project:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", project):
         return CheckResult(
-            name="crashlytics_bq",
-            action="proceed",
-            reason=f"{platform} {build} Crashlytics BigQuery export not configured yet (set CRASHLYTICS_BQ_PROJECT once linked)",
-            details={"enabled": False},
+            "crashlytics_bq", "hold", f"{platform} {build} missing or invalid CRASHLYTICS_BQ_PROJECT",
+            {"enabled": False},
         )
-    table = (env.get("CRASHLYTICS_BQ_TABLE") or "firebase_crashlytics.com_friend_app_with_wearable_ios12_IOS").strip()
+    table = (env.get("CRASHLYTICS_BQ_TABLE") or "firebase_crashlytics.com_friend_app_with_wearable_ios12_IOS_REALTIME").strip()
     sessions_table = (
-        env.get("CRASHLYTICS_BQ_SESSIONS_TABLE") or "firebase_sessions.com_friend_app_with_wearable_ios12_IOS"
+        env.get("CRASHLYTICS_BQ_SESSIONS_TABLE") or "firebase_sessions.com_friend_app_with_wearable_ios12_IOS_REALTIME"
     ).strip()
     for tbl in (table, sessions_table):
         if not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+", tbl):
@@ -1004,18 +1009,23 @@ def check_crashlytics_bq(
     # (fatal crashes: application.build_version + installation_uuid).
     sql = (
         f"WITH sessions AS ("
-        f"  SELECT application.build_version AS build_version, COUNT(DISTINCT instance_id) AS total_installs "
+        f"  SELECT application.build_version AS build_version, COUNT(DISTINCT instance_id) AS total_installs, "
+        f"         MAX(event_timestamp) AS latest "
         f"  FROM `{project}.{sessions_table}` "
         f"  WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
         f"  GROUP BY build_version"
         f"), crashes AS ("
-        f"  SELECT application.build_version AS build_version, COUNT(DISTINCT installation_uuid) AS crashed_installs "
+        f"  SELECT application.build_version AS build_version, COUNT(DISTINCT IF(is_fatal, installation_uuid, NULL)) AS crashed_installs, "
+        f"         MAX(event_timestamp) AS latest "
         f"  FROM `{project}.{table}` "
-        f"  WHERE is_fatal = TRUE AND event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
+        f"  WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) "
         f"  GROUP BY build_version"
         f") "
         f"SELECT s.build_version, s.total_installs, COALESCE(c.crashed_installs, 0) AS crashed_installs "
-        f"FROM sessions s LEFT JOIN crashes c ON s.build_version = c.build_version"
+        f"FROM sessions s LEFT JOIN crashes c ON s.build_version = c.build_version "
+        # Quiet builds need no crash events. Check both feeds across all builds.
+        f"WHERE (SELECT MAX(latest) FROM sessions) >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 2 HOUR) "
+        f"AND (SELECT MAX(latest) FROM crashes) >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 2 HOUR)"
     )
     try:
         rows = bq_query(project, sql) if bq_query else _query_crashlytics(project, sql, env)
@@ -1032,21 +1042,22 @@ def check_crashlytics_bq(
         bv = str(row.get("build_version") or "").strip()
         if not bv:
             continue
-        total = int(row.get("total_installs") or 0)
-        crashed = int(row.get("crashed_installs") or 0)
+        try:
+            total = int(row["total_installs"])
+            crashed = int(row["crashed_installs"])
+        except (KeyError, TypeError, ValueError):
+            return CheckResult("crashlytics_bq", "hold", f"iOS {build}: incomplete Crashlytics counts")
         by_build[bv] = (crashed, total)
 
     cand = by_build.get(str(build))
-    if cand is None or cand[1] < CRASHLYTICS_MIN_SESSIONS:
-        seen = cand[1] if cand else 0
-        if stage == "hop":
-            return CheckResult("crashlytics_bq", "proceed", f"iOS {build}: thin sample ({seen} installs), no confirmed regression")
-        # Admission still requires usable metrics when configured.
+    if not cand or cand[1] <= 0:
+        return CheckResult("crashlytics_bq", "hold", f"iOS {build}: no sessions or stale Firebase exports")
+    if cand[1] < CRASHLYTICS_MIN_SESSIONS:
+        crashed, seen = cand
         return CheckResult(
-            name="crashlytics_bq",
-            action="hold",
-            reason=f"iOS {build} Crashlytics BQ thin sample ({seen} installs < {CRASHLYTICS_MIN_SESSIONS}); holding until session metrics populate",
-            details={"enabled": True, "project": project, "total_installs": seen, "stage": stage},
+            "crashlytics_bq", "hold" if stage == "admit" else "proceed",
+            f"iOS {build} Crashlytics BQ thin sample ({seen} installs < {CRASHLYTICS_MIN_SESSIONS}, {crashed} affected)",
+            {"enabled": True, "project": project, "total_installs": seen, "crashed_installs": crashed, "stage": stage},
         )
 
     cand_crashed, cand_total = cand
@@ -1386,33 +1397,36 @@ def evaluate_build(
         return HealthVerdict(platform_norm, build_str, stage, "hold", f"unknown stage {stage!r}", ())
 
     checks: list[CheckResult] = []
+    cap_result = check_capture_health(platform_norm, build_str, stage=stage, env=env, runner=posthog_runner)
     if platform_norm == "android":
         if build_str == "1771":
             checks.append(CheckResult("withdrawn_build", "halt", "Android 1771 must not be re-promoted"))
         play = check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client)
-        crash = check_android_crashlytics(
+        firebase = check_android_crashlytics(
             build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query,
             play_quiet=play.details.get("quiet") is True and play.action != "halt",
         )
-        # Play rounds hourly users to tens, so a 10% cohort of this app never shows 20 in one hour.
-        # A Firebase read with no fatal or ANR install over at least as many installs covers the minimum.
-        installs = int(crash.details.get("installs") or 0)
-        if (stage == "hop" and play.action == "hold" and play.details.get("thin_only") is True
-                and crash.action == "proceed" and installs >= VITALS_MIN_USERS
-                and not crash.details.get("fatal_installs") and not crash.details.get("anr_installs")):
+        # A capture outage can expire independently. Never combine that exception
+        # with a missing Play denominator, even after the capture deadline.
+        if (
+            stage == "hop" and play.action == "hold" and play.details.get("thin_only") and play.details.get("quiet")
+            and cap_result.action == "proceed" and firebase.action == "proceed"
+            and firebase.details["installs"] >= CRASHLYTICS_MIN_SESSIONS
+            and 0 <= firebase.details["session_age_minutes"] <= ANDROID_FIREBASE_MAX_AGE_MINUTES
+            and all(firebase.details[k] == 0 for k in ("fatal_installs", "anr_installs", "unattributed_errors"))
+        ):
             play = CheckResult(
                 "play_vitals", "proceed",
-                f"{play.reason.split('; holding hop')[0]}; minimum met by {installs} Firebase installs in 24h",
-                {**play.details, "firebase_installs": installs},
+                f"Android {build_str} thin Play Vitals ({play.details['distinct_users']} users), "
+                f"minimum met by {firebase.details['installs']} Firebase installs in 24h",
+                {**play.details, "firebase_installs": firebase.details["installs"]},
             )
-        checks.append(crash)
-        checks.append(play)
+        checks.extend((firebase, play))
     else:
         checks.append(
             check_crashlytics_bq(platform_norm, build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query)
         )
 
-    cap_result = check_capture_health(platform_norm, build_str, stage=stage, env=env, runner=posthog_runner)
     capture_override = (env.get(CAPTURE_OVERRIDE_ENV) or "").strip()
     capture_overridden = False
     if stage == "admit" and cap_result.action != "proceed" and capture_override:

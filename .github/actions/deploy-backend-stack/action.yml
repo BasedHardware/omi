@@ -663,9 +663,9 @@ runs:
           gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:${{ steps.image-tag.outputs.short_sha }}
         labels: |
           org.opencontainers.image.revision=${{ inputs.admitted_sha }}
-        # Share final-image layers with build-only. Cache export must not block deployment.
-        cache-from: type=gha,scope=backend-runtime
-        cache-to: type=gha,scope=backend-runtime,mode=min,ignore-error=true
+        # Export intermediate dependency layers for role builds too. Cache failure is non-fatal.
+        cache-from: type=registry,ref=gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:buildcache
+        cache-to: type=registry,ref=gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:buildcache,mode=max,ignore-error=true
 
     - name: Verify built runtime image before publish
       if: >-
