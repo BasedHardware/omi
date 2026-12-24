@@ -22,6 +22,11 @@ _MAX_ITEMS = 200_000
 _MAX_SEALED = 128 * 1024**2
 _CHUNK = 8 * 1024**2
 
+PROFILE_EXCLUDED = "Your voice profile is not included in this archive."
+PROFILE_INCLUDED = "Your voice profile is included in this archive."
+PROFILE_NOT_FOUND = "Your voice profile was not found."
+PEOPLE_EXCLUDED = "Voice samples from other people's profiles are not included."
+
 
 class PartError(RuntimeError):
     pass
@@ -156,7 +161,7 @@ _AUDIO_SUFFIXES = (".batch.bin", ".bin", ".opus", ".mp3", ".wav", ".enc")
 
 _CHECKS = """Keep PARTS.sha256 and every part-*.zip together with their original names.
 One ZIP opens independently even when another is missing. Check every ZIP before using the export.
-If PARTS.sha256 is missing, ask Support for the complete set. Open it as text for file sizes and hashes.
+If PARTS.sha256 is missing, ask Support for it. Open it as text for file sizes and hashes.
 Run the check in the folder with your downloads. Expect one OK per listed ZIP.
 
 Windows PowerShell
@@ -176,7 +181,7 @@ macOS Terminal
 shasum -a 256 -c --strict PARTS.sha256
 
 Download any missing or damaged ZIP again. Extract each ZIP into a separate folder.
-Account JSON is in part-0001.zip. The last ZIP contains the full export notes.
+Account JSON is in part-0001.zip. The last ZIP contains the export notes.
 Open INDEX.html after extracting to find audio by conversation, date and original name.
 When present, audio/audio_manifest.json maps archive_path to original_archive_path.
 """
@@ -193,6 +198,8 @@ class ZipParts:
         self.audio: list[dict[str, Any]] = []
         self.generated_at: datetime
         self.timezone: str | None = None
+        self.profile_notice = PROFILE_EXCLUDED
+        self.exclusions = ""
         self._names: set[str] = set()
         self._paths: dict[str, str] = {}
         self.cards: dict[str, dict[str, tuple[str, Any]]] = {}
@@ -247,7 +254,10 @@ class ZipParts:
         )
 
     def readme(self, notes: str = "") -> bytes:
-        return f"Omi export, part {len(self.parts) + 1}\n{_CHECKS}\n{notes}".encode("utf-8")
+        return (
+            f"Omi export, part {len(self.parts) + 1}\n{self.profile_notice}\n{PEOPLE_EXCLUDED}\n\n"
+            f"{_CHECKS}\n{notes}\n{self.exclusions}\n"
+        ).encode("utf-8")
 
     def _index_row(self, entry: dict[str, Any], staging_ids: list[str] | None = None) -> str:
         original = entry["original_archive_path"]
@@ -279,6 +289,7 @@ class ZipParts:
             'table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{text-align:left;'
             'padding:.6rem;vertical-align:top;border-bottom:1px solid #ccc;overflow-wrap:anywhere}</style>'
             f'<h1>Audio in part {len(self.parts)+1}</h1><p>{count} files. All times are UTC.</p>'
+            f'<p>{self.profile_notice}<br>{PEOPLE_EXCLUDED}</p>'
             '<table><thead><tr><th>File</th><th>Audio date</th><th>Conversation and start time</th>'
             '<th>Original archive path</th></tr></thead><tbody>\n'
         )

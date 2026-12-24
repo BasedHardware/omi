@@ -51,7 +51,7 @@ on:
         required: false
         default: ''
       qa_run_id:
-        description: 'Required for publish: successful build-only run of this workflow at the same SHA'
+        description: 'Required for publish: successful build-only run of this workflow; firmware must be unchanged on main since its SHA'
         type: string
         default: ''
       qa_run_attempt:

@@ -288,7 +288,7 @@ from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive
+from utils.sync import batch_census, cap_hold_redrive, stuck_people
 
 logger = logging.getLogger(__name__)
 
@@ -437,6 +437,7 @@ async def create_sync_capture_manifest(
     response_class=Response,
     responses={503: {'description': 'Only a typed record_capture_pending response defers the multipart upload'}},
 )
+@stuck_people.observe_upload
 async def check_sync_retry(
     payload: SyncCaptureManifestRequest,
     recording_session_id: Optional[str] = Query(None, include_in_schema=False),
@@ -821,6 +822,7 @@ def _backfill_day_cap_defers(uid: str, lane: SyncLane, repair_identity: Optional
     responses=SYNC_LOCAL_FILES_V2_RESPONSES,
 )
 @max_part_size(SYNC_AUDIO_MAX_PART_SIZE)
+@stuck_people.observe_upload
 @designed_refusal.records_designed_refusals
 @custody_lease.custody_upload
 @future_capture_request.observe_upload
@@ -1562,6 +1564,7 @@ async def sync_local_files_v2(
                 None if future_capture or estimated_capture or retained_capture else recording_session_id
             ),
             before_coverage=archive_originals,
+            measurement_clock=(request.headers.get('x-request-start-time'), upload_arrived_at) if request else None,
             audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
@@ -2867,5 +2870,8 @@ async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks
 async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc), age_distribution: bool = False):
     """Serve the ten-minute stock census and its separately scheduled hourly age distribution."""
     if age_distribution:
-        return JSONResponse(status_code=200, content=await batch_census.hourly_waiting_ages())
+        ages = await batch_census.hourly_waiting_ages()
+        if ages['outcome'] != 'already_run':  # One people count per hour, on the same fleet-wide claim.
+            ages['people'] = await stuck_people.measure()
+        return JSONResponse(status_code=200, content=ages)
     return JSONResponse(status_code=200, content=await batch_census.snapshot())

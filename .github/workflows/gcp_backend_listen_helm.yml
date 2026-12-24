@@ -330,7 +330,7 @@ jobs:
           set -euo pipefail
           CHECKED_OUT_SHA=$(git rev-parse HEAD)
           if [[ "$DEPLOY_ENV" == prod ]]; then
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main --filter=blob:none
             if ! git merge-base --is-ancestor "$CHECKED_OUT_SHA" origin/main; then
               echo "ERROR: checked-out HEAD $CHECKED_OUT_SHA is not an ancestor of fresh origin/main $(git rev-parse origin/main)." >&2
               exit 1

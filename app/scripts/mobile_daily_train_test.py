@@ -895,6 +895,29 @@ class RunIOSTests(unittest.TestCase):
             )
         )
 
+    def test_pending_hold_matches_only_the_approved_pair_and_keeps_android_running(self):
+        pending = train.IOSVersion("pend", "1.0.621", train.PENDING_STATE)
+        state = train.IOSState("1.0.619", (), (pending,), train.IOSCandidate("new", "1.0.622", 1936), None)
+        for hold in ("1.0.621/1926", "", "1.0.621/1928", "1.0.622/1926", "1.0.622/1936"):
+            with self.subTest(hold=hold), patch.dict(os.environ, {"IOS_PENDING_RELEASE_HOLD": hold}), patch.object(
+                train, "fetch_ios_state", return_value=state
+            ), patch.object(train, "_live_version_id", return_value="live"), patch.object(
+                train, "ios_version_build", return_value=build("approved", "1926")
+            ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
+                train, "_attach_phased_release"
+            ) as attach, patch.object(train, "_release_approved_version") as release, patch.object(
+                train, "run_android", return_value="android=ok"
+            ) as android, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(train.main(["--date", "2026-12-24"]), 0)
+                android.assert_called_once_with(dry_run=False, release_date="2026-12-24", advance_only=False, scoped_daily=False)
+                if hold == "1.0.621/1926":
+                    self.assertIn("ios=hold (operator hold on approved 1.0.621/1926)", output.getvalue())
+                    attach.assert_not_called()
+                    release.assert_not_called()
+                else:
+                    attach.assert_called_once_with("pend")
+                    release.assert_called_once_with("pend", "1.0.621")
+
     def test_approved_visibility_before_attach_and_again_before_release(self):
         for answers, dry in [([False, True], False), ([False, None], True), ([False, False, True], False)]:
             with self.subTest(answers=answers), _APPROVED_BUILD, patch.object(

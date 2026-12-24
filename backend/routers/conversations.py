@@ -152,6 +152,7 @@ from utils.executors import (
     submit_with_context,
 )
 from utils.memory.memory_service import MemoryService
+from utils.home_feed.windows_retention import OMI_WINDOWS_RETENTION_GUARD_TOTAL, is_legacy_retention_sweep
 from utils.metrics import OMI_CONVERSATION_LIST_PAGES_TOTAL, record_lazy_desktop_deferral
 from utils.memory.retraction_scope import retraction_can_be_skipped
 from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
@@ -1536,6 +1537,13 @@ def get_conversations(
     reject_oversized_filter(status_filter, "statuses")
     reject_oversized_filter(source_list, "sources")
 
+    # Old Windows cleanup treats redacted or pending transcripts as empty and deletes them.
+    # Retire this guard once those builds can no longer issue automatic cloud deletes.
+    if limit == 200 and offset == 0 and is_legacy_retention_sweep(request):
+        response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
+        OMI_WINDOWS_RETENTION_GUARD_TOTAL.inc()
+        return []
+
     from utils.home_feed import list_transcript
 
     # Request-scoped budget: the server-side offset is charged before the
@@ -1554,6 +1562,7 @@ def get_conversations(
     wall_budget = wall_budget and budget is not None
     if budget is not None:
         budget.large_conversation_page = limit > 50
+        budget.standard_conversation_page = limit == 50
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
     day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
@@ -1752,7 +1761,12 @@ def get_conversations(
         }
 
     # Some released clients replace their local index on a short page.
-    if limit > 50 and (budget.truncated or (len(conversations) < limit and page_result.get('has_more'))):
+    # A standard Home page at the hidden-row cap still has a valid storage
+    # advance. Only a budget interruption invalidates that checkpoint.
+    if budget is not None and (
+        (budget.truncated and (limit > 50 or budget.used_deadline_queries))
+        or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
+    ):
         raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
