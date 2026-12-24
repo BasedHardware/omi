@@ -35,6 +35,12 @@ var publicationParkedSchema string
 //go:embed migrations/008_purge_wait.sql
 var purgeWaitSchema string
 
+//go:embed migrations/009_capture_bounds.sql
+var captureBoundsSchema string
+
+//go:embed migrations/010_capture_wait.sql
+var captureWaitSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
 	pool *pgxpool.Pool
@@ -52,7 +58,7 @@ func (s Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		// Every run replays all of this. Give up on a busy table instead of queueing uploads behind the lock.
-		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema)
+		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema+captureBoundsSchema+captureWaitSchema)
 	})
 }
 
