@@ -81,7 +81,7 @@ class Store:
         return rows
 
     def get_all(self, references, *, field_paths, **_):
-        assert field_paths == ['deleted', 'sync_merged_into']
+        assert field_paths == ['deleted']
         if self.on_read:
             self.on_read()
         self.reads[-1][1] += len(references)
@@ -325,26 +325,14 @@ def test_warnings_hold_counts_only(started, caplog):
     for name, parent in {'soft': {'deleted': True}, 'absent': {}, 'false': {'deleted': False}}.items():
         started.store.delete(name, started.ago(minutes=75), parent)
     started.store.delete('queued', started.ago(minutes=70), {'deleted': None}, job=True)
-    started.store.delete('merged', started.ago(minutes=78), {'sync_merged_into': 'private-owner'})
     started.store.delete('recent', started.ago(minutes=60), {})
     process = started.process()
     process.leads()
-    process._MERGED.inc.assert_called_once_with(1)
     assert [call.args[0] for call in process._GAPS.labels.call_args_list[2:]] == ['missing', 'unfinished']
     assert [call.args[0] for call in process._GAPS.labels.return_value.inc.call_args_list] == [2, 1]
     assert caplog.messages == [
-        'event=conversation_deletion_gap checked=6 missing_jobs=2 unfinished_jobs=1 unknown_mode=3 merged=1 '
-        'oldest_age_seconds=4500'
+        'event=conversation_deletion_gap checked=5 missing_jobs=2 unfinished_jobs=1 unknown_mode=3 oldest_age_seconds=4500'
     ]
-
-
-def test_a_merged_conversation_alone_is_counted_without_a_warning_or_a_job_read(started, caplog):
-    started.store.delete('merged', started.ago(hours=1, minutes=5), {'sync_merged_into': 'survivor'})
-    process = started.process()
-    process.leads()
-    process._MERGED.inc.assert_called_once_with(1)
-    assert started.store.reads == [[started.clock.now, 2]]
-    assert process.results() == ['saved'] and caplog.messages == []
 
 
 def test_an_incomplete_read_reports_nothing_and_keeps_the_position(started, caplog):
@@ -385,7 +373,6 @@ METRICS = (
     'omi_conversation_deletion_audit_observed_at_seconds',
     'omi_conversation_deletion_audit_passes_total',
     'omi_conversation_deletion_audit_gaps_total',
-    'omi_conversation_deletion_audit_merged_total',
 )
 
 
