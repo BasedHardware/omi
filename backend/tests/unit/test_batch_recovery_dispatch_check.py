@@ -12,6 +12,7 @@ import httpx
 import pytest
 from google.cloud import firestore
 
+from config.batch_pipeline import HELD_DEAD_LETTER_SECONDS
 from database import batch_pipeline_privacy, batch_pipeline_shadow_hook, batch_pipeline_store
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_quarantine_recovery import cancel_fenced_recovery as cancel_fenced
@@ -130,6 +131,16 @@ def test_a_refused_unit_is_neither_downloaded_nor_sent(live, blocked, mark):
     assert unspent(row(client))
     # The recording goes on without a piece that is deleted or waits on deleted time.
     assert merge._passed_by_siblings(row(client)) is (mark in {'covered', 'overlap', 'unknown'})
+    if mark == 'covered':
+        assert row(client)['held_deadline_at'] == recovery.clock() + HELD_DEAD_LETTER_SECONDS
+
+
+def test_a_failed_read_after_a_cut_holds_later_pieces_again(live):
+    client, _, recovery, world = live
+    world.card.update(MARKS['overlap'][0])
+    assert recover(recovery) == 'held' and merge._passed_by_siblings(row(client))
+    world.card.update(MARKS['broken_link'][0])
+    assert recover(recovery) == 'held' and not merge._passed_by_siblings(row(client))
 
 
 def test_a_unit_from_before_the_clock_mark_is_held_not_ended(live, blocked):
@@ -252,6 +263,18 @@ def test_audio_past_the_declared_end_is_checked_without_an_inspection(live, bloc
     world.card['deleted_spans'] = [cut(6, 60)]
     assert recover(recovery) == outcome
     assert len(sent) == (outcome == 'recovered') and blocked == (['span_overlap'] if outcome == 'held' else [])
+
+
+@pytest.mark.parametrize('seconds, outcome', [(5.0, 'failed_held'), (5.05, 'held')])
+def test_a_recognizer_that_never_asks_again_gets_no_deleted_audio(live, seconds, outcome):
+    # The self-hosted one has no check inside its request. The declared time is deleted right up to its end.
+    client, artifacts, recovery, world = live
+    recovery.stt = Mock(return_value={'synthetic': True})
+    artifacts.fetch_audio.return_value = wav(seconds)
+    world.card['deleted_spans'] = [cut(0, 6)]
+    assert recover(recovery) == outcome
+    assert artifacts.fetch_audio.called == (outcome == 'held' or seconds == 5.0) and not recovery.stt.called
+    assert unspent(row(client))
 
 
 def test_the_second_vendor_still_answers_for_a_wanted_unit(live):
