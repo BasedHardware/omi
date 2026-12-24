@@ -388,7 +388,7 @@ def _deployment(uid, generation, digest, env, template_marker="t1"):
     }
 
 
-def _rollback_fixture(tmp_path: Path):
+def _rollback_fixture(tmp_path: Path, prior_raw_live: str = "0"):
     repo = tmp_path / "rollback-source"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -403,6 +403,7 @@ def _rollback_fixture(tmp_path: Path):
     import copy
 
     prior_env = {k: {"value": v, "category": "rollout"} for k, v in EXPECTED_ENV.items()}
+    prior_env["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"] = {"value": prior_raw_live, "category": "rollout"}
     policy = {
         "schema_version": 1,
         "environments": {
@@ -433,7 +434,13 @@ def _rollback_fixture(tmp_path: Path):
     prior_policy = verifier.canonical_sha256(verifier.pusher_runtime_env_projection(prior_path))
     # The five policy keys are explicit Deployment container env, never in the shared ConfigMap.
     prior_cm = {"metadata": {"name": "prod-omi-backend-config"}, "data": {"UNRELATED_SETTING": "old"}}
-    prior_dep = _deployment(PRIOR_UID, 10, PRIOR_DIGEST, EXPECTED_ENV, template_marker="prior")
+    prior_dep = _deployment(
+        PRIOR_UID,
+        10,
+        PRIOR_DIGEST,
+        {**EXPECTED_ENV, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": prior_raw_live},
+        template_marker="prior",
+    )
     packet = {
         "schema": 1,
         "forward_run_id": 51209122376,
@@ -574,7 +581,40 @@ def test_rollback_admission_accepts_recorded_preroll_under_independent_current_c
     )
 
 
-@pytest.mark.parametrize("case", ["stale_contract", "forward_equals_prior", "stale_controls", "not_zero", "prior_uid"])
+def test_rollback_admission_accepts_recorded_preroll_at_25_percent_raw_live(tmp_path):
+    # SCA-10870 / #29790: the recording serving source already declares raw-live 25%, so the
+    # recorded pre-roll policy hash, rollback admission and restored template all stay valid at 25.
+    f = _rollback_fixture(tmp_path, prior_raw_live="25")
+    assert f.verifier.rollback_policy_errors(f.manifest) == []
+    assert (
+        f.verifier.admit_rollback(
+            f.repository,
+            release_sha=f.prior,
+            workflow_sha=f.workflow,
+            packet=f.packet,
+            expected_digest=f.packet["prior_digest"],
+            expected_qualification_run_id=500,
+        )
+        == f.prior
+    )
+    forward_cm = {"metadata": {"name": "prod-omi-backend-config"}, "data": {"UNRELATED_SETTING": "new-forward-value"}}
+    forward_sha = f.verifier.config_map_fingerprint(forward_cm)
+    restored_dep = _deployment(
+        PRIOR_UID,
+        14,
+        PRIOR_DIGEST,
+        {**EXPECTED_ENV, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25"},
+        template_marker="prior",
+    )
+    errors = f.verifier.verify_rollback_restored(
+        f.packet, restored_dep, {"spec": {}}, forward_cm, forward_generation=12, forward_config_sha256=forward_sha
+    )
+    assert errors == []
+
+
+@pytest.mark.parametrize(
+    "case", ["stale_contract", "forward_equals_prior", "stale_controls", "invalid_raw_live", "prior_uid"]
+)
 def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path, case):
     f = _rollback_fixture(tmp_path)
     packet = dict(f.packet)
@@ -631,7 +671,7 @@ def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path,
         data = yaml.safe_load(Path(f.manifest).read_text())
         data["environments"]["prod"]["gke"]["pusher"]["env"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"][
             "value"
-        ] = "25"
+        ] = "101"
         Path(f.manifest).write_text(yaml.safe_dump(data))
         assert any("RAW_LIVE_PERCENT" in m for m in f.verifier.rollback_policy_errors(f.manifest))
 
@@ -697,7 +737,7 @@ def test_missing_receipt_requires_helm_mutation_step_and_exact_config_hash(tmp_p
     )
 
 
-def test_restored_state_restores_0_percent_template_policy_no_preferclose_and_unchanged_shared_map(tmp_path):
+def test_restored_state_restores_recorded_template_policy_no_preferclose_and_unchanged_shared_map(tmp_path):
     f = _rollback_fixture(tmp_path)
     forward_cm = {"metadata": {"name": "prod-omi-backend-config"}, "data": {"UNRELATED_SETTING": "new-forward-value"}}
     forward_sha = f.verifier.config_map_fingerprint(forward_cm)
@@ -715,7 +755,7 @@ def test_restored_state_restores_0_percent_template_policy_no_preferclose_and_un
         template_marker="prior",
     )
     assert any(
-        "RAW_LIVE_PERCENT" in e
+        "prior template" in e
         for e in f.verifier.verify_rollback_restored(
             f.packet, wrong_env, {"spec": {}}, restored_cm, forward_generation=12, forward_config_sha256=forward_sha
         )
