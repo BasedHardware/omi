@@ -19,14 +19,6 @@ import pytest
 from database import redis_db
 from testing.import_isolation import load_module_fresh, stub_modules
 
-
-@pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
-
-
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -37,23 +29,17 @@ def _module(name: str, **attributes: Any) -> ModuleType:
     return module
 
 
-def _only_current_day_is_missing(daily_db):
-    """Give every day *except* the first one asked about a stored record.
+def _stub_recap_inputs(module) -> None:
+    """Input selection is covered by test_recap_window; these cases stub the conversation read."""
+    real = module.recap_window
 
-    `_send_summary_notification` walks back up to `_DAILY_SUMMARY_BACKFILL_GENERATE_CAP`
-    further days after the current one, and the current day is always the first by-date
-    lookup. Short-circuiting the backfill days on the durable guard is what lets the
-    assertions below stay `assert_called_once()`: relaxing them to `assert_called()` to
-    absorb the backfill is what let a double-generate regression pass unnoticed.
-    """
-    seen = []
+    def inputs(uid, date_str, start, now):
+        read = module.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
 
-    def _by_date(_uid, date_str):
-        seen.append(date_str)
-        return None if len(seen) == 1 else {'id': f'existing-{date_str}'}
-
-    daily_db.get_daily_summary_by_date = MagicMock(side_effect=_by_date)
-    return daily_db.get_daily_summary_by_date
+    module.recap_window = SimpleNamespace(
+        uncovered_inputs=inputs, window_fields=real.window_fields, COVERAGE_BASIS=real.COVERAGE_BASIS
+    )
 
 
 class _PytzFixedTimezone(tzinfo):
@@ -238,6 +224,7 @@ def notification_harness() -> Iterator[SimpleNamespace]:
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
+        _stub_recap_inputs(module)
         yield SimpleNamespace(
             module=module,
             send_summary=module._send_summary_notification,
@@ -361,7 +348,7 @@ class TestSendSummaryNotificationLockIntegration:
         gen_mock.return_value = {'day_emoji': '!', 'headline': 'Test', 'overview': 'Summary'}
 
         daily_db = notification_harness.daily_summaries_db
-        _only_current_day_is_missing(daily_db)
+        daily_db.get_daily_summary_by_date = MagicMock(return_value=None)
         daily_db.create_daily_summary = MagicMock(return_value='summary-123')
 
         send_mock = notification_harness.send_notification
@@ -374,8 +361,6 @@ class TestSendSummaryNotificationLockIntegration:
             notification_harness.send_summary(user_data)
 
         mock_lock.assert_called()
-        # Exactly one generation for the current day: the backfill days all short-circuit on the
-        # durable by-date guard, so any extra call here is a regression, not the walk-back.
         convos_db.get_conversations.assert_called_once()
         gen_mock.assert_called_once()
         daily_db.create_daily_summary.assert_called_once()
@@ -515,7 +500,7 @@ class TestDailyRecapNotDesktopPaywalled:
         gen_mock.return_value = {'day_emoji': '!', 'headline': 'Test', 'overview': 'Summary'}
 
         daily_db = notification_harness.daily_summaries_db
-        _only_current_day_is_missing(daily_db)
+        daily_db.get_daily_summary_by_date = MagicMock(return_value=None)
         daily_db.create_daily_summary = MagicMock(return_value='summary-123')
 
         send_mock = notification_harness.send_notification

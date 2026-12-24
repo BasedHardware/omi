@@ -851,7 +851,6 @@ and an explicit empty literal renders as `''`.
 | `PUSHER_RECORD_SEAL_WAKE_ENABLED` | Default on; atomically wake a fresh native-sealed record only when its intake job is due or has a matching certified retry clock | backend | env | open | — | true (pusher (chart)); {value: 'true', category: ops_kill} (gke/pusher) | true (pusher (chart)); {value: 'true', category: ops_kill} (gke/pusher) | — | keep | keep | — | quality-12h/Q12-A |
 | `QUEUE_FLOW_METRICS_ENABLED` | Default on. Publishes bounded queue transitions and hold review dates. | backend | env | open | — | — | — | — | keep | keep | — | goal-pipeline |
 | `RAW_LIVE_GAPPED_PACKS_ENABLED` | Default on; list and decode gapped, unframed raw-live packs through the custody manifest the writer already committed; off restores the previous skip | backend | env | open | — | — | — | — | keep | keep | — | batch-pipeline (dazheng) |
-| `RECAP_WINDOW_MODE` | Default since_last; daily recaps cover everything since the previous recap. calendar_day restores the local midnight-to-midnight window and the 7-day backfill walk | backend | env | open | — | — | — | — | keep | keep | — | recaps (dazheng) |
 | `RECORDING_SPEAKER_RENAME_ENABLED` | Default on; bounded scoped recording speaker naming. Off reports disabled and clients use explicit single-conversation assignments. | backend, mobile | env | open | — | — | — | — | keep | keep | — | speakerrename |
 | `RECORD_AUDIO_PARTIAL_ENABLED` | Default on; finish unprovable stored recordings explicitly partial after 30 minutes and admit serial late-audio fills | backend | env | open | — | — | — | — | keep | keep | — | two-lane lead |
 | `RECORD_BARRIER_CAUSE_METRICS` | Default on; count record admission barrier refusals and committed record_barrier_aged transitions by first failing clause and producer token kind; false/0/off/no stops only these two counters | backend | env | open | — | — | — | — | keep | keep | — | barrier-lead (SCA-3748) |
@@ -2020,7 +2019,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `QUEUE_FLOW_METRICS_ENABLED` — Default on. Publishes bounded queue transitions and hold review dates. (fail: open)
 - `RATE_LIMIT_SHADOW_MODE` — Shadow backend rate limits (fail: closed)
 - `RAW_LIVE_GAPPED_PACKS_ENABLED` — Default on; list and decode gapped, unframed raw-live packs through the custody manifest the writer already committed; off restores the previous skip (fail: open)
-- `RECAP_WINDOW_MODE` — Default since_last; daily recaps cover everything since the previous recap. calendar_day restores the local midnight-to-midnight window and the 7-day backfill walk (fail: open)
 - `RECORDING_SESSION_MODE` — Select recording session migration mode (fail: closed)
 - `RECORDING_SPEAKER_RENAME_ENABLED` — Default on; bounded scoped recording speaker naming. Off reports disabled and clients use explicit single-conversation assignments. (fail: open)
 - `RECORD_AUDIO_PARTIAL_ENABLED` — Default on; finish unprovable stored recordings explicitly partial after 30 minutes and admit serial late-audio fills (fail: open)
@@ -2482,3 +2480,4 @@ admission.
 | `CALLS_RECAP_MODE` | 2026-11-28 | David 2026-11-28 (card prod-shadows-settled-retire-the-dead): retire; 24h readout 6% agree. #26580 bound off on every reader; no serve cohort was ever set in prod, so every account served legacy. Code path deleted. |
 | `CALLS_RECAP_MODE_SERVE_PERCENT` | 2026-11-28 | David 2026-11-28 (card prod-shadows-settled-retire-the-dead): retire; 24h readout 6% agree. #26580 bound off on every reader; no serve cohort was ever set in prod, so every account served legacy. Code path deleted. |
 | `CALLS_RECAP_MODE_SERVE_UID_SHA256S` | 2026-11-28 | David 2026-11-28 (card prod-shadows-settled-retire-the-dead): retire; 24h readout 6% agree. #26580 bound off on every reader; no serve cohort was ever set in prod, so every account served legacy. Code path deleted. |
+| `RECAP_WINDOW_MODE` | 2026-12-22 | SCA-6618: recap inputs are the finished conversations no earlier recap covered; the calendar_day window and its backfill walk are deleted. Never set in prod config. |
