@@ -281,6 +281,16 @@ func (s *Store) undoRetention(ctx context.Context, tx pgx.Tx, a queue.Admitting,
 
 // Both upload admission and first-time retention take the tenant lock.
 func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {
+	return s.lockOwner(ctx, tx, uid, "refused")
+}
+
+// lockSeal lets a recording-policy refusal through, for a seal that hands the
+// owner's receipts back. An account deletion or purge is still refused.
+func (s *Store) lockSeal(ctx context.Context, tx pgx.Tx, uid string) error {
+	return s.lockOwner(ctx, tx, uid, "refused AND NOT purge_staging")
+}
+
+func (s *Store) lockOwner(ctx context.Context, tx pgx.Tx, uid, refusal string) error {
 	// The transaction also holds the erasure barrier on its own connection.
 	// Losing the outer scope's connection cannot resurrect an erased owner.
 	var held bool
@@ -301,7 +311,7 @@ func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error 
 		return err
 	}
 	var refused bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)`, uid).Scan(&refused); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND `+refusal+`)`, uid).Scan(&refused); err != nil {
 		return err
 	}
 	if refused {

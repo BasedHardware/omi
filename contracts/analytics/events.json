@@ -67,6 +67,32 @@
       "correlation": null
     },
     {
+      "id": "onDeviceQueueOutcome",
+      "wire_name": "On Device Queue Outcome",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "transcript_reused",
+            "deleted_settled",
+            "waiting_not_found",
+            "waiting_unprocessable",
+            "waiting_too_long",
+            "transcript_not_saved"
+          ]
+        }
+      },
+      "consumers": [
+        "on-device-queue-outcomes"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walWriteReceipt",
       "wire_name": "WAL Write Receipt",
       "status": "active",
@@ -2957,8 +2983,15 @@
             "overflow",
             "detail_body",
             "row_long_press",
-            "row_swipe"
+            "row_swipe",
+            "selection_toolbar",
+            "episode"
           ]
+        },
+        "count": {
+          "type": "int",
+          "wire_name": "count",
+          "optional": true
         }
       },
       "consumers": [
@@ -6282,6 +6315,32 @@
       },
       "consumers": [
         "orphan-audio-receiptless"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "offlineSyncCoverage",
+      "wire_name": "Offline Sync Coverage",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "provenUnsent": {
+          "type": "int",
+          "wire_name": "proven_unsent"
+        },
+        "ambiguous": {
+          "type": "int",
+          "wire_name": "ambiguous"
+        },
+        "unknownOwner": {
+          "type": "int",
+          "wire_name": "unknown_owner"
+        }
+      },
+      "consumers": [
+        "offline-sync-coverage"
       ],
       "correlation": null
     },

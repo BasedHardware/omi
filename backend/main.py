@@ -46,6 +46,7 @@ install_firebase_auth_mutation_guard()
 
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
+from utils.observability.held_replay import HeldReplayMetricsMiddleware
 from utils.observability import listen_rollout
 
 # app_roles imports every router (the route table) in the original order.
@@ -230,6 +231,7 @@ if listen_rollout.ENABLED:
 from utils.other.response_gzip import GatedGZipMiddleware
 
 app.add_middleware(GatedGZipMiddleware)
+app.add_middleware(HeldReplayMetricsMiddleware)  # Count encoded body bytes outside gzip.
 
 app.add_middleware(DesktopProxyDeadlineMiddleware)
 
@@ -256,6 +258,7 @@ install_loop_lease_sigterm_handler()
 # Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
 from utils.stt.pod_drain import install_drain_signal_marker
 from utils.listen_finalization_local import drain_local_byok_finalizations
+from utils.other.live_audio_hold import drain_held_audio
 
 install_drain_signal_marker()
 
@@ -685,6 +688,8 @@ async def shutdown_event():
     # Run before other bounded drains consume the platform shutdown grace.
     # Do not queue behind the same DB workers whose provider calls are draining.
     await drain_on_shutdown(drain_mutations)
+    # Before anything that closes the executors, Firestore or storage clients its last attempts need.
+    await drain_held_audio()
     await drain_local_byok_finalizations()
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()

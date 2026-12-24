@@ -757,8 +757,8 @@ class Conversation(BaseModel):
     external_data: Optional[Dict] = None
     app_id: Optional[str] = None
     capture_group: Optional[CaptureGroup] = None
-    # Ephemeral server-side context; persistence writes its separate raw field
-    # explicitly and it never becomes a Conversation API/model field.
+    # Server-only context. These values are never serialized into API responses or notes writes.
+    _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
 
     content_kind: Optional[ContentKind] = None
@@ -825,6 +825,10 @@ class Conversation(BaseModel):
             data['transcript_segments'] = normalized_segments
 
         super().__init__(**data)
+        # Never merge a stale capture marker back into a processed conversation.
+        pending = data.get('task_capture_pending_job_id')
+        if isinstance(pending, str) and pending and pending == data.get('finalization_job_id'):
+            self._pending_task_capture = pending
         # Update plugins_results based on apps_results
         self.plugins_results = [PluginResult(plugin_id=app.app_id, content=app.content) for app in self.apps_results]
         self.processing_memory_id = self.processing_conversation_id

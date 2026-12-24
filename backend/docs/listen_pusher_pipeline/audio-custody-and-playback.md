@@ -111,11 +111,11 @@ Consented raw capture and pusher PCM require immutable media plus a
 generation-pinned frame manifest before relinquishing custody. Listen gates
 transcript commits and pusher sends on its archive barrier. Pusher queues
 bounded durable references; overflow applies backpressure or flushes an older
-projection without deleting its archived bytes. Raw capacity/upload failures
-retain uncommitted packs. `audio_custody` events (and opt-in pusher opcode 203)
+projection, keeping its archived bytes. Raw capacity/upload failures
+retain and retry packs. `audio_custody` events (and opt-in pusher opcode 203)
 are audio receipts. On opted-in mono Listen sockets, `capture_committed.audio_custody`
 can carry the matching subset of a committed manifest's frames, with the original and
-manifest pins. A bare transcript range carries no audio release authority. If available,
+manifest pins. A bare transcript range releases no audio. If available,
 `audio_custody.recording_session_id` names the recording bound to the pack's conversation.
 `AUDIO_DURABLE_OUTBOX_ENABLED=false` is the emergency legacy rollback.
 `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true`
@@ -129,7 +129,7 @@ markers across send pauses. The 60 s / 16 MiB and 4096-frame bounds still
 apply. Raw/PCM discovery exposes frame spans with decoded sample offsets;
 receipt-based WAL release remains per part, with both immutable generations
 and plaintext digests. Readers continue walking old framed objects at percent 0.
-See [custody, recovery, metrics and acceptance](../runbooks/audio-durable-outbox.md).
+See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and [regional rollback](changes/2026-12-23-regional-raw-live.md).
 
 ## 5. Private Cloud Sync (Audio Upload)
 

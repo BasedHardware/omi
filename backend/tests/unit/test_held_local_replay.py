@@ -14,6 +14,7 @@ import pytest
 from database import conversations as conversations_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import held_local_replay as replay_router
+from utils.other.timeout import TimeoutMiddleware
 from utils.sync import held_local_replay as replay
 
 
@@ -158,6 +159,7 @@ def _make_client(
 
     app = FastAPI()
     app.include_router(replay_router.router)
+    app.add_middleware(TimeoutMiddleware, methods_timeout={'GET': 30})
     app.dependency_overrides[replay_router.held_replay_uid] = lambda: uid_box[0]
     return TestClient(app)
 
@@ -278,6 +280,7 @@ def test_backend_sync_replay_preserves_bytes_on_failure_and_is_idempotent(monkey
     dl = client.get('/v2/sync-local-files/held-audio/seg-1/audio')
     assert dl.status_code == 200
     assert dl.content == b'RIFF-wav-1'
+    assert int(dl.headers['content-length']) == len(dl.content)
     assert dl.headers['content-type'] == 'audio/wav'
     assert store.tables['jobs']['seg-1']['state'] == 'allowance_held'
     assert store.tables['allowance_holds'][replay.owner_key_for('owner-a')]['held_count'] == 2

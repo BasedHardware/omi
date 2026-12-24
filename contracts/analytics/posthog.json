@@ -2480,6 +2480,15 @@
    "est_events_per_day": 5,
    "identified": true
   },
+  "On Device Queue Outcome": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/on-device-queue-outcomes.sql"
+   ],
+   "note": "Emitted only for a retried, refused or deleted on-device upload. Pre-launch upper estimate; replace with a 7-day count after release."
+  },
   "On Device Transcription Used": {
    "est_events_per_day": 16050,
    "identified": true
@@ -2788,6 +2797,15 @@
    "est_events_per_day": 2050,
    "identified": true,
    "purpose": "debug"
+  },
+  "Offline Sync Coverage": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/offline-sync-coverage.sql"
+   ],
+   "note": "One completed observation per installation and app version, bounded by the existing daily dry-run volume. Default sampling applies. No recording, user or device properties."
   },
   "Orphan Reclaim Dry Run": {
    "est_events_per_day": 2050,

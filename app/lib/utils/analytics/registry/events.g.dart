@@ -37,6 +37,26 @@ final class OnDeviceTranscriptionUsed extends RegisteredEvent {
   Map<String, Object> get properties => {"route": route.wireName, "audio_ms": audioMs, "segment_count": segmentCount};
 }
 
+enum OnDeviceQueueOutcomeResult {
+  transcriptReused("transcript_reused"),
+  deletedSettled("deleted_settled"),
+  waitingNotFound("waiting_not_found"),
+  waitingUnprocessable("waiting_unprocessable"),
+  waitingTooLong("waiting_too_long"),
+  transcriptNotSaved("transcript_not_saved");
+  const OnDeviceQueueOutcomeResult(this.wireName);
+  final String wireName;
+}
+
+final class OnDeviceQueueOutcome extends RegisteredEvent {
+  const OnDeviceQueueOutcome({required this.result});
+  final OnDeviceQueueOutcomeResult result;
+  @override
+  String get wireName => "On Device Queue Outcome";
+  @override
+  Map<String, Object> get properties => {"result": result.wireName};
+}
+
 enum WalWriteReceiptResult {
   replay("replay"),
   invalid("invalid"),
@@ -1875,19 +1895,22 @@ enum ConversationActionSurface {
   overflow("overflow"),
   detailBody("detail_body"),
   rowLongPress("row_long_press"),
-  rowSwipe("row_swipe");
+  rowSwipe("row_swipe"),
+  selectionToolbar("selection_toolbar"),
+  episode("episode");
   const ConversationActionSurface(this.wireName);
   final String wireName;
 }
 
 final class ConversationAction extends RegisteredEvent {
-  const ConversationAction({required this.action, required this.surface});
+  const ConversationAction({required this.action, required this.surface, this.count});
   final ConversationActionAction action;
   final ConversationActionSurface surface;
+  final int? count;
   @override
   String get wireName => "Conversation Action";
   @override
-  Map<String, Object> get properties => {"action": action.wireName, "surface": surface.wireName};
+  Map<String, Object> get properties => {"action": action.wireName, "surface": surface.wireName, if (count != null) "count": count!};
 }
 
 enum ConversationAskOpenedConversationState {
@@ -4143,6 +4166,17 @@ final class OrphanAudioReceiptless extends RegisteredEvent {
   String get wireName => "Orphan Audio Receiptless Custody";
   @override
   Map<String, Object> get properties => {"phase": phase.wireName, "receiptless_managed_count": receiptlessManagedCount, "receiptless_managed_bytes": receiptlessManagedBytes, "managed_receipt_missing_skip_count": managedReceiptMissingSkipCount, "receipt_scan_truncated": receiptScanTruncated, "census_complete": censusComplete};
+}
+
+final class OfflineSyncCoverage extends RegisteredEvent {
+  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner});
+  final int provenUnsent;
+  final int ambiguous;
+  final int unknownOwner;
+  @override
+  String get wireName => "Offline Sync Coverage";
+  @override
+  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner};
 }
 
 final class OrphanReclaimDryRun extends RegisteredEvent {
