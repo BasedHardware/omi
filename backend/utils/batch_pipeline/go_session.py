@@ -532,7 +532,7 @@ def status(uid, handle):
         return None
     reply = _call('GET', '/internal/batch/session-status/' + handle, uid)
     if reply is not None and reply.get('job_id') != handle:
-        raise GoAdmissionUnavailable('session status receipt mismatch')
+        raise GoAdmissionUnavailable('session status receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
     return reply
 
 
