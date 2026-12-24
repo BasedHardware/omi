@@ -142,6 +142,11 @@ def test_extract_memories_still_extracts_non_noise_rows(monkeypatch, pc):
     inner.assert_called_once()
 
 
+@pytest.fixture(autouse=True)
+def _forget_sign_up_times():
+    l1_admission._signed_up_at.cache_clear()
+
+
 def _signed_up(monkeypatch, conversation, *, before: timedelta) -> MagicMock:
     """The account was created this long before the conversation started."""
     created = MagicMock(return_value=(conversation.started_at - before).timestamp())
@@ -221,6 +226,7 @@ def test_owner_without_mcp_or_chat_activity_is_skipped(monkeypatch):
 @pytest.mark.parametrize(
     ('before', 'skipped'),
     [
+        (timedelta(0), False),
         (timedelta(minutes=5), False),
         (timedelta(hours=23, minutes=59), False),
         (timedelta(hours=24), True),
@@ -258,10 +264,31 @@ def test_first_day_survives_the_end_of_the_marker_warm_up(monkeypatch, since_mar
     assert l1_admission.skip('synthetic', conversation) is skipped
 
 
-def test_unreadable_account_age_keeps_the_activity_gate(monkeypatch):
+def test_unreadable_account_age_extracts_and_is_read_again(monkeypatch):
+    # A skipped conversation is never extracted later, so an Auth outage must not decide it.
     monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
+    conversation = _long_row('age-unavailable-inactive')
     monkeypatch.setattr(l1_admission, 'account_created_at', MagicMock(side_effect=ValueError('unavailable')))
-    assert l1_admission.skip('synthetic', _long_row('age-unavailable-inactive')) is True
+    assert l1_admission.skip('synthetic', conversation) is False
+    _signed_up(monkeypatch, conversation, before=timedelta(days=90))
+    assert l1_admission.skip('synthetic', conversation) is True
+
+
+def test_imported_text_on_the_first_day_keeps_the_activity_gate(monkeypatch):
+    monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
+    conversation = _long_row('imported-first-day')
+    conversation.source = 'external_integration'
+    created = _signed_up(monkeypatch, conversation, before=timedelta(minutes=5))
+    assert l1_admission.skip('synthetic', conversation) is True
+    created.assert_not_called()
+
+
+def test_sign_up_time_is_read_once_per_owner(monkeypatch):
+    monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
+    conversation = _long_row('repeat')
+    created = _signed_up(monkeypatch, conversation, before=timedelta(days=90))
+    assert [l1_admission.skip('synthetic', conversation) for _ in range(3)] == [True] * 3
+    created.assert_called_once()
 
 
 def test_active_owner_never_reads_the_account(monkeypatch):
