@@ -12,6 +12,13 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: main
+    # The detect-changes hermetic scope, so a PR it would reject starts no
+    # runner. No ruleset requires a check from this workflow.
+    paths:
+      - 'backend/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/backend-hermetic-e2e.yml'
   schedule:
     - cron: '53 4 * * *'
   # No merge_group trigger: no ruleset or branch protection requires a check
@@ -58,7 +65,7 @@ jobs:
     # This job reads only .github/ (the local ci-tier action) and Git object
     # metadata, never a product file, so its checkout materializes .github/
     # alone in a cone-mode sparse tree. See the step comment for the incident.
-    if: github.event_name != 'merge_group'
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'merge_group' }}
     timeout-minutes: 15
     outputs:
       applies: ${{ steps.scope.outputs.applies }}
@@ -168,7 +175,8 @@ jobs:
       # alone). Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
       - name: Stage 1 preflight (fast tier)
         if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
-        timeout-minutes: 3
+        # 240 s fetch-retry window in ci_preflight_fast.py plus 60 s for the fast checks.
+        timeout-minutes: 5
         env:
           DIFF_BASE: ${{ steps.scope.outputs.diff_base }}
         run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"
@@ -268,13 +276,16 @@ jobs:
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: bash backend/testing/e2e/run.sh -q --tb=short
 
+  # Both gauntlets skip pull requests: 0 failures in 135 PR runs (SCA-9202).
+  # The daily schedule and the main nightly run them, and the schedule files an
+  # issue on failure.
   listen-pusher-stack-gauntlet:
     name: Listen Pusher Stack Gauntlet
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: scope
     if: >-
-      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      ${{ github.event_name != 'pull_request' &&
           (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'))
       }}
 
@@ -447,7 +458,7 @@ jobs:
     timeout-minutes: 30
     needs: scope
     if: >-
-      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      ${{ github.event_name != 'pull_request' &&
           (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'))
       }}
 
@@ -990,12 +1001,12 @@ jobs:
 
           failed=0
           [[ "$HERMETIC_E2E_RESULT" == "$required_result" ]] || failed=1
-          if [[ "$SCOPE_APPLIES" == 'true' && "$RUN_LISTEN" == 'false' ]]; then
+          if [[ "$EVENT_NAME" == 'pull_request' || ( "$SCOPE_APPLIES" == 'true' && "$RUN_LISTEN" == 'false' ) ]]; then
             listen_required=skipped
           else
             listen_required="$required_result"
           fi
-          if [[ "$SCOPE_APPLIES" == 'true' && "$RUN_SYNC" == 'false' ]]; then
+          if [[ "$EVENT_NAME" == 'pull_request' || ( "$SCOPE_APPLIES" == 'true' && "$RUN_SYNC" == 'false' ) ]]; then
             sync_required=skipped
           else
             sync_required="$required_result"

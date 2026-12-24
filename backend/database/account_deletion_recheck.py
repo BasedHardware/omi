@@ -165,7 +165,7 @@ def list_due_t7_rechecks(
 def record_t7_recheck(
     uid: str, check_result: dict[str, Any], *, firestore_client: Any = None, now: datetime | None = None
 ) -> str:
-    """Persist the T+7 result. An unreadable store is retried later; every other outcome is final."""
+    """Persist the T+7 result. An unreadable store is retried later; leftovers re-run the wipe (the service)."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     doc_ref = client.collection('account_deletions').document(uid)
     ts = now or datetime.now(timezone.utc)

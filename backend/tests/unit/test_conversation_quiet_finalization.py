@@ -15,6 +15,7 @@ from starlette.websockets import WebSocketState
 from database import conversation_finalization_jobs as jobs
 from database import recording_sessions
 from database import conversation_quiet_checks as checks
+from database.go_conversation_purge import GO_SESSION_BINDING
 from routers import conversation_finalization as worker
 from services import conversation_finalization as service
 from services import conversation_selfheal as selfheal
@@ -26,6 +27,9 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 NOW = datetime(2026, 10, 22, tzinfo=timezone.utc)
 ROW = ('users', 'synthetic', 'conversations', 'old')
 SESSION = ('users', 'synthetic', 'recording_sessions', 'recording-old')
+# Go binds an upload before its first words land, and writes null when it held none.
+GO_BOUND = {GO_SESSION_BINDING: 'bss_upload'}
+GO_LET_GO = {GO_SESSION_BINDING: None}
 
 
 @pytest.fixture
@@ -1247,3 +1251,65 @@ def test_retention_after_quiet_evaluation_fences_final_transaction(store, monkey
     assert result == ('refused_retained_without_transcription' if audio else 'deferred')
     assert store.rows[ROW] == {**before, jobs.RETAINED_AT: NOW}
     lifecycle.enqueue_listen_finalization_job.assert_not_called()
+
+
+@pytest.mark.parametrize('exit_enabled', ['true', 'false'])
+@pytest.mark.parametrize('outcome', ['speech', 'silence'])
+def test_the_quiet_check_stays_armed_until_go_settles(store, monkeypatch, exit_enabled, outcome):
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', MagicMock())
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', exit_enabled)
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    row = store.rows[ROW]
+    row.update(has_content=False, transcript_segments=[], **GO_BOUND)
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+
+    def run_at(seconds):
+        _advance(monkeypatch, seconds)
+        monkeypatch.setattr(recording_sessions, '_now', checks._now)
+        generation = _job(store)['dispatch_generation']
+        return quiet.run(job_id, generation, firestore_client=store)
+
+    assert run_at(301) == 'deferred'
+    assert ROW in store.rows
+    assert _job(store)['status'] == 'waiting_quiet'
+
+    if outcome == 'speech':
+        row.update(has_content=True, transcript_segments=[{'text': 'recovered words'}], sync_content_revision=1)
+    else:
+        row.update(GO_LET_GO)
+    assert run_at(362) == ('queued' if outcome == 'speech' else 'empty_deleted')
+    if outcome == 'speech':
+        assert row['status'] == 'processing'
+    else:
+        assert ROW not in store.rows
+
+
+def test_a_sealed_v3_row_waits_for_go_then_is_deleted_when_silent(store, monkeypatch):
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', MagicMock())
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
+    row = store.rows[ROW]
+    _closed_v3_capture(row, audio=False)
+    row.update(GO_BOUND)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    results = []
+    for seconds in (301, 362, 423):
+        _advance(monkeypatch, seconds)
+        monkeypatch.setattr(recording_sessions, '_now', checks._now)
+        results.append(quiet.run(job_id, len(results) + 1, firestore_client=store))
+        if len(results) == 2:
+            row.update(GO_LET_GO)
+    assert results == ['deferred', 'deferred', 'empty_deleted']
+    assert ROW not in store.rows
+
+
+def test_the_quiet_check_still_hands_other_refusals_to_repair(store, monkeypatch):
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', 'true')
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    store.rows[ROW].update(has_content=False, transcript_segments=[])
+    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', MagicMock(return_value=False))
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    assert quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store) == 'deferred'
+    assert _job(store)['last_failure_code'] == 'record_orphan_repair'

@@ -270,6 +270,21 @@ includes native records). Held audio is the main blocker. A hold parked at that 
 2026-12-28 at the latest. A steady `handback_error` or `custody_conflict` among the 2,759 clear owners
 is a real bug, not a wait. Counts only, no ids: run the aggregate query with the SELECT-only login.
 
+While intake is open the drain no longer decides. Each upload retry of a `to_python` owner that Go would take
+as a first move copies its receipts and returns it to Go at the next epoch (`settle_parked_go_owner` in
+`backend/database/batch_engine_pin.py`); held and unpublished audio finishes in the old epoch
+([why this is safe](../listen_pusher_pipeline/changes/2026-12-23-go-parked-return.md)). An owner with
+cloud sync off, whom Go refuses, goes to Python the same way. Owners on BYOK, outside the percent, with a held
+coalescing group, or with any other privacy refusal still wait for the drain, and an unfinished purge still
+blocks everyone but `restore` waits. workerd must serve the early seal first: until then Python falls back to
+the old form. Watch it with:
+- `to_python` from `python -m scripts.go_owner_pin_counts`: the owners still parked. No metric holds this count.
+- `omi_batch_pipeline_go_handback_total{outcome="returned_to_go"}`: owners returned, and `complete` for Python.
+- `omi_sync_upload_responses_total{branch="go_epoch_draining"}`: the refusals this removes; it should fall close to zero.
+- `omi_batch_rollout_failures_total{reason="handback_error"}`: falls by the share that is cloud sync off.
+
+An owner moves only when their phone retries, so an idle one stays counted.
+
 `backend-listen` likely serves no upload route. Evidence: at 2026-12-22 21:20Z
 `omi_sync_upload_responses_total` existed only for Cloud Run `backend` and `backend-sync`, none from
 the GKE `backend-listen` pods, and its `omi_batch_rollout_failures_total` was 0 over 6 hours. Read

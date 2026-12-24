@@ -618,7 +618,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   @override
-  void clearUserData() {
+  void clearUserData({String? ownerUid}) {
     mobileBatchUploadHold?.clear();
     _backlogTelemetry.clearUserData();
     _heldWalSignal.clearUserData();
@@ -633,17 +633,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     conversationCompletions.value = null;
     _lastStaleWalReportAt = null;
     cancelSync();
-    // Back-fill the owner on retiring records that predate stamping, while the
-    // logout path still has the signing-out uid available (clearUserData runs
-    // before prefs are cleared). Unstamped records otherwise fall through the
-    // load filter as "shared" and would reappear in the next account.
-    final droppedPlaybackCopies = _dropPlaybackCopiesForSignOut();
+    // A direct switch can install new credentials during the microphone seal.
+    // Stamp both resident and cold rows with the owner captured before it.
+    final droppedAtSignOut = _dropPlaybackCopiesForSignOut() | _dropOnDeviceTranscriptsForSignOut();
     // Cold history (wal_working_set.dart) is not in [_wals]: stamp it in SQLite. Keys are
     // taken before the loop below re-keys the ledger's own rows, which its save writes.
     // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
-    final signingOut = _currentWalOwnerUid(), coldBefore = _coldBefore;
+    final signingOut = ownerUid ?? _currentWalOwnerUid(), coldBefore = _coldBefore;
     unawaited(WalFileManager.stampOwnerlessCold(signingOut,
-        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
+        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore),
+        signOut: true,
+        admissionPending: _initialIndexAdmissionPending));
     for (final wal in _wals) {
       wal.ownerUid ??= signingOut;
     }
@@ -671,8 +671,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _receiptlessDirectorySyncPending.clear();
     _forceIndexWrite = true;
     heldRevision.value++;
-    // The dropped copies must not come back from the index if the app dies before the next save.
-    if (droppedPlaybackCopies) {
+    // What was dropped must not come back from the index if the app dies before the next save.
+    if (droppedAtSignOut) {
       unawaited(
         _saveWalsToFile(
           _sessionGeneration,
@@ -1204,6 +1204,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     _syncTailSchedule();
     if (state == AppLifecycleState.resumed) {
+      // Protected files may have become readable since background startup.
+      if (_initialIndexAdmissionPending && !_headlessIndexLoad) {
+        unawaited(_logTickFailure('resume index admission', _retryAdmissionOnResume()));
+      }
       invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
       _maybeRecoverOrphanAudio();
@@ -1322,6 +1326,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _headlessIndexLoad = true;
     await _initializeWals();
     if (_initialIndexAdmissionPending) throw StateError('WAL index admission unavailable');
+  }
+
+  Future<void> _retryAdmissionOnResume() async {
+    final generation = _sessionGeneration, epoch = _startEpoch;
+    // Unlock can race the failure of the read started in the background.
+    await _initializationInFlight;
+    if (_isCurrent(generation) &&
+        epoch == _startEpoch &&
+        (_flushingTimer?.isActive ?? false) &&
+        !_appBackground &&
+        !_headlessIndexLoad &&
+        _initialIndexAdmissionPending) {
+      await _initializeWals();
+    }
   }
 
   Future<void> _initializeWals() => _initializationInFlight ??= _initializeWalsOnce().whenComplete(() {
@@ -4317,7 +4335,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     Duration? maxCaptureAge,
     Duration? burstBudget,
   }) async {
-    final drain = SyncUploadDrain();
+    final drain = SyncUploadDrain(refusedBefore: (wal) => _uploadGate.isDailyProbe(wal.filePath));
     try {
       return await _drainUploads(drain, progress, liveCaptureOnly, maxCaptureAge, burstBudget);
     } finally {
@@ -4558,8 +4576,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         scanned = true;
       }
       final clockRecoveryTurn = drain.recoveryDue(pending);
-      bool inTurn(Wal wal) =>
+      bool inClockTurn(Wal wal) =>
           !clockRecoveryTurn || walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown;
+      final lead = drain.pending(pending).where(inClockTurn).firstOrNull;
+      if (lead == null) break;
+      // Refused files sort last. Until their turn they neither join a batch nor
+      // count as recordings waiting behind one.
+      final refusedTurn = drain.refused(lead);
+      bool inTurn(Wal wal) => inClockTurn(wal) && drain.refused(wal) == refusedTurn;
       // Deferred groups rejoin once all other groups in this turn have drained.
       final turn = drain.pending(pending).where(inTurn);
       bool waiting(Wal wal) => !deferredGroups.contains(drain.group(wal));
@@ -4606,7 +4630,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
       final drainGroup = drain.group(batch.first);
       if (!clockRecoveryTurn && (_drainGroupBatchCounts[drainGroup] ?? 0) >= maxBatchesPerRecordingPerDrain) {
-        final behind = drain.pending(pending).where((wal) => drain.group(wal) != drainGroup && waiting(wal)).length;
+        final behind = turn.where((wal) => drain.group(wal) != drainGroup && waiting(wal)).length;
         if (behind > 0) {
           deferredGroups.add(drainGroup);
           DebugLogManager.logEvent('local_upload_recording_deferred', {
@@ -4634,7 +4658,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             hasHeldSibling = true;
             break;
           }
-          if (pending(wal) && selected(wal) && (scanned || batch.contains(wal) || admits(wal))) {
+          if (pending(wal) &&
+              (selected(wal) || drain.refused(wal)) &&
+              (scanned || batch.contains(wal) || admits(wal))) {
             conversationCandidates.add(wal);
             if (conversationCandidates.length > batch.length) break;
           }

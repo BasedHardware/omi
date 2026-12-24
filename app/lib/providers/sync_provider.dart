@@ -452,7 +452,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
   int get missingWalsInSeconds {
-    return derivedWals.missingNonConversationSeconds;
+    return derivedWals.pendingNonConversationSeconds;
   }
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
@@ -543,17 +543,27 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   bool _isCurrent(int generation) => !_isDisposed && generation >= 0 && generation == _sessionGeneration;
 
+  /// Seal the last accepted audio before invalidating its sync generation.
+  Future<bool> clearUserDataAfterCapture(Future<bool> capture, {required String ownerUid}) async {
+    final generation = _sessionGeneration;
+    try {
+      return await capture;
+    } finally {
+      if (_isCurrent(generation)) clearUserData(ownerUid: ownerUid);
+    }
+  }
+
   /// Wipes published sync state and invalidates in-flight work. Durable WAL
   /// writes already issued stay bound to the account that admitted them; their
   /// completion must not publish into the next session.
-  void clearUserData() {
+  void clearUserData({String? ownerUid}) {
     _endPhaseWork();
     _cancelQueuedWalUpdates();
     _walUpdateRefresh = null;
     _sessionGeneration++;
     _admittedWorkGeneration = -1;
     if (_startBackgroundSync) RecordingTransferCoordinator.instance.cancelManualRingSync();
-    _walService.getSyncs().clearUserData();
+    _walService.getSyncs().clearUserData(ownerUid: ownerUid);
     final syncs = _deviceSyncs;
     if (_startBackgroundSync && syncs != null) {
       // A holdout decision belongs to the launch's signed-in account.

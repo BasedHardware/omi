@@ -387,6 +387,7 @@ class ReviewProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _loadEpoch++;
     _disposed = true;
     _player?.dispose();
     super.dispose();
