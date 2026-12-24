@@ -98,7 +98,7 @@ async def test_quiet_repair_never_posts_webhook_or_arms_response_notification(mo
     monkeypatch.setattr(webhooks, 'get_webhook_circuit_breaker', MagicMock())
     post = AsyncMock(return_value=SimpleNamespace(status_code=200))
     monkeypatch.setattr(webhooks, '_post_dev_webhook', post)
-    row = SimpleNamespace(is_locked=False, v3_quiet_repair=True)
+    row = SimpleNamespace(id='c', is_locked=False, v3_quiet_repair=True)
     await webhooks.conversation_created_webhook('u', row)
     post.assert_not_awaited()
     del row.v3_quiet_repair
