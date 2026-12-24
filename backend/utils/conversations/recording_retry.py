@@ -1,10 +1,10 @@
 """User-requested finish of a recording whose saved words already belong to v3 cards."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from prometheus_client import Counter
 
-from config import historical_tier
+from config import historical_tier, listen_reconnect
 from database import conversations_v3_leases as leases, legal_holds
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
@@ -48,9 +48,20 @@ def card_patch(card):
     }
 
 
+def _owes_audio(row):
+    """Audio the server still has to transcribe. Clearing the failure would drop that debt.
+
+    The finalizer accepts "Go holds it all" only with a reconnect record, which some recordings never got. A day
+    after the end no listen session can still hold frames, so then the missing record proves nothing either way.
+    """
+    end = row.get('finished_at')
+    if isinstance(end, datetime) and end < datetime.now(timezone.utc) - timedelta(days=1):
+        row = {listen_reconnect.FIELD: {'version': 1, 'phase': 'ended'}, **row}
+    return _record_registration_required(row)
+
+
 def can_release(row):
-    # A completed recording owes no summary itself. A summary cannot recover
-    # missing audio or replace a registration that the finalizer still owes.
+    # A summary cannot recover missing audio or replace a registration that the finalizer still owes.
     return bool(
         row.get('recording')
         and row.get('finalization_job_id')
@@ -59,7 +70,7 @@ def can_release(row):
         and row.get('has_content')
         and row.get('finalization_status') == 'dead_letter'
         and not row.get('record_upload_failed')
-        and not _record_registration_required(row)
+        and not _owes_audio(row)
     )
 
 

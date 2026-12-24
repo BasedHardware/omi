@@ -10,6 +10,7 @@ from threading import Barrier
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 
+from config import listen_reconnect
 from database import (
     conversations_v3_leases as leases,
     conversations_v3_processing as writers,
@@ -157,6 +158,14 @@ def test_refuse(client, key, value):
     assert not recording_retry.can_release(client.rows[ROW])
     assert retry().body == b'{"state":"not_retryable"}'
     assert client.rows == before
+
+
+@pytest.mark.parametrize('days, received, released', [(2, False, True), (0, False, False), (2, True, False)])
+def test_a_missing_reconnect_record_stops_mattering_after_a_day(client, days, received, released):
+    row = client.rows[ROW]
+    row.pop(listen_reconnect.FIELD)
+    row.update(finished_at=NOW - timedelta(days=days), server_batch_audio_received=received)
+    assert recording_retry.can_release(row) is released
 
 
 def test_limit(client):

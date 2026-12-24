@@ -64,7 +64,7 @@ def pending_work(
 
 @router.get('/v1/attention-items', response_model=AttentionItemsPage)
 def attention_items(uid: str = Depends(auth.get_current_user_uid)):
-    items = store.list_items(uid, recording_retryable=recording_retry.can_release)
+    items = store.list_items(uid)
     return {'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 

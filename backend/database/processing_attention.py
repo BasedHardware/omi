@@ -223,7 +223,6 @@ def list_items(
     *,
     firestore_client: Any | None = None,
     scan_limit: int | None = None,
-    recording_retryable: Callable | None = None,
 ) -> list[dict[str, Any]]:
     """Active items. Badge reads bound scanned candidates separately from returned items."""
     if limit is not None and limit <= 0:
@@ -266,12 +265,6 @@ def list_items(
             if operation['state'] == 'failed' and item.get('retry', {}).get('state') == 'failed':
                 item['retryable'] = True  # Repair items made permanently non-retryable by the old ledger.
             item['retry'] = {'state': operation['state'], 'operation_id': operation['operation_id']}
-        if (
-            row
-            and row.get('recording')
-            and (recording_limit(operation, now) or (recording_retryable and not recording_retryable(row)))
-        ):
-            item['retryable'] = False
         if expiry_enabled and expired_non_retryable(item, now):
             if run_transactional(client, firestore.transactional(expire_in_transaction), snapshot, now):
                 continue
