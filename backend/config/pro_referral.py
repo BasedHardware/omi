@@ -34,7 +34,7 @@ def commercial_access(subscription: dict[str, Any], now: int, settled_stripe_id:
     # Stripe projects past_due and canceled alike to Basic. Only a matching
     # terminal snapshot from the normal subscription refresh disambiguates them.
     stripe_id = subscription.get('stripe_subscription_id')
-    if stripe_id and stripe_id != settled_stripe_id:
+    if stripe_id and not str(stripe_id).startswith('pi_') and stripe_id != settled_stripe_id:
         return True
     trial_end = subscription.get('trial_end')
     if isinstance(trial_end, (float, int)) and trial_end >= now:

@@ -69,3 +69,14 @@ def test_partner_access_survives_and_months_stack():
     assert projected['plan'] == 'unlimited_v2'
     assert projected['stripe_subscription_id'] is None
     assert projected['current_period_end'] == NOW + 61 + 3 * program.MONTH
+
+
+def test_payment_intent_defers_only_until_organization_grant_ends():
+    grant = {'plan': 'unlimited_v2', 'stripe_subscription_id': 'pi_org', 'current_period_end': NOW}
+    user = {'subscription': grant.copy()}
+    patch, grants = program.credit_patch(user, NOW - 1, 'friend')
+    assert not grants and 'subscription_promo' not in patch
+    user.update(patch)
+    patch, grants = program.credit_patch(user, NOW + 1)
+    assert grants == ['friend'] and patch['subscription_promo']['expires_at'] == NOW + 1 + program.MONTH
+    assert user['subscription'] == grant

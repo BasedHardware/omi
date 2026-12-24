@@ -40,7 +40,7 @@ def env(monkeypatch):
             return self
 
         def limit(self, count):
-            assert count == 8
+            self.count = count
             return self
 
         def stream(self, timeout, retry):
@@ -48,7 +48,7 @@ def env(monkeypatch):
             assert timeout == 2 and retry is None
             doc = StrictFirestoreSnapshot(db.rows[FIRST])
             doc.id = 'first'
-            return [*ctx.unreadable, doc]
+            return [*ctx.newer, doc][: self.count]
 
     def where(collection, *, filter):
         assert collection._path == FIRST[:-1]
@@ -70,7 +70,7 @@ def env(monkeypatch):
     monkeypatch.setattr(route.firebase_admin.auth, 'get_user', lambda uid: account)
     app = FastAPI()
     app.include_router(route.router)
-    ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events, queries=queries, unreadable=[])
+    ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events, queries=queries, newer=[])
     app.dependency_overrides[route.auth.get_current_user_uid] = lambda: ctx.uid
     with TestClient(app) as client:
         ctx.client = client
@@ -355,7 +355,7 @@ def test_unreadable_transcript_skipped_before_valid_speech(env, caplog):
         {**speech(), 'transcript_segments': b'private-unreadable', 'transcript_segments_compressed': True}
     )
     broken.id = 'broken'
-    env.unreadable.append(broken)
+    env.newer.append(broken)
     assert referrals.apply('alice')
     assert env.db.rows['users', 'bob']['referral']['outcome'] == 'earned'
     assert 'private-unreadable' not in caplog.text
@@ -393,3 +393,19 @@ def test_enabled_invalid_redirect_preserves_legacy_headers(env):
     assert response.status_code == old.status_code and response.headers == old.headers
     valid = env.client.get('/r/' + referrals.signed_code('bob'), follow_redirects=False)
     assert valid.headers['cache-control'] == 'no-store'
+
+
+def test_signup_at_exactly_one_day_is_too_old(env, monkeypatch):
+    monkeypatch.setattr(route, 'time', SimpleNamespace(time=lambda: 1900000000))
+    env.account.user_metadata.creation_timestamp = (1900000000 - 86400) * 1000
+    body = {'code': referrals.signed_code('bob')}
+    assert not env.client.post(CLAIM, json=body).json()['claimed']
+    env.account.user_metadata.creation_timestamp += 1
+    assert env.client.post(CLAIM, json=body).json()['claimed']
+
+
+def test_eight_newer_hidden_conversations_do_not_mask_first_speech(env):
+    assert referrals.apply('bob', inviter='alice')
+    env.newer = [StrictFirestoreSnapshot({**speech(), 'home_hidden': True}) for _ in range(8)]
+    assert referrals.apply('alice')
+    assert env.db.rows['users', 'bob']['referral']['outcome'] == 'earned'

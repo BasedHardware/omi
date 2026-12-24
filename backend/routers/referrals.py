@@ -93,7 +93,7 @@ def claim_referral(
         uid != inviter
         and referrals.verified(account)
         and created is not None
-        and 0 <= time.time() - created / 1000 <= 86400
+        and 0 <= time.time() - created / 1000 < 86400
     )
     claimed = bool(eligible) and referrals.apply(uid, inviter=inviter)
     return ReferralClaimResponse(claimed=claimed, trial_days=program.DAYS if claimed else 0)

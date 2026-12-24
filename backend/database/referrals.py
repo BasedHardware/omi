@@ -74,7 +74,7 @@ def recent_speech(friend: str, *, firestore_client: Any | None = None) -> Profil
         .collection('conversations')
         .where(filter=FieldFilter('status', '==', 'completed'))
         .order_by('created_at', direction=firestore.Query.DESCENDING)
-        .limit(8)
+        .limit(16)
     )
     for doc in query.stream(timeout=2, retry=None):
         row = doc.to_dict() or {}

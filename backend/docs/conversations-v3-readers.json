@@ -349,7 +349,7 @@
   },
   "backend/database/referrals.py:collection": {
     "policy": "conversations",
-    "reason": "Check at most eight completed rows for a pending QA award. Apply is_visible_conversation with hide_home and fence the selected snapshot at commit."
+    "reason": "Check at most 16 completed rows for a pending QA award. Apply is_visible_conversation with hide_home and fence the selected snapshot at commit."
   },
   "backend/database/speaker_profile_authority.py:collection": {
     "policy": "storage",

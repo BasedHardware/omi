@@ -1,7 +1,7 @@
 # Pro referral qualification
 
 Off by default. With exactly two QA accounts, only a pending inviter's link
-or subscription refresh checks the friend's eight most recently created
+or subscription refresh checks the friend's 16 most recently created
 completed conversations. Python and Go completions use the same visibility
 and positive-duration speech checks. The award transaction rechecks deletion,
 revision and update time. Failed lookups leave the award pending for another
