@@ -41,6 +41,9 @@ enum OmiBlePairingPolicy {
 ///   resets that permission once the picker pairs a device, so one pick without a central ends it.
 /// - "Application is not in foreground.": the app is not active when the request runs.
 enum OmiAccessoryPickerPolicy {
+    // The SDK's ASErrorDomain symbol forces a strong link even inside an iOS 18 availability check.
+    static let errorDomain = "ASErrorDomain"
+
     /// What happened to the central for a pick.
     enum Central: String {
         /// Released for the sheet; it is recreated when the pick ends.
@@ -73,7 +76,7 @@ enum OmiAccessoryPickerPolicy {
 
     /// Which of the two 550 refusals [error] is; nil for any other error.
     static func refusal(_ error: NSError) -> String? {
-        guard error.domain == "ASErrorDomain", error.code == 550 else { return nil }
+        guard error.domain == errorDomain, error.code == 550 else { return nil }
         let text = [NSDebugDescriptionErrorKey, NSLocalizedFailureReasonErrorKey]
             .compactMap { error.userInfo[$0] as? String }.joined(separator: " ")
         if text.contains("CBManagers active") { return "central_alive" }
