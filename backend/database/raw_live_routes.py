@@ -2,7 +2,8 @@
 
 import hashlib
 
-from google.cloud.firestore import FieldFilter, Or
+from google.cloud.firestore import FieldFilter
+from google.cloud.firestore_v1.base_query import Or
 
 from config.record_wal_storage import canonical_regional_bucket
 from database._client import get_firestore_client
