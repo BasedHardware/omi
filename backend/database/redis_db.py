@@ -1556,6 +1556,11 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
 
 
+def clear_persona_update_timestamp(uid: str) -> None:
+    """Let the next persona refresh run today."""
+    r.delete(f'users:{uid}:persona_updated')
+
+
 def can_update_persona(uid: str) -> bool:
     """Check if user can update personas (not updated since their last midnight)"""
     return not r.exists(f'users:{uid}:persona_updated')

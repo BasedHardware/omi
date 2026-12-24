@@ -586,12 +586,10 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('database/task_recommendations.py', 'create_outcome', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_context_snapshot', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_open_loop_snapshot', 'model_dump'),
-        DumpSite('utils/apps.py', 'update_persona_prompt', 'dict'),
-        # generate_persona_prompt / generate_persona_desc dump MemoryDB records
-        # (not Conversation) after switching the legacy memories read to the
-        # canonical MemoryService.read(), mirroring update_persona_prompt above.
+        # _persona_sources / generate_persona_desc dump MemoryDB records
+        # (not Conversation) from the canonical MemoryService.read().
         # MemoryDB has no client_processing field.
-        DumpSite('utils/apps.py', 'generate_persona_prompt', 'dict'),
+        DumpSite('utils/apps.py', '_persona_sources', 'dict'),
         DumpSite('utils/apps.py', 'generate_persona_desc', 'dict'),
         DumpSite('utils/task_intelligence/backend_capture.py', 'policy_signals', 'model_dump'),
         DumpSite('utils/task_intelligence/conversation_capture.py', 'canonical_fields', 'model_dump'),
