@@ -18,7 +18,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -27,6 +26,7 @@ const (
 	sessionAdmissionPath = "/internal/batch/session-admissions"
 	sessionStatusPath    = "/internal/batch/session-status/"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
+	sessionUsagePath     = "/internal/batch/session-usage"
 	sessionUploadLimit   = 160 << 20
 )
 
@@ -59,6 +59,10 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
+	// allowance is the edge's signed allowance decision for this upload. It
+	// rides a header of its own, so an older workerd ignores it and an older
+	// edge sends none; either way the plan is read here, as before.
+	allowance *session.AllowanceClaim
 }
 
 func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
@@ -95,6 +99,9 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
+	if admission && funding == "platform" {
+		proved.allowance = s.allowanceClaim(r, encoded)
+	}
 	return proved
 }
 
@@ -106,6 +113,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -178,12 +186,17 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}
+	if stampCapture(r, wire.Chunks) != nil {
+		s.rejectSession(w, r, http.StatusUnprocessableEntity, "metadata", "")
+		return
+	}
 	details, refusal, detail := wire.uploadDetails(s.nativeRecord)
 	if refusal != 0 {
 		s.rejectSession(w, r, refusal, "manifest", detail)
 		return
 	}
 	details.AcceptBy = proof.expires
+	details.Allowance = proof.allowance
 	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)
@@ -392,10 +405,17 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	var status sessionstore.UploadStatus
+	var status struct {
+		sessionstore.UploadStatus
+		// Reopenable says a retry of this file at the owner's current epoch would be transcribed again.
+		Reopenable bool `json:"reopenable,omitempty"`
+	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		status, err = s.store.Status(ctx, sc.Admitting(), handle)
+		status.UploadStatus, err = s.store.Status(ctx, sc.Admitting(), handle)
+		if err == nil && status.Failed > 0 {
+			status.Reopenable, err = s.store.ReopenableUpload(ctx, sc.Admitting(), handle)
+		}
 		return err
 	})
 	switch {
@@ -408,10 +428,14 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 }
 
+// seal closes an epoch and pages its receipts once they are final. An early
+// request does not wait for the epoch's work to settle; "drained" then says only
+// that the receipts are final.
 func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
 		Epoch int64  `json:"epoch"`
 		After string `json:"after"`
+		Early bool   `json:"early"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
@@ -422,7 +446,11 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	drained, err := s.store.SealEpoch(ctx, uid, request.Epoch)
+	seal := s.store.SealEpoch
+	if request.Early {
+		seal = s.store.SealEpochEarly
+	}
+	drained, err := seal(ctx, uid, request.Epoch)
 	if err != nil {
 		if s.observeCustody != nil && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrDeleted) {
 			s.observeCustody("seal_error")
@@ -453,42 +481,4 @@ func (s sessionHTTP) tenantHash(uid string) string {
 	mac := hmac.New(sha256.New, s.secret)
 	mac.Write([]byte("tenant-log:" + uid))
 	return hex.EncodeToString(mac.Sum(nil))[:16]
-}
-
-// paidRelease unparks the proved owner's held chunks once Python has saved a
-// paid plan. workerd reads the plan itself; the key makes a retry return the
-// first call's state without releasing anything again. A dry run answers the
-// same and writes nothing, so an operator can see what a release would do.
-func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid string) {
-	var request struct {
-		Key    string `json:"key"`
-		DryRun bool   `json:"dry_run"`
-	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		request.Key == "" || len(request.Key) > 256 {
-		batchComputeError(w, http.StatusUnprocessableEntity)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	release, err := s.store.ReleasePaid(ctx, uid, request.Key, request.DryRun)
-	switch {
-	// An owner being deleted never gets a release; a retry would only wait out the park window.
-	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
-		batchComputeError(w, http.StatusGone)
-	case err != nil:
-		slog.WarnContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "outcome", "error")
-		batchComputeError(w, http.StatusServiceUnavailable)
-	default:
-		if s.observeRelease != nil && !request.DryRun {
-			s.observeRelease(release.State)
-		}
-		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
-			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
-		writeBatchCompute(w, http.StatusOK, map[string]any{
-			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
-		})
-	}
 }

@@ -1390,10 +1390,22 @@ def evaluate_build(
         if build_str == "1771":
             checks.append(CheckResult("withdrawn_build", "halt", "Android 1771 must not be re-promoted"))
         play = check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client)
-        checks.append(check_android_crashlytics(
+        crash = check_android_crashlytics(
             build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query,
             play_quiet=play.details.get("quiet") is True and play.action != "halt",
-        ))
+        )
+        # Play rounds hourly users to tens, so a 10% cohort of this app never shows 20 in one hour.
+        # A Firebase read with no fatal or ANR install over at least as many installs covers the minimum.
+        installs = int(crash.details.get("installs") or 0)
+        if (stage == "hop" and play.action == "hold" and play.details.get("thin_only") is True
+                and crash.action == "proceed" and installs >= VITALS_MIN_USERS
+                and not crash.details.get("fatal_installs") and not crash.details.get("anr_installs")):
+            play = CheckResult(
+                "play_vitals", "proceed",
+                f"{play.reason.split('; holding hop')[0]}; minimum met by {installs} Firebase installs in 24h",
+                {**play.details, "firebase_installs": installs},
+            )
+        checks.append(crash)
         checks.append(play)
     else:
         checks.append(

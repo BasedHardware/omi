@@ -46,6 +46,7 @@ from config.record_wal_storage import canonical_regional_bucket, private_archive
 from database._client import get_customer_firestore_client, get_data_plane_firestore_client, get_firestore_client
 from database.audio_timeline import get_extension_for_path
 from database.support_actions import ActionContext, ActionRecord
+from services.users.export_audio import AUDIO_REASONS, ExportAudio
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
 from utils.support import dsar_export_audio
 
@@ -94,15 +95,18 @@ def _storage_client() -> Any:
     return storage.Client(credentials=_credentials())
 
 
-def _export_chunks(uid: str) -> Iterator[str]:
+def _export_chunks(uid: str, *, audio: ExportAudio | None = None, recheck: bool = False) -> Iterator[str]:
     """The in-app export body, eagerly validated and spooled by the service."""
 
     # Imported here: the data-export chain imports utils.encryption, which needs
     # ENCRYPTION_SECRET at import time. Other operator commands must not need it.
-    from services.users.data_export import iter_user_data_export
+    from services.users.data_export import iter_user_data_export, recheck_audio_visibility
     from utils.other.portability_read import PortabilityReadContext
 
-    return iter_user_data_export(uid, read_context=PortabilityReadContext())
+    if recheck:
+        assert audio is not None
+        return recheck_audio_visibility(uid, audio)
+    return iter_user_data_export(uid, audio=audio, read_context=PortabilityReadContext())
 
 
 def _decrypt_audio(data: bytes, uid: str) -> bytes:
@@ -247,7 +251,7 @@ def register(groups: Any) -> None:
         "--include-staging-audio",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="include decrypted sole-copy batch-staging and session-staging audio (requires --audio; default: off)",
+        help="include eligible batch-staging audio (requires --audio; default: off)",
     )
     export_parser.add_argument(
         "--include-speech-profile",
@@ -284,6 +288,7 @@ class SectionCounter:
     """
 
     def __init__(self) -> None:
+        self.audio = ExportAudio()
         self.counts: dict[str, Any] = {}
         self._stack: list[str] = []
         self._expect_key: list[bool] = []
@@ -406,7 +411,7 @@ def _custody_audio_blobs(client: Any, uid: str) -> list[Any]:
     """Live-capture custody objects (raw-live packs, audio-outbox copies) on the private and
     canonical regional buckets.
 
-    All of them are exported: a chunk or playback for the same conversation can cover only part
+    Keep eligible copies: a chunk or playback for the same conversation can cover only part
     of a pack's samples, and a redundant copy in a DSAR costs bytes while a missing one is lost audio.
     """
     buckets = [private_archive_bucket()]
@@ -486,7 +491,7 @@ def _file_sha256(path: str) -> tuple[str, int]:
 def _spool_export(uid: str, target: IO[bytes]) -> tuple[SectionCounter, str, int]:
     counter = SectionCounter()
     writer = _HashingWriter(target)
-    chunks = _export_chunks(uid)
+    chunks = _export_chunks(uid, audio=counter.audio)
     try:
         for chunk in chunks:
             counter.feed(chunk)
@@ -512,6 +517,8 @@ def _readme(
     account_time_zone: str | None = None,
     readme_note: str | None = None,
     custody_included: int = 0,
+    omitted: int = 0,
+    reasons: dict[str, int] | None = None,
 ) -> str:
     lines = [
         "Omi personal data export (GDPR Article 15 / CCPA copy)",
@@ -555,7 +562,6 @@ def _readme(
             lines += [
                 "  audio/staging/: decrypted original audio retained in batch processing staging",
                 "  that is not already represented in audio/chunks/ (deduplicated against chunks).",
-                "  audio/session_staging/: decrypted original audio retained in session staging.",
             ]
         if include_speech_profile:
             lines += [
@@ -563,6 +569,10 @@ def _readme(
                 "  profile audio for this account, if present.",
             ]
         lines.append(f"  Decrypted objects: {audio_decrypted}; objects stored unencrypted: {audio_raw}.")
+        if omitted:
+            lines.append(f"  Excluded {omitted} audio file(s).")
+            for key, label in AUDIO_REASONS.items():
+                lines.append(f"    {label} ({(reasons or {}).get(key, 0)})")
         if audio_undecryptable:
             lines.append(
                 f"  {len(audio_undecryptable)} object(s) could not be decrypted and are included as stored (encrypted):"
@@ -630,6 +640,81 @@ def _session_staging_member_name(namespace: str, segment_id: str, *, ext: str) -
     return f"audio/session_staging/{ns_prefix}{segment_id}{ext}"
 
 
+def _eligible_blobs(client: Any, uid: str, audio: ExportAudio) -> tuple[list[Any], list[Any]]:
+    allowed = audio.allowed()
+    base = _audio_blobs(client, uid)
+    custody = _custody_audio_blobs(client, uid)
+    confirmed, linked = [], []
+    for blob in base:
+        cid = dsar_export_audio.conversation_id_from_audio_path(blob.name, uid)
+        if blob.name.startswith(f"{uid}/") and blob.name.count("/") != 1:
+            audio.omit()
+        elif cid in allowed:
+            confirmed.append(blob)
+        else:
+            audio.omit(cid)
+    for blob in custody:
+        cid = _custody_conversation_id(blob.name, uid)
+        if cid in allowed:
+            linked.append(blob)
+        else:
+            audio.omit(cid)
+    return confirmed, linked
+
+
+def _staging_allowed(item: dict[str, Any], allowed: set[str], audio: ExportAudio) -> bool:
+    ids = []
+    for source in (item.get("job"), item.get("artifact")):
+        if source is None:
+            continue
+        if not isinstance(source, dict) or not isinstance(source.get("conversation_ids", []), list):
+            audio.omit()
+            return False
+        if source.get("state") in ("quarantined", "quarantine_parked", "deleted"):
+            audio.omit(reason='deleted' if source['state'] == 'deleted' else 'prohibited')
+            return False
+        if "conversation_id" in source:
+            ids.append(source["conversation_id"])
+        ids.extend(source.get("conversation_ids", []))
+    if not ids or not all(isinstance(cid, str) and cid for cid in ids):
+        audio.omit()
+        return False
+    for cid in ids:
+        if cid not in allowed:
+            audio.omit(cid)
+            return False
+    return True
+
+
+def _filter_staging(selection: dict[str, Any], audio: ExportAudio) -> None:
+    allowed = audio.allowed()
+    for key in ("staging_items", "session_staging_items"):
+        selection[key] = [item for item in selection.get(key, []) if _staging_allowed(item, allowed, audio)]
+
+
+def _eligible_profiles(client: Any, uid: str, audio: ExportAudio) -> list[Any]:
+    kept = []
+    for blob in _speech_profile_blobs(client, uid):
+        if blob.name.startswith(f"{uid}/people_profiles/"):
+            audio.omit(reason='other_voice')
+        elif blob.name != f"{uid}/speech_profile.wav":
+            audio.omit()
+        elif not audio.owner_allowed:
+            audio.omit(reason='prohibited' if audio.owner_known else 'unrecognized')
+        else:
+            kept.append(blob)
+    return kept
+
+
+def _require_audio_clearance(client: Any, uid: str, sections: dict[str, Any]) -> None:
+    # The raw storage walk includes unlinked and multi-conversation objects. A filtered
+    # JSON transcript cannot certify that those attachments exclude an erased range.
+    if "recording_redactions" in sections or list(
+        client.collection(f"users/{uid}/deleted_conversations").select([]).limit(1).stream()
+    ):
+        raise DsarExportError("Cannot certify raw audio after a deletion. Export with --no-audio.")
+
+
 def _build_zip(
     uid: str,
     zip_path: str,
@@ -662,8 +747,8 @@ def _build_zip(
 
         if include_audio:
             assert client is not None
-            base_blobs = _audio_blobs(client, uid)
-            custody_blobs = _custody_audio_blobs(client, uid)
+            _require_audio_clearance(firestore_client, uid, counter.counts)
+            base_blobs, custody_blobs = _eligible_blobs(client, uid, counter.audio)
             needed_cids: set[str] = set()
             for blob in base_blobs:
                 cat = _base_audio_category(blob.name, uid)
@@ -733,6 +818,7 @@ def _build_zip(
                 staging_sel = _staging_audio_selection(
                     client, firestore_client, uid, base_blobs, chunk_coverage=chunk_coverage
                 )
+                _filter_staging(staging_sel, counter.audio)
                 staging_deduped = int(staging_sel.get("deduped_count", 0) or 0)
                 for item in staging_sel.get("staging_items", []):
                     blob = item["blob"]
@@ -855,7 +941,7 @@ def _build_zip(
                     audio_bytes += writer.size
 
             if include_speech_profile:
-                for blob in _speech_profile_blobs(client, uid):
+                for blob in _eligible_profiles(client, uid, counter.audio):
                     encrypted = blob.name.endswith(".enc")
                     if encrypted:
                         stored = blob.download_as_bytes()
@@ -919,6 +1005,8 @@ def _build_zip(
             account_time_zone=account_time_zone,
             readme_note=readme_note,
             custody_included=len(custody_blobs),
+            omitted=counter.audio.omitted,
+            reasons=counter.audio.reasons,
         ).encode("utf-8")
         archive.writestr("README.txt", readme)
         manifest.append((hashlib.sha256(readme).hexdigest(), "README.txt"))
@@ -926,7 +1014,9 @@ def _build_zip(
 
     return {
         "generated_at": generated_at,
+        "_audio_scope": counter.audio,
         "sections": sections,
+        **counter.audio.report(),
         "audio_objects": audio_objects,
         "audio_bytes": audio_bytes,
         "audio_decrypted": audio_decrypted,
@@ -1034,20 +1124,26 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     if not ctx.apply:
         with tempfile.TemporaryFile(dir=workdir_parent) as scratch:
             counter, _, export_bytes = _spool_export(uid, scratch)
+        if not counter.audio.complete:
+            raise DsarExportError("Account export incomplete. Review unavailable records before delivery.")
         sections = _section_totals(counter.counts)
         account_meta = _account_metadata(firestore_client, uid)
-        blobs = _audio_blobs(client, uid) if include_audio else []
-        custody_blobs = _custody_audio_blobs(client, uid) if include_audio else []
+        if include_audio:
+            _require_audio_clearance(firestore_client, uid, counter.counts)
+        blobs, custody_blobs = _eligible_blobs(client, uid, counter.audio) if include_audio else ([], [])
         base_audio_bytes = sum(int(getattr(blob, "size", 0) or 0) for blob in [*blobs, *custody_blobs])
         staging_items: list[dict[str, Any]] = []
         session_staging_items: list[dict[str, Any]] = []
         staging_deduped = 0
         if include_audio and include_staging_audio:
             staging_sel = _staging_audio_selection(client, firestore_client, uid, blobs)
+            _filter_staging(staging_sel, counter.audio)
             staging_items = list(staging_sel.get("staging_items", []))
             session_staging_items = list(staging_sel.get("session_staging_items", []))
             staging_deduped = int(staging_sel.get("deduped_count", 0) or 0)
-        speech_blobs = _speech_profile_blobs(client, uid) if (include_audio and include_speech_profile) else []
+        speech_blobs = (
+            _eligible_profiles(client, uid, counter.audio) if (include_audio and include_speech_profile) else []
+        )
         staging_bytes = sum(int(getattr(item["blob"], "size", 0) or 0) for item in staging_items)
         session_staging_bytes = sum(int(getattr(item["blob"], "size", 0) or 0) for item in session_staging_items)
         speech_bytes = sum(int(getattr(blob, "size", 0) or 0) for blob in speech_blobs)
@@ -1060,6 +1156,7 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             "approval": approval,
             **_summary_sections(sections),
             "audio": include_audio,
+            **counter.audio.audit(),
             "audio_objects": total_audio_objects,
             "audio_bytes": total_audio_bytes,
             "include_staging_audio": include_staging_audio,
@@ -1078,6 +1175,7 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             "audio": include_audio,
             "include_staging_audio": include_staging_audio,
             "include_speech_profile": include_speech_profile,
+            **counter.audio.report(),
             "audio_objects": total_audio_objects,
             "audio_stored_bytes": total_audio_bytes,
             "staging_audio_objects": len(staging_items),
@@ -1109,7 +1207,24 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             include_speech_profile=include_speech_profile,
             readme_note=readme_note,
         )
+        if not built["_audio_scope"].complete:
+            raise DsarExportError("Account export incomplete. Review unavailable records before delivery.")
         zip_sha, zip_bytes = _file_sha256(zip_path)
+        if include_audio:
+            # A large archive can take minutes. Repeat only the conversation pass
+            # before publishing and refuse if any previously eligible source changed.
+            previous = built["_audio_scope"]
+            current = ExportAudio()
+            for _ in _export_chunks(uid, audio=current, recheck=True):
+                pass
+            if (
+                not current.complete
+                or (previous.owner_known and not current.owner_known)
+                or (previous.owner_allowed and not current.owner_allowed)
+                or previous.allowed() - current.allowed()
+            ):
+                raise DsarExportError("Audio visibility changed during export. Retry the export.")
+            _require_audio_clearance(firestore_client, uid, built["sections"])
         stamp = built["generated_at"].strftime("%Y%m%dT%H%M%SZ")
         object_name = f"{ctx.ticket}/{uid[:6]}-{stamp}.zip"
         assert client is not None  # resolved above whenever ctx.apply
@@ -1118,12 +1233,17 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         blob.metadata = {"sha256": zip_sha, "approval": approval}
         # Sign before upload (a V4 URL does not need the object to exist): a
         # signing failure then leaves no export behind without a link.
-        expires_at = _now() + timedelta(days=url_days)
-        signed_url = blob.generate_signed_url(
-            version="v4",
-            expiration=timedelta(days=url_days),
-            method="GET",
-            **_signing_kwargs(_credentials()),
+        requires_review = built["audio_review_required"]
+        expires_at = None if requires_review else _now() + timedelta(days=url_days)
+        signed_url = (
+            None
+            if requires_review
+            else blob.generate_signed_url(
+                version="v4",
+                expiration=timedelta(days=url_days),
+                method="GET",
+                **_signing_kwargs(_credentials()),
+            )
         )
         blob.upload_from_filename(
             zip_path,
@@ -1138,6 +1258,7 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         "approval": approval,
         **_summary_sections(built["sections"]),
         "audio": include_audio,
+        **built["_audio_scope"].audit(),
         "audio_objects": built["audio_objects"],
         "audio_decrypted": built["audio_decrypted"],
         "audio_undecryptable": built["audio_undecryptable"],
@@ -1155,13 +1276,14 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         "zip_bytes": zip_bytes,
         "zip_sha256": zip_sha,
         "signed_url": signed_url,
-        "url_expires_at": expires_at.isoformat(),
+        "url_expires_at": expires_at.isoformat() if expires_at else None,
         "url_days": url_days,
         "approval": approval,
         "sections": built["sections"],
         "audio": include_audio,
         "include_staging_audio": include_staging_audio,
         "include_speech_profile": include_speech_profile,
+        **built["_audio_scope"].report(),
         "audio_objects": built["audio_objects"],
         "audio_bytes": built["audio_bytes"],
         "audio_decrypted": built["audio_decrypted"],

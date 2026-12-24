@@ -364,6 +364,20 @@ class AndroidNativeTests(unittest.TestCase):
             bq_query=lambda *_: [firebase_row(build)] if rows is None else rows,
         )
 
+    def test_thin_play_hop_needs_twenty_clean_firebase_installs(self):
+        thin = FakePlayVitalsClient(hourly_crash_rows=[_vitals_row("1901", "userPerceivedCrashRate", 0.0, 10)])
+        covered = self.evaluate(thin, build="1901", rows=[firebase_row("1901", installs=35)])
+        self.assertEqual(covered.action, "proceed")
+        self.assertFalse(covered.overridden)
+        self.assertIn("minimum met by 35 Firebase installs", covered.summary)
+        for row in (firebase_row("1901", installs=19), firebase_row("1901", installs=400, anr_installs=1)):
+            held = self.evaluate(thin, build="1901", rows=[row])
+            self.assertEqual(held.action, "hold")
+            self.assertTrue(train.hop_held(held, 48))
+        unreadable = self.evaluate(FakePlayVitalsClient(error=RuntimeError("503")), build="1901",
+                                   rows=[firebase_row("1901", installs=35)])
+        self.assertTrue(train.hop_held(unreadable, 48))
+
     def sherpa_verdict(self, *, build="1795", stage="hop", client=None, sample=None, proof=None):
         incident = dict(installs="1", accounts="1", prior_accounts="1", prior_matches="173",
                         anchors="2", events="2", other_fatals="0")
@@ -579,7 +593,8 @@ class EvaluateAndOverrideTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 self.assertTrue(train.hop_held(verdict, 48))
                 self.assertEqual(output.getvalue(), "")
-        both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient())
+        both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient(),
+                                     bq_query=lambda *_: [firebase_row(installs=19)])
         with redirect_stdout(io.StringIO()) as output:
             self.assertTrue(train.hop_held(both, 12))
             self.assertEqual(output.getvalue(), "")

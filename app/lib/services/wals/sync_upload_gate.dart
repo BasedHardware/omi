@@ -93,7 +93,12 @@ class SyncUploadGate {
         _attemptIdFactory = attemptIdFactory ?? _defaultAttemptId,
         _clock = clock ?? DateTime.now,
         _clientTelemetry = clientTelemetry,
-        _recordingWaits = recordingWaits ?? RecordingWaitDeferrals(clock ?? DateTime.now);
+        _recordingWaits = recordingWaits ?? RecordingWaitDeferrals(clock ?? DateTime.now) {
+    _recordingWaits.onExpired503 = (files, {required parked}) => _emitTelemetry(
+          RecordingUploadTelemetry.heldEvent,
+          RecordingUploadTelemetry.heldPayload(fileCount: files, parked: parked, reason: 'temporary_503'),
+        );
+  }
 
   static final SyncUploadGate instance = SyncUploadGate(
     limiter: SyncRateLimiter.instance,
@@ -163,6 +168,8 @@ class SyncUploadGate {
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  bool isDailyProbe(String? filePath) => _recordingWaits.isDailyProbe(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
@@ -198,6 +205,9 @@ class SyncUploadGate {
           durationSeconds: properties['duration_seconds'] as double,
           result: properties['result'] as String,
         );
+        return;
+      case RecordingUploadTelemetry.heldEvent:
+        analytics.track(eventName, properties: properties);
         return;
       case RecordingUploadTelemetry.failedEvent:
         // [RecordingUploadTelemetry.failedPayload] is the closed schema, optional `server_code` included.
@@ -427,6 +437,21 @@ class SyncUploadGate {
           httpStatus: queued ? 202 : 200,
           jobId: result.jobId,
         );
+        // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
+        if (result.jobId?.startsWith('bp_wh_') == true) {
+          final sent = <String, String>{};
+          for (final file in outgoing) {
+            final digest = file is SentWalFile
+                ? file.digest
+                : file is CheckedWalFile
+                    ? await sha256.bind(file.openRead()).first
+                    : null;
+            if (digest != null) sent[file.uri.pathSegments.last] = digest.toString();
+          }
+          if (sent.length == outgoing.length) {
+            return UploadFilesResult.queued(result.jobId!, pollAfterMs: result.pollAfterMs, sentDigests: sent);
+          }
+        }
         return result;
       } on SyncRateLimitedException catch (error) {
         if (error.statusCode == 503 && owner == SharedPreferencesUtil().uid) {
@@ -566,6 +591,16 @@ class SyncUploadGate {
     required DateTime startedAt,
     required String telemetrySource,
   }) {
+    if (error is SyncUploadHttpException && error.reasonCode == 'retain_local_audio' && !error.allowDailyRetry) {
+      _emitTelemetry(
+        RecordingUploadTelemetry.heldEvent,
+        RecordingUploadTelemetry.heldPayload(
+          fileCount: fileCount,
+          parked: true,
+          reason: RecordingUploadTelemetry.parkReason(error.serverCode),
+        ),
+      );
+    }
     _emitTelemetry(
       RecordingUploadTelemetry.failedEvent,
       RecordingUploadTelemetry.failedPayload(
@@ -636,6 +671,21 @@ class RecordingUploadTelemetry {
   static const String startedEvent = 'Recording Upload Started';
   static const String completedEvent = 'Recording Upload Completed';
   static const String failedEvent = 'Recording Upload Failed';
+
+  /// Files that just left the ordinary backoff: parked, or moved to the daily retry.
+  static const String heldEvent = 'Recording Upload Held';
+
+  static Map<String, dynamic> heldPayload({required int fileCount, required bool parked, required String reason}) => {
+        'file_count': fileCount,
+        'hold': parked ? 'parked' : 'daily_retry',
+        'reason': reason,
+      };
+
+  static String parkReason(String? serverCode) => switch (serverCode) {
+        'record_capture_privacy_blocked' || 'sync_batch_privacy_blocked' => 'privacy',
+        'record_capture_byok_conflict' => 'own_key',
+        _ => 'other',
+      };
 
   static Future<int> totalBytes(List<File> files) async {
     var bytes = 0;

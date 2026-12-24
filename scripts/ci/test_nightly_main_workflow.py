@@ -133,10 +133,19 @@ MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priori
 # label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
 
+# SCA-9202: a merge group's plan runs on ubuntu-latest so a one-shard group can
+# finish its guardrails and shard in the same job. 70 minutes is the sum of the
+# two 35-minute hang bounds it stands in for; the nightly call stays on slim.
+UNIT_TIER_RUNNER = (
+    "${{ (vars.OMI_CI_SLIM_DISABLED == 'true' || (github.event_name == 'merge_group' "
+    "&& vars.BACKEND_UNIT_MERGE_GROUP_INLINE != 'off')) && 'ubuntu-latest' || 'ubuntu-slim' }}"
+)
+
 INTENTIONAL_BUDGET_CHANGES = {
     ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
-    ("backend-unit-tests.yml", "ci-tier", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "ci-tier", "runs-on"): UNIT_TIER_RUNNER,
+    ("backend-unit-tests.yml", "ci-tier", "timeout-minutes"): "70",
     ("backend-unit-tests.yml", "backend-unit-suite", "runs-on"): SLIM_RUNNER,
     ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "changes", "runs-on"): SLIM_RUNNER,
@@ -188,7 +197,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     # work; 30 keeps a recovering checkout inside the line.
     ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "30",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
-    ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-9202: its checkout is blobless with a 10-minute hydration recovery, as
+    # in port-task-tests; 45 keeps a recovering checkout plus make check inside.
+    ("backend-go-checks.yml", "check", "timeout-minutes"): "45",
     # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
     # of shell on pull requests and merge groups, skipped on the pinned nightly.
     ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,

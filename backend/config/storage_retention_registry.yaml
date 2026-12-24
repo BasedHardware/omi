@@ -7,10 +7,19 @@
 #   - user_data         : retained until explicit user/account privacy erasure
 #   - internal_ttl:<Nd> : bounded internal bookkeeping/cache TTL (e.g. internal_ttl:30d)
 #   - coldline:<Nd>     : transitions to Coldline after Nd (e.g. coldline:60d)
+#
+# Valid owner values (required for every root collection the backend opens):
+#   - doc_id        : the document id is the account id; the wipe erases it and its subcollections
+#   - field:<name>  : documents carry the account id in <name>; the wipe erases the matches
+#   - code          : erased by dedicated code in the account wipe
+#   - none          : holds nothing about an account
+#   - unreviewed    : not yet classified; may not be added
+# Optional keep (with field:<name>): the wipe replaces each match with a new row under a random
+# id holding only these fields, so created_at loses its time of day.
 schema_version: 1
 
 firestore_collections:
-  users: {"retention_class": "user_data", "notes": "Canonical user accounts"}
+  users: {"retention_class": "user_data", "notes": "Canonical user accounts", "owner": "code"}
   conversations: {"retention_class": "user_data", "notes": "User conversations"}
   people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}
   messages: {"retention_class": "user_data", "notes": "User chat messages"}
@@ -23,19 +32,119 @@ firestore_collections:
   files: {"retention_class": "user_data", "notes": "User attached files"}
   fcm_tokens: {"retention_class": "user_data", "notes": "User push notification tokens"}
   deleted_conversations: {"retention_class": "internal_ttl:30d", "notes": "Soft-deleted conversation tombstones"}
-  account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts"}
+  account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts", "owner": "code"}
+  go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover", "owner": "code"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
-  import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state"}
-  conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping"}
+  import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
+  conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping", "owner": "code"}
   processing_retry_claims: {"retention_class": "internal_ttl:7d", "notes": "Retry claim leases"}
   processing_attention_items: {"retention_class": "internal_ttl:30d", "notes": "Attention queue bookkeeping"}
   hourly_usage: {"retention_class": "internal_ttl:90d", "notes": "Hourly usage counters"}
-  play_restore_totals: {"retention_class": "internal_ttl:90d", "notes": "Daily aggregate Play restore counters, expires_at 90 days after the last increment"}
+  play_restore_totals: {"retention_class": "internal_ttl:90d", "notes": "Daily aggregate Play restore counters, expires_at 90 days after the last increment", "owner": "unreviewed"}
   llm_usage: {"retention_class": "internal_ttl:90d", "notes": "LLM usage metering"}
-  mcp_oauth_grants: {"retention_class": "user_data", "notes": "User OAuth grants"}
-  mcp_oauth_authorization_codes: {"retention_class": "internal_ttl:1d", "notes": "Short-lived OAuth auth codes"}
+  mcp_oauth_grants: {"retention_class": "user_data", "notes": "User OAuth grants", "owner": "code"}
+  mcp_oauth_authorization_codes: {"retention_class": "internal_ttl:1d", "notes": "Short-lived OAuth auth codes", "owner": "code"}
   dream_runs: {"retention_class": "internal_ttl:30d", "notes": "Dream agent run logs"}
-  dream_due: {"retention_class": "internal_ttl:14d", "notes": "Dream scheduling queue"}
+  dream_due: {"retention_class": "internal_ttl:14d", "notes": "Dream scheduling queue", "owner": "doc_id"}
+  analytics: {"retention_class": "user_data", "owner": "field:uid", "keep": ["type", "value", "created_at", "notification_kind"], "notes": "Ratings; the account wipe keeps them unlinked"}
+  announcements: {"retention_class": "user_data", "owner": "none"}
+  app_review_config: {"retention_class": "user_data", "owner": "none"}
+  batch_pipeline_privacy: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  batch_pipeline_privacy_global: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  batch_pipeline_prod_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  batch_pipeline_prod_maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  batch_privacy_late_sweeps: {"retention_class": "user_data", "owner": "code"}
+  billing_renewal_observations: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  candidate_integration_sweep_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  cap_hold_redrive: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  capture_wedge_state: {"retention_class": "user_data", "owner": "doc_id"}
+  channel_capacity: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  channel_identities: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  channel_link_proofs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  client_telemetry_rate: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  client_telemetry_signal_hour_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  client_telemetry_signal_memberships: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  conversation_batch_purge_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  conversation_erasure_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  conversation_finalization_projection_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  conversation_recovery_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  csat_config: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  csat_ratings: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_beta_admission: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_beta_breakglass_audits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_preview_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_preview_pointers: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_prompts: {"retention_class": "user_data", "owner": "none"}
+  desktop_release_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_releases: {"retention_class": "user_data", "owner": "none"}
+  desktop_update_channels: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_update_policy: {"retention_class": "user_data", "owner": "none"}
+  dev_api_keys: {"retention_class": "user_data", "owner": "code"}
+  dream_canary_health: {"retention_class": "user_data", "owner": "none"}
+  dream_control: {"retention_class": "user_data", "owner": "none"}
+  dream_feedback: {"retention_class": "user_data", "owner": "none"}
+  dream_global_spend: {"retention_class": "user_data", "owner": "none"}
+  dream_scheduler: {"retention_class": "user_data", "owner": "none"}
+  dream_spend: {"retention_class": "user_data", "owner": "none"}
+  dream_users: {"retention_class": "user_data", "owner": "doc_id"}
+  experiments: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  feedback_events: {"retention_class": "user_data", "owner": "field:uid", "keep": ["surface", "target_kind", "feedback_kind", "value", "created_at", "model_name", "model_version", "prompt_name", "prompt_commit"], "notes": "Ratings; the account wipe keeps them unlinked"}
+  feedback_reports: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  go_paid_releases: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  held_summary_credits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  lake_upload_candidates: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  legal_hold_deletion_gates: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  legal_holds: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  lifecycle_alarm_scan: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  listen_measurements: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  llm_gateway_attempts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Wipe erases only keyed-notes claim rows; ordinary ledger rows carry user_uid and are not reviewed"}
+  llm_gateway_user_days: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  maintenance_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  mcp_api_keys: {"retention_class": "user_data", "owner": "code"}
+  mcp_oauth_access_tokens: {"retention_class": "user_data", "owner": "code"}
+  mcp_oauth_clients: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  mcp_oauth_refresh_tokens: {"retention_class": "user_data", "owner": "code"}
+  new_owner_offers: {"retention_class": "user_data", "owner": "doc_id"}
+  omi_flags: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  omi_flags_audit: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  omi_flags_meta: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  ops_kill_switches: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  pager_deliveries: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  pager_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  pager_recipient_limits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  pending_verifications: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  phone_call_config: {"retention_class": "user_data", "owner": "none"}
+  pinecone_partition_routes: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  play_billing_accounts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  play_subscription_purchases: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  plugin_user_state: {"retention_class": "user_data", "owner": "code"}
+  plugins: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  plugins_data: {"retention_class": "user_data", "owner": "code"}
+  proactivity_producer_controls: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  promotion_code_redemptions: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  record_projection_maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  record_projection_rebuild_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  rollout_cohorts: {"retention_class": "user_data", "owner": "code"}
+  screen_frame_cleanup: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  selfheal_pilot_runs: {"retention_class": "user_data", "owner": "code"}
+  shopify_prepaid_grants: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  space_keys: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  stripe_webhook_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  stripe_webhook_subscription_order: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  stuck_backfill_runs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  summary_auto_retry_budget: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  supportData: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  support_actions: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  support_audit_log: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  sync_reprocess_outbox: {"retention_class": "user_data", "owner": "code"}
+  sync_reprocess_scan: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  testers: {"retention_class": "user_data", "owner": "doc_id"}
+  trends: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  v3_transcript_retirement_checkpoints: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  wear_experiments: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  x_connector_users: {"retention_class": "user_data", "owner": "doc_id"}
 
 gcs_prefixes:
   merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}

@@ -4994,6 +4994,14 @@
               }
             ]
           },
+          "original_file_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Original File Ids",
+            "type": "array"
+          },
           "poll_after_ms": {
             "anyOf": [
               {
@@ -32351,6 +32359,11 @@
           "conversation_id": {
             "title": "Conversation Id",
             "type": "string"
+          },
+          "no_stored_reason": {
+            "default": false,
+            "title": "No Stored Reason",
+            "type": "boolean"
           },
           "recording_session_id": {
             "title": "Recording Session Id",
