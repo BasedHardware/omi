@@ -922,6 +922,35 @@ def test_racer_aliases_while_canonical_upload_still_processes_other_units(status
     assert store.ref(reuse.TABLE, reuse.receipt_id(KEY)).get().to_dict()['segment_id'] == SOURCE
 
 
+@pytest.mark.parametrize('parts', [False, True])
+def test_racer_does_not_wait_for_the_canonical_follow_up(parts, monkeypatch):
+    # The canonical's text is written at 'persisted'; playback and notes follow on another lane,
+    # days behind in prod, and the racer held its owner's whole chain until they ran.
+    store, original = setup_store()
+    copy, binding = prepare_copy(store, original, accepted=False)
+    source = store.ref('results', SOURCE).get().to_dict()
+    receipt = {**source['projection'], 'state': 'persisted'}
+    fields = {'projection': receipt, 'projection_state': 'persisted'}
+    if parts:
+        fields['projection_parts'] = {'0': receipt}
+    patch_document(store, store.ref('results', SOURCE), fields)
+    patch_document(store, store.ref(reuse.TABLE, reuse.receipt_id(KEY)), {'complete': False})
+    patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), {'status': 'processing'})
+    # Not every part is in place yet: keep waiting.
+    patch_document(store, store.ref('results', SOURCE), {'projection_state': 'pending'})
+    with pytest.raises(reuse.SourceReuseUnavailable, match='canonical source result not ready'):
+        project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    patch_document(store, store.ref('results', SOURCE), {'projection_state': 'persisted'})
+    monkeypatch.setenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', 'false')
+    with pytest.raises(reuse.SourceReuseUnavailable, match='canonical source result not ready'):
+        project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    monkeypatch.delenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED')
+    assert project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    aliased = store.ref('results', COPY).get().to_dict()['projection']
+    assert aliased['disposition'] == 'source_alias' and aliased['conversation_id'] == 'visible'
+    assert store.projection_watermark(owner_key(UID)) == COPY
+
+
 def test_racer_partial_status_matches_the_ledger_writer():
     from database.sync_ledger import BATCH_PARTIAL_STATUS
 
