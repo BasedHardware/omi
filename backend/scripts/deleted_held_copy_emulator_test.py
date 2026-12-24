@@ -457,6 +457,61 @@ def shared_upload_whose_deleted_part_also_names_a_live_conversation(owner):
     assert owner.kept_reason() == 'claimed', owner.kept_reason()
 
 
+def shared_upload_whose_deleted_part_also_names_an_absorbed_conversation(owner):
+    """The other conversation has no row any more, but its words belong to a card that its owner kept."""
+    owner.conversation('joined')
+    owner.tombstone('donor', merged_into='joined')
+    owner.tombstone('recording', claimed_by=['joined'])
+    owner.conversation('source')
+    source = owner.user.collection('conversations').document('source')
+    go_conversation_purge.delete_document(owner.client, source, owner.uid, 'source', 'joined')
+    for name in ('donor', 'recording', 'source'):
+        path = part_that_also_names(owner, name)
+        owner.assert_kept(path)
+        assert owner.kept_reason(name) == 'claimed', (name, owner.kept_reason(name))
+
+
+def shared_upload_whose_deleted_part_also_names_a_redirect_to_it(owner):
+    owner.conversation('donor', deleted=True, sync_merged_into='gone-donor')
+    owner.assert_erased(part_that_also_names(owner, 'donor'))
+
+
+def part_that_also_names(owner, name):
+    """An upload whose first part waits for its words and names ``gone-…`` and ``name``. The person deletes the first."""
+    for conversation in (f'gone-{name}', f'live-{name}'):
+        owner.conversation(conversation)
+    owner.python_upload(f'bp_{name}', [f'gone-{name}', f'live-{name}'])
+    names = {'conversation_ids': [f'gone-{name}', name], 'recovery_state': 'held'}
+    owner.client.collection(f'{NS}_jobs').document(f'bp_{name}-0').update(names)
+    owner.transcribed(f'bp_{name}-1')
+    path = owner.held(name, job=f'bp_{name}')
+    owner.delete(f'gone-{name}')
+    owner.sweep(slow_pass_arrived=True)
+    return path
+
+
+def recording_with_many_claims_of_one_deleted_card(owner):
+    """A purge step holds its gate for 8 seconds, so it cannot read the same card once per claim."""
+    owner.tombstone('card')
+    owner.conversation('gone', claims=[{'conversation_id': 'card', 'start': start} for start in range(300)])
+    owner.python_upload('bp_one', ['gone'])
+    path = owner.held('h', job='bp_one')
+    with conversation_tombstones.defer_batch_purges(owner.uid):
+        conversation_tombstones.record_deletion(owner.uid, 'gone')
+    reads = []
+    get = firestore.DocumentReference.get
+
+    def counted(reference, *args, **kwargs):
+        reads.append(reference.id)
+        return get(reference, *args, **kwargs)
+
+    with patch.object(firestore.DocumentReference, 'get', counted):
+        owner.drain_purge()
+    assert reads.count('card') < 20, reads.count('card')
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(path)
+
+
 def shared_upload_that_lost_its_needed_part_first(owner):
     """The upload forgets a part once it is purged. The copy still remembers why it stays."""
     owner.conversation('donor', deleted=True, sync_merged_into='joined')
@@ -959,6 +1014,9 @@ CASES = (
     upload_purged_together_with_a_merged_conversation,
     shared_upload_joined_with_others,
     shared_upload_whose_deleted_part_also_names_a_live_conversation,
+    shared_upload_whose_deleted_part_also_names_an_absorbed_conversation,
+    shared_upload_whose_deleted_part_also_names_a_redirect_to_it,
+    recording_with_many_claims_of_one_deleted_card,
     shared_upload_whose_live_part_has_no_words,
     shared_upload_whose_live_part_is_recovered,
     go_copy_whose_live_part_has_no_words,

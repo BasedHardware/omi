@@ -239,9 +239,9 @@ def _fate(tx: Any, client: Any, uid: str, conversation_id: Any, *, claims: bool 
         claimed = row.get('claims')
         listed: list[Any] = claimed if isinstance(claimed, list) else []
         cards: list[Any] = [claim.get('conversation_id') if isinstance(claim, dict) else None for claim in listed]
-        if claims and any(
-            _fate(tx, client, uid, card, claims=False)[0] for card in cards or marker.get('claimed_by') or []
-        ):
+        # One card can claim many stretches of a recording. The transaction reads each card once.
+        cards = list({repr(card): card for card in cards or marker.get('claimed_by') or []}.values())
+        if claims and any(_fate(tx, client, uid, card, claims=False)[0] for card in cards):
             return Kept.CLAIMED, conversation_id
         # The Go merge worker names the field as the row does.
         merged_into = row.get('sync_merged_into') or marker.get('merged_into') or marker.get('sync_merged_into')
@@ -393,10 +393,7 @@ def release_transcribed(
             names = set().union(*_parts(tx, client, namespace, lost))
             deleted = names & set(gone)
             if not _have_words(tx, client, namespace, lost):
-                rows = client.collection('users').document(uid).collection('conversations')
-                if any(
-                    rows.document(name).get(field_paths=['deleted'], transaction=tx).exists for name in names - deleted
-                ):
+                if any(_fate(tx, client, uid, name)[0] for name in sorted(names - deleted)):
                     return Kept.CLAIMED
                 if used := next((why for name in sorted(deleted) if (why := _fate(tx, client, uid, name)[0])), None):
                     return used
