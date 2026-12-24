@@ -12,6 +12,15 @@ func withConversationCacheScope<T>(
   return try operation()
 }
 
+extension TranscriptionService.BackendSegment {
+  var storedTranslations: String? {
+    guard let translations, !translations.isEmpty else { return nil }
+    let mapped = translations.map { TranscriptTranslation(lang: $0.lang, text: $0.text) }
+    guard let data = try? JSONEncoder().encode(mapped) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+}
+
 /// Actor-based storage manager for transcription sessions and segments
 /// Provides crash-safe persistence for transcription data during recording
 actor TranscriptionStorage {
@@ -73,12 +82,25 @@ actor TranscriptionStorage {
     return record.id!
   }
 
+  struct StopTail: Sendable {
+    enum Source: Sendable {
+      case local
+      case cloud(clientId: String?, backendId: String?)
+    }
+
+    let owner: String?
+    let attempt: String
+    let segments: [TranscriptionService.BackendSegment]
+    var source: Source = .local
+  }
+
   /// Mark session as finished (recording complete, ready for upload/reconciliation)
   func finishSession(
     id: Int64,
     strategy: TranscriptionFinalizationStrategy? = nil,
     reason: TranscriptionFinalizationReason = .userStop,
-    finishedAt: Date? = nil
+    finishedAt: Date? = nil,
+    stopTail: StopTail? = nil
   ) async throws {
     let db = try await ensureInitialized()
 
@@ -90,6 +112,56 @@ actor TranscriptionStorage {
       guard record.status != .completed && !record.backendSynced else {
         log("TranscriptionStorage: Skipping finishSession for completed backend-synced session \(id)")
         return false
+      }
+
+      if let tail = stopTail {
+        // A session ID alone is only unique within one account. Commit the
+        // tail and the upload transition together, never reopening a closed row.
+        guard reason != .crashRecovery, record.status == .recording,
+          !record.deleted, !record.discarded, strategy == nil,
+          record.captureAttemptId == tail.attempt, RewindDatabase.currentUserId == tail.owner
+        else { return false }
+        switch tail.source {
+        case .local:
+          guard record.finalizationStrategy == .localSegments else { return false }
+        case .cloud(let clientId, let backendId):
+          guard reason == .systemSleep, record.finalizationStrategy == .cloudReconcile,
+            record.clientConversationId == clientId
+          else { return false }
+          if let backendId {
+            guard record.canAcceptCompletion(backendId: backendId),
+              clientId == nil || clientId == backendId
+            else { return false }
+            record.backendId = backendId
+          }
+        }
+        let first =
+          try Int.fetchOne(
+            database, sql: "SELECT COALESCE(MAX(segmentOrder), -1) + 1 FROM transcription_segments WHERE sessionId = ?",
+            arguments: [id]) ?? 0
+        for (offset, segment) in tail.segments.enumerated() where !segment.text.isEmpty {
+          if let key = segment.id,
+            var saved = try TranscriptionSegmentRecord.filter(Column("sessionId") == id && Column("segmentId") == key)
+              .fetchOne(database)
+          {
+            saved.speaker = segment.speaker_id ?? 0
+            saved.speakerLabel = segment.speaker ?? saved.speakerLabel
+            saved.translationsJson = segment.storedTranslations ?? saved.translationsJson
+            saved.isUser = segment.is_user
+            saved.personId = segment.person_id
+            saved.text = segment.text
+            saved.startTime = segment.start
+            saved.endTime = segment.end
+            try saved.update(database)
+            continue
+          }
+          try TranscriptionSegmentRecord(
+            sessionId: id, speaker: segment.speaker_id ?? 0, text: segment.text,
+            startTime: segment.start, endTime: segment.end, segmentOrder: first + offset,
+            segmentId: segment.id, speakerLabel: segment.speaker, isUser: segment.is_user,
+            personId: segment.person_id, translationsJson: segment.storedTranslations
+          ).insert(database)
+        }
       }
 
       let now = Date()
@@ -141,6 +213,8 @@ actor TranscriptionStorage {
 
     if didFinish {
       log("TranscriptionStorage: Finished session \(id)")
+    } else if stopTail != nil {
+      log("TranscriptionStorage: Skipped stale or mismatched stop for session \(id)")
     }
   }
 

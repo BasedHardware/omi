@@ -93,8 +93,8 @@ class _Recording:
     def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
         return self._tx.pending_page(owner_key, limit, after=after)
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._tx.fresh_first_pending(owner_key)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._tx.fresh_first_pending(owner_key, after=after)
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._tx.fresh_first_ready_pending(owner_key)

@@ -72,13 +72,13 @@ class MemoryTransaction:
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
 
-    def fresh_first_pending(self, owner_key):
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key, *, after=None):
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key):
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key, *, ready):
+    def _fresh_first(self, owner_key, *, ready, after=None):
         rows = [
             row
             for (table, _), row in self.rows.items()
@@ -86,6 +86,7 @@ class MemoryTransaction:
             and row.get('owner_key') == owner_key
             and row.get('merge_pending')
             and row.get('fresh_capture') is True
+            and (after is None or (row['capture_at'], row['segment_id']) > after)
             and (not ready or row.get('state') == 'result_ready')
         ]
         return deepcopy(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None

@@ -105,6 +105,25 @@ def test_rollback_wins_over_an_older_reader_and_remains_the_fallback():
         assert source == "pointer_lkg"
 
 
+def test_reader_that_outlives_rollback_fence_cannot_republish_old_build():
+    with (
+        patch.object(redis_db, "request_deadline_redis_client", return_value=FakeRedis()),
+        patch.object(resolver, "monotonic", side_effect=[0, 301]),
+        patch.object(resolver, "get_channel_release", return_value=_release()),
+    ):
+        assert resolve_pointer_release("macos", "beta") == (None, "none", "publication_pending")
+        assert redis_db.get_generic_cache(resolver.lkg_cache_key("macos", "beta")) is None
+
+
+def test_wrong_channel_newer_cache_cannot_authorize_stale_beta():
+    with (
+        patch.object(redis_db, "request_deadline_redis_client", return_value=FakeRedis()),
+        patch.object(resolver, "get_channel_release", return_value=_release()),
+    ):
+        resolver.publish_beta_pointer_release(_release("stable", generation=4))
+        assert resolve_pointer_release("macos", "beta")[0] is None
+
+
 def test_validated_lkg_is_used_when_pointer_is_invalid():
     cache_values = [None, {**_release(), "cached_at": "2026-07-09T12:00:00Z"}]
     with (

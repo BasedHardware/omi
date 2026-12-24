@@ -593,6 +593,7 @@ def conv_mod(monkeypatch):
 
     # Skip the decrypt decorator's data-protection backfill network calls.
     monkeypatch.setattr(conv, 'prepare_conversation_for_read', lambda data, uid: data)
+    monkeypatch.setattr(conv.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.setattr(conv, 'document_data_with_revision', lambda doc: doc.to_dict() | {'id': doc.id})
     return conv
 
@@ -642,14 +643,19 @@ def test_conversations_parity_without_budget(conv_mod):
     assert [row['id'] for row in unbudgeted] == [row['id'] for row in budgeted]
 
 
-def test_conversations_route_sets_header_only_when_truncated():
+@pytest.mark.parametrize('limit', [50, 100, 200])
+def test_conversations_route_sets_header_only_when_truncated(limit):
+    from contextlib import nullcontext
+    from fastapi import HTTPException
 
     truncated_budget = _budget(FakeClock())
     truncated_budget.mark_exhausted('deadline')
     complete_budget = _budget(FakeClock())
     for budget, expect_header in ((truncated_budget, True), (complete_budget, False)):
         response_mock = MagicMock()
+        refuse = expect_header and limit > 50
         with (
+            pytest.raises(HTTPException) if refuse else nullcontext() as error,
             patch.object(
                 conversations_router.conversations_db,
                 'get_conversations_without_photos',
@@ -660,7 +666,7 @@ def test_conversations_route_sets_header_only_when_truncated():
             conversations_router.get_conversations(
                 request=None,
                 response=response_mock,
-                limit=100,
+                limit=limit,
                 offset=0,
                 statuses='completed',
                 include_discarded=True,
@@ -671,6 +677,9 @@ def test_conversations_route_sets_header_only_when_truncated():
                 starred=None,
                 uid='uid-1',
             )
+        if refuse:
+            assert error.value.status_code == 503
+            continue
         header_calls = [
             call
             for call in response_mock.headers.__setitem__.call_args_list

@@ -19,12 +19,11 @@ def test_owner_pin_requires_literal_singletons():
     env = {
         'BATCH_PIPELINE_UID_ALLOWLIST': UID,
         'DREAM_AGENT_UID_ALLOWLIST': f' {UID} ',
-        'TRANSCRIPTION_SHADOW_UID_ALLOWLIST': UID,
     }
     mo.verify_owner_pin(UID, env)
     for broken in (
         {**env, 'DREAM_AGENT_UID_ALLOWLIST': None},  # secret ref
-        {'BATCH_PIPELINE_UID_ALLOWLIST': UID, 'DREAM_AGENT_UID_ALLOWLIST': UID},  # missing
+        {'BATCH_PIPELINE_UID_ALLOWLIST': UID},  # missing
         {**env, 'BATCH_PIPELINE_UID_ALLOWLIST': f'{UID},someoneElse'},
         {**env, 'BATCH_PIPELINE_UID_ALLOWLIST': 'someoneElse'},
     ):

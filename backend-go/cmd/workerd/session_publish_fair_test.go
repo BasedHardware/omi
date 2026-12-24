@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -159,20 +161,12 @@ func TestPublishHandbackWaitsForSelectedRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := f.state()
-	result := make(chan error, 1)
+	// Another replica is publishing the revision. This one must not wait for it,
+	// count a failure or let the handback pass.
 	err := f.queue.Tenant(ctx, f.uid, func(sc *queue.Scope) error {
 		return sc.Subject(ctx, "session.publish", f.sid, func() error {
-			go func() { result <- f.runtime.publish(ctx) }()
-			for {
-				var waiting bool
-				if err := f.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
-					AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))`).Scan(&waiting); err != nil {
-					return err
-				}
-				if waiting {
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
+			if err := f.runtime.publish(ctx); err != nil || len(f.runtime.records.parked) != 0 || !f.state().dirty {
+				return fmt.Errorf("busy session: held=%d: %w", len(f.runtime.records.parked), err)
 			}
 			drained, err := f.store.SealEpoch(ctx, f.uid, 1)
 			if err == nil && drained {
@@ -184,7 +178,7 @@ func TestPublishHandbackWaitsForSelectedRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := <-result; err != nil {
+	if err := f.runtime.publish(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if after := f.state(); after.dirty || after.flushed != before.revision || after.revision != before.revision {
@@ -260,11 +254,20 @@ func TestPublishSlowPoisonDoesNotStarveSameOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
+	now := time.Now()
+	owed, _, err := b.store.UnpublishedSessions(ctx, now)
+	if err != nil || owed < 190 {
+		t.Fatalf("overdue poison = %d: %v", owed, err)
+	}
 	for range 12 {
 		// Even a late tick after all retry deadlines must progress past poison.
-		s.records.sweep(time.Now().Add(time.Minute))
+		expireHolds(s.records)
 		if err := s.publish(ctx); err == nil {
 			t.Fatal("expected malformed record evidence to fail publication")
+		}
+		// Held sessions stay on the custody gauge until their text is published.
+		if create, _, err := b.store.UnpublishedSessions(ctx, now); err != nil || create != owed {
+			t.Fatalf("unpublished sessions = %d, want %d: %v", create, owed, err)
 		}
 		if b.count("SELECT count(*) FROM sessions WHERE session_id='z-healthy' AND empty_at IS NOT NULL") == 1 {
 			return
@@ -282,22 +285,11 @@ func TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
-	run := make(chan error, 1)
 	erase := make(chan error, 1)
 	err := b.queue.Tenant(ctx, "a", func(sc *queue.Scope) error {
 		return sc.Subject(ctx, "session.publish", "s", func() error {
-			go func() { run <- s.publish(ctx) }()
-			for {
-				var ready bool
-				if err := b.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
-					AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))
-					AND EXISTS(SELECT FROM sessions WHERE uid='b' AND empty_at IS NOT NULL)`).Scan(&ready); err != nil {
-					return err
-				}
-				if ready {
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
+			if err := s.publish(ctx); err != nil {
+				return err
 			}
 			if err := b.privacy.EnqueueConversation(ctx, "a", "s"); err != nil {
 				return err
@@ -317,9 +309,6 @@ func TestPublicationEraseRaceKeepsPeerAndRefusesStaleReplay(t *testing.T) {
 		})
 	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-run; err != nil {
 		t.Fatal(err)
 	}
 	if err := <-erase; err != nil {
@@ -395,4 +384,57 @@ func TestPublishRevisitsLateDrainUnderContinuousIntake(t *testing.T) {
 		}
 	}
 	t.Fatal("late drain stranded behind an unbounded stream of newer intake")
+}
+
+func TestShutdownLetsTheFirstCreateFinish(t *testing.T) {
+	f, wire := closedUpload(t, true)
+	if code := f.post(f.uid, wire); code != http.StatusOK {
+		t.Fatalf("admit: %d", code)
+	}
+	f.settle()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The signal arrives while the Firestore transaction is open.
+	f.runtime.records.writer.Count = func(path, _ string, _ int) {
+		if path == "initialize" {
+			cancel()
+		}
+	}
+	target := sessionprivacy.PublicationTarget{UID: f.uid, ID: f.sid}
+	if err := f.runtime.publishOne(ctx, target, time.Now()); err != nil || ctx.Err() == nil {
+		t.Fatalf("publish across shutdown: %v", err)
+	}
+	if f.count("SELECT count(*) FROM sessions WHERE conversation_id=session_id") != 1 || !f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+		t.Fatal("shutdown cut the first create off")
+	}
+}
+
+func TestUnpublishedSessionsGauge(t *testing.T) {
+	b := openRecordBench(t, true)
+	if _, err := b.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('a'),('refused');
+		INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('refused',now(),1,'',true,false);
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,dirty_since,conversation_id,deleted_at) VALUES
+			('a','stuck',1,2,1,now()-interval '2 hours',NULL,NULL),
+			('a','young',1,2,1,now()-interval '5 minutes',NULL,NULL),
+			('a','behind',1,2,1,now()-interval '2 hours','c',NULL),
+			('a','deleted',1,2,1,now()-interval '2 hours',NULL,now()),
+			('a','purging',1,2,1,now()-interval '2 hours',NULL,NULL),
+			('refused','stuck',1,2,1,now()-interval '2 hours',NULL,NULL);
+		INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('a','purging')`); err != nil {
+		t.Fatal(err)
+	}
+	registry := prometheus.NewRegistry()
+	l := &leader{dsn: b.pool.Config().ConnString()}
+	t.Cleanup(func() { l.Close(t.Context()) })
+	custody := newCustodyCollector(b.store, clock.System{}, l)
+	registry.MustRegister(custody)
+	if err := custody.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	body := scrape(t, metricsHandler(registry))
+	for _, step := range []string{"create", "update"} {
+		if !strings.Contains(body, `omi_go_batch_unpublished_sessions_over_1h{step="`+step+`"} 1`) {
+			t.Errorf("%s gauge missing or wrong:\n%s", step, body)
+		}
+	}
 }

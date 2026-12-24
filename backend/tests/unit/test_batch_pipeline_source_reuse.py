@@ -798,6 +798,9 @@ async def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(
     monkeypatch, allowance_intake_probe, gate, reason, expected
 ):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     from database.batch_pipeline_intake import admit
     from database.batch_pipeline_allowance_hold import OWNERS
     from utils.batch_pipeline.scheduler import Scheduler
@@ -917,6 +920,35 @@ def test_racer_aliases_while_canonical_upload_still_processes_other_units(status
     assert receipt['disposition'] == 'source_alias' and receipt['speech_seconds'] == 0
     assert receipt['source_segment_id'] == SOURCE
     assert store.ref(reuse.TABLE, reuse.receipt_id(KEY)).get().to_dict()['segment_id'] == SOURCE
+
+
+@pytest.mark.parametrize('parts', [False, True])
+def test_racer_does_not_wait_for_the_canonical_follow_up(parts, monkeypatch):
+    # The canonical's text is written at 'persisted'; playback and notes follow on another lane,
+    # days behind in prod, and the racer held its owner's whole chain until they ran.
+    store, original = setup_store()
+    copy, binding = prepare_copy(store, original, accepted=False)
+    source = store.ref('results', SOURCE).get().to_dict()
+    receipt = {**source['projection'], 'state': 'persisted'}
+    fields = {'projection': receipt, 'projection_state': 'persisted'}
+    if parts:
+        fields['projection_parts'] = {'0': receipt}
+    patch_document(store, store.ref('results', SOURCE), fields)
+    patch_document(store, store.ref(reuse.TABLE, reuse.receipt_id(KEY)), {'complete': False})
+    patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), {'status': 'processing'})
+    # Not every part is in place yet: keep waiting.
+    patch_document(store, store.ref('results', SOURCE), {'projection_state': 'pending'})
+    with pytest.raises(reuse.SourceReuseUnavailable, match='canonical source result not ready'):
+        project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    patch_document(store, store.ref('results', SOURCE), {'projection_state': 'persisted'})
+    monkeypatch.setenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', 'false')
+    with pytest.raises(reuse.SourceReuseUnavailable, match='canonical source result not ready'):
+        project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    monkeypatch.delenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED')
+    assert project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    aliased = store.ref('results', COPY).get().to_dict()['projection']
+    assert aliased['disposition'] == 'source_alias' and aliased['conversation_id'] == 'visible'
+    assert store.projection_watermark(owner_key(UID)) == COPY
 
 
 def test_racer_partial_status_matches_the_ledger_writer():

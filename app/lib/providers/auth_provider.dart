@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -25,6 +25,7 @@ import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -52,7 +53,52 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 class AuthenticationProvider extends BaseProvider {
   FirebaseAuth get _auth => FirebaseAuth.instance;
 
-  User? user;
+  User? _user;
+  User? get user => _user;
+
+  // A counter also handles sign-out and sign-in to the same UID in one frame.
+  int _accountGeneration = 0;
+  bool _switching = false;
+  int? get accountGeneration => _switching ? null : _accountGeneration;
+  Future<void>? _retirement;
+
+  /// Explicit sign-out and deletion retire capture before Firebase exits.
+  /// A direct UID change or a session expiry can arrive without that step.
+  Future<void> retireUserState(BuildContext context, {Future<bool>? captureRetirement}) =>
+      _retirement ??= clearAllUserState(context,
+          ownerUid: _user?.uid ?? SharedPreferencesUtil().uid, captureRetirement: captureRetirement);
+
+  // The navigator can disappear and Firebase can sign back in while capture
+  // seals its tail. Keep the next tree out of the retiring sync session.
+  Future<void> _finishSwitch(Future<void> retirement) async {
+    _switching = true;
+    try {
+      await retirement;
+    } finally {
+      _retirement = null;
+      _switching = false;
+      if (hasListeners) notifyListeners();
+    }
+  }
+
+  set user(User? next) {
+    final previous = _user;
+    if (previous?.uid != next?.uid) {
+      if (previous != null) {
+        var retirement = _retirement;
+        if (retirement == null) {
+          final root = globalNavigatorKey.currentContext;
+          if (root != null && root.mounted) retirement = retireUserState(root);
+          SharedPreferencesUtil().clearAccountDisplayData(previous.uid);
+        }
+        if (!_switching && retirement != null) unawaited(_finishSwitch(retirement));
+        resetAccountNavigator();
+      }
+      _accountGeneration++;
+    }
+    _user = next;
+  }
+
   String? authToken;
   bool _loading = false;
   bool _requiresReauthentication = false;
@@ -62,6 +108,9 @@ class AuthenticationProvider extends BaseProvider {
   StreamSubscription<User?>? _idTokenSubscription;
   StreamSubscription<User?>? _siriIdTokenSubscription;
   StreamSubscription<AuthSessionExpiredEvent>? _sessionExpiredSubscription;
+
+  /// The web Apple attempt that followed a native refusal, while it can still be abandoned.
+  ProviderLinkAuthorization? _appleWebFallback;
   @override
   bool get loading => _loading;
   bool get requiresReauthentication => _requiresReauthentication;
@@ -130,6 +179,8 @@ class AuthenticationProvider extends BaseProvider {
 
   void _initializeAuthListeners() {
     _startupUid = SharedPreferencesUtil().uid;
+    // The first stream event for a restored session must not restart Home.
+    _user = _auth.currentUser;
     // DEBUG: Log initial state
     Logger.debug(
       'DEBUG AuthProvider: Initial currentUser=${_auth.currentUser?.uid}, isAnonymous=${_auth.currentUser?.isAnonymous}',
@@ -207,10 +258,6 @@ class AuthenticationProvider extends BaseProvider {
         _sessionExpirationGeneration++;
         user = null;
         authToken = null;
-        final rootContext = globalNavigatorKey.currentContext;
-        if (rootContext != null && rootContext.mounted) {
-          await clearAllUserState(rootContext);
-        }
         notifyListeners();
         await SiriIntegration.instance.accountChanged(null);
       });
@@ -221,7 +268,8 @@ class AuthenticationProvider extends BaseProvider {
     return !_requiresReauthentication && _auth.currentUser != null && !_auth.currentUser!.isAnonymous;
   }
 
-  bool get _hasFirebaseUser => _auth.currentUser != null && !_auth.currentUser!.isAnonymous;
+  @visibleForTesting
+  bool get hasFirebaseUser => _auth.currentUser != null && !_auth.currentUser!.isAnonymous;
 
   @override
   void dispose() {
@@ -246,8 +294,8 @@ class AuthenticationProvider extends BaseProvider {
     setLoadingState(true);
     try {
       final credential = await AuthService.instance.signInWithLocalDevToken();
-      if (credential != null && _hasFirebaseUser) {
-        await _signIn(onSignIn, credential: credential, authProvider: 'local_dev');
+      if (credential != null && hasFirebaseUser) {
+        await completeSignIn(onSignIn, credential: credential, authProvider: 'local_dev');
       } else {
         AppSnackbar.showSnackbarError('Local development sign-in did not produce a session.');
       }
@@ -274,12 +322,13 @@ class AuthenticationProvider extends BaseProvider {
 
   Future<void> onGoogleSignIn(Function() onSignIn) async {
     if (!loading) {
+      _abandonAppleWebFallback();
       setLoadingState(true);
       PlatformManager.instance.analytics.signInStarted('google');
       try {
         final credential = await requestGoogleCredential();
-        if (credential != null && _hasFirebaseUser) {
-          await _signIn(onSignIn, credential: credential, authProvider: 'google');
+        if (credential != null && hasFirebaseUser) {
+          await completeSignIn(onSignIn, credential: credential, authProvider: 'google');
         } else if (credential == null && googleUsesNativeSheet) {
           // The reader closed Google's sheet: nothing to say, the same as cancelling Apple (D2).
           PlatformManager.instance.analytics.signInFailed('google', cancelled: true);
@@ -305,23 +354,68 @@ class AuthenticationProvider extends BaseProvider {
     }
   }
 
+  @visibleForTesting
+  bool get appleUsesNativeSheet => PlatformService.isMobile && !Env.useWebAuth && !Platform.isAndroid;
+
   /// Asks Apple (or the web flow) for a credential. Tests stand in for the platform here.
   @visibleForTesting
   Future<UserCredential?> requestAppleCredential() {
-    if (PlatformService.isMobile && !Env.useWebAuth && !Platform.isAndroid) {
+    if (appleUsesNativeSheet) {
       return AuthService.instance.signInWithAppleMobile();
     }
     return AuthService.instance.authenticateWithProvider('apple');
   }
 
+  /// Apple's web page for the same Apple team, so the same Apple ID is the same Firebase account.
+  @visibleForTesting
+  Future<UserCredential?> requestAppleWebCredential(ProviderLinkAuthorization authorization) =>
+      AuthService.instance.authenticateWithProvider('apple', authorization: authorization);
+
+  void _abandonAppleWebFallback() {
+    final pending = _appleWebFallback;
+    _appleWebFallback = null;
+    pending?.cancel();
+  }
+
+  /// One web attempt after iOS refuses the native sheet with error 1000. True when it signed in,
+  /// false when it failed, null when a newer tap replaced it.
+  Future<bool?> _signInWithAppleWeb(Function() onSignIn) async {
+    final attempt = ProviderLinkAuthorization();
+    _appleWebFallback = attempt;
+    attempt.addListener(() {
+      if (identical(_appleWebFallback, attempt)) setLoadingState(true);
+    });
+    // Closing the web page reports nothing back, so the buttons stay usable while it is open.
+    setLoadingState(false);
+    final analytics = PlatformManager.instance.analytics;
+    analytics.appleWebFallback(SignInFailureDetailErrorCode.appleWebFallbackStarted);
+    var signedIn = false;
+    try {
+      final credential = await requestAppleWebCredential(attempt);
+      if (!identical(_appleWebFallback, attempt)) return null;
+      if (credential != null && hasFirebaseUser) {
+        signedIn = true;
+        analytics.appleWebFallback(SignInFailureDetailErrorCode.appleWebFallbackSucceeded);
+        await completeSignIn(onSignIn, credential: credential, authProvider: 'apple');
+      }
+    } catch (e, stackTrace) {
+      signedIn = false; // the caller shows the Apple error
+      Logger.handle(e, stackTrace, message: 'Apple web sign in failed');
+    }
+    if (identical(_appleWebFallback, attempt)) _appleWebFallback = null;
+    if (!signedIn) analytics.appleWebFallback(SignInFailureDetailErrorCode.appleWebFallbackFailed);
+    return signedIn;
+  }
+
   Future<void> onAppleSignIn(Function() onSignIn) async {
     if (!loading) {
+      _abandonAppleWebFallback();
       setLoadingState(true);
       PlatformManager.instance.analytics.signInStarted('apple');
       try {
         final credential = await requestAppleCredential();
-        if (credential != null && _hasFirebaseUser) {
-          await _signIn(onSignIn, credential: credential, authProvider: 'apple');
+        if (credential != null && hasFirebaseUser) {
+          await completeSignIn(onSignIn, credential: credential, authProvider: 'apple');
         } else {
           PlatformManager.instance.analytics.signInFailed('apple', cancelled: true);
           AppSnackbar.showSnackbarError(
@@ -335,10 +429,18 @@ class AuthenticationProvider extends BaseProvider {
           Logger.debug('Apple sign in cancelled');
         } else {
           Logger.handle(e, stackTrace, message: 'Apple sign in failed');
-          AppSnackbar.showSnackbarError(
-            globalNavigatorKey.currentContext?.l10n.authAppleSignInFailedUseGoogle ??
-                "Sign in with Apple didn't work. Try again or continue with Google.",
-          );
+          var signedIn = false;
+          if (appleUsesNativeSheet && isAppleRefusal(e)) {
+            final web = await _signInWithAppleWeb(onSignIn);
+            if (web == null) return;
+            signedIn = web;
+          }
+          if (!signedIn) {
+            AppSnackbar.showSnackbarError(
+              globalNavigatorKey.currentContext?.l10n.authAppleSignInFailedUseGoogle ??
+                  "Sign in with Apple didn't work. Try again or continue with Google.",
+            );
+          }
         }
       }
       setLoadingState(false);
@@ -362,7 +464,9 @@ class AuthenticationProvider extends BaseProvider {
     }
   }
 
-  Future<void> _signIn(Function() onSignIn, {required UserCredential credential, required String authProvider}) async {
+  @visibleForTesting
+  Future<void> completeSignIn(Function() onSignIn,
+      {required UserCredential credential, required String authProvider}) async {
     final token = await _getIdToken();
 
     if (token == null) {

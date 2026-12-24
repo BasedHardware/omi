@@ -49,6 +49,10 @@ on:
           - listend-edge-one
           - listend-edge-zero
           - listend-image
+      listend_guard:
+        description: 'LEP1 only. Armed Deployment pins for edge-one, original guard and forward run for edge-zero'
+        required: false
+        type: string
       listend_source_sha:
         description: 'Listend relay source SHA (dark apply also binds receiver)'
         required: false
@@ -75,7 +79,7 @@ on:
         default: ''
         type: string
       helm_revision:
-        description: 'Live listend requires the current revision. Otherwise revision to roll back to (blank = previous). See the Helm history step output.'
+        description: 'Listend image needs current revision, edge-one blank, edge-zero forward receipt revision. Otherwise revision to roll back to (blank = previous). See the Helm history step output.'
         required: false
         default: ''
       gateway_feature_mode:
@@ -264,7 +268,6 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ (inputs.control_sha != '' || github.event.inputs.environment == 'prod') && github.sha || github.event.inputs.branch }}
-          fetch-depth: 0
 
       - name: Verify exact listen control SHA
         if: ${{ inputs.control_sha != '' }}
@@ -281,6 +284,17 @@ jobs:
             echo "::error title=Listen control mismatch::The production workflow and checkout must match the admitted control SHA."
             exit 1
           fi
+
+      - name: Fetch commit history
+        # Every branch, because development can serve an image built from one. History without old file
+        # contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin '+refs/heads/*:refs/remotes/origin/*' && exit 0
+            sleep "$wait"
+          done
+          exit 1
+
       - name: Bind shared record token lease rollout inputs
         if: ${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}
         shell: bash
@@ -1134,11 +1148,13 @@ jobs:
           location: us-central1
           project_id: based-hardware
       - name: Change only the live listend edge percentage or image
+        id: live-listend
         if: startsWith(inputs.mode, 'listend-edge-') || inputs.mode == 'listend-image'
         env:
           MODE: ${{ inputs.mode }}
           IMAGE: ${{ inputs.listend_image }}
           SOURCE_SHA: ${{ inputs.listend_source_sha }}
+          LISTEND_GUARD: ${{ inputs.listend_guard }}
           REVISION: ${{ inputs.helm_revision }}
         run: |
           set -euo pipefail
@@ -1156,3 +1172,10 @@ jobs:
           SOURCE_SHA: ${{ inputs.listend_source_sha }}
           INSTALL_RUN: ${{ inputs.listend_install_run }}
         run: bash .github/scripts/run-listend-dark-helm.sh "$MODE" "$IMAGE" "$RECEIVER" "$SOURCE_SHA" "$INSTALL_RUN"
+      - name: Publish verified LEP1 forward revision
+        if: inputs.mode == 'listend-edge-one'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.live-listend.outputs.receipt }}
+          path: ${{ runner.temp }}/lep1.txt
+          if-no-files-found: error

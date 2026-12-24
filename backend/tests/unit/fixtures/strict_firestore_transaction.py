@@ -66,6 +66,19 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
             _assert_storable(item)
 
 
+_MOBILE_LATE_FIELDS = [
+    'mobile_late_claim',
+    'mobile_late_upload',
+    'conversation_id',
+    'lifecycle_phase',
+    'listen_producer_token',
+    'job_id',
+    'status',
+    'usage_committed_at',
+    'usage_committed_seconds',
+    'allowance_billed_seconds',
+]
+
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
     'app-review config merge writes, projected client folder-membership BatchGet, '
@@ -166,10 +179,22 @@ class StrictFirestoreDocument:
                     'record_audio_partial',
                 ],
                 ['processing_tier'],
+                ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
+                ['sync_merged_into'],
+                [
+                    'deleted',
+                    'sync_merged_into',
+                    'v3_audio_erased',
+                    'claims',
+                    'v3_pending',
+                    'v3_backfill_run',
+                    'wal_duplicate_merge_target_v1',
+                ],
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
                 ['subscription', 'stripe_renewal_state', 'subscription_promo'],
+                ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
@@ -183,6 +208,7 @@ class StrictFirestoreDocument:
                 ],
                 ['created_at', 'summary_blocked_reason'],
                 ['uid', 'recording_session_id', 'live_continuation'],
+                _MOBILE_LATE_FIELDS,
                 ["is_locked"],
                 ['v3_memory_pending'],
                 ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
@@ -206,6 +232,7 @@ class StrictFirestoreDocument:
                 ['v3_pending', 'v3_pending_since'],
                 ["language"],
                 ["private_cloud_sync_enabled"],
+                ['data_protection_level', 'private_cloud_sync_enabled'],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
                 [
                     'uses_custom_stt',
@@ -600,6 +627,9 @@ class StrictFirestoreTransaction:
             elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
                 # The Go enrollment marker merges one scalar into existing revocation state.
                 self._database.rows.setdefault(ref.path, {}).update(payload)
+            elif ref.path[0] in ('conversation_erasure_jobs', 'session_audio_purge_jobs') and len(ref.path) == 2:
+                # A delete's obligation merges flat fields into any earlier arm.
+                self._database.rows.setdefault(ref.path, {}).update(deepcopy(payload))
             elif ref.path[0] == 'users' and len(ref.path) == 2:
                 # Firestore merge=True recursively merges nested maps while replacing
                 # scalar/list leaves, matching emulator behavior for users/{uid} writes.
@@ -713,11 +743,16 @@ class StrictFirestore:
         references: list[StrictFirestoreDocument],
         *,
         field_paths: list[str] | None = None,
+        timeout: float | None = None,
+        retry: Any = None,
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
+        if timeout is not None:
+            assert 0 < timeout <= 3 and retry is None
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
         # pending-marker masks (a non-transactional read of one or two fields) are modelled.
         if field_paths is not None and field_paths not in (
+            _MOBILE_LATE_FIELDS,
             ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],

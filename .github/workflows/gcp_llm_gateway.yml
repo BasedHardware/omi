@@ -61,9 +61,10 @@ on:
         default: false
         type: boolean
 
-# Both gateway entry points can reapply the same backend-secrets release as Listen.
+# Both gateway entry points can reapply the same backend-secrets release as Listen. A gateway-only
+# release (skip_backend_secrets) writes no shared object, so it waits only for other gateway releases.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && github.event.inputs.skip_backend_secrets == 'true' && 'deploy-gke-llm-gateway-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -76,6 +77,10 @@ env:
 
 jobs:
   deploy:
+    # Both workflow locks reach the same Helm release, so the job itself allows one writer.
+    concurrency:
+      group: deploy-gke-llm-gateway-release-${{ github.event.inputs.environment }}
+      cancel-in-progress: false
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -94,7 +99,14 @@ jobs:
             exit 1
           fi
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -102,7 +114,15 @@ jobs:
           # Production starts from fresh main only to validate the requested
           # immutable SHA; development retains its caller-selected branch.
           ref: ${{ github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch }}
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Admit production source and image identity
         id: admitted_source
@@ -145,7 +165,7 @@ jobs:
             else
               proof_path="${RUNNER_TEMP}/release-eligibility-${DEPLOY_SHA}.json"
               gh api -H "Accept: application/vnd.github+json" \
-                "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}&per_page=100" \
+                "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?status=completed&head_sha=${DEPLOY_SHA}&per_page=100" \
                 > "$proof_path"
               python3 .github/scripts/verify_backend_release_admission.py \
                 --sha "$DEPLOY_SHA" \

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -95,6 +96,12 @@ def main(argv: Sequence[str] | None = None, runner: Runner = run_streaming) -> i
     track = "internal"
     try:
         bundle = find_bundle(args.bundle_dir)
+        if os.environ.get("OMI_ANDROID_BUILD_ONLY") == "true":
+            # Leave the signed AAB for inspection without a Play distribution receipt.
+            for stale in args.out_dir.glob("play-internal-publish-*.json"):
+                stale.unlink()
+            print("OMI_ANDROID_BUILD_ONLY=true: Play upload skipped")
+            return 0
         mode = publish(publish_command(bundle, track), runner)
         write_evidence(args.out_dir, mode, track)
     except PublishError as exc:
