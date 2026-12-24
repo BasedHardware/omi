@@ -37,6 +37,9 @@ func (s sessionHTTP) receipt(w http.ResponseWriter, r *http.Request, uid string)
 			if err != nil || handle == "" {
 				return err
 			}
+			if err = s.store.CheckVendorDeletion(ctx, a, "", handle); err != nil {
+				return err
+			}
 			// A miss sends the phone's retry to admission, which reopens it.
 			if reopen, lookupErr := s.store.ReopenableUpload(ctx, a, handle); reopen || lookupErr != nil {
 				return lookupErr
@@ -50,6 +53,10 @@ func (s sessionHTTP) receipt(w http.ResponseWriter, r *http.Request, uid string)
 			return a.Err()
 		})
 	})
+	if errors.Is(err, session.ErrDeleted) {
+		batchComputeError(w, http.StatusConflict)
+		return
+	}
 	if err != nil {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return

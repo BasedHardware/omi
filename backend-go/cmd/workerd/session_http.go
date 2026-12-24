@@ -419,6 +419,11 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
+		if r.Header.Get("X-Omi-Session-Replay") == "1" {
+			if err = s.store.CheckVendorDeletion(ctx, sc.Admitting(), "", handle); err != nil {
+				return err
+			}
+		}
 		status.UploadStatus, err = s.store.Status(ctx, sc.Admitting(), handle)
 		if err == nil && status.Failed > 0 {
 			status.Reopenable, err = s.store.ReopenableUpload(ctx, sc.Admitting(), handle)
@@ -426,6 +431,8 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 		return err
 	})
 	switch {
+	case errors.Is(err, session.ErrDeleted):
+		batchComputeError(w, http.StatusConflict)
 	case errors.Is(err, session.ErrAbsent), errors.Is(err, queue.ErrErased):
 		batchComputeError(w, http.StatusNotFound)
 	case err != nil:
