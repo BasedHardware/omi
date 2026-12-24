@@ -26,11 +26,25 @@ def _stream(uid: str) -> str:
     return 'chat:voice-wake:' + hashlib.sha256(uid.encode()).hexdigest()
 
 
+def _inbox_stream(uid: str, key_id: str) -> str:
+    return 'chat:voice-inbox:' + hashlib.sha256(f'{uid}:{key_id}'.encode()).hexdigest()
+
+
 async def publish_voice_message(uid: str, message_id: str) -> None:
+    await _publish(_stream(uid), message_id)
+
+
+async def publish_voice_inbox_message(uid: str, key_id: str, message_id: str) -> bool:
+    """Wake only the agent holding ``key_id``. False when Redis did not take the notice."""
+    return await _publish(_inbox_stream(uid, key_id), message_id)
+
+
+async def _publish(stream: str, message_id: str) -> bool:
     try:
         async with asyncio.timeout(0.25):
             redis = await get_async_redis_client()
-            await redis.xadd(_stream(uid), {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
+            await redis.xadd(stream, {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
+        return True
     except (RedisError, TimeoutError):
         record_fallback(
             component='sync_dispatch',
@@ -39,6 +53,7 @@ async def publish_voice_message(uid: str, message_id: str) -> None:
             reason='enqueue_failed',
             outcome='degraded',
         )
+        return False
 
 
 class WaitUnavailable(Exception):
@@ -53,13 +68,20 @@ def _is_closed_transport(error: RuntimeError) -> bool:
 
 
 async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[str]]:
+    return await _wait(_stream(uid), after, seconds)
+
+
+async def wait_for_voice_inbox(uid: str, key_id: str, after: str, seconds: int) -> tuple[str, list[str]]:
+    return await _wait(_inbox_stream(uid, key_id), after, seconds)
+
+
+async def _wait(key: str, after: str, seconds: int) -> tuple[str, list[str]]:
     # Reserve only a fraction of the existing shared async Redis connection pool.
-    if uid in _waiting or len(_waiting) >= worker_budget(4):
+    if key in _waiting or len(_waiting) >= worker_budget(4):
         raise WaitUnavailable
-    _waiting.add(uid)
+    _waiting.add(key)
     try:
         deadline = monotonic() + seconds
-        key = _stream(uid)
         redis = await get_async_redis_client()
         async with asyncio.timeout(seconds + 2):
             retried = False
@@ -95,4 +117,4 @@ async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[
     except (RedisError, TimeoutError) as exc:
         raise WaitUnavailable from exc
     finally:
-        _waiting.remove(uid)
+        _waiting.remove(key)

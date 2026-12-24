@@ -2,6 +2,15 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+### Batch Parakeet canary
+
+Optional `BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT` limits vocabulary requests
+and cached bias to 4h from that Unix second. Invalid values disable both.
+The [watcher](../runbooks/phrase-boost-canary.md) sums observed counter
+increments per pod UID. Scaling in preserves completed control intervals.
+The Firestore projection uses the admitting rule's UTC update time for
+both the read query and the daily rate.
+
 ### Live STT observability
 
 For backend-provider `/v4/listen` sessions, `omi_live_stt_accepted_total`

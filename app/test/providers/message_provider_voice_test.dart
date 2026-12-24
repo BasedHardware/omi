@@ -9,6 +9,10 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/models/plan_storefront.dart';
+import 'package:omi/models/voice_question_result.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/utils/app_channel.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -72,7 +76,7 @@ void main() {
     var failureHaptics = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
         yield ServerMessageChunk(
           'voice-message-id',
           'No speech was detected.',
@@ -100,7 +104,7 @@ void main() {
   test('pendant reply cannot append to an explicitly selected past thread', () async {
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
         yield ServerMessageChunk('voice', 'Pendant answer', MessageChunkType.data);
       },
     );
@@ -124,7 +128,7 @@ void main() {
     appProvider.setSelectedChatAppId('mentor');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -147,7 +151,7 @@ void main() {
     appProvider.setSelectedChatAppId('no_selected');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -164,13 +168,74 @@ void main() {
     );
   });
 
+  test('a question sent to the Lead Agent leaves the question alone and succeeds', () async {
+    String? sentSource;
+    var firstChunks = 0;
+    final provider = MessageProvider(
+      voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+      voiceReplyStreamer: (_, {language, source, abort}) async* {
+        sentSource = source;
+        yield ServerMessageChunk('question', '', MessageChunkType.message,
+            message: _voiceRow('question', MessageSender.human, 'Book the flight')..routedToAgentName = 'OpenClaw');
+        yield ServerMessageChunk('question', 'OpenClaw', MessageChunkType.routedToAgent);
+      },
+    );
+    addTearDown(provider.dispose);
+
+    final result = await provider.sendVoiceMessageStreamToServer(
+      [
+        <int>[1]
+      ],
+      codec: BleAudioCodec.opus,
+      source: 'pendant',
+      onFirstChunkRecived: () => firstChunks++,
+    );
+
+    expect(sentSource, 'pendant');
+    expect(result.routedToAgent, isTrue);
+    expect(result.failure, isNull);
+    expect(result.question, 'Book the flight');
+    expect(firstChunks, 1, reason: 'one confirmation buzz');
+    expect(provider.messages.map((m) => m.text), ['Book the flight'], reason: 'no empty or failed Omi reply');
+    expect(provider.showTypingIndicator, isFalse);
+  });
+
+  test('a chat cap does not stop a pendant question for the Lead Agent', () async {
+    SharedPreferencesUtil().uid = 'u1';
+    LeadAgentState.instance = LeadAgentState(channel: () => AppChannel.beta, load: () async => null);
+    addTearDown(() => LeadAgentState.instance = LeadAgentState());
+    LeadAgentState.instance.record('key', uid: 'u1');
+    var streamCalls = 0;
+    final provider = MessageProvider(
+      voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+      voiceReplyStreamer: (_, {language, source, abort}) {
+        streamCalls++;
+        return Stream.value(ServerMessageChunk('question', 'OpenClaw', MessageChunkType.routedToAgent));
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.applyChatAtCap(ChatAtCap(
+        title: 'Paused',
+        body: 'Budget used',
+        resetLine: 'Soon',
+        resetAt: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600));
+
+    Future<VoiceQuestionResult> send(String? source) => provider.sendVoiceMessageStreamToServer([
+          <int>[1]
+        ], codec: BleAudioCodec.opus, source: source);
+
+    expect((await send(null)).failure, VoiceQuestionFailure.quota);
+    expect((await send('pendant')).routedToAgent, isTrue);
+    expect(streamCalls, 1);
+  });
+
   test('voice reply timeout clears the re-entry guard for the next question', () async {
     var streamCalls = 0;
     final stalled = StreamController<ServerMessageChunk>();
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 10),
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, abort}) {
+      voiceReplyStreamer: (_, {language, source, abort}) {
         streamCalls++;
         if (streamCalls == 1) return stalled.stream;
         return Stream.value(ServerMessageChunk('reply', 'Done.', MessageChunkType.data));
