@@ -95,6 +95,23 @@ func (f repeatFixture) count(query string) int {
 	return n
 }
 
+// settle marks chunks transcribed. A chunk can be covered only once it is.
+func (f repeatFixture) settle(keys ...session.IdempotencyKey) {
+	if _, err := f.s.pool.Exec(f.t.Context(), `UPDATE session_chunks SET state='complete',settled_at=clock_timestamp()
+		WHERE chunk_key=ANY($1)`, keys); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// unchanged reports that a refused repeat left nothing: no receipt but the
+// original one and no chunk shared by a second upload.
+func (f repeatFixture) unchanged(original string) {
+	if n := f.count(`SELECT count(*) FROM session_chunks WHERE cardinality(upload_ids)>1`) +
+		f.count(`SELECT count(*) FROM session_external_receipts WHERE handle<>'`+original+`'`); n != 0 {
+		f.t.Fatalf("a refused repeat left %d rows behind", n)
+	}
+}
+
 func (f repeatFixture) status(handle string) UploadStatus {
 	var out UploadStatus
 	if err := f.q.Tenant(f.t.Context(), repeatOwner, func(sc *queue.Scope) error {
@@ -107,8 +124,8 @@ func (f repeatFixture) status(handle string) UploadStatus {
 	return out
 }
 
-// The phone sends A+B, loses the reply, then sends B alone and later B+C. The
-// edge proved B identical to the held A+B chunk, so only C is transcribed.
+// The phone sends A+B, loses the reply, then sends B alone and later B+C. A+B
+// has been transcribed and the edge proved B identical to it, so only C is.
 func TestRebundledFileIsNotTranscribedTwice(t *testing.T) {
 	f := newRepeatFixture(t)
 	whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
@@ -116,8 +133,9 @@ func TestRebundledFileIsNotTranscribedTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.settle(whole.Key)
 	if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 1 || got[0] != whole.Key {
-		t.Fatalf("held A+B is not offered for B: %v", got)
+		t.Fatalf("transcribed A+B is not offered for B: %v", got)
 	}
 	alone, err := f.admit(repeatContent("B"), nil, whole.Key)
 	if err != nil {
@@ -128,24 +146,102 @@ func TestRebundledFileIsNotTranscribedTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := f.count(`SELECT count(*) FROM session_chunks WHERE state='pending'`); n != 2 {
-		t.Fatalf("%d chunks pending transcription for A+B and C", n)
+	if n := f.count(`SELECT count(*) FROM session_chunks WHERE state='pending'`); n != 1 {
+		t.Fatalf("%d chunks pending transcription; only C is new", n)
 	}
-	// Each receipt reports the earlier piece it repeats: nothing is done yet.
-	for handle, total := range map[string]int{first: 1, alone: 1, both: 2} {
-		if st := f.status(handle); st.Total != total || st.Status != "queued" {
+	// Each receipt reports the pieces it holds: B is done with A+B, B+C waits for C.
+	for handle, want := range map[string]UploadStatus{
+		first: {Total: 1, Status: "completed"}, alone: {Total: 1, Status: "completed"}, both: {Total: 2, Status: "processing"},
+	} {
+		if st := f.status(handle); st.Total != want.Total || st.Status != want.Status {
 			t.Fatalf("%s: %+v", handle, st)
 		}
 	}
-	if _, err := f.s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='failed',settled_at=clock_timestamp()
-		WHERE chunk_key=$1`, whole.Key); err != nil {
+}
+
+// B arriving while A+B is still being transcribed is sent whole: both are transcribed.
+func TestRepeatOfAudioStillBeingTranscribedIsSentWhole(t *testing.T) {
+	f := newRepeatFixture(t)
+	whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
+	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
 		t.Fatal(err)
 	}
-	if st := f.status(alone); st.Status != "failed" {
-		t.Fatalf("a repeat of failed audio must not read as done: %+v", st)
+	if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 0 {
+		t.Fatalf("pending audio offered: %v", got)
 	}
-	if got := f.candidates(1060, 1120, repeatContent("D"), nil); len(got) != 0 {
-		t.Fatalf("failed audio is no proof: %v", got)
+	if _, err := f.admit(repeatContent("B"), []session.Chunk{repeatChunk(t, repeatOwner, 1060, 1120, "B", nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT count(*) FROM session_chunks WHERE state='pending'`); n != 2 {
+		t.Fatalf("%d chunks pending; both must be transcribed", n)
+	}
+}
+
+// Only transcribed audio is proof. Pending, reserved and allowance-held pieces,
+// and a piece a phone retry reopened, are never offered and cannot be covered.
+func TestOnlyTranscribedAudioIsCovered(t *testing.T) {
+	for name, change := range map[string]string{
+		"pending":        ``,
+		"reserved":       `state='reserved',reservation='r',reserved_at=clock_timestamp(),lease_until=clock_timestamp()+interval '1 hour'`,
+		"allowance held": `allowance_deadline=clock_timestamp()+interval '1 day'`,
+		"phone retry":    `state='complete',settled_at=clock_timestamp(),metadata=metadata||'{"phone_retry":true}'::jsonb`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRepeatFixture(t)
+			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
+			if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
+				t.Fatal(err)
+			}
+			if change != "" {
+				if _, err := f.s.pool.Exec(t.Context(), `UPDATE session_chunks SET `+change); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 0 {
+				t.Fatalf("offered: %v", got)
+			}
+			if _, err := f.admit(repeatContent("B"), nil, whole.Key); !errors.Is(err, session.ErrCoveredChanged) {
+				t.Fatalf("covering it: %v", err)
+			}
+			f.unchanged(whole.Key.UploadID())
+		})
+	}
+}
+
+// A session the owner can no longer see is never proof: a refused owner, an
+// account-wide purge, or a purge of the session's target conversation. A
+// refused owner's admission stops at the owner fence before the covered check.
+func TestHiddenSessionsAreNeverCovered(t *testing.T) {
+	refusal := map[string]error{"refused owner": queue.ErrErased}
+	for name, hide := range map[string]string{
+		"refused owner": `INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting)
+			VALUES ('owner',clock_timestamp(),0,'m',true,false)`,
+		"account purge": `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','')`,
+		"target purge": `WITH s AS (UPDATE sessions SET target_conversation_id='target' RETURNING uid)
+			INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,'target' FROM s`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRepeatFixture(t)
+			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
+			if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
+				t.Fatal(err)
+			}
+			f.settle(whole.Key)
+			if _, err := f.s.pool.Exec(t.Context(), hide); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.candidates(1060, 1120, repeatContent("B"), nil); len(got) != 0 {
+				t.Fatalf("offered: %v", got)
+			}
+			want := refusal[name]
+			if want == nil {
+				want = session.ErrCoveredChanged
+			}
+			if _, err := f.admit(repeatContent("B"), nil, whole.Key); !errors.Is(err, want) {
+				t.Fatalf("covering a hidden session: %v, want %v", err, want)
+			}
+			f.unchanged(whole.Key.UploadID())
+		})
 	}
 }
 
@@ -158,9 +254,11 @@ func TestRepeatChainCoversEachHeldPiece(t *testing.T) {
 	if _, err := f.admit(repeatContent("1"), []session.Chunk{ab}); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(ab.Key)
 	if _, err := f.admit(repeatContent("2"), []session.Chunk{c}, ab.Key); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(c.Key)
 	if got := f.candidates(1050, 1120, repeatContent("3"), nil); len(got) != 2 {
 		t.Fatalf("both held pieces should be offered: %v", got)
 	}
@@ -200,6 +298,9 @@ func TestRepeatCandidatesKeepTheirScope(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='complete',settled_at=clock_timestamp()`); err != nil {
+		t.Fatal(err)
+	}
 	if got := f.candidates(1010, 1050, repeatContent("z"), nil); len(got) != 1 || got[0] != base.Key {
 		t.Fatalf("only the same scope may be offered: %v", got)
 	}
@@ -223,6 +324,7 @@ func TestRepeatOfDeletedRecordingIsRefused(t *testing.T) {
 	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(whole.Key)
 	if _, err := f.s.pool.Exec(t.Context(), `UPDATE sessions SET deleted_at=clock_timestamp()`); err != nil {
 		t.Fatal(err)
 	}
@@ -232,10 +334,9 @@ func TestRepeatOfDeletedRecordingIsRefused(t *testing.T) {
 	if _, err := f.admit(repeatContent("B"), nil, whole.Key); !errors.Is(err, session.ErrCoveredChanged) {
 		t.Fatalf("covering deleted audio: %v", err)
 	}
-	if n := f.count(`SELECT count(*) FROM session_chunks WHERE cardinality(upload_ids)>1`) +
-		f.count(`SELECT count(*) FROM sessions WHERE deleted_at IS NULL`) +
-		f.count(`SELECT count(*) FROM session_external_receipts WHERE handle<>'`+whole.Key.UploadID()+`'`); n != 0 {
-		t.Fatalf("a refused repeat left %d rows behind", n)
+	f.unchanged(whole.Key.UploadID())
+	if n := f.count(`SELECT count(*) FROM sessions WHERE deleted_at IS NULL`); n != 0 {
+		t.Fatalf("%d sessions revived", n)
 	}
 }
 
@@ -259,6 +360,7 @@ func TestRepeatRetryKeepsItsReceipt(t *testing.T) {
 	if _, err := f.admit(repeatContent("A+B"), []session.Chunk{whole}); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(whole.Key)
 	tail := repeatChunk(t, repeatOwner, 1120, 1180, "C", nil)
 	first, err := f.admit(repeatContent("B+C"), []session.Chunk{tail}, whole.Key)
 	if err != nil {

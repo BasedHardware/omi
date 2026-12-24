@@ -40,6 +40,10 @@ func TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio(t *testing.T) {
 	if first.Code != http.StatusOK {
 		t.Fatalf("A+B = %d %s", first.Code, first.Body)
 	}
+	// Only transcribed audio can be covered.
+	if _, err := pool.Exec(ctx, `UPDATE session_chunks SET state='complete',settled_at=clock_timestamp()`); err != nil {
+		t.Fatal(err)
+	}
 
 	body, err := json.Marshal(map[string]any{"epoch": 1, "privacy_generation": 0, "source": "omi", "client_device_id": "phone",
 		"is_locked": false, "capture_start": 999.5, "capture_end": 1001, "content_id": content("B")})

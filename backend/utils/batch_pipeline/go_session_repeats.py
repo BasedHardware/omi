@@ -2,7 +2,8 @@
 
 A phone that regroups its files on retry sends B again inside A+B's group or beside C. The samples are compared
 with ``wal_overlap``'s exact PCM proof against the held chunks workerd lists for the same owner, device, source,
-lock and generation. Only proven-identical samples are removed; the rest keeps its own capture time. The upload
+lock and generation; workerd lists only chunks it has already transcribed, so audio still being transcribed is
+sent whole. Only proven-identical samples are removed; the rest keeps its own capture time. The upload
 names the matched chunks as covered, so its receipt follows them. Any failure or doubt sends the unit whole.
 """
 

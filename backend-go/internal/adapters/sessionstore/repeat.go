@@ -16,14 +16,13 @@ import (
 // only what is not identical, and names the matched chunks as the upload's
 // covered keys. Nothing new is stored: the receipt follows those chunks.
 
-// repeatHeld is a chunk whose audio Go still holds and will transcribe, or has:
-// an ordinary upload of this epoch, not failed, in a session nobody deleted or
-// is purging. Anything else is no proof, and its audio is sent again.
-const repeatHeld = `c.kind='external_upload' AND c.state IN ('pending','reserved','complete')
+// repeatHeld is a chunk Go has already transcribed: an ordinary upload of this
+// epoch, complete, in a session the owner can still see. Audio still being
+// transcribed is never covered: if it failed later, a retry would arrive whole
+// and conflict with the receipt that covered it. Anything else is sent again.
+const repeatHeld = `c.kind='external_upload' AND c.state='complete'
 	AND c.object_uri IS NOT NULL AND NOT c.metadata ? 'phone_retry' AND NOT c.metadata ? 'journal_generation'
-	AND c.metadata->>'engine_epoch'=$2::bigint::text AND s.deleted_at IS NULL
-	AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid
-		AND p.conversation_id IN (c.session_id, s.conversation_id))`
+	AND c.metadata->>'engine_epoch'=$2::bigint::text AND ` + visibleSession
 
 // RepeatQuery is one decoded unit's capture and the scope its audio must share.
 type RepeatQuery struct {
