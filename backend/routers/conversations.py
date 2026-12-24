@@ -1352,6 +1352,7 @@ def execute_reprocess(
     response,
     *,
     first_party_only: bool = False,
+    automatic_retry: bool = False,
     user_kept: bool = False,
     derived_effects_transcript_sha256: Optional[str] = None,
 ):
@@ -1371,6 +1372,7 @@ def execute_reprocess(
         ),
         speaker_receipt_observer=receipt_applied.append,
         first_party_only=first_party_only,
+        automatic_retry=automatic_retry,
         derived_effects_transcript_sha256=derived_effects_transcript_sha256,
     )
 

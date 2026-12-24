@@ -204,6 +204,12 @@ def create_processing_conversation(uid: str, conversation_data: dict[str, Any], 
     return True
 
 
+def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) -> bool:
+    """Store a finished recording before its finalization job is admitted; False if the row exists."""
+    _require_status(conversation_data, ConversationStatus.in_progress)
+    return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
+
+
 def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
     """Create a terminal intake or processing result without granting processors recreate authority."""
     _require_status(conversation_data, ConversationStatus.completed)
