@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/http/api/payment.dart' show paymentRefusalMessage, useGooglePlayCode;
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/services/billing/play_billing.dart';
@@ -18,8 +21,7 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 /// [pending]: Google Play accepted a purchase whose payment has not cleared; nothing to retry or upsell.
-/// [alreadyPaid]: the reader already has a paid plan billed outside Google Play on a build that sells through
-/// Play, so no Stripe Checkout starts; the paywall closes with nothing bought.
+/// [alreadyPaid]: an existing plan covers the reader. Close without counting a purchase.
 enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid }
 
 /// The purchase path shared by every paywall variant: the same Stripe Checkout session and in-app
@@ -88,6 +90,7 @@ abstract final class PaywallCheckout {
       return PaywallCheckoutOutcome.alreadyPaid;
     }
     PlatformManager.instance.analytics.upgradePlanSelected(plan: plan, billingInterval: interval, source: source);
+    final account = provider.accountSession;
     try {
       final session = await provider.createUserCheckoutSession(
           priceId: priceId,
@@ -97,6 +100,14 @@ abstract final class PaywallCheckout {
           superwallPaywall: superwallPaywall);
       if (!context.mounted) return PaywallCheckoutOutcome.cancelled;
       if (session != null && session['error'] == true) {
+        // Stripe may have completed the previous trial before the app saw its success redirect.
+        // A 400 alone proves nothing about access. Never retry checkout or count a second sale.
+        if ((trialDays ?? 0) > 0 && shouldRecheckPlan(session)) {
+          if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
+          final paid = await refreshPaidPlan(provider);
+          if (!context.mounted || provider.accountSession != account) return PaywallCheckoutOutcome.failed;
+          if (paid) return PaywallCheckoutOutcome.alreadyPaid;
+        }
         // Checkout's 409 is an existing subscription, not a pending cancellation.
         report(
           paymentRefusalMessage(session) ??
@@ -167,6 +178,26 @@ abstract final class PaywallCheckout {
       if (context.mounted) report(l10n.anErrorOccurredTryAgain, error: true);
       return PaywallCheckoutOutcome.failed;
     }
+  }
+
+  /// Existing Stripe subscriptions can return an uncoded 400 or a trial refusal.
+  /// Google Play refusals have their own provider-specific handling.
+  static bool shouldRecheckPlan(Map<String, dynamic> refusal) =>
+      refusal['status_code'] == 400 && (refusal['code'] == null || refusal['code'] == 'trial_unavailable');
+
+  /// Reconcile a refused checkout with the server. A failed read can retain a cached plan.
+  static Future<bool> refreshPaidPlan(UsageProvider provider) async {
+    try {
+      await provider.fetchSubscription(fresh: true).timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      return false;
+    }
+    final current = provider.subscription?.subscription;
+    return !provider.subscriptionStale &&
+        provider.subscription?.paymentIssue == null &&
+        current != null &&
+        current.status == SubscriptionStatus.active &&
+        current.plan.isPaid;
   }
 }
 
