@@ -421,7 +421,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         64,
         'cap-hold recovery pass',
         'Select only actionable due holds',
-        '774dd98ce5b6ae8b2cffc8996d0165d6291c0bf455a3791ba018ab8d8cd8002f',
+        'c85ff7dbd8ed51bed8d8cb08021320807e3e19e11fa01c95fa0dcee13c5c8325',
     ),
     'database.lifecycle_metrics_queries.blocked_byok': _legacy(
         'Bounded BYOK time-window audit is separate from action selection',
