@@ -248,8 +248,26 @@ final class QuickActionsIconPatcher: NSObject {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     FlutterMethodChannel(name: "com.omi/launch", binaryMessenger: messenger).setMethodCallHandler { call, result in
-      guard call.method == "processStartMicros" else { return result(FlutterMethodNotImplemented) }
-      result(AppDelegate.processStartMicros())
+      switch call.method {
+      case "processStartMicros":
+        result(AppDelegate.processStartMicros())
+      case "clearLaunchBadge":
+        // iOS 15 only has a synchronous setter. Leave the existing badge alone there.
+        guard #available(iOS 16.0, *) else { return result(nil) }
+        DispatchQueue.global(qos: .utility).async {
+          UNUserNotificationCenter.current().setBadgeCount(0) { error in
+            DispatchQueue.main.async {
+              if error != nil {
+                result(FlutterError(code: "badge_clear_failed", message: nil, details: nil))
+              } else {
+                result(nil)
+              }
+            }
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
     FlutterMethodChannel(name: "com.omi/bee_clipboard", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "copy", let key = call.arguments as? String else { return result(FlutterMethodNotImplemented) }

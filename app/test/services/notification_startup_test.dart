@@ -114,32 +114,48 @@ void main() {
     await expectLater(NotificationService.instance.initialize(), throwsA(isA<PlatformException>()));
   });
 
-  testWidgets('iOS renders the first frame while the badge service is unresponsive', (tester) async {
+  testWidgets('iOS notification startup and interaction do not wait for badge service', (tester) async {
     final calls = <String>[];
+    AwesomeNotificationsPlatform.operatingSystem = 'ios';
+    AwesomeNotificationsPlatform.resetInstance();
+    final initialMessages = messaging.initialMessages;
     final stalled = Completer<void>();
     binding.rasterized = Completer<void>();
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
-      if (call.method == 'getBadgeCount' || call.method == 'resetBadge') {
-        await stalled.future;
-        return call.method == 'getBadgeCount' ? 2 : null;
-      }
       if (call.method.endsWith('TimeZoneIdentifier')) return 'UTC';
       return true;
+    });
+    messenger.setMockMethodCallHandler(const MethodChannel('com.omi/launch'), (call) async {
+      calls.add(call.method);
+      await stalled.future;
+      return null;
     });
     final service = NotificationService.instance;
     addTearDown(() => WidgetsBinding.instance.removeObserver(service as WidgetsBindingObserver));
     await service.initialize();
-    expect(calls, isNot(contains('resetBadge')));
-    await tester.pumpWidget(const Text('Ready', textDirection: TextDirection.ltr));
-    expect(find.text('Ready'), findsOneWidget);
-    expect(calls, isNot(contains('resetBadge')));
+    await NotificationUtil.initializeNotificationsEventListeners();
+    var taps = 0;
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: GestureDetector(onTap: () => taps++, child: const Text('Sign in')),
+    ));
     binding.rasterized.complete();
     await tester.pump();
-    await tester.pump(const Duration(seconds: 60));
     expect(calls, isNot(contains('getBadgeCount')));
-    expect(calls.where((method) => method == 'resetBadge'), hasLength(1));
-    stalled.complete();
+    expect(calls, isNot(contains('resetBadge')));
+    expect(calls, isNot(contains('clearLaunchBadge')));
+    final clear = NotificationUtil.clearLaunchBadge();
     await tester.pump();
+    await tester.tap(find.text('Sign in'));
+    await tester.pump(const Duration(seconds: 60));
+    expect(taps, 1);
+    expect(calls, contains('setEventHandles'));
+    expect(messaging.initialMessages, initialMessages + 1);
+    expect(calls, isNot(contains('requestNotifications')));
+    await NotificationUtil.clearLaunchBadge();
+    expect(calls.where((method) => method == 'clearLaunchBadge'), hasLength(1));
+    stalled.complete();
+    await clear;
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

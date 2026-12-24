@@ -146,16 +146,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
         Logger.warning('Local notifications deferred: initialization declined');
         return;
       }
-      if (defaultTargetPlatform == TargetPlatform.iOS) {
-        // The iOS getter synchronously waits for SpringBoard. Clearing needs no read.
-        unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) async {
-          try {
-            await _awesomeNotifications.resetGlobalBadge();
-          } on Exception catch (error) {
-            Logger.warning('Could not clear iOS notification badge: ${error.runtimeType}');
-          }
-        }));
-      } else if (await _awesomeNotifications.getGlobalBadgeCounter() > 0) {
+      // The iOS badge getter blocks the main thread. Clear asynchronously on the first usable screen.
+      if (defaultTargetPlatform != TargetPlatform.iOS && await _awesomeNotifications.getGlobalBadgeCounter() > 0) {
         await _awesomeNotifications.resetGlobalBadge();
       }
       final listener = _actionListener;
