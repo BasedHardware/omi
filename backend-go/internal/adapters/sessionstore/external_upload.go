@@ -39,10 +39,10 @@ func completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string
 		return nil, session.ErrDeleted
 	}
 	if committed {
-		return chunks, nil
+		return withRepeats(ctx, tx, uid, chunks, details.Covered)
 	}
 	for _, c := range chunks {
-		if !slices.Contains(details.Keys, c.Key) {
+		if !slices.Contains(details.Keys, c.Key) || slices.Contains(details.Covered, c.Key) {
 			return nil, session.ErrStagedKey
 		}
 		payload, err := json.Marshal(stagedChunk{
@@ -58,12 +58,17 @@ func completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string
 		}
 	}
 	all, err := stagedManifest(ctx, tx, uid, details.ContentID, details.EngineEpoch)
-	if err != nil || len(all) < len(details.Keys) {
+	if err != nil || len(all)+len(details.Covered) < len(details.Keys) {
 		return nil, err // durable staging, still no session custody
 	}
 	if err := validateManifestFences(ctx, tx, uid, all); err != nil {
 		return nil, err
 	}
+	held, heldErr := heldRepeats(ctx, tx, uid, details)
+	if heldErr != nil {
+		return nil, heldErr
+	}
+	all = append(all, held...)
 	if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET committed=true
 		WHERE uid=$1 AND content_id=$2 AND epoch=$3`, uid, details.ContentID, details.EngineEpoch); err != nil {
 		return nil, err

@@ -101,7 +101,7 @@ func requiresPlan(chunks []session.Chunk) bool {
 
 func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) (session.Kind, error) {
 	kind, known := details.Kind.Normalize()
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
+	if handle == "" || len(chunks) == 0 && len(details.Covered) == 0 || len(chunks) > 128 || details.Files < 1 ||
 		(details.Lane != "fresh" && details.Lane != "backfill") || !known {
 		return "", session.ErrStoreEnvelope
 	}
