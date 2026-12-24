@@ -128,7 +128,6 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
         get_transcript=lambda *_a, **kw: TranscriptSegment.segments_as_string(segments, **kw),
     )
     monkeypatch.setattr(llm, 'get_user_name', lambda *_a, **_kw: 'David')
-    monkeypatch.setattr(llm, 'serving_for', lambda *_a: False)
     monkeypatch.setattr(render, 'get_user_name', lambda *_a, **_kw: 'David')
     monkeypatch.setattr(
         review.conversations,

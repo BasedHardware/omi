@@ -21,7 +21,9 @@ The [admission contract](../../utils/ADMISSION_CONTRACT.md) describes
 
 Only explicit `true` enforces the new policy. Basic then has no recurring
 cloud seconds. A verified declined first trial charge grants 48 hours once,
-independent of notification delivery. Sync returns 202 `kept_on_device`
+independent of notification delivery. The first pendant pairing grants seven days
+once, from the stored `first_device_paired_at`
+([change note](changes/2026-12-23-first-pairing-window.md)). Sync returns 202 `kept_on_device`
 with reason `keep_on_device` only with `X-Omi-Phone-First: 1`. Otherwise the
 definitive refusal is 429 `cloud_admission_refused` with Retry-After 86400
 and no rate-limit reason header. Unresolved lookups return 503 with
