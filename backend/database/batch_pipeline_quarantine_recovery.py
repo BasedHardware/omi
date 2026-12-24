@@ -687,8 +687,9 @@ class RecoveryStore(RecoveryFence):
 
         return self._run(commit)
 
-    def refuse_send(self, segment_id, token, now, refusal, *, started):
-        """No byte of this attempt left. ``started``: the caller won ``start``; else a running attempt is not its own.
+    def refuse_send(self, segment_id, token, now, refusal, *, started, spent=False):
+        """``started``: the caller won ``start``; else a running attempt is not its own. ``spent``: a request that may
+        cost money left, so the proof of it stays and only deleted audio can end here.
 
         Deleted audio is held for good, so its recording goes on without it. (A card the store's own fence
         calls deleted never gets here: ``checked`` raises.) Any other piece is prepared again, unspent; one
@@ -704,10 +705,10 @@ class RecoveryStore(RecoveryFence):
                 or recovery.get('token') != token
             ):
                 return False
-            if not recovery.get('recognizers'):
-                recovery = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at'}}
-            elif not deleted:
-                raise ValueError('a vendor already answered this intent')
+            if spent and not deleted:
+                raise ValueError('a spent intent is never prepared again')
+            if not spent:
+                recovery = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at', 'recognizers'}}
             job['recovery'] = recovery
             if deleted:
                 job['recovery_state'] = 'failed_held'

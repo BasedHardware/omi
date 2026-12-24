@@ -378,7 +378,6 @@ class QuarantineRecovery:
         job=None,
         waiver=None,
         may_send=None,
-        refusals=(),
     ):
         """At most one independent call inside the running intent; None leaves custody held."""
         waiver = waiver if waiver is not None else LegacyWaiver(job, DispatchPath.QUARANTINE)
@@ -413,7 +412,7 @@ class QuarantineRecovery:
                     may_send,
                 )
                 payload, outcome, word_count = recognizer_attempt(reply.result)
-                if refusals:
+                if may_send is not None and may_send.refusals:
                     payload, outcome, word_count = None, 'refused', None
         except (BatchPrivacyBlocked, ProjectionBlocked):
             raise
@@ -486,11 +485,22 @@ class QuarantineRecovery:
             return terminal_empty_payload(empty.duration, empty.spans, evidence, recognizer_receipts=both_empty)
         return payload
 
-    def _refuse_send(self, segment_id, token, refusal, *, started=False):
+    def _refuse_send(self, segment_id, token, refusal, *, started=False, spent=False):
         """Deleted audio ends here. Anything undecided keeps its audio and its unspent intent."""
         vendor_route_metrics.dispatch_blocked(refusal.outcome)
-        settled = self.protocol.refuse_send(segment_id, token, self.clock(), refusal, started=started)
+        settled = self.protocol.refuse_send(segment_id, token, self.clock(), refusal, started=started, spent=spent)
         return 'failed_held' if settled and refusal.outcome == DispatchRefusalReason.DELETED else 'held'
+
+    def _refused_attempt(self, segment_id, token, may_send):
+        """How an attempt that the check stopped ends, or None. After a request that may cost money it fails like
+        any other, so nothing is paid twice: the unit is held with its audio, as after a denied allowance."""
+        if not may_send.refusals:
+            return None
+        refusal = may_send.refusals[0]
+        if may_send.spent and refusal.outcome != DispatchRefusalReason.DELETED:
+            vendor_route_metrics.dispatch_blocked(refusal.outcome)
+            return None
+        return self._refuse_send(segment_id, token, refusal, started=True, spent=may_send.spent)
 
     def _refused_before_download(self, item, job):
         """``(refusal, decide_by_length)``. The declared time may be deleted while live audio follows the cut."""
@@ -594,6 +604,20 @@ class QuarantineRecovery:
             )
             return b'', 'failed_held'
 
+    def _fetch_wanted_audio(self, segment_id: str, token: str, item: WorkItem, job: dict):
+        """``(audio, send gate, ended)``. Deleted audio is downloaded only if its decoded length has to decide."""
+        refusal, decide_by_length = self._refused_before_download(item, job)
+        if refusal is not None:
+            return b'', None, self._refuse_send(segment_id, token, refusal)
+        audio, ended = self._fetch_recovery_audio(segment_id, token, item)
+        if ended is not None:
+            return b'', None, ended
+        may_send = dispatch_hold.SendGate(self.store, item, job, seconds=wav_duration_seconds(audio))
+        refusal = may_send.refusal() if decide_by_length else None
+        if refusal is not None:
+            return b'', None, self._refuse_send(segment_id, token, refusal)
+        return audio, may_send, None
+
     def _recover_steps(self, segment_id, owner_id):
         try:
             job, policy = load_stage_policy(self.store, segment_id, 'recovery')
@@ -681,28 +705,10 @@ class QuarantineRecovery:
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 return 'held'
-            refusal, decide_by_length = self._refused_before_download(item, job)
-            if refusal is not None:
-                return self._refuse_send(segment_id, token, refusal)
-            audio, fetch_outcome = self._fetch_recovery_audio(segment_id, token, item)
-            if fetch_outcome is not None:
-                return fetch_outcome
+            audio, may_send, ended = self._fetch_wanted_audio(segment_id, token, item, job)
+            if ended is not None:
+                return ended
             duration = item.duration_seconds
-            decoded = wav_duration_seconds(audio)
-            refusals: list[dispatch_hold.DispatchBlocked] = []
-            sent: list[bool] = []
-
-            def may_send(billable):
-                refusal = dispatch_hold.refusal(self.store, item, job, seconds=decoded)
-                if refusal is not None:
-                    refusals.append(refusal)
-                    raise refusal
-                sent.append(billable)
-
-            if decide_by_length:
-                refusal = dispatch_hold.refusal(self.store, item, job, seconds=decoded)
-                if refusal is not None:
-                    return self._refuse_send(segment_id, token, refusal)
             # The input-bound worker VAD is acoustic evidence for ordinary
             # empty/ownership failures too. A later zero CPU VAD cannot turn
             # that speech into silence or suppress the existing recovery call.
@@ -839,11 +845,9 @@ class QuarantineRecovery:
                         failure = None
             else:
                 failure = None
-            if refusals:
-                if not sent or refusals[0].outcome == DispatchRefusalReason.DELETED:
-                    return self._refuse_send(segment_id, token, refusals[0], started=True)
-                # The language probe was paid already: the attempt fails like any other and is not repeated.
-                vendor_route_metrics.dispatch_blocked(refusals[0].outcome)
+            refused = self._refused_attempt(segment_id, token, may_send)
+            if refused is not None:
+                return refused
             first_empty = empty is not None
             # Preserve bounded outcomes for ordinary multilingual recovery too;
             # an absent receipt must not be mistaken for an empty recognizer.
@@ -909,14 +913,10 @@ class QuarantineRecovery:
                         job=job,
                         waiver=waiver,
                         may_send=may_send,
-                        refusals=refusals,
                     )
-                    if refusals:
-                        # The first vendor was paid, so a refused second opinion parks the unit with its
-                        # audio, as a denied allowance does. Only deleted audio ends here.
-                        if refusals[0].outcome == DispatchRefusalReason.DELETED:
-                            return self._refuse_send(segment_id, token, refusals[0], started=True)
-                        vendor_route_metrics.dispatch_blocked(refusals[0].outcome)
+                    refused = self._refused_attempt(segment_id, token, may_send)
+                    if refused is not None:
+                        return refused
                     if payload is not None:
                         failure = None
                 elif failure and language_guarded(job):

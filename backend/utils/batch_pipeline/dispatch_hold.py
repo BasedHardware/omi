@@ -33,6 +33,28 @@ def refusal(store: Any, item: Any, job: dict, *, seconds: float = 0.0) -> Dispat
     return None
 
 
+class SendGate:
+    """The check inside every request of one attempt.
+
+    ``refusals`` are the requests it stopped. ``spent``: a request that may cost money left.
+    """
+
+    def __init__(self, store: Any, item: Any, job: dict, *, seconds: float):
+        self._ask = lambda: refusal(store, item, job, seconds=seconds)
+        self.refusals: list[DispatchBlocked] = []
+        self.spent = False
+
+    def refusal(self) -> DispatchBlocked | None:
+        return self._ask()
+
+    def __call__(self, billable: bool) -> None:
+        refused = self.refusal()
+        if refused is not None:
+            self.refusals.append(refused)
+            raise refused
+        self.spent = self.spent or billable
+
+
 def previous(claim: Any) -> int:
     """How many refused sends ended the unit's last deliveries in a row."""
     cause = (getattr(claim, 'payload', None) or {}).get('deferred_reason')

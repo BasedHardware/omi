@@ -8,9 +8,9 @@ download and inside every `POST` that carries audio or starts a paid job, for th
 |---|---|
 | `deleted` | The unit is `failed_held` with the reason `audio_deleted`. Nothing requeues it on its own. No request, no charge. The recording goes on without it |
 | `deleted`, and the store's own privacy fence says so too | The intent ends as `cancelled`, as before |
-| `span_overlap`, `span_unknown` before the first vendor | The same intent goes back to `prepared`, unspent, with its audio. It carries `dispatch_cut`, so later pieces of the recording pass it |
-| `unavailable` before the first vendor | The same intent goes back to `prepared`, unspent. Nothing passes it: the next read may allow it |
-| The same outcomes before the second vendor | The first vendor was already paid. The unit is `failed_held` with its audio and the receipt `refused`, as when the allowance denies a second opinion |
+| `span_overlap`, `span_unknown`, nothing billable sent yet | The same intent goes back to `prepared`, unspent, with its audio. It carries `dispatch_cut`, so later pieces of the recording pass it |
+| `unavailable`, nothing billable sent yet | The same intent goes back to `prepared`, unspent. Nothing passes it: the next read may allow it |
+| The same outcomes after a request that may cost money | The unit is `failed_held` with its audio and the receipt `refused`, as when the allowance denies a second opinion |
 
 A refusal before the download can only return a `prepared` intent. If another delivery of the same wake has
 started its paid request meanwhile, that attempt stays as it is and is not paid twice.

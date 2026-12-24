@@ -74,7 +74,7 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
     row(client)['conversation_id'] = 'card'
     client.rows[CARD] = {}
     world = SimpleNamespace(card=client.rows[CARD], posts=[], utterances=WORDS, on_modulate=lambda: None)
-    world.on_probe = lambda: None
+    world.on_probe = world.on_files = lambda: None
 
     def handler(request):
         if request.method == 'POST':
@@ -87,6 +87,8 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
             return httpx.Response(200, json={'predicted_language_code': 'vi', 'confidence': 0.99})
         if request.url.path.endswith('/transcript'):
             return httpx.Response(200, json=TRANSCRIPT)
+        if request.method == 'POST' and request.url.path.endswith('/files'):
+            world.on_files()
         created = TRANSCRIPTION if 'transcriptions' in request.url.path else FILE
         return httpx.Response(200, json={'id': created, 'status': 'completed'})
 
@@ -353,6 +355,7 @@ def test_the_language_probe_of_the_old_route_is_checked_and_paid_once(
     assert world.posts == posts and blocked == ([MARKS[mark][2]] if mark else [])
     fallback.assert_not_called()
     assert refused_for_good(row(client)) is (mark == 'covered')
+    assert unspent(row(client)) is (during == 'download')
     if mark is None:
         return
     # A paid probe ends the attempt. An attempt that sent nothing runs once the marks allow it.
@@ -361,6 +364,33 @@ def test_the_language_probe_of_the_old_route_is_checked_and_paid_once(
         del world.card[key]
     assert recover(recovery) == ('recovered' if outcome == 'held' else 'held')
     assert world.posts == (posts + [PROBE, STT] if outcome == 'held' else posts)
+
+
+@pytest.mark.parametrize('driver', ['async', 'sync'])
+@pytest.mark.parametrize('posts', [[], ['files']])
+@pytest.mark.parametrize('mark', ['covered', 'overlap', 'unknown', 'broken_link'])
+def test_a_refusal_before_any_paid_request_leaves_the_intent_unspent(live, blocked, monkeypatch, mark, posts, driver):
+    client, _, recovery, world = live
+    fields, outcome, reason = MARKS[mark]
+
+    def breaker_open(service, *_):
+        if not posts:
+            world.card.update(fields)
+        raise vendor_admission.AdmissionRefused('synthetic open breaker')
+
+    # The first vendor gets nothing. The marks appear before the second one's upload, or after it.
+    monkeypatch.setattr(vendor_admission, 'before_post', breaker_open)
+    world.on_files = lambda: world.card.update(fields)
+    assert recover(recovery, driver) == outcome
+    assert world.posts == posts and blocked == [reason] and unspent(row(client))
+    if outcome == 'failed_held':
+        return
+    world.on_files = lambda: None
+    monkeypatch.setattr(vendor_admission, 'before_post', lambda *_: None)
+    for key in fields:
+        del world.card[key]
+    assert recover(recovery, driver) == 'recovered'
+    assert world.posts == posts + [STT]
 
 
 def test_the_second_vendor_still_answers_for_a_wanted_unit(live):
