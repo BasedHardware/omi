@@ -14,7 +14,7 @@ import pytest
 
 from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin
-from utils.batch_pipeline import go_session, go_session_intake, go_session_repeats, recovery_disposition
+from utils.batch_pipeline import go_session, go_session_intake, go_session_repeats
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.pcm_overlap import pcm
@@ -92,7 +92,7 @@ def held(monkeypatch):
     monkeypatch.setattr(go_session, 'repeats', state.listed)
     monkeypatch.setattr(go_session_repeats, 'fetch_session_audio', state.fetch)
     monkeypatch.setattr(go_session_repeats, 'is_session_item', lambda artifacts, item: state.staged_here)
-    monkeypatch.setattr(recovery_disposition, 'inspect_audio', state.inspect)
+    monkeypatch.setattr(go_session_repeats, 'inspect_audio', state.inspect)
     return state
 
 
@@ -120,6 +120,11 @@ def trimmed_seconds():
 
 def unsure_seconds():
     return counted('unsure')
+
+
+def sent_whole(reason):
+    labels = {'component': 'audio_custody', 'from_mode': 'trim_repeats', 'to_mode': 'send_whole'}
+    return REGISTRY.get_sample_value('omi_fallback_total', {**labels, 'reason': reason, 'outcome': 'degraded'}) or 0.0
 
 
 def test_resent_file_alone_is_left_out_and_follows_the_held_chunk(held):
@@ -195,10 +200,11 @@ def test_storage_read_failure_keeps_the_audio(held, failure):
     held.add('A+B', NOW - 600, samples(2, 1) + b)
     held.fail_read = failure
     unit = audio_unit(NOW - 598, b)
-    before = unsure_seconds()
+    before, fallbacks = unsure_seconds(), sent_whole('unavailable')
     plan = repeats(held)
     assert plan.trim(unit) == [unit] and not plan.covered
     assert unsure_seconds() - before == (0 if isinstance(failure, NotFound) else 3)
+    assert sent_whole('unavailable') - fallbacks == (0 if isinstance(failure, NotFound) else 1)
 
 
 def test_lookup_failure_and_foreign_objects_keep_the_audio(held):
@@ -351,11 +357,12 @@ def test_held_chunk_gone_at_commit_resends_the_whole_upload(edge):
     edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
     edge.units.append(audio_unit(NOW - 598, b))
     edge.workerd.refuse = True
-    before = unsure_seconds()
+    before, fallbacks = unsure_seconds(), sent_whole('revision_changed')
     response = edge.admit()
     covered, whole = edge.workerd.posts
     assert covered['covered_keys'] and 'covered_keys' not in whole and whole['captures'] == [NOW - 598]
     assert response.status_code == 202 and unsure_seconds() - before == 3
+    assert sent_whole('revision_changed') - fallbacks == 1
 
 
 def test_kill_switch_off_and_other_platforms_send_everything(edge, monkeypatch):

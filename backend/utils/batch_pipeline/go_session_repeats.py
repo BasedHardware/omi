@@ -23,10 +23,13 @@ from prometheus_client import Counter
 
 from config.batch_pipeline_vendor_failover import min_speech_seconds
 from config.refactor_modes import repeat_audio_trim_enabled
+from database._client import get_firestore_client
 from utils.batch_pipeline import go_session, pcm_overlap
 from utils.batch_pipeline.audio import RATE
 from utils.batch_pipeline.contracts import Priority, WorkItem
+from utils.batch_pipeline.recovery_disposition import inspect_audio
 from utils.batch_pipeline.session_objects import fetch_session_audio, is_session_item
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +126,7 @@ class Repeats:
             if self.comparing:
                 SECONDS.labels('unsure').inc(unit.duration_seconds)
             logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
+            _sent_whole('unavailable')
             return [unit]
 
     @property
@@ -263,11 +267,22 @@ class Repeats:
         """The trimmed audio goes again whole: workerd no longer held a covered chunk, or it needs two requests."""
         SECONDS.labels('unsure').inc(self.trimmed_seconds)
         logger.info('event=go_repeat_trim outcome=resent')
+        _sent_whole('revision_changed')
+
+
+def _sent_whole(reason):
+    # Nothing is lost, but words Go already has can appear twice.
+    record_fallback(
+        component='audio_custody',
+        from_mode='trim_repeats',
+        to_mode='send_whole',
+        reason=reason,
+        outcome='degraded',
+        log=logger,
+    )
 
 
 def speech_seconds(unit):
-    from utils.batch_pipeline.recovery_disposition import inspect_audio
-
     _, _, spans = inspect_audio(unit, unit.wav)
     return sum(span['end'] - span['start'] for span in spans)
 
@@ -294,7 +309,5 @@ def drop_spares(directory):
 
 
 def conversation_row(uid, conversation_id):
-    from database._client import get_firestore_client
-
     ref = get_firestore_client().collection('users').document(uid).collection('conversations').document(conversation_id)
     return ref.get(field_paths=['deleted', 'sync_merged_into', 'sync_batch_session_id']).to_dict()

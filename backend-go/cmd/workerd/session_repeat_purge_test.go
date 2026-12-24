@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// B+C covers B, which a closed conversation holds, and brings C, which fails. Deleting the first conversation
+// must not refuse the phone's retry of C. Deleting C's own conversation must.
+func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
+	for name, tc := range map[string]struct {
+		deleted string
+		code    int
+	}{"the covered recording": {"conv-1000", http.StatusOK}, "its own recording": {"conv-1010", http.StatusGone}} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			store, privacy, pool, q := openSessionHTTPTestStores(t)
+			store.SecondTranscriber = true
+			edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.Admit,
+				intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}}
+			speech := func(last byte) []byte {
+				wav := silentSessionWAV()
+				wav[len(wav)-1] = last
+				return wav
+			}
+			key := func(at float64, last byte) session.IdempotencyKey {
+				return session.Key("owner", at, sha256.Sum256(speech(last)))
+			}
+			admit := func(content string, at float64, last byte, covered ...session.IdempotencyKey) *httptest.ResponseRecorder {
+				t.Helper()
+				wire := sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh", Covered: covered,
+					ContentID: string(session.Key("owner", 0, sha256.Sum256([]byte(content)))),
+					Keys:      append([]session.IdempotencyKey{key(at, last)}, covered...),
+					Chunks: []sessionAudioWire{{Bytes: speech(last), Capture: at, Route: session.GPU,
+						Meta: session.Metadata{EngineEpoch: 1, Source: "omi", ClientDeviceID: "phone"}}}}
+				if len(covered) > 0 {
+					wire.Epoch = 1
+				}
+				raw, err := json.Marshal(wire)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response := httptest.NewRecorder()
+				edge.admit(response, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionAdmissionPath, bytes.NewReader(raw)),
+					sessionOwnerProof{uid: "owner", funding: session.PlatformFunded})
+				return response
+			}
+			exec := func(sql string) {
+				t.Helper()
+				if _, err := pool.Exec(ctx, sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			held := key(1000, 0x7f)
+			if first := admit("A+B", 1000, 0x7f); first.Code != http.StatusOK {
+				t.Fatalf("A+B = %d %s", first.Code, first.Body)
+			}
+			exec(`UPDATE session_chunks SET state='complete',settled_at=clock_timestamp()`)
+			exec(`UPDATE sessions SET conversation_id='conv-1000',flushed=revision,dirty_since=NULL`)
+			if closed, err := privacy.CloseConversation(ctx, "owner", "conv-1000"); err != nil || !closed {
+				t.Fatalf("close = %t %v", closed, err)
+			}
+			if second := admit("B+C", 1010, 0x3f, held); second.Code != http.StatusOK {
+				t.Fatalf("B+C = %d %s", second.Code, second.Body)
+			}
+			exec(`UPDATE session_chunks SET state='failed' WHERE state='pending'`)
+			exec(`UPDATE sessions SET conversation_id='conv-1010' WHERE conversation_id IS NULL`)
+
+			if err := privacy.EnqueueConversation(ctx, "owner", tc.deleted); err != nil {
+				t.Fatal(err)
+			}
+			remove := func(context.Context, string, string) error { return nil }
+			for range 3 {
+				if err := privacy.PurgeDue(ctx, sessionprivacy.Eraser{Begin: noHold, Remove: remove}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if retry := admit("B+C", 1010, 0x3f, held); retry.Code != tc.code {
+				t.Fatalf("retry after deleting %s = %d %s", tc.deleted, retry.Code, retry.Body)
+			}
+			var pending int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM session_chunks WHERE state='pending'`).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[int]int{http.StatusOK: 1}[tc.code]; pending != want {
+				t.Fatalf("%d pieces to transcribe, want %d", pending, want)
+			}
+		})
+	}
+}
