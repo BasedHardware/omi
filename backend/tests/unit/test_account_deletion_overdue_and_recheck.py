@@ -7,11 +7,14 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import fakeredis
 from google.cloud import firestore
 import pytest
+import redis
 
 from database import account_deletion_recheck as recheck_db
 from database import account_deletion_transitions as transitions
+from database import redis_db
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -29,6 +32,7 @@ CLEAN = {
     'gcs_buckets_checked': [],
     'gcs_nonempty_buckets': [],
     'vector_nonempty_namespaces': [],
+    'redis_keys': [],
     'probe_errors': [],
 }
 
@@ -181,6 +185,7 @@ def stores(monkeypatch):
     monkeypatch.setattr(recheck.storage_util, '_get_storage_client', lambda: client)
     monkeypatch.setattr(recheck.vector_db, 'index', _Index())
     monkeypatch.setattr(recheck, '_VECTOR_SETTLE_SECONDS', 0)
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     return state
 
 
@@ -278,6 +283,23 @@ def test_vectors_are_checked_in_the_shared_and_the_partitioned_copy(stores):
 def test_a_vector_still_visible_right_after_its_delete_is_not_a_leftover(stores):
     stores.transient = {'ns1'}
     assert recheck.verify_account_deletion(UID, firestore_client=_UserTree())['clean'] is True
+
+
+def test_a_leftover_redis_key_is_found_without_naming_the_account(stores):
+    redis_db.set_user_preferred_app(UID, 'app')
+    redis_db.set_user_preferred_app('someone-else', 'app')
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['redis_keys'] == ['user:{uid}:preferred_app']
+    assert result['residual'] is True and result['clean'] is False
+
+
+def test_an_unreachable_redis_is_an_error_not_a_clean_result(stores, monkeypatch):
+    monkeypatch.setattr(redis_db, 'r', redis.Redis(host='127.0.0.1', port=1))  # nothing listens there
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['probe_errors'] == ['redis:ConnectionError']
+    assert result['clean'] is False and result['residual'] is False
 
 
 def test_a_missing_vector_index_is_an_error_not_a_clean_result(stores, monkeypatch):

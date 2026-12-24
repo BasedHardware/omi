@@ -267,6 +267,19 @@ def test_speech_profile_duration_failure_blocks_wipe_completion(users_service):
         _stop(patchers)
 
 
+def test_account_redis_key_failure_blocks_wipe_completion(users_service):
+    patchers, collaborators = _purge_patches(users_service)
+    try:
+        with patch.object(
+            users_service.account_redis_keys, 'delete_account_keys', side_effect=RuntimeError('cache unavailable')
+        ) as delete_keys:
+            assert users_service.background_wipe_user_data('uid1') is False
+            delete_keys.assert_called_once_with('uid1')
+        collaborators['delete_user_data'].assert_not_called()
+    finally:
+        _stop(patchers)
+
+
 def test_enumeration_failure_is_isolated(users_service):
     patchers, m = _purge_patches(users_service, get_conversation_ids={"side_effect": Exception("firestore read error")})
     try:
