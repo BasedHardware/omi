@@ -46,8 +46,12 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         google_cloud.__path__ = []
         google_cloud_exceptions = sys.modules.get("google.cloud.exceptions") or ModuleType("google.cloud.exceptions")
         google_cloud_exceptions.__getattr__ = lambda name: type(name, (Exception,), {})
-        google_cloud_firestore = sys.modules.get("google.cloud.firestore") or ModuleType("google.cloud.firestore")
-        google_cloud_firestore.transactional = lambda fn: fn
+        google_cloud_firestore = sys.modules.get("google.cloud.firestore")
+        if google_cloud_firestore is None:
+            google_cloud_firestore = ModuleType("google.cloud.firestore")
+            google_cloud_firestore.transactional = lambda fn: fn
+            # The router imports BudgetedSnapshot, which subclasses Transaction at import time.
+            google_cloud_firestore.Transaction = object
         google_cloud_firestore_v1 = sys.modules.get("google.cloud.firestore_v1") or ModuleType(
             "google.cloud.firestore_v1"
         )
