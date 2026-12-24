@@ -918,9 +918,10 @@ def test_shared_change_detection_and_backend_isolation_are_ci_wired():
     assert 'if [ -z "${OMI_SWIFT_TEST_DISCOVERY_ROOT:-}" ]; then' in swift_test_suites
 
 
-def test_backend_static_contract_job_uses_the_pinned_backend_environment():
+@pytest.mark.parametrize('filename', ['backend-checks.yml', 'repo-checks.yml'])
+def test_backend_static_contract_job_uses_the_pinned_backend_environment(filename):
     repo = BACKEND_DIR.parent
-    workflow = (repo / '.github/workflows/backend-checks.yml').read_text(encoding='utf-8')
+    workflow = (repo / '.github/workflows' / filename).read_text(encoding='utf-8')
     pre_deploy = (BACKEND_DIR / 'scripts/pre-deploy-check.sh').read_text(encoding='utf-8')
 
     assert 'uses: actions/setup-python@v6' in workflow
@@ -3725,7 +3726,7 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             if keeps_history:
                 if "'+refs/heads/*:refs/remotes/origin/*'" not in script:
                     gaps.append(f"{where} recovery re-fetches without the branch heads its merge base needs")
-            elif shallow_only and "--depth=1" not in script:
+            elif shallow_only and f"--depth={depth or 1} " not in script:
                 gaps.append(f"{where} shallow recovery does not re-fetch at its own depth")
             if script.strip().splitlines()[-1].strip() != "exit 1":
                 gaps.append(f"{where} recovery does not fail the job when exhausted")

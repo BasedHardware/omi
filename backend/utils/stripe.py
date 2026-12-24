@@ -10,6 +10,8 @@ import stripe
 
 from config import prepaid_year
 from database import redis_db
+from database.checkout_intents import AccountChanged
+from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
 from utils import local_currency, subscription_schedule_discounts
 from utils.trial_reminder import checkout_trial_terms
 import logging
@@ -333,19 +335,19 @@ def create_subscription_checkout_session(
             session_params['customer_update'] = {'name': 'auto', 'address': 'auto'}
 
         if idempotency_key:
-            session_params['idempotency_key'] = idempotency_key
-
-        checkout_session = stripe.checkout.Session.create(**session_params)
-        return checkout_session
+            return stripe.checkout.Session.create(idempotency_key=idempotency_key, **session_params)
+        return guarded_checkout(uid, session_params)
+    except (AlreadySubscribed, AccountChanged):
+        raise
     except stripe.error.InvalidRequestError:  # type: ignore[reportAttributeAccessIssue,reportUnknownMemberType]  # stripe.error exposed dynamically at runtime
         raise
     except ValueError as e:
         if str(e) == 'local_currency_unavailable':
             raise
-        logger.error(f"Error creating checkout session: {e}")
+        logger.error("Error creating checkout session: %s", type(e).__name__)
         return None
     except Exception as e:
-        logger.error(f"Error creating checkout session: {e}")
+        logger.error("Error creating checkout session: %s", type(e).__name__)
         return None
 
 

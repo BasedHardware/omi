@@ -9,6 +9,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import sys
 import zlib
 from pathlib import Path
@@ -900,12 +901,71 @@ def workflow_contract_matches_path(path: str) -> bool:
     return False
 
 
+# Include synonyms used by erasure, authentication and data-handling suites.
+PROTECTED_TEST = re.compile(
+    r'privac|private|custod|delet|erasur|erase|purge|wipe|security|auth|permission|access_control|'
+    r'encrypt|decrypt|secret|redact|sanitiz|pii|tenant|cross_user|owner_data|token|consent|gdpr|ssrf|injection',
+    re.IGNORECASE,
+)
+
+
+PROTECTED_CASE = re.compile(
+    rb'^\s*(?:class |(?:async )?def test_)\w*(?:privac|custod|delet|erasur|erase|purge|wipe|security|'
+    rb'cross_user|unauthori[sz]ed|access_control|ssrf|injection)',
+    re.I | re.M,
+)
+
+
+def protected_tests(tests: list[str]) -> set[str]:
+    # A privacy regression can live in an otherwise unrelated router suite.
+    return {
+        test
+        for test in tests
+        if PROTECTED_TEST.search(test) or PROTECTED_CASE.search((BACKEND_DIR / test).read_bytes())
+    }
+
+
+def pr_selection_hops() -> int | None:
+    if os.environ.get('UNIT_MODE') != 'pr' or not graph_selection_enabled():
+        return None
+    value = os.environ.get('BACKEND_PR_SELECTION_HOPS', '2')
+    return int(value) if value in {'2', '3'} else None
+
+
 def tests_for_changed_paths(
-    changed_paths: list[str], all_tests: list[str], *, allow_full_suite: bool = True
+    changed_paths: list[str],
+    all_tests: list[str],
+    *,
+    allow_full_suite: bool = True,
+    max_hops: int | None = None,
+) -> tuple[list[str], str]:
+    full, reason = _select_paths(changed_paths, all_tests, allow_full_suite, None)
+    if max_hops is None or not full:
+        return full, reason
+
+    # Use the same fallback and guard decisions as the merge group. Even
+    # when a bounded lookup falls back to all, it cannot widen that baseline.
+    limited, reason = _select_paths(changed_paths, all_tests, allow_full_suite, max_hops)
+    reachable = set(full)
+    nearby = reachable.intersection(limited)
+    # Only inspect distant tests. Common mapped or test-only diffs need
+    # neither a repository-wide scan nor any extra files on the PR.
+    return sorted(nearby | protected_tests(list(reachable - nearby))), reason
+
+
+def _select_paths(
+    changed_paths: list[str], all_tests: list[str], allow_full_suite: bool, max_hops: int | None
 ) -> tuple[list[str], str]:
     changed_paths = [path for path in (normalize_changed_path(path) for path in changed_paths) if path]
     if not changed_paths:
         return (all_tests if allow_full_suite else []), 'no changed paths were provided'
+
+    if allow_full_suite:
+        for path in changed_paths:
+            if path.startswith('.github/actions/ci-tier/') or (
+                path.startswith('backend/') and path.endswith('/conftest.py')
+            ):
+                return all_tests, f'{path} requires the full backend unit suite'
 
     selected: set[str] = set()
     # Cross-cutting cap guard: a new model endpoint must declare a funded gate.
@@ -1045,7 +1105,15 @@ def tests_for_changed_paths(
         graph = import_graph()
         resolved: list[str] = []
         for path in graph_paths:
-            dependents = graph.dependent_tests(path.removeprefix('backend/'), all_tests)
+            relative = path.removeprefix('backend/')
+            dependents = graph.dependent_tests(relative, all_tests, max_hops)
+            if not dependents and max_hops is not None:
+                # Distinguish a distant importer from a truly unknown source.
+                if graph.dependent_tests(relative, all_tests) or (
+                    path.startswith(('backend/scripts/', 'backend/testing/')) and is_graph_resolvable_path(path)
+                ):
+                    resolved.append(path)
+                    continue
             if not dependents and is_undiscovered_test_file(path):
                 # An integration or e2e test outside unit discovery that no
                 # unit test imports: its own workflow runs it.
@@ -1177,7 +1245,7 @@ def main() -> None:
         reason = 'using provided backend unit test list'
     else:
         changed_paths = read_lines(args.changed_files)
-        selected, reason = tests_for_changed_paths(changed_paths, all_tests)
+        selected, reason = tests_for_changed_paths(changed_paths, all_tests, max_hops=pr_selection_hops())
         if args.focused_output:
             focused = focused_tests_for_changed_paths(changed_paths, all_tests)
             args.focused_output.write_text(''.join(test + '\n' for test in focused), encoding='utf-8', newline='\n')

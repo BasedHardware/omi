@@ -9,6 +9,7 @@ from unittest.mock import patch
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, ServiceUnavailable
 import pytest
 
+from database import rpc_deadline
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils.other import space_keys
 
@@ -79,6 +80,18 @@ def test_cache_and_clear(keys):
     space_keys.clear_space_key_cache()
     space_keys.unwrap_space_dek('s', 1, firestore_client=store)
     assert kms.unwraps == 2
+
+
+def test_offline_unwrap_with_deadline_on_cold_cache(keys, monkeypatch):
+    store, _ = keys
+    kms = space_keys.FakeKMS()
+    monkeypatch.setattr(space_keys, '_kms', lambda: kms)
+    key = space_keys.get_or_create_space_key('s', firestore_client=store)
+    expected = space_keys.unwrap_space_dek('s', key.active_version, firestore_client=store)
+    space_keys.clear_space_key_cache()
+
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + 5):
+        assert space_keys.unwrap_space_dek('s', key.active_version, firestore_client=store) == expected
 
 
 def test_rotation_retains_old_versions_and_transaction_order(keys):

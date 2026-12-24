@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from prometheus_client import REGISTRY
 
 from config.record_audio import record_identity
 from database import batch_pipeline_reads, listen_batch_reconnect, record_wal_handoff as receipts, server_batch_audio
@@ -31,6 +30,7 @@ from utils.batch_pipeline import (
     intake,
     live_upload as live,
     record_wal_handoff,
+    record_wal_metrics,
     record_wal_packet_diff as packets,
     record_wal_sample,
     record_wal_rollover,
@@ -153,6 +153,15 @@ def rollover(client, world, monkeypatch):
         assert not (view.writes or view.patches or view.external)
         return result
 
+    def status_snapshot(self, body, budget):
+        # StrictFirestore supplies transaction objects, not the SDK's RPC transport.
+        budget.deadline = min(budget.deadline, monotonic() + 2.9)
+        tx = world.client.transaction()
+        result = body(tx)
+        assert not tx.has_written
+        return result
+
+    monkeypatch.setattr(batch_pipeline_reads.BudgetedSnapshot, 'run_status', status_snapshot)
     monkeypatch.setattr(batch_pipeline_reads, '_snapshot', snapshot)
 
     def post(data=None, headers=None, params=None, extra=(), route='sync'):
@@ -214,12 +223,13 @@ def observed_post(case, expected, route='sync', **kwargs):
         else ('409', 'record_capture_conflict', 'session_mismatch')
     )
     series = dict(zip(('status', 'reason', 'branch'), labels), route=path, memo='-')
-    original = 'omi_sync_upload_responses_total'
-    count = REGISTRY.get_sample_value(original, series) or 0
+    # A global registry scrape can run unrelated Redis gauges under the no-network guard.
+    responses = attribution.RESPONSES.labels(**series)
+    count = responses._value.get()
     response = case.post(route=route, **kwargs)
     assert outcomes() - before == ({(route, expected): 1} if expected else {})
     if expected:
-        assert REGISTRY.get_sample_value(original, series) == count + 1
+        assert responses._value.get() == count + 1
     return response
 
 
@@ -459,11 +469,10 @@ def test_packet_refusals(rollover, monkeypatch, route, state):
 )
 def test_failure_preserves_shared_packet_counter(rollover, monkeypatch, error, expected):
     monkeypatch.setattr(record_wal_rollover, 'read_staged_packets', Mock(side_effect=error))
-    shared = 'omi_record_wal_handoff_packet_diff_total'
-    labels = dict(mode='enforce', state='check_failed')
-    before = REGISTRY.get_sample_value(shared, labels) or 0
+    shared = record_wal_metrics.packet_diff.labels(mode='enforce', state='check_failed')
+    before = shared._value.get()
     conflict(observed_post(rollover, expected))
-    assert REGISTRY.get_sample_value(shared, labels) == before + 1
+    assert shared._value.get() == before + 1
     assert rollover.snapshots == 0
 
 

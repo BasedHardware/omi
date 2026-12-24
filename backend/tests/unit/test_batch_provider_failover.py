@@ -651,3 +651,95 @@ def test_async_push_driver_claims_processes_and_settles_like_run_push():
     consumer = provider_stt.ProviderSttConsumer(lambda: AsyncStage(), clock=lambda: 100.0)
     result = asyncio.run(run_push_async(consumer, PushOutbox(), 'p1', 'wake', now=100.0, run_sync=run_sync))
     assert result.outcome.value == 'deferred' and calls == ['claim', ('defer', 500.0, 'not_due')]
+
+
+@pytest.mark.parametrize('service', ['modulate', 'soniox'])
+@pytest.mark.parametrize('http_429', [False, True])
+def test_local_ticket_refusal_vs_vendor_rate_limit(store, monkeypatch, service, http_429):
+    _check_ticket_settlement(store, monkeypatch, service, http_429, prior=False)
+
+
+def test_ticket_refusal_preserves_earlier_billed_submission(store, monkeypatch):
+    _check_ticket_settlement(store, monkeypatch, 'soniox', False, prior=True)
+
+
+def _check_ticket_settlement(store, monkeypatch, service, http_429, prior):
+    from unittest.mock import AsyncMock, Mock
+
+    import httpx
+
+    from tests.unit.test_soniox_batch import FILE
+    from utils import dream_vocabulary, http_client
+    from utils.batch_pipeline import vendor_admission as gate
+    from utils.stt import modulate_batch, soniox_batch
+
+    if prior:
+        stage(store, Artifacts(), Vendors(modulate=[failure(VendorAttemptOutcome.TIMEOUT)])).run('p1')
+    elif service == 'soniox':
+
+        def select_soniox(tx):
+            row = tx.get('jobs', 'p1')
+            row['stt_route']['provider_service'] = service
+            tx.put('jobs', 'p1', row)
+
+        store.run(select_soniox)
+    previous = attempts(store)
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-only-key')
+    monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-only-key')
+    monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'true')
+    monkeypatch.setattr(dream_vocabulary, 'batch_custom_terms', AsyncMock(return_value=None))
+    monkeypatch.setattr(modulate_batch, 'single_language_hint_for_user_async', AsyncMock(return_value=None))
+    monkeypatch.setattr(modulate_batch, 'breaker_allows', lambda *_: True)
+    monkeypatch.setattr(http_client, 'get_batch_vendor_semaphore', lambda: asyncio.Semaphore(1))
+    monkeypatch.setattr(gate, 'epoch', lambda: 'v1')
+    monkeypatch.setattr(soniox_batch, 'MAX_HTTP_ATTEMPTS', 1)
+    monkeypatch.setattr(modulate_batch, 'record_breaker_other_failure', Mock())
+    vendor_burn = Mock()
+    monkeypatch.setattr(modulate_batch, 'record_vendor_burn', vendor_burn)
+    consume = Mock(side_effect=None if http_429 else RuntimeError('vendor ticket unavailable'))
+    monkeypatch.setattr(gate, '_consume', consume)
+    feedback, burn, failover = Mock(), Mock(), Mock()
+    health = Health()
+    monkeypatch.setattr(health, 'record_attempt', feedback, raising=False)
+    monkeypatch.setattr(provider_stt.vendor_metrics, 'attempt', burn)
+    monkeypatch.setattr(provider_stt.vendor_metrics, 'failover', failover)
+    runner = stage(store, Artifacts(), provider_stt.transcribe, health=health)
+
+    async def transport(request):
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if request.url.path == '/v1/files':
+            return httpx.Response(201, json={'id': FILE})
+        if http_429:
+            return httpx.Response(429)
+        pytest.fail('paid request after ticket refusal')
+
+    async def run_sync(fn, *args):
+        return fn(*args)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+            monkeypatch.setattr(http_client, 'get_batch_vendor_client', lambda: client)
+            return await runner.run_async('p1', run_sync)
+
+    result = asyncio.run(run())
+    consume.assert_called_once_with(service, 5.0, 1)
+    assert job(store)['state'] == PENDING and job(store)['merge_pending']
+    assert result.outcome == 'deferred'
+    if http_429:
+        assert result.available_at == 200
+        assert attempts(store) == [(service, 'rate_limited', 0.0)]
+        assert feedback.call_args.args == (service, VendorAttemptOutcome.RATE_LIMITED)
+        assert runner._prepare('p1').service != service
+        return
+    assert result.available_at > 200
+    vendor_burn.assert_not_called()
+    assert attempts(store) == previous
+    feedback.assert_not_called()
+    burn.assert_not_called()
+    if prior:
+        # The earlier timeout already selected Soniox before its ticket was refused.
+        failover.assert_called_once_with('modulate', 'soniox')
+    else:
+        failover.assert_not_called()
+    assert runner._prepare('p1').service == service
