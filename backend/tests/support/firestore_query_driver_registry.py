@@ -1138,6 +1138,7 @@ _add(
 _add(DriverEntry('database.apps.get_audio_apps_count', base={'app_ids': ['app-1', 'app-2']}))
 _add(DriverEntry('database.apps.get_omi_persona_apps_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_omi_personas_by_uid_db', base={'uid': UID}))
+_add(DriverEntry('database.apps.get_personas_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_persona_by_twitter_handle_db', base={'handle': 'shape-handle'}))
 _add(DriverEntry('database.apps.get_persona_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_persona_by_username_db', base={'username': 'shape-name'}))

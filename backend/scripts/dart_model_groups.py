@@ -436,6 +436,8 @@ SCHEMA_GROUPS = {
             'AppSelectOption',
             'AppCapabilityAction',
             'AppCapabilityResponse',
+            'PersonaSources',
+            'PersonaSourcesUpdate',
             'AppThumbnailUploadResponse',
             'AppMutationResponse',
             'AppCreateResponse',
