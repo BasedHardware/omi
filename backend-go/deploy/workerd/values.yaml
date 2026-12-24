@@ -34,6 +34,12 @@ intake:
   summaryQueue: ""
   summaryHandler: ""
   summaryInvoker: ""
+  # CONVERSATIONS_V3_MULTIPART_WRITES and CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, read as the Python backend reads
+  # them: only "on" with a cohort promotes an oversized session transcript into parts (SCA-10726). "" renders
+  # nothing and promotes none; a conversation already in parts is always read and keeps taking words.
+  # Turn on only after every reader and rollback build reads parts (SCA-2520).
+  multipartWrites: ""
+  multipartWriteCohort: ""
   # Optional override for GO_BATCH_VENDOR_CONCURRENCY, vendor calls per pod: "N" is shared by both vendors, "M+S" gives
   # Modulate M and Soniox S. The total is at most 32; the binary defaults to a shared 2. Prod sets it in values-prod.yaml.
   vendorConcurrency: ""

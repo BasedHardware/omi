@@ -17,16 +17,20 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from database import _client as database_client
 from database import chat as chat_db
 from database import conversations as conversations_db
 from database import memories as memories_db
+from routers import users as users_router
 from services.users import data_export
 from utils import encryption
 from utils.memory import memory_service as memory_service_module
 from utils.memory.memory_service import MemoryService
 from utils.other.portability_read import PortabilityReadVerificationError
+from utils.support import dsar_coverage
 
 UID = 'uid1'
 OTHER_UID = 'uid2'
@@ -479,3 +483,51 @@ def test_orphan_attachments_honor_delete_intent_before_bytes(fake_db, monkeypatc
     payload = json.loads(body)
     assert 'conversation_photo_manifest' not in payload
     assert 'frame_requests' not in payload
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+@pytest.mark.parametrize('source', ['removed', 'conv1', None])
+def test_export_route_leaves_out_text_that_can_come_from_deleted_conversations(fake_db, monkeypatch, stream, source):
+    """A live source does not vouch for the text: an edit keeps the page it replaced, whoever that page was about."""
+    written = {
+        'knowledge_nodes',
+        'knowledge_edges',
+        'memory_graph_assertions',
+        'entity_pages',
+        'wrapped',
+        'daily_summaries',
+        'open_loops',
+        'dream_vocabulary',
+        'review_proposals',
+        'review_answers',
+        'review_changes',
+        'proactivity_items',
+    }
+    own = {'folders', 'meetings', 'files', 'chat_sessions', 'x_posts', 'phone_numbers', 'proactivity_preferences'}
+    fake_db.collections['deleted_conversations'] = [{'id': 'removed'}]
+    fake_db.collections['conversations'] = [_encrypted_conversation(), {'id': 'removed', 'transcript_segments': []}]
+    for name in written:
+        fake_db.collections[name] = [
+            {'id': 'row', 'before': f'{name} erased words', **({'conversation_id': source} if source else {})}
+        ]
+    for name in own:
+        fake_db.collections[name] = [{'id': 'own', 'title': f'{name} own'}]
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda uid: list(fake_db.collections))
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
+
+    response = TestClient(app).get(f'/v1/users/export?stream={stream}')
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload.get('export_complete', True) is True
+    assert 'erased words' not in response.text
+    # What the user made or connected stays whole.
+    assert {name: payload['other_data'][name] for name in own} == {name: fake_db.collections[name] for name in own}
+    # The file and the support README name every section that is missing, in the same words.
+    labels = {name: label for group in dsar_coverage._GROUPS for name, label in group.items()}
+    about = payload['export_manifest']['about']
+    assert 'Not included for now' in about and 'not been deleted from your account' in about
+    assert written <= payload['export_manifest']['left_out'].keys()
+    assert [name for name in written if labels[name] not in about] == []
