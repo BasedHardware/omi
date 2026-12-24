@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
 from langchain_core.runnables import RunnableConfig
 
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db, mark_mcp_sign_in_required
 from database.redis_db import (
     get_cached_user_geolocation,
@@ -625,6 +626,18 @@ def load_app_tools(uid: str) -> List[BaseTool]:
 
         if app_data.get('disabled'):
             continue
+
+        creator_uid = app_data.get('uid')
+        if isinstance(creator_uid, str) and creator_uid.strip():
+            try:
+                if account_deletion_blocks_user_work(creator_uid):
+                    continue
+            except Exception as exc:
+                logger.warning(
+                    'Skipping app tools because creator deletion authority is unavailable type=%s',
+                    type(exc).__name__,
+                )
+                continue
 
         try:
             app = App(**app_data)

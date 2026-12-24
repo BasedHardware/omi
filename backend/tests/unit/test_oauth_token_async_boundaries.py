@@ -69,6 +69,7 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
         is_user_app_enabled=lambda _uid, _app_id: True,
         get_is_user_paid_app=lambda _app_id, _uid: True,
         is_tester=lambda _uid: False,
+        is_app_creator_deletion_blocked=lambda _app: False,
     )
     app_model = _module(
         'models.app',
@@ -145,6 +146,7 @@ def test_oauth_token_routes_auth_and_app_reads_to_owned_executors() -> None:
             (oauth.critical_executor, firebase_auth.verify_id_token),
             (oauth.db_executor, oauth.enforce_account_deletion_http_access),
             (oauth.db_executor, apps_db.get_app_by_id_db),
+            (oauth.db_executor, oauth.is_app_creator_deletion_blocked),
             (oauth.db_executor, oauth.is_user_app_enabled),
         ]
 
