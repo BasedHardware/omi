@@ -13,6 +13,7 @@ from typing import Any
 
 import logging
 
+from config.conversations_v3 import outline_tail_bleed_guard_enabled
 from utils.conversations.v3 import context, outline, planner
 
 logger = logging.getLogger(__name__)
@@ -101,10 +102,24 @@ def prompt_key(preceding):
     return hashlib.sha256(json.dumps([templates, preceding], ensure_ascii=False).encode()).hexdigest()
 
 
-def growth_reuse(group, row, prompt):
+def _starts_a_tail(lines, paid_lines, ownership):
+    """Whether speech appended since the outline was paid for is a card after a published one: the last line that
+    outline read is the published card's, so reusing it would name the new card after that one."""
+    if ownership is None or not outline_tail_bleed_guard_enabled():
+        return False
+
+    def published(line):
+        owner = ownership.owner_of(line)
+        return owner is not None and not planner.is_unlocked(owner)
+
+    return published(lines[paid_lines - 1]) and not all(published(line) for line in lines[paid_lines:])
+
+
+def growth_reuse(group, row, prompt, ownership=None):
     """The stored outline of this stretch (same stretch key and ``prompt_key``) while it has grown less than
     ``GROWTH_REUSE_FACTOR`` in lines and in words since that outline was paid for. Entries are re-anchored onto the
-    current lines by their start times."""
+    current lines by their start times. Speech that starts a new card after a published one (``ownership``) is never
+    a growth."""
     if not row or any(entry.get('_outline_failed') for entry in row['entries']):
         return None
     if row.get('c_prompt') != prompt:
@@ -120,6 +135,10 @@ def growth_reuse(group, row, prompt):
         return None
     if row.get('c_head') != lines_digest(lines[:paid_lines]):
         return None  # the lines it was paid for changed (a revised transcript): only an append is a growth
+    if _starts_a_tail(lines, paid_lines, ownership):
+        return None
+    if outline_tail_bleed_guard_enabled() and group.get('finished') and len(lines) > paid_lines:
+        return None  # a held open stretch that grew before finishing buys one final outline so unrelated tails split
     anchors = row.get('c_anchors') or []
     if len(anchors) != len(row['entries']):
         return None
@@ -179,7 +198,7 @@ def reuse(group, ownership, paid, prompt, lines_key, report) -> dict[str, Any] |
     """A cache hit built from the stretch's settled cards or its grown paid outline, else None."""
     entries, source = settled_entries(group, ownership), 'settled'
     if entries is None:
-        entries, source = growth_reuse(group, paid, prompt), 'growth'
+        entries, source = growth_reuse(group, paid, prompt, ownership), 'growth'
     if entries is None:
         return None
     report[f'outline_growth_reused_{source}'] = report.get(f'outline_growth_reused_{source}', 0) + 1
