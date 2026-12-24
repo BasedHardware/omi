@@ -529,7 +529,9 @@ def test_hidden_plan_and_claim_race(setup, cli, monkeypatch):
     setup.db.rows[ROW]['discarded'] = False
     approval = cli('plan')['approval']
     monkeypatch.setattr(tool, 'prepare', lambda *_: setup.db.rows[ROW].update(discarded=True))
-    assert cli('apply', '--execute', '--approve', approval)['rows'][0]['outcome'] == 'hidden'
+    # A refusal while writing fails the job and stops the batch.
+    result = cli('apply', '--execute', '--approve', approval, code=1)
+    assert result['rows'][0]['outcome'] == 'hidden' and result['totals']['failed_closed'] == 1
     assert LEDGER not in setup.db.rows
     setup.paid.assert_not_called()
 

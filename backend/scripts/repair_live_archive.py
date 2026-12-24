@@ -155,7 +155,10 @@ def listed(bucket, uid, rid):
     found = []
     for i, blob in enumerate(bucket.list_blobs(prefix=f'chunks/{uid}/{rid}/', timeout=30, retry=None)):
         require(i < 4096, 'object_cap')
-        if blob.name.endswith('.batch.enc') or (blob.metadata or {}).get('rendition') == 'sync-pcm-reencode':
+        if (
+            blob.name.endswith(('.batch.enc', '.batch.bin'))
+            or (blob.metadata or {}).get('rendition') == 'sync-pcm-reencode'
+        ):
             found.append(blob)
     require(any((b.metadata or {}).get('rendition') != 'sync-pcm-reencode' for b in found), 'no_live')
     return found
@@ -891,7 +894,10 @@ def run(args, totals, details):
             totals[report['group']] += 1
         if len(items) <= 10:
             details.append(dict(number=index, outcome=outcome, **report))
-        if outcome == 'failed_closed':
+        # A person looks at a refusal before anything else is paid for or written.
+        if args.execute and not ready:
+            totals['failed_closed'] += 1
+        if totals['failed_closed']:
             return
     if ready and not args.execute and not totals['waiting'] and len(items) <= 5:
         return approval

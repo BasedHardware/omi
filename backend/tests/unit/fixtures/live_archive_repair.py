@@ -36,7 +36,7 @@ def word(text=SPEECH, start=1, end=8):
 
 def blob(start, end, sync=False):
     return Obj(
-        name=f'chunks/secret/rec/{start}.batch.enc',
+        name=f'chunks/secret/rec/{start}.batch.bin',
         generation=123,
         metadata=dict(
             v2_start=START.timestamp() + start,
