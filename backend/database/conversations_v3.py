@@ -15,6 +15,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.conversation_tombstones import deletion_metadata
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -3705,20 +3706,14 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         successor = (successor_ref.get(transaction=tx).to_dict() or {}) if successor_ref is not None else {}
         now = datetime.now(timezone.utc)
         if not intent.exists:
-            tx.set(
-                tombstones.document(rid),
-                {'conversation_id': rid, 'deleted_at': now, 'created_at': row.get('created_at')},
-            )
+            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(
-                    tombstones.document(donor),
-                    {'conversation_id': donor, 'deleted_at': now, 'created_at': donor_row.get('created_at')},
-                )
+                tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
             stale = _custody_clear(donor_row)
             if stale:
                 tx.update(conversations_ref.document(donor), stale)
