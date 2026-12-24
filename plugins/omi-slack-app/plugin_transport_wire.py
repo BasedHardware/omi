@@ -11,9 +11,6 @@ import time
 from functools import lru_cache
 from urllib.parse import parse_qsl
 
-import jwt
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 ISSUER = 'omi-plugin-transport/v2'
 DELIVERY_HEADER = 'X-Omi-Plugin-Authorization'
 IDEMPOTENCY_HEADER = 'X-Omi-Idempotency-Key'
@@ -60,6 +57,10 @@ def valid_kid(value: object) -> bool:
 
 @lru_cache(maxsize=8)
 def verify_keyring(raw: str) -> dict[str, Ed25519PublicKey]:
+    # Imported lazily so plugin app modules and their stdlib-only manifest
+    # tests can load without the plugin deployment's JWT/crypto dependencies.
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
     config = unique_json(raw)
     if not isinstance(config, dict) or not config or not all(valid_kid(kid) for kid in config):
         raise ValueError('Invalid plugin public keyring')
@@ -67,6 +68,8 @@ def verify_keyring(raw: str) -> dict[str, Ed25519PublicKey]:
 
 
 def decode_token(token: str, app_id: str, scope: str, keys: dict[str, Ed25519PublicKey]) -> dict:
+    import jwt
+
     header = jwt.get_unverified_header(token)
     kid = header.get('kid')
     if header.get('alg') != 'EdDSA' or header.get('typ') != 'JWT' or not valid_kid(kid) or kid not in keys:
