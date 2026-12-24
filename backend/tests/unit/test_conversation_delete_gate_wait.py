@@ -1077,12 +1077,12 @@ def test_missing_erasure_queue_keeps_units_on_the_shared_queue(monkeypatch, purg
     fallback = MagicMock()
     monkeypatch.setattr(deletion_batch_purge, 'enqueue_conversation_batch_purge', enqueue)
     monkeypatch.setattr(deletion_batch_purge, 'record_fallback', fallback)
-    deletion_batch_purge._enqueue('j1', 1, True)
+    deletion_batch_purge._enqueue('j1', 1, {'erasure': True})
     assert sent == [('j1', 1, True, 'account-deletion')]
     assert fallback.call_args.kwargs['to_mode'] == 'account_deletion_queue'
     monkeypatch.delenv('CONVERSATION_ERASURE_TASKS_QUEUE')
     with pytest.raises(NotFound):
-        deletion_batch_purge._enqueue('j1', 1, True)  # no second queue to fall back to
+        deletion_batch_purge._enqueue('j1', 1, {'erasure': True})  # no second queue to fall back to
 
 
 def test_enqueue_sends_an_opaque_generation_task_with_its_own_audience(monkeypatch, purge_env):

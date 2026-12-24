@@ -668,7 +668,18 @@ def projection_entries(bucket, blob, uid: str, source: dict, *, deadline=None, m
     return entries(frames, rate, source)
 
 
-def append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, strict, *, memo=None):
+def _projection_bounds(blob) -> dict[str, float]:
+    """A projection's name holds its first and last frame starts; its size gives the length without gaps."""
+    try:
+        first, last = map(float, blob.name.rsplit('/', 1)[-1].split('.batch.')[0].split('-'))
+        return {'start': first, 'end': max(last, first + blob.size / 2 / int(blob.metadata['record_sample_rate']))}
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return {}
+
+
+def append_projection_entries(
+    chunks, bucket, blob, uid, entry, deadline, max_count, strict, *, memo=None, skipped=None
+):
     try:
         chunks.extend(
             projection_entries(bucket, blob, uid, entry, deadline=deadline, memo=memo)
@@ -678,6 +689,8 @@ def append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_co
     except ValueError:
         if strict:
             raise
+        if skipped is not None:
+            skipped.append({'reason': 'projection', **_projection_bounds(blob)})
         return
     if max_count is not None and len(chunks) > max_count:
         raise TimeoutError('speaker audio listing budget exhausted')

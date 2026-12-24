@@ -192,7 +192,7 @@ function connectToHost(pipePath, token) {
           try {
             frame = JSON.parse(line)
           } catch {
-            logErr(`ignoring malformed host frame: ${line.slice(0, 200)}`)
+            logErr('ignoring malformed host frame')
             newline = buffer.indexOf('\n')
             continue
           }

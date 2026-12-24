@@ -31,9 +31,9 @@ class _Transaction:
     def __init__(self, store):
         self.store, self.wrote = store, False
 
-    def set(self, ref, row):
+    def set(self, ref, row, merge=False):
         self.wrote = True
-        self.store[ref.path] = row
+        self.store[ref.path] = {**(self.store.get(ref.path) or {} if merge else {}), **row}
 
     def update(self, ref, patch):
         self.wrote = True
@@ -51,11 +51,11 @@ def delete(monkeypatch):
     monkeypatch.setattr(firestore, 'transactional', lambda body: body)
     monkeypatch.setattr(_client, 'run_transactional', lambda client, body, **_: body(_Transaction(client.store)))
 
-    def run(store, merged_into='merged'):
+    def run(store, merged_into='merged', **options):
         client = SimpleNamespace(
             store=store, collection=lambda name: SimpleNamespace(document=lambda key: _Ref(store, (name, key)))
         )
-        purge.delete_document(client, _Ref(store, SOURCE), 'u', 'source', merged_into)
+        purge.delete_document(client, _Ref(store, SOURCE), 'u', 'source', merged_into, **options)
         return [row['conversation_id'] for row in store.values() if 'go_notice_due_at' in row]
 
     return run
@@ -127,6 +127,60 @@ def test_a_source_without_a_go_session_is_removed_as_before(delete):
     store = {SOURCE: row, MERGED: {}}
     assert delete(store) == []
     assert store == {MERGED: {}}
+
+
+def _later(store):
+    return [row for path, row in store.items() if path[0] == 'session_audio_purge_jobs']
+
+
+@pytest.mark.parametrize('bound', [True, False])
+def test_a_merge_owes_the_later_erasures_of_a_source_once(delete, bound):
+    row = _source(sync_merged_from=['donor'])
+    if not bound:
+        del row[purge.GO_SESSION_BINDING]
+    store = {SOURCE: row, MERGED: {}}
+    assert delete(store, erase_later=True) == []
+    (owed,) = _later(store)
+    assert (owed['uid'], owed['conversation_ids']) == ('u', ['donor', 'source'])
+    assert (SOURCE in store) is bound
+    before = dict(owed)
+    delete(store, erase_later=True)
+    assert _later(store) == [before]
+
+
+def test_a_redirect_that_a_later_merge_repoints_owes_its_own(delete):
+    store = {SOURCE: _source(deleted=True, sync_merged_into='earlier'), MERGED: {}}
+    delete(store, erase_later=True)
+    assert store[SOURCE]['sync_merged_into'] == 'merged' and len(_later(store)) == 1
+
+
+def test_a_rolled_back_target_owes_its_own_later_erasures_only(delete):
+    store = {SOURCE: {'id': 'source', 'sync_merged_from': ['donor']}}
+    delete(store, merged_into=None, erase_later=True)
+    (owed,) = _later(store)
+    assert owed['conversation_ids'] == ['source'] and SOURCE not in store
+    delete(store, merged_into=None, erase_later=True)
+    assert _later(store) == [owed]
+
+
+@pytest.mark.parametrize('merged_into', [None, 'merged'])
+def test_a_removal_that_was_not_asked_to_owes_no_later_erasure(delete, merged_into):
+    store = {SOURCE: _source(), MERGED: {}}
+    delete(store, merged_into=merged_into)
+    assert _later(store) == []
+
+
+@pytest.mark.parametrize('configured', [True, False])
+def test_a_merge_asks_for_later_erasures_only_where_they_are_dispatched(monkeypatch, configured):
+    from utils.conversations import merge_conversations as merge
+
+    delete_row = MagicMock()
+    monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete_row)
+    monkeypatch.setattr(merge, 'is_conversation_batch_purge_dispatch_configured', lambda: configured)
+    merge._delete_document('u', 'source', 'merged')
+    merge._delete_document('u', 'source', None)
+    asked = {'erase_later': True} if configured else {}
+    assert [call.kwargs for call in delete_row.call_args_list] == [{'merged_into': 'merged', **asked}, {}]
 
 
 @pytest.mark.parametrize(

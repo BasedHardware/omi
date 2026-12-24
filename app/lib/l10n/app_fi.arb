@@ -8,6 +8,7 @@
     "transcriptTab": "Litterointi",
     "actionItemsTab": "Tehtävät",
     "deleteConversationTitle": "Poista keskustelu?",
+    "conversationDeleteCloudWarning": "Pilvikopiot poistetaan tililtäsi ja kaikilta synkronoiduilta laitteilta. Poisto on pysyvä, kun kumoamisaika päättyy.",
     "deleteConversationMessage": "Tämä poistaa myös liittyvät muistot, tehtävät ja äänitiedostot.",
     "confirm": "Vahvista",
     "cancel": "Peruuta",

@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 import pytest
 import yaml
@@ -19,7 +21,13 @@ from fastapi.testclient import TestClient
 from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.firestore_transaction_retry import FirestoreContentionExhausted
-from models.conversation_enums import ConversationStatus
+from database import action_item_versions, finalization_tasks
+from models.conversation import Conversation
+from models.conversation_enums import ConversationSource, ConversationStatus
+from models.structured import ActionItem, Structured
+from models.transcript_segment import TranscriptSegment
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreCollection
+from utils.conversations import demand_processing, process_conversation as pc
 from utils.conversations.processing_trigger import ProcessingTrigger
 from routers.conversation_finalization import _parse_task_payload
 import routers.conversation_finalization as finalization_router
@@ -2385,6 +2393,226 @@ async def test_finalizer_skips_fanout_when_atomic_claim_is_fenced(monkeypatch):
     assert disposition == ConversationFinalizationDisposition.fenced
     claim_fanout.assert_called_once_with('job-1', 2, 3)
     integrations.assert_not_awaited()
+
+
+_CAPTURE_ROW = ('users', 'uid', 'conversations', 'capture')
+_TASK_ROWS = ('users', 'uid', 'action_items')
+
+
+@pytest.fixture
+def capture(monkeypatch):
+    now = datetime.now(timezone.utc)
+    conversation = Conversation(
+        id='capture',
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+        language='en',
+        folder_id='existing-folder',
+        source=ConversationSource.omi,
+        status=ConversationStatus.processing,
+        structured=Structured(),
+        transcript_segments=[TranscriptSegment(text='I will book the room.', is_user=True, start=0, end=2)],
+    )
+    store = StrictFirestore({_CAPTURE_ROW: {**conversation.model_dump(), 'finalization_job_id': 'job'}})
+    # The strict fixture requires explicit IDs. Supply the auto IDs the SDK allocates.
+    ids = count()
+    document = StrictFirestoreCollection.document
+    monkeypatch.setattr(
+        StrictFirestoreCollection, 'document', lambda ref, name=None: document(ref, name or f't{next(ids)}')
+    )
+    monkeypatch.setattr(finalization_tasks, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(action_item_versions, 'begin', MagicMock(return_value=('ticket', True)))
+    monkeypatch.setattr(action_item_versions, 'finish', MagicMock())
+    monkeypatch.setattr(pc.action_items_db, 'bump_action_items_list_version', MagicMock())
+    monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_ids', MagicMock(return_value=[]))
+
+    async def inline(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    def persist(uid, payload, **kwargs):
+        store.rows[_CAPTURE_ROW].update(deepcopy(payload))
+        return True
+
+    notes = Structured(
+        title='Booking a room',
+        overview='Prepare for the meeting.',
+        action_items=[ActionItem(description='Book the room')],
+    )
+    monkeypatch.setattr(pc, '_get_structured', MagicMock(return_value=(notes, False)))
+    monkeypatch.setattr(pc, '_enrich_meeting_context', MagicMock(return_value=None))
+    monkeypatch.setattr(pc, 'resolve_speakers_for_processing', MagicMock(return_value=False))
+    monkeypatch.setattr(pc, 'should_defer_desktop_processing', lambda _: False)
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', persist)
+    monkeypatch.setattr(pc.conversations_db, 'get_conversation', lambda *a, **kw: deepcopy(store.rows[_CAPTURE_ROW]))
+    monkeypatch.setattr(pc.conversations_db, 'update_conversation', MagicMock())
+    for name in (
+        'trigger_conversation_apps',
+        '_extract_memories',
+        'record_usage',
+        'submit_with_context',
+        'emit_product_event',
+        'upsert_action_item_vectors_batch',
+    ):
+        monkeypatch.setattr(pc, name, MagicMock())
+    monkeypatch.setattr(pc.ai_profile_refresh, 'schedule_refresh', MagicMock())
+    monkeypatch.setattr(demand_processing, 'lazy_enrichment_enabled', lambda _: False)
+    monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline)
+    monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda _: None)
+    monkeypatch.setattr(persisted_finalizer, 'await_meeting_evidence', AsyncMock(return_value='not_applicable'))
+    monkeypatch.setattr(persisted_finalizer, 'smart_merge_step', AsyncMock(return_value=False))
+    monkeypatch.setattr(persisted_finalizer, 'warm_rollout_cohorts', AsyncMock())
+    monkeypatch.setattr(persisted_finalizer, 'trigger_external_integrations', AsyncMock())
+    for name in (
+        'link_duplicate_captures',
+        'record_finalized_meeting_receipt',
+        'schedule_person_voice_learning_retry',
+        'extract_memories',
+    ):
+        monkeypatch.setattr(persisted_finalizer, name, MagicMock())
+    monkeypatch.setattr(
+        persisted_finalizer.lifecycle_service,
+        'claim_finalization_fanout',
+        MagicMock(return_value={'status': 'claimed', 'fanout_key': 'key'}),
+    )
+    monkeypatch.setattr(
+        persisted_finalizer.lifecycle_service, 'complete_finalization_fanout', MagicMock(return_value=True)
+    )
+    return store
+
+
+async def _deliver_capture(epoch):
+    return await persisted_finalizer.finalize_persisted_conversation(
+        'uid', 'capture', finalization_job_id='job', dispatch_generation=1, lease_epoch=epoch
+    )
+
+
+@pytest.mark.asyncio
+class TestFinalizationTaskCapture:
+    """Drive the real deferred runner and replay from a fresh copy of the persisted notes."""
+
+    @pytest.mark.parametrize('failure', ['after_notes', 'task_write'])
+    async def test_retry_writes_once_and_preserves_deletion(self, capture, monkeypatch, failure):
+        if failure == 'after_notes':
+            # Stop between the notes commit and the first in-memory runner.
+            persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [
+                RuntimeError('worker exit'),
+                DEFAULT,
+                DEFAULT,
+            ]
+        else:
+            monkeypatch.setattr(
+                finalization_tasks,
+                'commit_capture',
+                MagicMock(wraps=finalization_tasks.commit_capture, side_effect=[RuntimeError('unavailable'), DEFAULT]),
+            )
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(1)
+        row = capture.rows[_CAPTURE_ROW]
+        assert row['status'] == 'completed' and row[finalization_tasks.PENDING_JOB] == 'job'
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+        persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_not_called()
+
+        # Fail after the task transaction but before the fanout receipt.
+        persisted_finalizer.trigger_external_integrations.side_effect = [RuntimeError('delivery failed'), []]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(2)
+        (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
+        assert capture.rows[task]['description'] == 'Book the room'
+        assert row[finalization_tasks.PENDING_JOB] is None
+        del capture.rows[task]
+        assert (await _deliver_capture(3)).value == 'completed'
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+        pc._get_structured.assert_called_once()
+        pc.upsert_action_item_vectors_batch.assert_called_once()
+        persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_called_once()
+
+    async def test_lazy_rollout_cannot_take_over_eager_capture(self, capture, monkeypatch):
+        persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [
+            RuntimeError('worker exit'),
+            DEFAULT,
+            DEFAULT,
+        ]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(1)
+        monkeypatch.setattr(demand_processing, 'lazy_enrichment_enabled', lambda _: True)
+        enqueue = MagicMock()
+        monkeypatch.setattr('utils.sync.reprocess.mark_effects', enqueue)
+        persisted_finalizer.trigger_external_integrations.side_effect = [RuntimeError('delivery failed'), []]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(2)
+        (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
+        del capture.rows[task]
+        assert (await _deliver_capture(3)).value == 'completed'
+        enqueue.assert_not_called()
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+
+    async def test_reprocess_consumes_pending_capture_before_retry(self, capture):
+        persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [
+            RuntimeError('worker exit'),
+            DEFAULT,
+        ]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(1)
+        row = capture.rows[_CAPTURE_ROW]
+        conversation = persisted_finalizer.deserialize_conversation(deepcopy(row))
+        assert finalization_tasks.PENDING_JOB not in conversation.model_dump()
+        pc._save_action_items('uid', conversation, trigger=ProcessingTrigger.USER_REPROCESS)
+        assert row[finalization_tasks.PENDING_JOB] is None
+        (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
+        del capture.rows[task]
+        pc._save_action_items('uid', conversation, trigger=ProcessingTrigger.USER_REPROCESS)
+        assert (await _deliver_capture(2)).value == 'completed'
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+
+    async def test_desktop_capture_retries_without_falling_through_to_tasks(self, capture, monkeypatch):
+        capture.rows[_CAPTURE_ROW]['source'] = ConversationSource.desktop
+        propose = MagicMock(side_effect=[RuntimeError('unavailable'), True])
+        monkeypatch.setattr(pc.conversation_capture, 'process_conversation_before_legacy', propose)
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(1)
+        persisted_finalizer.trigger_external_integrations.assert_not_awaited()
+        assert capture.rows[_CAPTURE_ROW][finalization_tasks.PENDING_JOB] == 'job'
+        assert (await _deliver_capture(2)).value == 'completed'
+        assert propose.call_count == 2
+        assert capture.rows[_CAPTURE_ROW][finalization_tasks.PENDING_JOB] is None
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+
+    async def test_capture_precedes_integrations_and_stale_writer_cannot_replace_deleted_task(self, capture):
+        async def integrations(*args, **kwargs):
+            assert capture.rows[_CAPTURE_ROW][finalization_tasks.PENDING_JOB] is None
+            assert len([path for path in capture.rows if path[:3] == _TASK_ROWS]) == 1
+            return []
+
+        persisted_finalizer.trigger_external_integrations.side_effect = integrations
+        assert (await _deliver_capture(1)).value == 'completed'
+        (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
+        del capture.rows[task]
+        # An overlapping worker may still have the pending marker in its local snapshot.
+        assert finalization_tasks.commit_capture('uid', 'capture', 'job', [{'description': 'Book the room'}]) == []
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+
+    @pytest.mark.parametrize('pending', [None, 'earlier-job'])
+    async def test_no_backfill_from_unmarked_or_foreign_notes(self, capture, pending, monkeypatch):
+        row = capture.rows[_CAPTURE_ROW]
+        row.update(status='completed', structured=pc._get_structured.return_value[0].model_dump())
+        if pending:
+            row[finalization_tasks.PENDING_JOB] = pending
+        row['source'] = ConversationSource.desktop
+        propose = MagicMock()
+        monkeypatch.setattr(pc.conversation_capture, 'process_conversation_before_legacy', propose)
+        assert (await _deliver_capture(1)).value == 'completed'
+        propose.assert_not_called()
+        assert not capture.transactions
+        pc._get_structured.assert_not_called()
+
+    @pytest.mark.parametrize('claim_status', ['fenced', 'completed'])
+    async def test_losing_or_completed_fanout_never_captures(self, capture, claim_status):
+        persisted_finalizer.lifecycle_service.claim_finalization_fanout.return_value = {'status': claim_status}
+        assert (await _deliver_capture(1)).value == claim_status
+        assert not capture.transactions
+        persisted_finalizer.trigger_external_integrations.assert_not_awaited()
 
 
 @pytest.mark.anyio
