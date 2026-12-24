@@ -114,6 +114,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+		PartsEnabled:       s.parts,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, logger, store)
