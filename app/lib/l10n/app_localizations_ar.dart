@@ -34,6 +34,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deleteConversationTitle => 'حذف المحادثة؟';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'تُحذف النسخ السحابية من حسابك وجميع أجهزتك المتزامنة. يصبح الحذف نهائيًا عند انتهاء مهلة التراجع.';
+
+  @override
   String get deleteConversationMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت المرتبطة.';
 
   @override

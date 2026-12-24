@@ -277,6 +277,14 @@ count, and is bounded to 10,000 recent UIDs. Every socket still increments
 `omi_live_session_transcript_outcome_total{outcome="no_transcript"}` before
 coalescing; that Prometheus series remains the authoritative outage signal.
 
+### Caller, lane and refusal attribution
+
+- Sum over `engine` and `population` to recover totals from `omi_firestore_billed_{reads,writes}_by_caller_total`.
+- `omi_batch_python_custody_stock{lane}` is a paged lower bound from the last completed serving pass, not a census. Read the instance with the newest `omi_batch_python_custody_stock_observed_at_seconds`.
+- Bounded maintenance scans use `database/guarded_scan.py`: a row that raises or stays due never blocks the rows behind it. `omi_scan_loop_rows_total{loop,outcome}` reports progress; `OMI_GUARDED_SCAN_LEGACY=<loop,...|all>` restores the head-only scan.
+- Each final 503 from `/v2/capture-receipts/upload` logs one `capture_receipt_upload_503` line with a bounded `reason`, `branch` and `memo`.
+- `live_stt_teardown_failure` names which flag failed a live teardown and who closed the socket. `live_stt_local_delivery_death` names the client build, which stays out of metric labels for cardinality.
+
 ### Listen loop health metrics
 
 Four process-level series watch the listen HPA retune (D0b: CPU 55%, socket guards 35 ws and 16 LB requests per pod):

@@ -220,15 +220,15 @@ grep -Fxq '  maxReplicas: 12' <<<"$cutover"
 grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$cutover"
 grep -qF '{name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: "omi-audio-canonical-uc1"}' <<<"$cutover"
 grep -qF '{name: BUCKET_AUDIO_DERIVED, value: "omi-audio-derived-uc1"}' <<<"$cutover"
-grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "0"}' <<<"$cutover"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "25"}' <<<"$cutover"
 fails "regionalRawLiveOptIn must match" "${approved[@]}" --set regionalRawLiveOptIn=false
 fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-audio-derived-uc1
 fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-private-cloud-sync
 fails "regionalRawLivePercent must be" "${approved[@]}" --set regionalRawLivePercent=101
-override="$(render "${approved[@]}" --set speakerLearning.readback=approved --set regionalRawLivePercent=25 \
+override="$(render "${approved[@]}" --set speakerLearning.readback=approved --set regionalRawLivePercent=0 \
   --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
 grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$override"
-grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "25"}' <<<"$override"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "0"}' <<<"$override"
 grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: "https://backend-sync-hhibjajaja-uc.a.run.app"}' <<<"$cutover"
 for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEBHOOKS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do

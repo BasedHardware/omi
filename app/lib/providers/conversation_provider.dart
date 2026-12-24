@@ -2597,14 +2597,18 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (!current()) return;
         await onMergeCompleted(merged.id, ids, merged: merged);
       },
-      onRefresh: (sourcesGone) async {
+      onRefresh: (reason) async {
         if (!current()) return;
+        if (reason == MergeRefreshReason.sourcesReleased) {
+          await _restoreReleasedMergeSources(key, watch, current);
+          if (!current() || _mergeWatchers[key] != watch) return;
+        }
         _mergeWatchers.remove(key);
         mergingConversationIds.removeAll(ids);
         notifyListeners();
         // Do not immediately restore this expired watch through its own
         // refresh. A later resume/manual refresh can retry the saved journal.
-        if (sourcesGone) {
+        if (reason == MergeRefreshReason.sourcesGone) {
           // An older backend supplies no target ID. Even an empty or failed
           // list read must not resurrect sources whose point reads proved 404.
           await _queueConversationPersistence(() async {
@@ -2630,15 +2634,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
             });
           }
         } else {
-          // No target and the sources are still here, not merging: the merge never took. Drop the
-          // journal row so later refreshes do not show these rows as merging again.
-          if (targetId == null && watch.sourcesPresentNotMerging) {
-            await _queueConversationPersistence(() async {
-              if (!current() || _mergeWatchers.containsKey(key)) return;
-              _pendingMerges.remove(key);
-              await _persistMergeWatches();
-            });
-          }
           await _fetchNewConversations(restoreMergeWatches: false);
         }
       },

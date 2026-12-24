@@ -8,6 +8,7 @@
     "transcriptTab": "Transkript",
     "actionItemsTab": "Aufgaben",
     "deleteConversationTitle": "Unterhaltung löschen?",
+    "conversationDeleteCloudWarning": "Cloud-Kopien werden aus deinem Konto und von allen synchronisierten Geräten gelöscht. Sobald „Rückgängig“ verschwindet, ist die Löschung endgültig.",
     "deleteConversationMessage": "Dadurch werden auch zugehörige Erinnerungen, Aufgaben und Audiodateien gelöscht.",
     "confirm": "Bestätigen",
     "cancel": "Abbrechen",

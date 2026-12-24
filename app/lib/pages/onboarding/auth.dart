@@ -67,12 +67,7 @@ class _AuthComponentState extends State<AuthComponent> {
                 child: provider.loading ? const Center(child: OmiSpinner(size: OmiSpinnerSize.small)) : null,
               ),
 
-              // Title text
-              Text(
-                context.l10n.speakTranscribeSummarize,
-                // A 32 pt headline past 1.5x breaks "Transcribe." mid-word; the buttons below carry
-                // the text size instead.
-                textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
+              _SignInTitle(
                 style: TextStyle(
                   color: OmiColors.textPrimary,
                   fontSize: 32,
@@ -80,7 +75,6 @@ class _AuthComponentState extends State<AuthComponent> {
                   height: 1.2,
                   fontFamily: 'Manrope',
                 ),
-                textAlign: TextAlign.center,
               ),
 
               const SizedBox(height: 32),
@@ -238,6 +232,38 @@ class _AuthComponentState extends State<AuthComponent> {
               ),
             ],
           ),
+        );
+      },
+    );
+  }
+}
+
+class _SignInTitle extends StatelessWidget {
+  const _SignInTitle({required this.style});
+
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = context.l10n.speakTranscribeSummarize;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // A fixed 1.5x cap still splits long translations on narrow phones.
+        final painter = TextPainter(
+          text: TextSpan(text: title, style: DefaultTextStyle.of(context).style.merge(style)),
+          textDirection: Directionality.of(context),
+          locale: Localizations.localeOf(context),
+        )..layout();
+        final wordWidth = painter.minIntrinsicWidth;
+        painter.dispose();
+        // Leave one logical pixel for rounding when Flutter shapes the scaled text.
+        final maxScale =
+            wordWidth > 0 && constraints.maxWidth > 1 ? math.min(1.5, (constraints.maxWidth - 1) / wordWidth) : 1.5;
+        return Text(
+          title,
+          style: style,
+          textAlign: TextAlign.center,
+          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: maxScale),
         );
       },
     );

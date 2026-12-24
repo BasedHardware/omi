@@ -173,7 +173,9 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     )
     # Not a required check, so it holds no merge-queue runners (2026-12-16).
     assert "\n  merge_group:" not in trigger
-    assert 'paths:' not in trigger
+    # No ruleset requires it either, so pull requests outside the hermetic scope
+    # start no run (test_main_push_ci_economy.py checks the filter's coverage).
+    assert "    paths:\n      - 'backend/**'\n" in trigger
 
     assert '  scope:\n' in workflow
     scope = workflow.split('  scope:\n', 1)[1].split('\n  hermetic-e2e:\n', 1)[0]

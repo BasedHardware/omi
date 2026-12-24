@@ -1,6 +1,10 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -74,9 +78,43 @@ void main() {
     expect(waits.isWaiting(keys.single), isFalse);
   });
 
-  test('a long offline gap preserves the streak but only another refusal parks the file', () async {
+  test('a 503 after a long offline gap moves only that file to the daily retry', () async {
     var now = DateTime.utc(2026, 12, 1);
-    final waits = RecordingWaitDeferrals(() => now);
+    final expired = <(int, bool)>[];
+    final waits = RecordingWaitDeferrals(() => now)
+      ..onExpired503 = (files, {required parked}) => expired.add((files, parked));
+    const keys = {'wal:one', 'group:session'};
+    await waits.defer(keys, 30);
+    now = now.add(const Duration(hours: 2));
+    await waits.defer(keys, 30);
+    now = now.add(const Duration(seconds: 59));
+    expect(waits.isWaiting('wal:one'), isTrue);
+    now = DateTime.utc(2026, 12, 4);
+    expect(waits.isWaiting('wal:one'), isFalse);
+    await waits.defer(keys, 30);
+    expect(waits.isParked('wal:one'), isFalse);
+    now = now.add(const Duration(hours: 23));
+    expect(waits.isWaiting('wal:one'), isTrue);
+    now = now.add(const Duration(hours: 1));
+    expect(waits.isWaiting('wal:one'), isFalse);
+    await waits.defer(keys, 30);
+    expect(expired, [(1, false)], reason: 'counted once, when it leaves the ordinary backoff');
+    await waits.defer({'wal:one'}, null, park: true);
+    expect(waits.isParked('wal:one'), isTrue);
+    now = now.add(const Duration(days: 1));
+    expect(waits.isWaiting('group:session'), isFalse);
+    expect(waits.isWaiting('wal:two'), isFalse);
+    await waits.clear(keys);
+    expect(waits.hasActiveWaits, isFalse);
+  });
+
+  test('switch off: a 503 after a long offline gap parks the file', () async {
+    WalTemporary503Retry.readFlag = (flag) => flag == WalTemporary503Retry.killSwitchFlag;
+    addTearDown(() => WalTemporary503Retry.readFlag = null);
+    var now = DateTime.utc(2026, 12, 1);
+    final expired = <(int, bool)>[];
+    final waits = RecordingWaitDeferrals(() => now)
+      ..onExpired503 = (files, {required parked}) => expired.add((files, parked));
     const keys = {'wal:one', 'group:session'};
     await waits.defer(keys, 30);
     now = now.add(const Duration(hours: 2));
@@ -88,10 +126,33 @@ void main() {
     await waits.defer(keys, 30);
     now = now.add(const Duration(days: 30));
     expect(waits.isWaiting('wal:one'), isTrue);
+    expect(waits.isParked('wal:one'), isTrue);
+    expect(expired, [(1, true)]);
     expect(waits.isWaiting('group:session'), isFalse);
     expect(waits.isWaiting('wal:two'), isFalse);
     await waits.clear(keys);
     expect(waits.hasActiveWaits, isFalse);
+  });
+
+  test('a park saved by an earlier build stays parked', () async {
+    // A 503 and a privacy refusal that followed a 503 wait saved this same row.
+    final now = DateTime.utc(2026, 12, 10);
+    const file = 'wal:old';
+    String digest(String value) => sha256.convert(utf8.encode(value)).toString();
+    final first = now.subtract(const Duration(days: 6)).millisecondsSinceEpoch;
+    SharedPreferences.setMockInitialValues({
+      'uid': 'first',
+      'recordingCustodyWaitsV2.${digest('first')}': jsonEncode({
+        'owner': 'first',
+        'waits': {
+          digest(file): [-1, 60, first],
+        },
+      }),
+    });
+    await SharedPreferencesUtil.init();
+    final waits = RecordingWaitDeferrals(() => now, persist: true);
+    await waits.defer({file}, 30);
+    expect(waits.isParked(file), isTrue);
   });
 
   test('a daily probe survives restart without reviving old parks or holding siblings', () async {
