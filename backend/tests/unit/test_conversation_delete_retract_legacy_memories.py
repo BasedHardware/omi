@@ -970,3 +970,130 @@ def test_retract_conversation_sourced_memories_retracts_multi_conversation_merge
     assert db.docs[f"users/{UID}/memory_evidence/ev-agent"]["source_state"] == "tombstoned"
     assert db.docs[f"users/{UID}/memory_evidence/ev-b"]["source_state"] == "active"
     assert [m.content for m in canonical_adapter.read_canonical_memories(UID, db_client=db)] == ["User lives in Austin"]
+
+
+def test_get_prompt_data_does_not_repopulate_cache_when_retraction_runs_mid_read(monkeypatch):
+    monkeypatch.delenv(msi.ENV, raising=False)
+    db = _FakeDb()
+    db.docs[("users", UID, "memories", "mem-target")] = _legacy_doc(
+        "mem-target", "User dislikes cilantro", memory_id=CONV_ID
+    )
+    db.docs[("users", UID, "memories", "mem-other")] = _legacy_doc(
+        "mem-other", "User lives in Austin", memory_id=OTHER_CONV_ID
+    )
+    _wire_legacy_history(monkeypatch, db)
+    service = service_mod.MemoryService(db_client=db)
+    _stub_canonical_empty(monkeypatch, service)
+
+    read_calls = 0
+    original_read = service.read
+
+    def counting_read(*args, **kwargs):
+        nonlocal read_calls
+        read_calls += 1
+        return original_read(*args, **kwargs)
+
+    name_calls = 0
+
+    def retracting_get_user_name(uid):
+        nonlocal name_calls
+        name_calls += 1
+        if name_calls == 1:
+            service.retract_conversation_memories(uid, CONV_ID, claim_destructive_gate=False)
+        return "Owner"
+
+    monkeypatch.setattr(service, "read", counting_read)
+    monkeypatch.setattr(llms_memory, "MemoryService", lambda db_client=None: service)
+    monkeypatch.setattr(llms_memory, "get_user_name", retracting_get_user_name)
+
+    llms_memory.clear_prompt_data_cache(UID)
+    try:
+        llms_memory.get_prompt_data(UID)
+        with llms_memory._prompt_data_cache_lock:
+            assert UID not in llms_memory._prompt_data_cache
+
+        _, baseline2, user_made2, generated2 = llms_memory.get_prompt_data(UID)
+        all2 = baseline2 + user_made2 + generated2
+        assert [m.id for m in all2] == ["mem-other"]
+        assert all("User dislikes cilantro" not in m.content for m in all2)
+        assert read_calls == 2
+        with llms_memory._prompt_data_cache_lock:
+            assert UID in llms_memory._prompt_data_cache
+
+        _, baseline3, user_made3, generated3 = llms_memory.get_prompt_data(UID)
+        assert [m.id for m in (baseline3 + user_made3 + generated3)] == ["mem-other"]
+        assert read_calls == 2
+        assert UID not in llms_memory._prompt_data_cache_inflight
+        assert UID not in llms_memory._prompt_data_cache_uid_epoch
+    finally:
+        llms_memory.clear_prompt_data_cache(UID)
+
+
+def test_get_prompt_data_mid_read_clear_all_other_uid_and_error_cleanup(monkeypatch):
+    mem_v1 = MemoryDB(id="mem-v1", uid=UID, content="Old fact", created_at=NOW, updated_at=NOW)
+    mem_v2 = MemoryDB(id="mem-v2", uid=UID, content="New fact", created_at=NOW, updated_at=NOW)
+
+    read_seq = [[mem_v1], [mem_v2], [mem_v2]]
+    read_idx = 0
+    service = MagicMock()
+
+    def fake_read(*args, **kwargs):
+        nonlocal read_idx
+        rows = read_seq[read_idx]
+        read_idx += 1
+        return list(rows)
+
+    service.read.side_effect = fake_read
+    monkeypatch.setattr(llms_memory, "MemoryService", lambda db_client=None: service)
+
+    llms_memory.clear_prompt_data_cache(UID)
+    try:
+        # Subcase A: clear_prompt_data_cache(None) mid-read prevents caching stale data.
+        clear_all_calls = 0
+
+        def clearing_all_get_user_name(_uid):
+            nonlocal clear_all_calls
+            clear_all_calls += 1
+            if clear_all_calls == 1:
+                llms_memory.clear_prompt_data_cache(None)
+            return "Owner"
+
+        monkeypatch.setattr(llms_memory, "get_user_name", clearing_all_get_user_name)
+        llms_memory.get_prompt_data(UID)
+        with llms_memory._prompt_data_cache_lock:
+            assert UID not in llms_memory._prompt_data_cache
+
+        _, baseline, user_made, generated = llms_memory.get_prompt_data(UID)
+        assert [m.id for m in (baseline + user_made + generated)] == ["mem-v2"]
+        with llms_memory._prompt_data_cache_lock:
+            assert UID in llms_memory._prompt_data_cache
+
+        # Subcase B: clearing a different user does not stop UID from caching.
+        llms_memory.clear_prompt_data_cache(UID)
+
+        def clearing_other_get_user_name(_uid):
+            llms_memory.clear_prompt_data_cache("other-uid")
+            return "Owner"
+
+        monkeypatch.setattr(llms_memory, "get_user_name", clearing_other_get_user_name)
+        llms_memory.get_prompt_data(UID)
+        with llms_memory._prompt_data_cache_lock:
+            assert UID in llms_memory._prompt_data_cache
+
+        # Subcase C: exception mid-read leaves cache and tracking maps clean.
+        llms_memory.clear_prompt_data_cache(UID)
+
+        def failing_get_user_name(_uid):
+            raise RuntimeError("boom")
+
+        service.read.side_effect = None
+        service.read.return_value = [mem_v2]
+        monkeypatch.setattr(llms_memory, "get_user_name", failing_get_user_name)
+        with pytest.raises(RuntimeError, match="boom"):
+            llms_memory.get_prompt_data(UID)
+        with llms_memory._prompt_data_cache_lock:
+            assert UID not in llms_memory._prompt_data_cache
+        assert UID not in llms_memory._prompt_data_cache_inflight
+        assert UID not in llms_memory._prompt_data_cache_uid_epoch
+    finally:
+        llms_memory.clear_prompt_data_cache(UID)
