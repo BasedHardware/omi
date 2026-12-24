@@ -154,6 +154,7 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
             return False
         processed = set(row.get('processed_paths') or [])
         pending = False
+        deletion_pending = False
         for name in sorted(set(plan) | set(receipts)):
             scope = Operation(
                 uid,
@@ -226,8 +227,8 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                         )
                         # VAD may have rebound this piece, or the target may have been deleted since planning.
                         if await run_blocking(db_executor, capture_deletion_fence.pending, uid, row, meta, context):
-                            pending = True
-                            continue
+                            deletion_pending = True
+                            break
                         coverage_state = (
                             await run_blocking(db_executor, piece_state, uid, segment_path, meta, context)
                             if not cached_result
@@ -366,7 +367,8 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                     if not ok and await run_blocking(
                         db_executor, capture_deletion_fence.pending, uid, row, meta, context
                     ):
-                        return False
+                        deletion_pending = True
+                        break
                     if attempt == 2:
                         record_reconciliation('redispatched', snapshot.id, name)
                     if errors or outcome.get('cap_held') or outcome.get('recovery_ambiguous'):
@@ -419,6 +421,10 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
             finalized.update(ready)
             if not await _save(uid, snapshot, row, {'finalized_paths': sorted(finalized)}):
                 return False
+        if deletion_pending:
+            # The saved plan cannot rebind this piece on retry. Leave its source
+            # intact and let the owner proceed after finalizing completed siblings.
+            raise HeldAdmissionDeferred('capture_deletion_pending')
         if pending:
             return False
         failed = any(r.get('state') == 'failed_reconciliation' for r in receipts.values())

@@ -967,7 +967,8 @@ async def test_deletion_during_legacy_stt_keeps_hold_and_provider_checkpoint(sta
 
     monkeypatch.setattr(recovery.capture_deletion_fence, 'pending', lambda *a: deleted)
     monkeypatch.setattr(recovery, 'process_segment', superseded)
-    assert not await recovery._recover_row('synthetic', state.snapshot, state.row)
+    with pytest.raises(recovery.HeldAdmissionDeferred, match='capture_deletion_pending'):
+        await recovery._recover_row('synthetic', state.snapshot, state.row)
     assert state.row['piece_receipts']['1792152000.wav']['state'] == 'dispatched'
     assert state.row['state'] == 'held' and 'finalized' not in state.row
     recovery.record_usage.assert_not_called()

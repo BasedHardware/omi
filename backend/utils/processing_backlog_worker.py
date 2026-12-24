@@ -218,7 +218,8 @@ async def _process(uid, item) -> AttemptOutcome:
         if not funded_processing.enabled(uid, 'batch'):
             return AttemptOutcome.RETRY
         return await run_blocking(postprocess_executor, _process_text, uid, item['id'])
-    snap = await run_blocking(db_executor, cap_hold.holds(uid).document(item['id']).get)
+    hold_ref = cap_hold.holds(uid).document(item['id'])
+    snap = await run_blocking(db_executor, hold_ref.get)
     if not snap.exists or (snap.to_dict() or {}).get('state') == 'purged':
         return AttemptOutcome.COMPLETE
     if backlog_release.source.get() is not None and _legacy_started(snap.to_dict() or {}):
@@ -233,9 +234,13 @@ async def _process(uid, item) -> AttemptOutcome:
             # A prior handoff can commit before the hold checkpoint. Keep its debit,
             # but never let an unowned hold starve the rest of the owner's choice.
             try:
-                admitted = _legacy_started(snap.to_dict() or {}) or await run_blocking(
-                    db_executor, cap_hold_reservations.admission_exists, uid, item['id']
-                )
+                # Earlier pieces may have spent their reservation since the claim.
+                fresh = (await run_blocking(db_executor, hold_ref.get)).to_dict() or {}
+                if fresh.get('state') != 'held':
+                    return AttemptOutcome.RETRY
+                if _legacy_started(fresh) or fresh.get('piece_ingests'):
+                    return AttemptOutcome.DEFERRED
+                admitted = await run_blocking(db_executor, cap_hold_reservations.admission_exists, uid, item['id'])
             except Exception as exc:
                 logger.warning(
                     'event=processing_backlog outcome=receipt_unavailable exception_type=%s', type(exc).__name__
