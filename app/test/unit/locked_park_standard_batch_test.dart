@@ -349,4 +349,50 @@ void main() {
     expect(park.blocker, isNull);
     expect(park.parked, isTrue);
   });
+
+  test('frames arriving during native park handoff are sealed to disk before native ownership begins', () async {
+    emit(20, 1);
+    await world.settle();
+    _mark(pendant.id, 10, nextSeq - 1);
+    await world.settle();
+
+    // Emit additional live frames into Dart right as enterLockedPark IPC runs (after the pre-seal cut).
+    nativeReply = (_) {
+      emit(10, 7);
+      return true;
+    };
+
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    await until(() => world.controller.lockedUplinkParkForTesting.nativeActive);
+    expect(world.controller.lockedUplinkParkForTesting.nativeActive, isTrue);
+    expect(PendantRingCustody.shared.nativeOwnsLive(pendant.id), isTrue);
+
+    // The frames emitted during the IPC await must already be sealed into a durable WAL file on disk.
+    final walFiles = directory.listSync().whereType<File>().where((f) => f.path.endsWith('.bin')).toList();
+    expect(walFiles.any((f) => _fills(f).contains(7)), isTrue,
+        reason: 'in-flight Dart frames must not remain unsealed in memory during native park');
+  });
+
+  test('unlocking during the post-accept seal rolls back native park cleanly', () async {
+    emit(20, 1);
+    await world.settle();
+    _mark(pendant.id, 10, nextSeq - 1);
+    await world.settle();
+
+    nativeReply = (_) {
+      emit(5, 9);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      return true;
+    };
+
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    await until(() => nativeCalls.contains('exitLockedPark'));
+    await world.settle();
+
+    expect(nativeCalls, containsAllInOrder(['enterLockedPark', 'exitLockedPark']));
+    expect(world.controller.lockedUplinkParkForTesting.nativeActive, isFalse);
+    expect(PendantRingCustody.shared.nativeOwnsLive(pendant.id), isFalse);
+  });
 }

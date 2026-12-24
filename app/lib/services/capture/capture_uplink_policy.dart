@@ -431,6 +431,26 @@ extension _CaptureUplinkPolicy on CaptureController {
         if (Platform.isIOS && idTokenMatchesOwner(_preferences.authToken, uid)) 'token': _preferences.authToken,
       });
       if (accepted == true) {
+        // Seal any live Dart frames that arrived during the first seal/flush/IPC await.
+        // Native already owns new BLE audio, so the Dart tail is bounded and cannot chase a moving head.
+        try {
+          await phone.sealForRouteChange();
+          await custody.flush();
+        } catch (error) {
+          Logger.debug('[Capture] post-accept native park seal failed: ${error.runtimeType}');
+          try {
+            await _exitNativePark();
+          } catch (_) {}
+          recordFallback(
+              const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.recovered));
+          return refusedForNow('error');
+        }
+        if (!current() || (!LockedParkV2.enabled && !eligible())) {
+          try {
+            await _exitNativePark();
+          } catch (_) {}
+          return _nativeParkRefused('session');
+        }
         custody.beginNativeLive(device.id);
         _markLockedUplinkPark('native_accepted');
         return true;

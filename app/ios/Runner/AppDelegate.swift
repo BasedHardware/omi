@@ -196,6 +196,14 @@ final class QuickActionsIconPatcher: NSObject {
       name: UIDevice.batteryStateDidChangeNotification, object: nil
     )
     NotificationCenter.default.addObserver(
+      self, selector: #selector(enableBackgroundBatteryMonitoring),
+      name: UIApplication.didEnterBackgroundNotification, object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(disableBackgroundBatteryMonitoring),
+      name: UIApplication.willEnterForegroundNotification, object: nil
+    )
+    NotificationCenter.default.addObserver(
       self, selector: #selector(recordMemoryWarning),
       name: UIApplication.didReceiveMemoryWarningNotification, object: nil
     )
@@ -482,7 +490,10 @@ final class QuickActionsIconPatcher: NSObject {
           }
           if call.method == "exitLockedPark" {
               let files = OmiBleManager.shared.exitLockedPark()
-              UIDevice.current.isBatteryMonitoringEnabled = false
+              if UIApplication.shared.applicationState != .background {
+                  UIDevice.current.isBatteryMonitoringEnabled = false
+                  self?.phoneBatteryState = .unknown
+              }
               result(files.map { file in
                   let receipt = file.appendingPathExtension("uploaded.json")
                   return ["path": file.path, "receipt": (try? String(contentsOf: receipt, encoding: .utf8)) ?? ""]
@@ -608,8 +619,9 @@ final class QuickActionsIconPatcher: NSObject {
         speechHandler.handle(call, result: result)
     }
 
-    // `read` is a snapshot and restores monitoring, so telemetry cannot leave it enabled. Only a
-    // native park keeps it on; `onBatteryStateChanged` then reports the charger to Dart.
+    // `read` is a snapshot and restores monitoring, so foreground telemetry cannot leave it enabled.
+    // While backgrounded (or in native park), monitoring stays on so `onBatteryStateChanged` delivers
+    // both plug-in and unplug edges to BacklogPacing even if native park is disabled or refused.
     phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
     phoneBatteryChannel?.setMethodCallHandler { [weak self] call, result in
         if call.method == "cpuMillis" {
@@ -1005,6 +1017,19 @@ final class QuickActionsIconPatcher: NSObject {
     OmiBluetoothLaunchDiagnostics.record("foreground")
     super.applicationWillEnterForeground(application)
     OmiBleManager.shared.reconnectStalePeripherals()
+  }
+
+  @objc private func enableBackgroundBatteryMonitoring() {
+    let device = UIDevice.current
+    if !device.isBatteryMonitoringEnabled {
+      device.isBatteryMonitoringEnabled = true
+      phoneBatteryState = device.batteryState
+    }
+  }
+
+  @objc private func disableBackgroundBatteryMonitoring() {
+    UIDevice.current.isBatteryMonitoringEnabled = false
+    phoneBatteryState = .unknown
   }
 
   @objc private func phoneBatteryStateChanged() {

@@ -66,6 +66,7 @@ class BacklogPacing {
   /// The last charging state the phone reported, by [onBatteryStateChanged] or a read. A failed read
   /// keeps it. Null until the first report.
   bool? _charging;
+  bool _chargingFromEvent = false;
   DateTime? _readAt;
   Future<Map<String, Object?>?>? _reading;
   DateTime? _pacedSince;
@@ -91,15 +92,19 @@ class BacklogPacing {
     if (charging is! bool) return;
     final started = charging && (changed || _charging == false);
     _charging = charging;
+    _chargingFromEvent = changed;
     if (started) onChargingStarted?.call();
   }
 
   /// Decides whether a background backlog pass should drain only recent audio. [retentionRisk] means
   /// storage may refuse new audio, so the backlog must be freed now. Reads the native battery snapshot
-  /// at most once per [readInterval]; a phone that never reported its charging state is not paced.
+  /// at most once per [readInterval]; when a cached read (not a live event) said charging under
+  /// unplugged pacing, re-reads immediately so an unplug cannot admit an unpaced backlog drain.
   Future<bool> shouldPace({required bool foreground, required bool retentionRisk}) async {
     if (foreground || retentionRisk) return _end();
-    final snapshot = await _currentSnapshot();
+    final snapshot = await _currentSnapshot(
+      force: _charging == true && !_chargingFromEvent && _paceUnplugged(),
+    );
     if (_charging == true) return _end();
     if (_charging == false && _paceUnplugged()) {
       _end();
@@ -122,7 +127,10 @@ class BacklogPacing {
   }
 
   /// Ends pacing and its deferral stretch (foreground return, account change).
-  void end() => _end();
+  void end() {
+    _chargingFromEvent = false;
+    _end();
+  }
 
   bool _end() {
     _pacedSince = null;
@@ -130,10 +138,10 @@ class BacklogPacing {
     return _active = false;
   }
 
-  Future<Map<String, Object?>?> _currentSnapshot() {
+  Future<Map<String, Object?>?> _currentSnapshot({bool force = false}) {
     final readAt = _readAt;
     final now = _clock();
-    if (readAt != null && now.difference(readAt) < readInterval && now.difference(readAt) >= Duration.zero) {
+    if (!force && readAt != null && now.difference(readAt) < readInterval && now.difference(readAt) >= Duration.zero) {
       return Future.value(_snapshot);
     }
     final inFlight = _reading;
@@ -174,6 +182,7 @@ class BacklogPacing {
     _readAt = null;
     _reading = null;
     _charging = null;
+    _chargingFromEvent = false;
     onChargingStarted = null;
     _end();
   }

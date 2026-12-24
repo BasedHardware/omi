@@ -301,6 +301,20 @@ void main() {
       expect(h.reads, 1);
     });
 
+    test('a cached charging read re-reads inside 60 s so unplugging paces immediately', () async {
+      final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(charging: true, thermal: 'nominal');
+      expect(await h.background(), isFalse);
+      expect(h.reads, 1);
+
+      // Unplugged 10 s later with no platform event: must re-read and pace immediately.
+      h
+        ..snapshot = _snapshot(charging: false, thermal: 'nominal')
+        ..advance(const Duration(seconds: 10));
+      expect(await h.background(), isTrue);
+      expect(h.reads, 2);
+      expect(h.pacing.charging, isFalse);
+    });
+
     test('the production reader treats a missing plugin as no snapshot', () async {
       final pacing = BacklogPacing();
       expect(await pacing.shouldPace(foreground: false, retentionRisk: false), isFalse);
