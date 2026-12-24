@@ -9,7 +9,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -55,7 +54,11 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 			return err
 		}
 		if blocked {
-			return queue.ErrErased
+			owner, final, err := pg.SessionCaptureRefusal(ctx, tx, uid, spans, gap)
+			if err != nil {
+				return err
+			}
+			return session.PrivacyRefusal(owner, final)
 		}
 		return upload()
 	})

@@ -49,6 +49,13 @@ const eligible = `c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
         AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL
         AND c.attempts < $6 AND (c.state='pending' OR c.lease_until<=statement_timestamp())`
 
+// claimable is everything a claim requires of a seed chunk, over c (chunk), s (session) and t
+// (queue_tenants): $1 route, $3 longest chunk, $6 attempt cap. The claim and the oldest-ready-age
+// sample (AgeSample) share it, so a chunk nobody can claim is never reported as ready.
+const claimable = `s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligible + `
+          AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+          AND (($1<>'gpu' AND NOT ` + failedOnce + `) OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))`
+
 // The three disjoint updates use session_compute_reclaim, session_unfunded_expiry
 // and session_claim_attempts. Keep the same snapshot and clock as the claim.
 const expireClaims = `WITH expired_lease AS (
@@ -124,9 +131,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
         SELECT c.uid,c.session_id,c.kind, CASE WHEN s.kind='native_record' THEN (` + openRecording + ` FOR SHARE) END AS generation,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
           t.entitlement_check_at IS NOT NULL AS held
         FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=c.uid COLLATE "default"
-        WHERE s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligible + `
-          AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-          AND (($1<>'gpu' AND NOT ` + failedOnce + `) OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
+        WHERE ` + claimable + onlyFresh + `
         ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
         FOR UPDATE OF c SKIP LOCKED
     ), candidates AS (
@@ -310,15 +315,19 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 		return "", err
 	}
 	var state session.State
+	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
         state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
         ready_at=statement_timestamp()+`+gpuBackoff+`
         FROM sessions s
         WHERE c.route='gpu' AND `+liveComputeReservation+`
-        RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state)
+        RETURNING c.state,c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state, &seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
+	}
+	if err == nil && state == session.Failed {
+		s.observeAudio(AudioEvent{Kind: "failed", Seconds: seconds})
 	}
 	return state, err
 }
