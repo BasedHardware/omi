@@ -10,7 +10,9 @@ from utils.task_intelligence.conversation_capture import canonical_conversation_
 def prepare_tasks(uid, conversation):
     now = datetime.now(timezone.utc)
     tasks = action_items_for_write(uid, conversation, now, canonical_conversation_fields)
+    said = utc(conversation.finished_at) or now
     for task in tasks:
+        task['created_at'] = min(utc(task.get('created_at')) or now, said)  # An old commitment must not look new.
         due = utc(task.get('due_at'))
         if due and due > now:
             task['held_due_at'] = due

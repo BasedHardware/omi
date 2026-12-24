@@ -568,6 +568,10 @@ def test_a_card_that_waits_for_another_recording_is_asked_about_too():
     client = store(card_row=card(v3_recording_ids=['rec', 'rec2'], **RECENT))
     client.rows[OTHER] = recording()
     left(client, 'too_recent', recent=1)
+    report = go(client, apply=False)
+    assert {key: n for key, n in report.items() if key.startswith('cards_left_') and n} == {
+        'cards_left_other_recording_failed': 1
+    }
 
 
 def test_the_cost_limit_stops_before_the_recording_that_would_pass_it(settings):

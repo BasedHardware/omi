@@ -260,8 +260,8 @@ def repair_in_transaction(
         left['cards'] = len(failed)
         left.update({key: value for key, value in totals.items() if key.startswith('cards_left_')})
         # One reason per card, so the counts add up.
-        for found in why.values():
-            left['cards_left_' + next((r for r in OUTSIDE if r in found), 'with_another_card')] += 1
+        for cid in patches:
+            left['cards_left_' + next((r for r in OUTSIDE if r in why[cid]), 'with_another_card')] += 1
         return 'skipped_outside_message', left, {}
     if budget is not None and micro_usd > budget:
         return 'over_budget', Counter(), {}

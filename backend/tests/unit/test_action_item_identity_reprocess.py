@@ -948,6 +948,7 @@ def test_quiet_tasks_stay_local_on_retry_and_scheduled_refresh(world, app):
     old = future - timedelta(days=5)
     card = _conversation(cid, [_item(BUDGET, future), _item(VENUE, old)])
     card.v3_quiet_repair = True
+    card.finished_at = old
     source = f'users/{UID}/conversations/{cid}'
     world.store.docs[source] = {'v3_quiet_repair': True}
     tasks = quiet_repair.prepare_tasks(UID, card)
@@ -957,6 +958,7 @@ def test_quiet_tasks_stay_local_on_retry_and_scheduled_refresh(world, app):
     key = world.ids()[BUDGET]
     row = world.store.tasks()[key]
     assert 'due_at' not in row and row['held_due_at'] == future
+    assert row['created_at'] == old  # The day it was said, so an old commitment does not look new.
     assert world.store.tasks()[world.ids()[VENUE]]['due_at'] == old
     assert 'held_due_at' not in action_items_db.get_action_item(UID, key)
     row['description'] = NOTES
