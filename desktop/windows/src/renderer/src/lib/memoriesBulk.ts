@@ -21,6 +21,8 @@ async function waitInterruptible(ms: number, shouldStop?: () => boolean): Promis
 export type MemoriesResponse = { data: unknown; headers?: Record<string, unknown> }
 
 export type FetchMemoriesOptions = {
+  /** Automatic cleanup must never plan deletions from a partial snapshot. */
+  requireComplete?: boolean
   /** Route used by the explicit history reader when the caller needs ledger rows. */
   path?: '/v3/memories' | '/v3/memories/ledger-history'
 }
@@ -50,8 +52,26 @@ export function nextMemoryCursor(response: MemoriesResponse): string | undefined
   return headerValue(response.headers, MEMORY_NEXT_CURSOR_HEADER)
 }
 
+// A malformed completeness flag cannot prove a page is complete.
+function flagged(response: MemoriesResponse, name: string): boolean {
+  return Object.entries(response.headers ?? {}).some(
+    ([key, value]) =>
+      key.toLowerCase() === name &&
+      (typeof value !== 'string' || value.trim().toLowerCase() !== 'false')
+  )
+}
+
 export function listTruncatedFromResponse(response: MemoriesResponse): boolean {
-  return headerValue(response.headers, MEMORY_LIST_TRUNCATED_HEADER)?.toLowerCase() === 'true'
+  return flagged(response, MEMORY_LIST_TRUNCATED_HEADER)
+}
+
+export function incompleteConversationPage(response: MemoriesResponse, limit: number): boolean {
+  return (
+    listTruncatedFromResponse(response) ||
+    !Array.isArray(response.data) ||
+    (response.data.length < limit &&
+      (flagged(response, 'x-omi-has-more') || !!headerValue(response.headers, 'x-omi-next-cursor')))
+  )
 }
 
 // Page through every memory. GET /v3/memories clamps `limit` to at most 500
@@ -85,9 +105,38 @@ export async function fetchAllMemoriesPaged(
     const nextCursor = nextMemoryCursor(r)
     const lastTruncated = listTruncatedFromResponse(r)
     const page = (Array.isArray(r.data) ? r.data : (r.data?.memories ?? [])) as Memory[]
+    if (options.requireComplete) {
+      if (
+        r.status !== 200 ||
+        !Array.isArray(r.data) ||
+        lastTruncated ||
+        (!nextCursor && flagged(r, 'x-omi-has-more')) ||
+        (nextCursor && nextCursor === cursor)
+      )
+        throw new Error(MEMORY_TRUNCATED_MESSAGE)
+    }
     pageCount++
     let added = 0
     for (const m of page) {
+      if (
+        options.requireComplete &&
+        (!m ||
+          typeof m.id !== 'string' ||
+          !m.id.trim() ||
+          byId.has(m.id) ||
+          m.is_locked !== false ||
+          typeof m.uid !== 'string' ||
+          !m.uid.trim() ||
+          typeof m.created_at !== 'string' ||
+          !Number.isFinite(Date.parse(m.created_at)) ||
+          typeof m.updated_at !== 'string' ||
+          !Number.isFinite(Date.parse(m.updated_at)) ||
+          typeof m.content !== 'string' ||
+          !m.content.trim() ||
+          (m.tags != null &&
+            (!Array.isArray(m.tags) || m.tags.some((tag) => typeof tag !== 'string'))))
+      )
+        throw new Error('Incomplete memory row during cleanup')
       if (m.id && !byId.has(m.id)) {
         byId.set(m.id, m)
         added++
@@ -105,6 +154,8 @@ export async function fetchAllMemoriesPaged(
       cursor = nextCursor
       continue
     }
+    // A cursor walk ends with the first complete response without a next cursor.
+    if (options.requireComplete && cursor) break
     if (page.length === 0 || added === 0) {
       // Only the LAST response's flag matters: in offset mode a truncated page
       // still advances by rows received, so a later complete page recovers and
@@ -188,7 +239,12 @@ export async function deleteMemoriesPaced(
       try {
         // __noRetry: this loop owns 429 handling, so the axios interceptor's
         // short backoff doesn't fight the hourly rate window.
-        await omiApi.delete(`/v3/memories/${id}`, { ...({ __noRetry: true } as object) })
+        await omiApi.delete(`/v3/memories/${id}`, {
+          ...({
+            __noRetry: true,
+            __canSend: shouldStop ? () => !shouldStop() : undefined
+          } as object)
+        })
         ok = true
         break
       } catch (e) {

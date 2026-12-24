@@ -10,6 +10,7 @@ import {
 } from 'electron'
 import { join } from 'path'
 import { appendFileSync } from 'fs'
+import { exposeListHeaders } from './listHeaders'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { supportsMica } from './windowsVersion'
 import { defaultOzonePlatform } from './linuxCompositor'
@@ -727,6 +728,7 @@ app.whenReady().then(async () => {
       'access-control-allow-headers': ['authorization, content-type, *'],
       'access-control-allow-methods': ['GET, POST, PUT, PATCH, DELETE, OPTIONS']
     }
+    exposeListHeaders(details.method, details.url, responseHeaders)
     // Preflight gotcha (surfaces only with webSecurity ON): a CORS preflight
     // OPTIONS must get a 2xx carrying the allow-* headers or the browser blocks
     // the real request. The Omi API may not answer OPTIONS with a success + these

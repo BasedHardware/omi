@@ -10,6 +10,9 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import { omiApi } from '../lib/apiClient'
+import { auth } from '../lib/firebase'
+import { incompleteConversationPage } from '../lib/memoriesBulk'
+import { toast } from '../lib/toast'
 import {
   conversationsCache,
   subscribeConversations,
@@ -142,6 +145,7 @@ export function Conversations(): React.JSX.Element {
   // state is read, so the list paints last-known rows immediately on app restart
   // instead of a spinner. The revalidating fetch still runs (silently) below.
   hydrateConversationsFromDisk()
+  const [rowsOwner, setRowsOwner] = useState(getCacheUid)
   const [rows, setRows] = useState<ConversationRow[]>(conversationsCache.rows ?? [])
   // Show the loading state only when there is genuinely nothing to paint. When a
   // snapshot (or an in-session warm cache) already has rows, skip the spinner.
@@ -159,19 +163,18 @@ export function Conversations(): React.JSX.Element {
   const [deleting, setDeleting] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<{
     ids: string[]
-    timeout: number
-    // The full rows removed optimistically, so Undo can restore them exactly.
+    owner: string
     removed: ConversationRow[]
   } | null>(null)
   const pendingTimeoutRef = useRef<number | null>(null)
-  // Ids optimistically hidden from the list while a cloud mutation is in flight
-  // (delete undo-window, merge). loadAll() filters these out so an interleaved cloud
-  // refetch can't re-add a row we've already removed; the id is dropped once the
-  // server reconciles (delete committed / merge landed) or the user hits Undo.
+  // Merge originals stay suppressed until a cloud refresh confirms the merge.
   const suppressedIdsRef = useRef<Set<string>>(new Set())
   // Monotonic generation of loadAll() calls — a superseded (stale) fetch must not
   // overwrite fresher rows (fixes the concurrent-refetch clobber).
   const loadGenRef = useRef(0)
+  // Keep deletion outcomes for the latest in-flight GET. Reconcile just the
+  // affected IDs so that fresh rows and edits in that response still land.
+  const loadDeletes = useRef(new Map<string, ConversationRow | null>())
   // Generation + timer for the post-merge poll, so a new merge (or unmount) cancels
   // an in-flight poll and its pending setTimeout.
   const mergePollGenRef = useRef(0)
@@ -186,30 +189,58 @@ export function Conversations(): React.JSX.Element {
   const [folderDialog, setFolderDialog] = useState<{ folder?: ConversationFolder } | null>(null)
   const [mergeOpen, setMergeOpen] = useState(false)
 
+  // Cleanup timers + stop the merge poll on unmount (avoids setState-after-unmount).
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (pendingTimeoutRef.current) clearTimeout(pendingTimeoutRef.current)
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
+    }
+  }, [])
+
   // Folder/starred/date filters are applied SERVER-SIDE (the /v1/conversations
   // query supports them, so cloud pagination stays correct); type + search stay
   // client-side over the merged rows.
   const loadAll = useCallback(
     async (showLoading = false): Promise<Set<string> | null> => {
       const gen = ++loadGenRef.current
+      loadDeletes.current.clear()
       // The account this fetch belongs to; re-checked before committing so a fetch
       // that resolves after an account switch can't publish A's rows under B.
       const originUid = getCacheUid()
+      const session = auth.currentUser
+      const current = (): boolean =>
+        mountedRef.current &&
+        shouldCommit(gen, loadGenRef.current) &&
+        auth.currentUser === session &&
+        session?.uid === originUid &&
+        getCacheUid() === originUid
+      if (!current()) return null
       if (showLoading) setLoading(true)
       conversationsCache.error = null
       setError(null)
       const out: ConversationRow[] = []
       let cloudLite: CloudConversationLite[] = []
+      let partial = false
       // Null unless the cloud fetch succeeds; the merge poll only trusts a real
       // fetch to decide whether the originals are gone.
       let cloudIds: Set<string> | null = null
       try {
-        const r = await omiApi.get<CloudConversation[]>('/v1/conversations', {
-          params: buildConversationQuery(folderFilter, dateRange)
-        })
+        const params = buildConversationQuery(folderFilter, dateRange)
+        const r = await omiApi.get<CloudConversation[]>('/v1/conversations', { params })
+        if (!current()) return null
+        partial = r.status === 206 || incompleteConversationPage(r, Number(params.limit))
+        // A prefix cannot replace a complete snapshot or establish missing rows.
+        if (partial && !showLoading && !isDefaultView(folderFilter, dateRange)) {
+          setLoading(false)
+          return null
+        }
         const list = Array.isArray(r.data) ? r.data : []
-        cloudLite = list
-        cloudIds = new Set(list.map((c) => c.id))
+        if (!partial) {
+          cloudLite = list
+          cloudIds = new Set(list.map((c) => c.id))
+        }
         for (const c of list) {
           const created = c.created_at ? new Date(c.created_at).getTime() : 0
           out.push({
@@ -228,6 +259,7 @@ export function Conversations(): React.JSX.Element {
           })
         }
       } catch (e) {
+        if (!current()) return null
         const msg = (e as Error).message
         conversationsCache.error = msg
         setError(msg)
@@ -236,10 +268,10 @@ export function Conversations(): React.JSX.Element {
         // Reconcile: rows still awaiting sync whose cloud twin has now appeared
         // (same started_at/finished_at we posted) are adopted as done — this is
         // what dissolves a "Sync pending" row into its cloud conversation.
-        const localRows = reconcileSyncedLocals(
-          await window.omi.listLocalConversations(),
-          cloudLite,
-          (id, patch) => window.omi.updateLocalConversationSync(id, patch)
+        const local = await window.omi.listLocalConversations()
+        if (!current()) return null
+        const localRows = reconcileSyncedLocals(local, cloudLite, (id, patch) =>
+          window.omi.updateLocalConversationSync(id, patch)
         )
         setLocals(localRows)
         // Synced rows whose cloud twin is in this fetch are hidden (the cloud row
@@ -247,29 +279,29 @@ export function Conversations(): React.JSX.Element {
         const cloudIds = new Set(cloudLite.map((c) => c.id))
         for (const c of hideSyncedLocals(localRows, cloudIds)) out.push(localToRow(c))
         // Opportunistic retry of rows still waiting (throttled inside; serial).
-        void retryUnsyncedConversations(localRows).then((anyDone) => {
-          if (anyDone) refreshCloudConversations()
-        })
+        if (!partial)
+          void retryUnsyncedConversations(localRows).then((anyDone) => {
+            if (anyDone && current()) refreshCloudConversations()
+          })
       } catch (e) {
         console.error('Failed to load local conversations:', e)
       }
+      if (!current()) return null
       // Drop optimistic pendings the backend has now produced, then fold the rest in
       // at the top so a just-finalized conversation shows instantly.
-      reconcilePending(out.filter((r) => r.source === 'cloud'))
-      // Hide any rows a concurrent cloud mutation has optimistically removed (delete
-      // undo-window / merge) so this fetch can't resurrect them.
-      const merged = removeRows(
+      if (!partial) reconcilePending(out.filter((r) => r.source === 'cloud'))
+      // Hide the originals until an in-flight merge is confirmed.
+      let merged = removeRows(
         [...getPendingConversations(), ...out].sort((a, b) => b.sortAt - a.sortAt),
         suppressedIdsRef.current
       )
-      // A superseded fetch (a newer loadAll already started) must not overwrite the
-      // fresher state — but still return its cloud ids so a caller can inspect them.
-      if (!shouldCommit(gen, loadGenRef.current)) return cloudIds
-      // Account-switch guard: if the signed-in account changed while this fetch was
-      // in flight, drop the result entirely — teardown already purged the outgoing
-      // account, and committing here would repopulate its conversations (in memory
-      // AND in the per-uid disk snapshot) under the new account's uid.
-      if (getCacheUid() !== originUid) return cloudIds
+      if (partial && isDefaultView(folderFilter, dateRange)) {
+        // Keep the latest complete versions, adding only previously unseen rows.
+        merged = restoreRows(conversationsCache.rows ?? [], merged)
+      }
+      for (const [id, failed] of loadDeletes.current) {
+        merged = failed ? restoreRows(merged, [failed]) : removeRows(merged, [id])
+      }
       // Cache-first resilience: a SILENT revalidation whose cloud fetch failed
       // (offline cold start, transient blip) must not wipe the already-shown
       // default-view rows — a hydrated cold-start snapshot or a prior load — down to
@@ -277,7 +309,7 @@ export function Conversations(): React.JSX.Element {
       // first). An explicit loading fetch (true cold start / filter change) still
       // commits its result, and a new local recording still surfaces via the
       // subscribeConversations live-refresh path.
-      const cloudFailed = cloudIds === null
+      const cloudFailed = !partial && cloudIds === null
       if (
         cloudFailed &&
         !showLoading &&
@@ -292,6 +324,7 @@ export function Conversations(): React.JSX.Element {
         publishConversationsCache(merged)
         conversationsCache.loaded = true
       }
+      setRowsOwner(originUid)
       setRows(merged)
       setLoading(false)
       return cloudIds
@@ -366,10 +399,18 @@ export function Conversations(): React.JSX.Element {
       // invalidateConversationsCache, so guard it too — otherwise a switch would
       // merge A's still-in-state cloud rows and persist them under B).
       const originUid = getCacheUid()
+      const session = auth.currentUser
       window.omi
         .listLocalConversations()
         .then((freshLocals) => {
-          if (cancelled || getCacheUid() !== originUid) return
+          if (
+            cancelled ||
+            auth.currentUser !== session ||
+            session?.uid !== originUid ||
+            getCacheUid() !== originUid ||
+            rowsOwner !== originUid
+          )
+            return
           setLocals(freshLocals)
           setRows((prev) => {
             const cloud = prev.filter((r) => r.source === 'cloud' && !r.pending)
@@ -391,7 +432,7 @@ export function Conversations(): React.JSX.Element {
       cancelled = true
       unsubscribe()
     }
-  }, [folderFilter, dateRange, panelIsActive])
+  }, [folderFilter, dateRange, panelIsActive, rowsOwner])
 
   // Legacy local-only recordings eligible for backfill; recomputed only when the
   // local set actually changes.
@@ -401,7 +442,20 @@ export function Conversations(): React.JSX.Element {
     () => ({ folder: folderFilter, type, query, dateRange }),
     [folderFilter, type, query, dateRange]
   )
-  const visible = useMemo(() => applyFilters(rows, filters), [rows, filters])
+  // Hide pending deletes only in the view. A refresh can still update their
+  // titles and other fields while Undo or the server response is outstanding.
+  const session = auth.currentUser
+  const owner = session?.uid === getCacheUid() ? session.uid : null
+  const visible = useMemo(
+    () =>
+      owner && rowsOwner === owner
+        ? applyFilters(
+            pendingDelete?.owner === owner ? removeRows(rows, pendingDelete.ids) : rows,
+            filters
+          )
+        : [],
+    [rows, filters, pendingDelete, rowsOwner, owner]
+  )
   const sections = useMemo(() => groupConversationsByDate(visible), [visible])
   const anyFilter = hasActiveFilters(filters)
 
@@ -437,85 +491,119 @@ export function Conversations(): React.JSX.Element {
 
   // --- Row mutations (optimistic; revert on error) ---
 
-  const patchRow = (id: string, patch: Partial<ConversationRow>): void => {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
+  // Partial refreshes and delete rollback both read the shared snapshot.
+  // Update the same field there and in the view, leaving newer edits intact.
+  const patchRow = <K extends 'starred' | 'folderId' | 'title'>(
+    row: ConversationRow,
+    key: K,
+    value: ConversationRow[K]
+  ): (() => void) => {
+    const apply = (rollback: boolean): void => {
+      if (!owner || owner !== getCacheUid() || auth.currentUser !== session) return
+      const update = (rows: ConversationRow[]): ConversationRow[] =>
+        rows.map((r) =>
+          r.id === row.id && (!rollback || r[key] === value)
+            ? { ...r, [key]: rollback ? row[key] : value }
+            : r
+        )
+      if (mountedRef.current) setRows(update)
+      if (conversationsCache.rows) publishConversationsCache(update(conversationsCache.rows))
+    }
+    apply(false)
+    return () => apply(true)
   }
 
   const handleStar = (row: ConversationRow, next: boolean): void => {
-    patchRow(row.id, { starred: next })
-    void setConversationStarred(row.id, next).catch(() => {
-      patchRow(row.id, { starred: !next }) // revert
-    })
+    const revert = patchRow(row, 'starred', next)
+    void setConversationStarred(row.id, next).catch(revert)
   }
 
   const handleMoveToFolder = (row: ConversationRow, folderId: string | null): void => {
-    const prev = row.folderId ?? null
-    patchRow(row.id, { folderId })
+    const revert = patchRow(row, 'folderId', folderId)
     void moveConversationToFolder(row.id, folderId)
       .then(() => {
         // Folder counts changed — refresh the strip (light call, cache-backed).
         void fetchFolders().then(setFolders)
       })
-      .catch(() => patchRow(row.id, { folderId: prev }))
+      .catch(revert)
   }
 
   const handleRename = (row: ConversationRow, title: string): void => {
-    const prev = row.title
-    patchRow(row.id, { title })
+    const revert = patchRow(row, 'title', title)
     const write =
       row.source === 'cloud'
         ? setConversationTitle(row.id, title)
         : window.omi.updateLocalConversationTitle(row.id, title)
-    void Promise.resolve(write).catch(() => patchRow(row.id, { title: prev }))
+    void Promise.resolve(write).catch(revert)
   }
 
   // --- Delete (5s undo, batched) ---
 
-  // Runs after the 5s undo window. `targets` is the snapshot captured at schedule
-  // time — we can't look rows up here because they were optimistically removed.
-  const executeDeletion = async (targets: ConversationRow[]): Promise<void> => {
+  const executeDeletion = async (targets: ConversationRow[], owner: string): Promise<void> => {
+    const canSend = (): boolean =>
+      mountedRef.current && auth.currentUser === session && getCacheUid() === owner
+    const failed: ConversationRow[] = []
+    const deleted = new Set<string>()
     setDeleting(true)
-    let anyCloud = false
-    for (const row of targets) {
-      if (row.pending) continue
-      try {
-        if (row.source === 'local') await window.omi.deleteLocalConversation(row.id)
-        else {
-          await deleteCloudConversation(row.id)
-          anyCloud = true
+    try {
+      for (const row of targets) {
+        if (!canSend()) return
+        try {
+          if (row.source === 'local') await window.omi.deleteLocalConversation(row.id)
+          else await deleteCloudConversation(row.id, canSend)
+          deleted.add(row.id)
+        } catch {
+          failed.push(row)
         }
-      } catch (e) {
-        console.error('Delete failed:', row.id, e)
+      }
+      if (!canSend()) return
+
+      for (const id of deleted) loadDeletes.current.set(id, null)
+      for (const row of failed) loadDeletes.current.set(row.id, row)
+      setRows((prev) => restoreRows(removeRows(prev, deleted), failed))
+      if (conversationsCache.rows) {
+        const kept = removeRows(conversationsCache.rows, deleted)
+        publishConversationsCache(
+          isDefaultView(folderFilter, dateRange) ? restoreRows(kept, failed) : kept
+        )
+      }
+      if (failed.length) {
+        toast('Delete failed', {
+          tone: 'error',
+          body:
+            targets.length === 1
+              ? 'Could not delete this conversation. Please try again.'
+              : `Could not delete ${failed.length} of ${targets.length} conversations. Please try again.`
+        })
+      } else if (targets.some((row) => row.source === 'cloud')) refreshCloudConversations()
+      else invalidateConversationsCache()
+    } finally {
+      if (mountedRef.current) {
+        setDeleting(false)
+        setPendingDelete(null)
       }
     }
-    // Deletes are committed server-side; drop the suppression before reconciling so
-    // the refetch is authoritative (the rows are gone, so they won't return).
-    for (const row of targets) suppressedIdsRef.current.delete(row.id)
-    setDeleting(false)
-    // Trigger the REAL cloud refetch (invalidateConversationsCache() only pokes the
-    // local subscriber, which rebuilds cloud rows from prev and never re-reads the
-    // cloud — that was the M1 bug). refreshCloudConversations() re-runs the full
-    // cloud+local fetch, reconciling both a cloud delete and a local delete.
-    if (anyCloud) refreshCloudConversations()
-    else invalidateConversationsCache()
   }
 
   const scheduleDelete = (ids: string[]): void => {
-    if (deleting || ids.length === 0) return
+    if (
+      !owner ||
+      auth.currentUser !== session ||
+      owner !== getCacheUid() ||
+      deleting ||
+      ids.length === 0
+    )
+      return
     const idSet = new Set(ids)
-    // Snapshot the real rows (source + full data) now — needed to delete against the
-    // right store later and to restore exactly on Undo. Pending rows aren't deletable.
     const targets = rows.filter((r) => idSet.has(r.id) && !r.pending)
     if (targets.length === 0) return
-    const targetIds = targets.map((r) => r.id)
-    for (const id of targetIds) suppressedIdsRef.current.add(id)
-    setRows((prev) => removeRows(prev, targetIds)) // optimistic removal (M1)
-    const timeout = window.setTimeout(() => {
-      setPendingDelete(null)
-      void executeDeletion(targets)
+    if (pendingTimeoutRef.current) clearTimeout(pendingTimeoutRef.current)
+    if (pendingDelete?.owner === owner) targets.push(...pendingDelete.removed)
+    pendingTimeoutRef.current = window.setTimeout(() => {
+      pendingTimeoutRef.current = null
+      void executeDeletion(targets, owner)
     }, 5000)
-    pendingTimeoutRef.current = timeout
-    setPendingDelete({ ids: targetIds, timeout, removed: targets })
+    setPendingDelete({ ids: targets.map((r) => r.id), owner, removed: targets })
     setSelected(new Set())
     setSelectMode(false)
   }
@@ -525,21 +613,11 @@ export function Conversations(): React.JSX.Element {
       clearTimeout(pendingTimeoutRef.current)
       pendingTimeoutRef.current = null
     }
-    if (pendingDelete) {
-      for (const r of pendingDelete.removed) suppressedIdsRef.current.delete(r.id)
+    if (pendingDelete && owner === pendingDelete.owner && getCacheUid() === owner) {
       setRows((prev) => restoreRows(prev, pendingDelete.removed))
     }
     setPendingDelete(null)
   }
-
-  // Cleanup timers + stop the merge poll on unmount (avoids setState-after-unmount).
-  useEffect(() => {
-    return () => {
-      mountedRef.current = false
-      if (pendingTimeoutRef.current) clearTimeout(pendingTimeoutRef.current)
-      if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
-    }
-  }, [])
 
   // --- Merge (fire-and-forget; refetch after) ---
 
@@ -801,7 +879,7 @@ export function Conversations(): React.JSX.Element {
         />
       )}
 
-      {pendingDelete && (
+      {pendingDelete && !deleting && (
         <div className="glass-strong mx-6 mb-4 flex items-center justify-between rounded-2xl px-4 py-3 lg:mx-10">
           <span className="text-sm text-white/80">
             {pendingDelete.ids.length} conversation{pendingDelete.ids.length !== 1 ? 's' : ''} will

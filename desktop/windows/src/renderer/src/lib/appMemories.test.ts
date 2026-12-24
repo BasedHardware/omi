@@ -1,6 +1,16 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { appMemoryIdsToDelete, APP_MEMORY_TAG, purgeAppMemories } from './appMemories'
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  appMemoryIdsToDelete,
+  APP_MEMORY_TAG,
+  purgeAppMemories,
+  purgeAppMemoriesOnce
+} from './appMemories'
+import { resetMemoriesCache } from './memoriesCache'
 import type { Memory } from '../hooks/useMemories'
+
+const session = vi.hoisted(() => ({ currentUser: { uid: 'u' } as { uid: string } | null }))
+vi.mock('./firebase', () => ({ auth: session }))
 
 const omiApiGet = vi.fn()
 const omiApiDelete = vi.fn()
@@ -41,9 +51,131 @@ describe('appMemoryIdsToDelete', () => {
 // it. It now delegates to the shared fetchAllMemories pager (memoriesBulk.ts),
 // which has no such cap.
 describe('purgeAppMemories', () => {
+  const timestamp = '2026-01-01T00:00:00Z'
+
+  const tagged = (id: string) => ({
+    ...mem(id, [APP_MEMORY_TAG]),
+    is_locked: false,
+    created_at: timestamp,
+    updated_at: timestamp
+  })
+  const flag = 'omi.appMemories.purged'
   beforeEach(() => {
+    session.currentUser = { uid: 'u' }
+    localStorage.setItem('omi.lastSignedInUid', 'u')
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     omiApiGet.mockReset()
     omiApiDelete.mockReset().mockResolvedValue({})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  it('skips the purge while signed out or before cache ownership is established', async () => {
+    session.currentUser = null
+    await purgeAppMemoriesOnce()
+    session.currentUser = { uid: 'other' }
+    await purgeAppMemoriesOnce()
+    expect(omiApiGet).not.toHaveBeenCalled()
+    expect(localStorage.getItem(flag)).toBeNull()
+  })
+
+  it.each(['foreign row', 'session replacement', 'cache switch'])(
+    'rejects the full snapshot on %s before sending any delete',
+    async (reason) => {
+      omiApiGet
+        .mockResolvedValueOnce({
+          status: 200,
+          data: [
+            tagged('first'),
+            { ...tagged('last'), uid: reason === 'foreign row' ? 'other' : 'u' }
+          ]
+        })
+        .mockImplementationOnce(async () => {
+          if (reason === 'session replacement') session.currentUser = { uid: 'u' }
+          if (reason === 'cache switch') localStorage.setItem('omi.lastSignedInUid', 'other')
+          return { status: 200, data: [] }
+        })
+      await purgeAppMemoriesOnce()
+      expect(omiApiGet).toHaveBeenCalledTimes(2)
+      expect(omiApiDelete).not.toHaveBeenCalled()
+      expect(localStorage.getItem(flag)).toBeNull()
+    }
+  )
+
+  it.each([
+    ['session replacement', 1],
+    ['session replacement', 2],
+    ['same-user cache reset', 1],
+    ['same-user cache reset', 2]
+  ] as const)(
+    'stops retries and completion on %s during delete with %i row(s)',
+    async (change, count) => {
+      omiApiGet
+        .mockResolvedValueOnce({ status: 200, data: [tagged('a'), tagged('b')].slice(0, count) })
+        .mockResolvedValueOnce({ status: 200, data: [] })
+      omiApiDelete.mockImplementationOnce(async () => {
+        if (change === 'same-user cache reset') resetMemoriesCache()
+        else session.currentUser = { uid: 'other' }
+      })
+      await purgeAppMemoriesOnce()
+      expect(omiApiDelete).toHaveBeenCalledTimes(1)
+      expect(omiApiDelete.mock.calls[0][1].__canSend()).toBe(false)
+      expect(localStorage.getItem(flag)).toBeNull()
+    }
+  )
+
+  it('marks the purge complete only after a clean pass', async () => {
+    omiApiGet
+      .mockResolvedValueOnce({ status: 200, data: [tagged('a')] })
+      .mockResolvedValueOnce({ status: 200, data: [] })
+      .mockResolvedValueOnce({ status: 200, data: [tagged('a')] })
+      .mockResolvedValueOnce({ status: 200, data: [] })
+    omiApiDelete.mockRejectedValueOnce(new Error('offline'))
+    await purgeAppMemoriesOnce()
+    expect(localStorage.getItem(flag)).toBeNull()
+    await purgeAppMemoriesOnce()
+    expect(localStorage.getItem(flag)).toBe('1')
+    expect(omiApiDelete).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['locked', 'truncated'])(
+    'rejects a %s first page without advancing the offset',
+    async (reason) => {
+      omiApiGet
+        .mockResolvedValueOnce({
+          status: 200,
+          data: [{ ...tagged('tagged'), is_locked: reason === 'locked' }],
+          headers: reason === 'truncated' ? { 'X-Omi-List-Truncated': 'true' } : {}
+        })
+        .mockResolvedValueOnce({ status: 200, data: [] })
+      await purgeAppMemoriesOnce()
+      expect(omiApiGet).toHaveBeenCalledTimes(1)
+      expect(omiApiDelete).not.toHaveBeenCalled()
+      expect(localStorage.getItem(flag)).toBeNull()
+    }
+  )
+
+  it('does not delete a tagged prefix when a later page is truncated', async () => {
+    omiApiGet
+      .mockResolvedValueOnce({
+        status: 200,
+        data: [tagged('tagged')],
+        headers: { 'X-Omi-Memory-Next-Cursor': 'next' }
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: [],
+        headers: { 'X-Omi-List-Truncated': 'true' }
+      })
+
+    await expect(purgeAppMemories()).rejects.toThrow()
+    expect(omiApiGet).toHaveBeenLastCalledWith('/v3/memories', {
+      params: { limit: 500, cursor: 'next' }
+    })
+    expect(omiApiDelete).not.toHaveBeenCalled()
   })
 
   it('finds and deletes an app-index memory beyond the old 5000-offset cap', async () => {
@@ -52,7 +184,7 @@ describe('purgeAppMemories', () => {
     omiApiGet.mockImplementation(async () => {
       const start = call * 200
       call++
-      if (call > FULL_PAGES) return { data: [] }
+      if (call > FULL_PAGES) return { status: 200, data: [] }
       // One tagged app-index memory lands on the very last page (offset 5000-5199).
       const isLastPage = call === FULL_PAGES
       const page = Array.from({ length: 200 }, (_, i) => ({
@@ -60,15 +192,18 @@ describe('purgeAppMemories', () => {
         uid: 'u',
         content: 'x',
         tags: isLastPage && i === 0 ? [APP_MEMORY_TAG] : undefined,
-        created_at: '',
-        updated_at: ''
+        is_locked: false,
+        created_at: timestamp,
+        updated_at: timestamp
       }))
-      return { data: page }
+      return { status: 200, data: page }
     })
 
     const deleted = await purgeAppMemories()
 
     expect(deleted).toBe(1)
-    expect(omiApiDelete).toHaveBeenCalledWith('/v3/memories/m5000')
+    expect(omiApiDelete).toHaveBeenCalledWith('/v3/memories/m5000', {
+      __canSend: expect.any(Function)
+    })
   })
 })

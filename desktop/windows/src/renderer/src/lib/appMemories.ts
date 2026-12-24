@@ -1,4 +1,7 @@
 import { omiApi } from './apiClient'
+import { auth } from './firebase'
+import { cache } from './memoriesCache'
+import { getCacheUid } from './persistentCache'
 import { fetchAllMemories } from './memoriesBulk'
 import type { Memory } from '../hooks/useMemories'
 
@@ -21,24 +24,26 @@ export function appMemoryIdsToDelete(memories: Memory[]): string[] {
   return memories.filter((m) => m.tags?.includes(APP_MEMORY_TAG)).map((m) => m.id)
 }
 
-// One-time cleanup: page through ALL memories collecting the legacy app-index
-// ones (paging first, with no deletes, so offsets stay stable), then delete them.
-// Best-effort and idempotent. Returns the number deleted. Uses the shared
-// fetchAllMemories pager (memoriesBulk.ts) so every fetch-all path shares one
-// cap/dedupe implementation instead of drifting independently.
+// Finish the entire read and verify ownership before the first deletion.
+// The interceptor rechecks the same session after token waits and on retries.
 export async function purgeAppMemories(): Promise<number> {
-  const all = await fetchAllMemories()
+  const owner = auth.currentUser
+  const uid = owner?.uid
+  const { generation } = cache
+  const sameOwner = (): boolean =>
+    cache.generation === generation && !!uid && auth.currentUser === owner && getCacheUid() === uid
+  if (!sameOwner()) throw new Error('App memory cleanup requires a signed-in owner')
+  const all = await fetchAllMemories({ requireComplete: true })
+  if (!sameOwner() || all.some((memory) => memory.uid !== uid))
+    throw new Error('App memory cleanup owner changed')
   const ids = appMemoryIdsToDelete(all)
-  let deleted = 0
   for (const id of ids) {
-    try {
-      await omiApi.delete(`/v3/memories/${id}`)
-      deleted++
-    } catch (e) {
-      console.warn('[appIndex] failed to delete app memory', id, e)
-    }
+    if (!sameOwner()) throw new Error('App memory cleanup owner changed')
+    await omiApi.delete(`/v3/memories/${encodeURIComponent(id)}`, {
+      __canSend: sameOwner
+    } as object)
   }
-  return deleted
+  return ids.length
 }
 
 const PURGE_FLAG = 'omi.appMemories.purged'
@@ -49,8 +54,16 @@ const PURGE_FLAG = 'omi.appMemories.purged'
 export async function purgeAppMemoriesOnce(): Promise<void> {
   try {
     if (localStorage.getItem(PURGE_FLAG)) return
+    const owner = auth.currentUser
+    if (!owner?.uid || owner.uid !== getCacheUid()) return
+    const { generation } = cache
     await purgeAppMemories()
-    localStorage.setItem(PURGE_FLAG, '1')
+    if (
+      cache.generation === generation &&
+      auth.currentUser === owner &&
+      owner.uid === getCacheUid()
+    )
+      localStorage.setItem(PURGE_FLAG, '1')
   } catch (e) {
     console.warn('[appIndex] one-time app-memory purge failed; will retry next launch', e)
   }
