@@ -168,8 +168,8 @@ class AudioDispatch(httpx.Auth):
     cannot be an ambiguous paid submission.
     """
 
-    def __init__(self):
-        self.check = _dispatch_check.get()
+    def __init__(self, *, billable=True):
+        self.check, self.billable = _dispatch_check.get(), billable
         self.started = False
 
     def options(self):
@@ -177,7 +177,7 @@ class AudioDispatch(httpx.Auth):
 
     def _authorize(self):
         if self.check is not None:
-            self.check()
+            self.check(self.billable)
         self.started = True
 
     def sync_auth_flow(self, request):

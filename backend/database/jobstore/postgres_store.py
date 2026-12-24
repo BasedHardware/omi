@@ -638,6 +638,7 @@ class PostgresStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         """Revoke a fenced detached lease/retry; same fence recheck and revoke-only write as Firestore."""
+        from database.batch_pipeline_recovery import awaits_link
 
         def revoke(tx: PostgresTransaction) -> bool:
             job = tx.get('jobs', segment_id)
@@ -645,7 +646,9 @@ class PostgresStore:
                 return False
             try:
                 tx.check_privacy(job['owner_id'], unit_privacy_ids(job), job.get('privacy_generation'))
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if awaits_link(job, error):
+                    return False
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 revoked = {
                     **job,

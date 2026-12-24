@@ -366,7 +366,7 @@ def test_dispatch_reads_source_and_target_even_inside_fresh_permit(flag, monkeyp
 
     with vendor_admission.attempt(
         't',
-        dispatch_check=lambda: check_dispatch(
+        dispatch_check=lambda billable: check_dispatch(
             client, work, {'projection_binding': {'target_conversation_id': 'target', 'native_record': True}}
         ),
     ):

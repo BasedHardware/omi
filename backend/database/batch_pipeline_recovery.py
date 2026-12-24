@@ -15,6 +15,20 @@ from database.batch_privacy_write_authority import job_privacy_conversation_ids
 # follows every fence).
 PROVIDER_STATES = frozenset({'provider_pending', 'provider_running', 'vendor_held'})
 
+# A merge chain that cannot be read to its end now. It is no deletion: the link may still be repaired.
+BROKEN_LINKS = frozenset(
+    {
+        BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
+        BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
+        BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
+    }
+)
+
+
+def awaits_link(job: dict, error: BatchPrivacyBlocked) -> bool:
+    """A vendor unit waits for a broken link. Every other fence ends it."""
+    return job.get('state') in PROVIDER_STATES and error.reason in BROKEN_LINKS
+
 
 def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) -> bool:
     """Remove only fenced detached leases/retries from recovery scans.
@@ -43,7 +57,9 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 from database.pendant_journal_intake import check_journal_generation
 
                 check_journal_generation(client, transaction, job['owner_id'], job['journal_generation'])
-        except BatchPrivacyBlocked:
+        except BatchPrivacyBlocked as error:
+            if awaits_link(job, error):
+                return False
             # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
             # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
             # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge

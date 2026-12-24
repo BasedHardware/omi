@@ -442,25 +442,27 @@ class SimStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         """Model of database/batch_pipeline_recovery.quarantine_fenced (fence recheck, revoke only)."""
+        from database.batch_pipeline_recovery import awaits_link
+
         job = self.rows.get(('jobs', segment_id), {})
         if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
             return False
-        if not self.customer.blocked(
-            job['owner_id'],
-            unit_privacy_ids(job),
-            job.get('privacy_generation'),
-        ):
-            return False
-        revoked = {
-            **job,
-            'state': 'privacy_blocked',
-            'token': '',
-            'lease_until': 0.0,
-            'privacy_blocked_at': now,
-            'merge_pending': False,
-        }
-        self.apply(('jobs', segment_id), revoked)
-        return True
+        try:
+            self.customer.check(job['owner_id'], unit_privacy_ids(job), job.get('privacy_generation'))
+        except BatchPrivacyBlocked as error:
+            if awaits_link(job, error):
+                return False
+            revoked = {
+                **job,
+                'state': 'privacy_blocked',
+                'token': '',
+                'lease_until': 0.0,
+                'privacy_blocked_at': now,
+                'merge_pending': False,
+            }
+            self.apply(('jobs', segment_id), revoked)
+            return True
+        return False
 
     def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
         """Model of database/batch_pipeline_recovery.retire_deleted_conversation_head."""

@@ -296,7 +296,7 @@ def transcribe(
                 remaining = deadline - clock()
                 if remaining <= 0:
                     raise SonioxBatchError('timeout')
-                guard = AudioDispatch() if method == 'POST' else None
+                guard = AudioDispatch(billable=path == '/transcriptions') if method == 'POST' else None
                 try:
                     try:
                         if (method, path) == ('POST', '/transcriptions'):
@@ -410,7 +410,7 @@ async def transcribe_async(
                 # Only a request that reached client.request can have left the process:
                 # a permit-wait timeout or exhausted budget never makes a paid POST.
                 request_started = False
-                guard = AudioDispatch() if method == 'POST' else None
+                guard = AudioDispatch(billable=path == '/transcriptions') if method == 'POST' else None
                 try:
                     async with asyncio.timeout(remaining):
                         async with semaphore:

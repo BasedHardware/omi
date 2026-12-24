@@ -19,13 +19,21 @@ audio and again inside each `POST` that carries audio or starts a paid job, retr
   only when a legal hold ends. Until then the claim itself blocks the send. It never makes the answer final,
   because a surviving card may keep part of that time.
 - Intervals are half-open and compared in microseconds, so a piece may touch a cut. The piece ends at its
-  declared or its decoded length, whichever is longer. The Go sender uses the same outcome names.
+  declared or its decoded length, whichever is longer, and the decoder accepts up to 0.1 s more than declared.
+  So a piece whose declared time is deleted right up to its end is decoded before it is answered: live audio
+  after the cut makes it `span_overlap`. The Go sender uses the same outcome names.
+- A broken merge chain never ends a vendor unit, also when it breaks between the check and the revoke.
 
-A refused request gives back its attempt. If a privacy fence or a store outage prevents that, the outbox row
-remembers the attempt (`dispatch_<outcome>_<n>:<token>` in `deferred_reason`) and a later delivery gives it
-back, so it is never settled as sent. A waiting unit returns after one minute, then after twice as long each
-time, up to 15 minutes, with jitter. A unit that waits on deleted time carries `dispatch_cut`, and the
-ordered merge lets the owner's later audio pass it at once.
+An attempt starts with `sent: false`, and the last step before the billable request sets it to true in the
+same transaction that proves the attempt is still current. An attempt that never got there is given back,
+whatever stopped it: a refusal, a privacy fence, a store outage, an expired permit or a lost process. It is
+never settled as sent and never billed. A refusal gives it back at once. If that write fails or the process is
+lost, the first delivery after the 15 minutes that belong to the attempt's own worker does it. Attempts from before this change have no mark and count as sent.
+
+A waiting unit returns after one minute, then after twice as long each time, up to 15 minutes, with jitter.
+The number of refusals in a row travels in the outbox row (`dispatch_<outcome>_<n>` in `deferred_reason`). A
+unit that waits on deleted time carries `dispatch_cut`: the ordered merge lets the owner's later audio pass it
+at once, also later pieces of the same recording, until a check allows the unit again.
 
 `omi_batch_pipeline_vendor_dispatch_blocked_total{outcome}` counts every refusal.
 

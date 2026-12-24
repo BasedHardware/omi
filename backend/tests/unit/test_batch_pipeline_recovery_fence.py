@@ -86,6 +86,24 @@ def test_the_revoke_checks_the_same_identities_as_the_lease(monkeypatch):
     assert tx.check_privacy.call_args.args[1] == identities
 
 
+@pytest.mark.parametrize('reason', ['redirect_cycle', 'redirect_missing', 'fence_budget', 'deleted'])
+@pytest.mark.parametrize('state,vendor', [('provider_pending', True), ('provider_running', True), ('leased', False)])
+def test_a_broken_link_never_ends_a_vendor_unit(monkeypatch, state, vendor, reason):
+    """The refusal may change to a broken link between the caller's read and this recheck."""
+    from database.jobstore.postgres_store import PostgresStore
+
+    refusal = Mock(side_effect=BatchPrivacyBlocked(f'conversation_{reason}'))
+    monkeypatch.setattr(recovery, 'assert_batch_write_allowed', refusal)
+    job = {'state': state, 'owner_id': 'u', 'conversation_id': 'card', 'merge_pending': True}
+    ended = reason == 'deleted' or not vendor
+    client = _Client(job)
+    assert recovery.quarantine_fenced(client, 'batch_pipeline_dev', 'j', 5.0) is ended
+    assert client.tx.update.called is ended
+    tx = Mock(get=Mock(return_value=job), check_privacy=refusal)
+    assert PostgresStore.quarantine_fenced(SimpleNamespace(run=lambda revoke: revoke(tx)), 'j', 5.0) is ended
+    assert tx.store.write_doc.called is ended
+
+
 def test_an_unfenced_unit_is_not_written(monkeypatch):
     monkeypatch.setattr(recovery, 'assert_batch_write_allowed', Mock(return_value=1))
     client = _Client({'state': 'retry', 'owner_id': 'u', 'merge_pending': True})

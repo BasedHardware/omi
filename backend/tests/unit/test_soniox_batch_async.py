@@ -278,9 +278,10 @@ async def test_polling_continues_past_sixty_reads_until_the_deadline():
 async def test_dispatch_denial_precedes_each_audio_post_and_preserves_cleanup(block):
     from utils.batch_pipeline import vendor_admission
 
-    calls = []
+    calls, billable_checks = [], []
 
-    def check():
+    def check(billable):
+        billable_checks.append(billable)
         if block == 'upload' or calls:
             raise TimeoutError()
 
@@ -304,6 +305,8 @@ async def test_dispatch_denial_precedes_each_audio_post_and_preserves_cleanup(bl
             'submit': [('POST', '/v1/files'), ('DELETE', f'/v1/files/{FILE}')],
         }[block]
     )
+    # The upload carries audio but only the submission is paid.
+    assert billable_checks == {'upload': [False], 'retry': [False, False], 'submit': [False, True]}[block]
 
 
 @pytest.mark.asyncio
@@ -318,7 +321,7 @@ async def test_timeout_inside_dispatch_is_not_a_submission(monkeypatch):
     monkeypatch.setattr(vendor_admission.AudioDispatch, 'async_auth_flow', slow_check)
     handler = AsyncMock()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        with vendor_admission.attempt('t', dispatch_check=lambda: None), pytest.raises(
+        with vendor_admission.attempt('t', dispatch_check=lambda billable: None), pytest.raises(
             module.SonioxBatchError
         ) as error:
             await module.transcribe_async(b'synthetic', 5, client=client)

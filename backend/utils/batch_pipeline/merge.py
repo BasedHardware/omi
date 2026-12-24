@@ -230,6 +230,10 @@ def _queued_gpu_head(job: dict, now: float) -> bool:
     )
 
 
+def _awaits_cut(job: dict) -> bool:
+    return job.get('state') == 'provider_pending' and bool(job.get(CUT_FIELD))
+
+
 def _gone(job: dict, now: float, wait: float) -> str | None:
     """Why an unready pending row cannot get its result within the head wait, or None.
 
@@ -246,7 +250,7 @@ def _gone(job: dict, now: float, wait: float) -> str | None:
         return None
     if state == 'dead':
         return 'dead'
-    if state == 'provider_pending' and job.get(CUT_FIELD):
+    if _awaits_cut(job):
         return 'not_due'
     clock = job.get(_STARVED_CLOCKS[state]) if state in _STARVED_CLOCKS else None
     if state in ('ready', 'retry') and _number(clock) and clock - now > wait:
@@ -387,7 +391,7 @@ def _native_predecessor(tx, job: dict, *, force_order: bool = False) -> dict | N
         if sibling == job['segment_id']:
             return None
         previous = tx.get('jobs', sibling)
-        if previous.get('state') != 'committed' and not held_without_recovery(previous):
+        if previous.get('state') != 'committed' and not (held_without_recovery(previous) or _awaits_cut(previous)):
             return previous if previous.get('segment_id') == sibling else {}
     return {}
 
