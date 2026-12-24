@@ -1285,6 +1285,7 @@ async def test_matched_prior_with_a_large_retained_overview_stores(monkeypatch):
         'data_protection_level': 'standard',
         'structured': {'title': 'Dinner', 'overview': base64.b64encode(rng.randbytes(60000)).decode()[:70000]},
         'transcript_segments': [],
+        'v3_notes_written': True,  # an outline-only overview would go with its title
     }
     rows = await plan_rows(monkeypatch, groups, {'r': source}, {'prior': prior})
     assert rows[0]['id'] == 'prior' and rows[0]['structured']['overview'] == prior['structured']['overview']
@@ -1310,6 +1311,7 @@ async def test_sibling_that_inherits_a_large_prior_stores(monkeypatch, caplog):
         return {
             'id': cid,
             'v3_derived': True,
+            'v3_notes_written': True,
             'status': 'in_progress',
             'kind': 'conversation',
             'started_at': lines[first]['start'],
