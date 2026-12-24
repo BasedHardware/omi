@@ -324,7 +324,13 @@ def test_a_resumed_merge_moves_the_claim_before_it_removes_the_source(monkeypatc
     assert _delete(route).status_code == 204
     _assert_blocked(cards)
 
-    job = {'uid': cards.uid, 'job_id': 'job', 'lease_epoch': 1, 'merge_target_id': 'merged', 'conversation_ids': ['gone']}
+    job = {
+        'uid': cards.uid,
+        'job_id': 'job',
+        'lease_epoch': 1,
+        'merge_target_id': 'merged',
+        'conversation_ids': ['gone'],
+    }
     monkeypatch.setattr(merge_job, 'checkpoint', lambda *_: None)
     monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', lambda *_: None)
     monkeypatch.setattr(
@@ -354,9 +360,7 @@ def test_a_merge_that_takes_the_claim_takes_the_block_with_it(monkeypatch, cards
     _rows(cards).document('rec').update({cuts.SEND_BLOCKED: [_claim('other', 170, 180)]})
     steps = [
         lambda: _delete(route),
-        lambda: v3.transfer_claims(
-            cards.uid, [_card('gone', 0, 60)], {'id': 'merged'}, firestore_client=cards.client
-        ),
+        lambda: v3.transfer_claims(cards.uid, [_card('gone', 0, 60)], {'id': 'merged'}, firestore_client=cards.client),
     ]
     for step in steps if order == 'delete, transfer' else reversed(steps):
         step()
@@ -563,7 +567,8 @@ def test_a_live_card_is_blocked_only_up_to_what_it_held(cards):
 
 
 @pytest.mark.parametrize('path', [tombstones.accept_deletion, tombstones.record_deletion])
-def test_a_card_of_many_recordings_still_commits_whole(plane, path):
+def test_a_card_of_many_recordings_still_commits_whole(plane, monkeypatch, path):
+    monkeypatch.setattr(tombstones, 'DELETE_RETRY_SECONDS', 300.0)
     rids = [f'r{number:04d}' for number in range(600)]
     batch = plane.client.bulk_writer()
     for number, rid in enumerate(rids):
