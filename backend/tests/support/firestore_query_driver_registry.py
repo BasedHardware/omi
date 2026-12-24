@@ -507,7 +507,7 @@ _add(
         'database.conversation_batch_purge_jobs.due_jobs',
         neutrals={'now': _NOW, 'limit': _LIMIT},
         domains={
-            'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs'],
+            'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs', 'session_audio_purge_jobs'],
             'post_window': [False, True],
         },
     )
@@ -554,6 +554,12 @@ _add(
         'The Redis-admitted publisher delegates its only Firestore read to the aggregate count.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.batch_privacy_dead_letter_stock.publish_dead_letter_stock'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.privacy_check_metrics.observe_session_audio_overdue',
+        base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
 _add(

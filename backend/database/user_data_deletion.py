@@ -137,6 +137,8 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
 @invalidate_around_write
 @suppress_during_account_erasure
 def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> dict:
+    # ``session_audio_purge_jobs`` is left on purpose, plain uid included: a write can land after this wipe,
+    # and those rows erase it. Their runner drains them (config/storage_retention_registry.yaml).
     # Top-level batch stores are outside users/{uid}; fence and purge them
     # before deleting the last references needed for retryable object erasure.
     from database.batch_pipeline_purge import purge_batch_owner

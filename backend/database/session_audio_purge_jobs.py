@@ -1,0 +1,195 @@
+"""Erasures of stored conversation audio that a write may outlive.
+
+An upload or a copy that was allowed before a delete can land after the delete has erased its prefix. So the
+delete itself owes two more erasures of every prefix it erased, about an hour and about a day later, whoever
+the writer was. It writes them in the commit that authorizes the first one. A v3 delete commits twice, for the
+card and later for a recording that lost its last card, and the second row replaces the first. A manual merge
+owes the same for each source it removes, and for its target when it is rolled back.
+
+A Go playable-audio save owes the same for its target before its first upload, and retires it once the target
+is still live after its last one. That covers an account wipe, where the target goes without a delete of its own.
+
+A run erases stored audio chunks and nothing else: it is not a delete, and the owner may have kept the
+conversation's memories and tasks. That is why it is not a flag on ``conversation_erasure_jobs``, whose
+older runners would ignore the flag and cascade. Outcomes per target and mixed-version behaviour:
+docs/listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md.
+"""
+
+import hashlib
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Iterable
+from uuid import uuid4
+
+from google.cloud import firestore
+
+from config.record_wal_duplicate import MERGE_TARGET_FIELD
+from database._client import get_firestore_client, run_transactional
+from database.conversation_batch_purge_jobs import (
+    BUSY_RETRY_SECONDS,
+    HOLD_RECHECK_SECONDS,
+    SESSION_AUDIO_COLLECTION,
+    TOMBSTONES,
+    lost_gate_to_peer,
+)
+from database.go_conversation_purge import merge_end
+from database.legal_holds import LegalHoldActive
+
+# When a row runs, counted from when it was written. Only a run that starts after the last one ends it.
+PASSES = (timedelta(hours=1), timedelta(hours=24))
+# A run answers each pass with a new schedule. One this late means nothing is running or every run fails.
+OVERDUE_AFTER = timedelta(hours=1)
+# Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
+MAX_CARDS = 20
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _due(at: datetime) -> dict[str, datetime]:
+    return {'due_at': at, 'overdue_at': at + OVERDUE_AFTER}
+
+
+def _row(uid: str, conversation_ids: list[str], due_in: timedelta) -> dict[str, Any]:
+    now = _now()
+    return {'uid': uid, 'conversation_ids': conversation_ids, 'armed_at': now, **_due(now + due_in)}
+
+
+def _ref(client: Any, job: str) -> Any:
+    return client.collection(SESSION_AUDIO_COLLECTION).document(job)
+
+
+def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
+    return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
+
+
+def covered_by_delete(transaction: Any, client: Any, uid: str, conversation_id: str) -> list[str]:
+    """The ids the row of this conversation's delete still covers."""
+    row = _delete_ref(client, uid, conversation_id).get(transaction=transaction).to_dict() or {}
+    return row.get('conversation_ids') or []
+
+
+def replaceable_cards(transaction: Any, client: Any, uid: str, cards: Iterable[Any], recording_id: str) -> list[str]:
+    """The deleted cards of a recording that its own new row can cover in place of theirs. Reads only.
+
+    That is a card whose row covers nothing else. A card with merged sources keeps its row, because the proof for a
+    source names the conversation it merged into.
+    """
+    ids = [card for card in dict.fromkeys(cards) if isinstance(card, str) and card and card != recording_id]
+    return [card for card in ids[-MAX_CARDS:] if covered_by_delete(transaction, client, uid, card) == [card]]
+
+
+def schedule(
+    writer: Any,
+    client: Any,
+    uid: str,
+    sources: Iterable[Any],
+    conversation_id: str,
+    covered: list[str],
+    cards: Iterable[str] = (),
+) -> None:
+    """Owe the later erasures of a deleted conversation and its merged sources, in the delete's own commit.
+
+    The conversation comes last, because merges copy from the sources into it. ``covered`` is what
+    ``covered_by_delete`` read in this same transaction. A repeated delete can find the conversation gone, and its
+    sources with it, so a row that is already owed only gains ids and keeps its clocks. ``cards`` are the
+    ``replaceable_cards`` of a recording without such a row: the new row covers them, so theirs go.
+    """
+    cards = list(cards)
+    named = [cid for cid in [*sources, *cards] if isinstance(cid, str) and cid and '/' not in cid]
+    ids = [*(cid for cid in dict.fromkeys([*covered, *named]) if cid != conversation_id), conversation_id]
+    ref = _delete_ref(client, uid, conversation_id)
+    if not covered:
+        writer.set(ref, _row(uid, ids, PASSES[0]))
+    elif ids != covered:
+        writer.update(ref, {'conversation_ids': ids})
+    for card in cards:
+        writer.delete(_delete_ref(client, uid, card))
+
+
+def owe(uid: str, conversation_id: str, *, due_in_seconds: float = PASSES[0].total_seconds()) -> str:
+    """Owe the erasure of what the caller is about to upload; returns the id only the caller can retire."""
+    job = uuid4().hex
+    _ref(get_firestore_client(), job).create(_row(uid, [conversation_id], timedelta(seconds=due_in_seconds)))
+    return job
+
+
+def retire(job: str) -> None:
+    client = get_firestore_client()
+    ref = _ref(client, job)
+    run_transactional(client, firestore.transactional(lambda transaction: transaction.delete(ref)), transient=True)
+
+
+def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool:
+    """Whether nobody can own audio stored under this conversation any more. ``deleted_id``: what the row is for.
+
+    A merge can remove a row without a tombstone, so an absent row counts. One with a card, a backfill, speech
+    still to be placed or another recording's custody does not. Neither does a redirect, even with a tombstone:
+    its survivor may still play the source's audio. It counts once the survivor's own purge has marked it,
+    unless it leads to a live conversation.
+    """
+    user = client.collection('users').document(uid)
+
+    def read(cid: str) -> dict[str, Any]:
+        fields = ['deleted', 'sync_merged_into', 'v3_audio_erased', 'claims', 'v3_pending', 'v3_backfill_run']
+        snapshot = user.collection('conversations').document(cid).get(field_paths=[*fields, MERGE_TARGET_FIELD])
+        # A live row can lack them all, and must not read as a missing one.
+        return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
+
+    row = read(conversation_id)
+    if not row:
+        return True
+    if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
+        return False
+    if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
+        return False
+    if row.get('sync_merged_into'):
+        return row.get('v3_audio_erased') is True and merge_end(conversation_id, row, read) is None
+    return user.collection(TOMBSTONES).document(conversation_id).get().exists
+
+
+def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], firestore_client: Any = None) -> str:
+    """Run one dispatched obligation. Raises on a retryable failure, which leaves it owed.
+
+    ``erase`` takes the account gate, which refuses under a legal hold or an account wipe. It is idempotent,
+    so a duplicate run is harmless and needs no lease. It cannot use up a later pass either: the age of the
+    row, and not the number of runs, decides what is still owed.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = _ref(client, job)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        return 'missing'
+    row = snapshot.to_dict() or {}
+    if int(row.get('generation') or 0) != generation:
+        return 'superseded'
+    uid, conversation_ids, armed_at = str(row['uid']), list(row['conversation_ids']), row['armed_at']
+    started = _now()
+
+    def finish(outcome: str, fields: dict[str, Any] | None = None) -> str:
+        @firestore.transactional
+        def commit(transaction):
+            current = ref.get(transaction=transaction).to_dict() or {}
+            # A repeated delete added ids that this pass did not erase. The redrive of its dispatch does.
+            if int(current.get('generation') or 0) != generation or current.get('conversation_ids') != conversation_ids:
+                return 'superseded'
+            if fields is None:
+                transaction.delete(ref)
+            else:
+                transaction.update(ref, {**fields, 'attempts': 0, 'last_outcome': outcome})
+            return outcome
+
+        return run_transactional(client, commit, transient=True)
+
+    erasable = [cid for cid in conversation_ids if _erasable(client, uid, cid, conversation_ids[-1])]
+    try:
+        if erasable:
+            erase(uid, erasable)
+    except LegalHoldActive:
+        return finish('held', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))
+    except Exception as error:
+        if not lost_gate_to_peer(error, uid):
+            raise
+        return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
+    later = [armed_at + after for after in PASSES if armed_at + after > started]
+    return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)
