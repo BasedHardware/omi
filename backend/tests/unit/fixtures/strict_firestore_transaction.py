@@ -203,6 +203,7 @@ class StrictFirestoreDocument:
                 ],
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
+                ['subscription', 'stripe_renewal_state', 'stripe_customer_id'],
                 ['subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],

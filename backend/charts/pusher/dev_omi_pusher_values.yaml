@@ -283,8 +283,6 @@ env:
     value: "true"
   - name: CONVERSATION_SMART_MERGE_FLATTEN_ENABLED
     value: "true"
-  - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   # Dev serves production Firestore, so its frame bytes go to the production bucket.

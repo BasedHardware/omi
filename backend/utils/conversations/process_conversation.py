@@ -17,7 +17,7 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 import re
 import sys
 import uuid
@@ -275,7 +275,6 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
-from utils.conversations import quiet_repair
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
@@ -2287,7 +2286,7 @@ def _write_action_items(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
-        return  # Quiet tasks are committed once with their receipt, never by lazy or replacement work.
+        return  # A quiet repair makes no tasks, and leaves the ones a conversation has as they are.
     # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
     if skip_old_creation(conversation, trigger, action_items_data, automatic_retry=automatic_retry):
         if finalization_job_id is None:
@@ -2317,7 +2316,8 @@ def _write_action_items(
     action_items_db.delete_action_items_for_conversation(uid, conversation.id)
     try:
         for item in old_items:
-            # Kept ids are rescheduled after creation. Cancel only replaced reminders (#5085).
+            # Replaced rows may own client reminders, cancelled only by the deletion data
+            # message (#5085); a kept id is rescheduled in one message after the create.
             if item.get('due_at') and not item.get('completed') and item['id'] not in identity.reused_ids:
                 sync_action_item_reminder(
                     user_id=uid,
@@ -2455,7 +2455,8 @@ def _save_action_items(
     automatic_retry: bool = False,
 ):
     """Persist admitted tasks directly except on desktop, which only proposes Candidates."""
-    # Reprocess and finalization replay must share the same conditional transaction.
+    # A reprocess can win the race with finalization replay. Both must use
+    # the same conditional transaction, even if this snapshot is now stale.
     if finalization_job_id is None:
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
@@ -3074,7 +3075,8 @@ def _process_conversation_steps(
             persistence_observer(current)
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(derived_effects)
-        # Leased jobs defer this work to the finalizer after the fanout fence.
+        # Sync/REST callers finalize here; leased jobs defer this metadata work
+        # to finalizer.py after the fanout fence, including completed replays.
         if current and completed is not None and not defer_derived_effects and not historical:
             if v3_policy.flag(completed, 'v3_quiet_repair'):
                 return
@@ -3331,16 +3333,16 @@ def _process_conversation_steps(
     if relevance is not None:
         record_decision(relevance)
 
-    # Only the winning generation may write tasks or trigger derived work.
+    # Persist the completed generation before it can trigger any derived work.
+    # A discard or replacement that wins this transaction must not create
+    # integrations, vectors, memories, action items, audio artifacts, folders,
+    # calendar links, usage, or webhooks from a stale in-memory snapshot.
     conversation.status = ConversationStatus.completed
     content_excluded = exclude_from_derived(uid, conversation, consumer='notes')
     quiet = v3_policy.flag(conversation, 'v3_quiet_repair')
     explicit = quiet and trigger is ProcessingTrigger.USER_REPROCESS and not automatic_retry
     if explicit:
         conversation.v3_quiet_repair = quiet = False
-    quiet_tasks = []
-    if quiet and not (historical or content_excluded or discarded):
-        quiet_tasks = quiet_repair.prepare_tasks(uid, conversation)
     payload = _normal_persist_payload(conversation, clear_terminal_marker=clear_stale_terminal_marker)
     if explicit:
         payload['v3_quiet_repair'] = False
@@ -3434,14 +3436,13 @@ def _process_conversation_steps(
         )
         return conversation
 
-    if quiet_tasks:
-        action_items_db.create_action_items_batch(uid, quiet_tasks, quiet_card=conversation.id)
     if quiet and not (historical or content_excluded):
-        submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)  # Search and chat find it.
+        with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
+            save_structured_vector(uid, conversation)
         if memory_deferred_observer is not None:
             memory_deferred_observer()  # The memory stage saves them. Nothing is sent when a memory is saved.
     if quiet or historical or content_excluded:
-        # Historical and repaired summaries must never enter the ordinary delivery path.
+        # Summary-only: no extraction, reminder, app, goal, webhook, lazy effect or notification can escape this seam.
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         if historical_tier:

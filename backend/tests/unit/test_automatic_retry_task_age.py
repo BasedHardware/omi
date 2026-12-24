@@ -66,14 +66,14 @@ def test_only_an_automatic_retry_leaves_an_old_conversations_tasks_alone(retry, 
     assert retry(ended, automatic) == effects
 
 
-def test_quiet_retry_writes_tasks_without_push_export_or_app_then_user_retry_sends(retry, monkeypatch):
+def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(retry, monkeypatch):
     create = pc.action_items_db.create_action_items_batch
     commit = MagicMock()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', commit)
     monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args: fn(*args))
     monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
     assert retry(RECENT, True, quiet=True) == (0, 0, 0)
-    commit.assert_called_once()
+    commit.assert_not_called()
     pc.save_structured_vector.assert_called_once()
     pc.trigger_conversation_apps.assert_not_called()
     pc.sync_action_item_reminder.assert_not_called()
@@ -104,38 +104,6 @@ async def test_quiet_repair_never_posts_webhook_or_arms_response_notification(mo
     del row.v3_quiet_repair
     await webhooks.conversation_created_webhook('u', row)
     post.assert_awaited_once()
-
-
-def test_attention_retry_on_recording_fails_without_summarizing_claimed_card(retry, monkeypatch):
-    from utils.conversations import lifecycle, factory
-    from utils.conversations.v3 import service
-
-    operation = {'generation': 1, 'operation_id': 'attempt', 'conversation_id': 'recording'}
-    raw = dict(
-        id='recording',
-        recording=True,
-        status='completed',
-        finalization_status='dead_letter',
-        transcript_segments=[{'text': 'words from the phone'}],
-        claims=[{'conversation_id': 'card'}],
-    )
-    card = {'v3_process_failed': True, 'structured': {'overview': ''}}
-    rows = {'recording': raw, 'card': card}
-    monkeypatch.setattr(pending_work, '_claim_item', lambda *a: (operation, True))
-    monkeypatch.setattr(pending_work, 'read_product_conversation', lambda fn, uid, cid: rows[cid])
-    monkeypatch.setattr(
-        factory,
-        'deserialize_conversation',
-        lambda row: SimpleNamespace(**row, language='en', discarded=False, structured=SimpleNamespace(overview='')),
-    )
-    monkeypatch.setattr(lifecycle, 'complete', MagicMock(return_value=True))
-    monkeypatch.setattr(service.conversations_db, 'get_conversation', lambda uid, cid: rows[cid])
-    monkeypatch.setattr(service, 'changed', MagicMock())
-    monkeypatch.setattr(pc, '_get_structured', MagicMock())
-    assert pending_work.retry('item', BackgroundTasks(), uid='u')['state'] == 'failed'
-    pc._get_structured.assert_not_called()
-    lifecycle.complete.assert_called_once_with('u', 'recording')
-    assert card == {'v3_process_failed': True, 'structured': {'overview': ''}}
 
 
 def test_card_reprocess_runs_normal_task_delivery_and_arms_created(retry, writer, monkeypatch):

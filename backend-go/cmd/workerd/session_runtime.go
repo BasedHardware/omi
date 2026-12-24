@@ -114,10 +114,11 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+		PartsEnabled:       s.parts,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, logger, store)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
@@ -183,6 +184,7 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 }
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
+	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
 		count429 = registerRoutes(registry, gpu)
@@ -270,7 +272,17 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		privacyPool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session document adapter")
 	}
+	deletions, err := docstore.OpenDeletionReader(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
+	if err != nil {
+		pool.Close()
+		privacyPool.Close()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
+	}
+	store.ReadDeletion = deletions.Deleted
 	closeRuntime := func() {
+		if closeErr := deletions.Close(); closeErr != nil {
+			logger.Warn("could not close session deletion reader")
+		}
 		pool.Close()
 		privacyPool.Close()
 		if closeErr := docs.Close(); closeErr != nil {
@@ -431,4 +443,10 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
+}
+
+func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
+	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
+	registry.MustRegister(checks)
+	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
 }

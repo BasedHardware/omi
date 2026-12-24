@@ -110,10 +110,7 @@ def test_remote_erasure_is_not_sent_once_the_gate_is_lost(gate_client, fast_cloc
     assert sent == []
 
 
-@pytest.mark.parametrize('post_window', [False, True])
-def test_unknown_remote_outcome_fails_closed_then_the_next_run_settles_it(
-    gate_client, fast_clock, monkeypatch, post_window
-):
+def test_unknown_remote_outcome_fails_closed_then_the_next_run_settles_it(gate_client, fast_clock, monkeypatch):
     attempts = []
 
     def no_response():
@@ -139,20 +136,13 @@ def test_unknown_remote_outcome_fails_closed_then_the_next_run_settles_it(
     gate['remote_inflight_at'] = gate['remote_inflight_at'] - legal_holds.timedelta(
         seconds=legal_holds.UNIT_REMOTE_STUCK_SECONDS + 1
     )
-    progress = purge_jobs.RunProgress(gate_client, 'job', 1, 'token', UID, None, post_window=post_window)
+    progress = purge_jobs.RunProgress(gate_client, 'job', 1, 'token', UID, None)
     resolved = []
 
     def resolve(target):
         resolved.append(target)
         return True
 
-    if post_window:
-        monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
-        with pytest.raises(purge_jobs.RunSuperseded):
-            progress.settle_stuck(resolve)
-        assert resolved == []
-        assert gate_client.docs[GATE_PATH]['state'] == 'running'
-        monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":100}')
     progress.settle_stuck(resolve)
     assert resolved == ['gs://bucket/owners/a#7']
     assert gate_client.docs[GATE_PATH]['state'] == 'failed'

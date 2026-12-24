@@ -137,6 +137,11 @@ def _read_all(uid: str, start: datetime, end: datetime) -> List[Dict[str, Any]]:
     return rows
 
 
+def may_read(row: Dict[str, Any]) -> bool:
+    """What a calendar-day recap someone asks for may use."""
+    return not (row.get('is_locked') or row.get('v3_quiet_repair') or is_pre_pairing_quarantined(row))
+
+
 def read_window_conversations(
     uid: str, start: datetime, end: datetime, carry_ids: List[str]
 ) -> Tuple[List[Dict[str, Any]], List[str]]:

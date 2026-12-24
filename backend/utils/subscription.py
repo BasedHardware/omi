@@ -43,6 +43,7 @@ from config.plan_catalog import (
     plan_uses_overage,
     resolve_stripe_price_plan,
 )
+from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits
 from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_validated_byok_keys
 from utils.log_sanitizer import sanitize
@@ -1071,7 +1072,9 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     return _find_active_paid_subscription_for_customer(uid, customer_id)
 
 
-def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
+def _find_active_paid_subscription_for_customer(
+    uid: str, customer_id: str | None, *, verify_customer: bool = False
+) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
@@ -1083,7 +1086,14 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
-    found = _first_active_paid(uid, subs.data)
+    subscriptions = subs.data
+    if verify_customer:
+        subscriptions = [
+            sub
+            for sub in subscriptions
+            if sub.get('customer') == customer_id and not (sub.get('metadata') or {}).get('app_id')
+        ]
+    found = _first_active_paid(uid, subscriptions)
     return found[0] if found else None
 
 
@@ -1097,6 +1107,21 @@ def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscripti
         logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
         return None
     return _first_active_paid(uid, subs)
+
+
+def _verified_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
+    try:
+        for live in stripe_uid_heal.verified_candidates(uid):
+            found = _first_active_paid(uid, [live])
+            if found and not _stored_paid_period_lapsed(found[0]):
+                return found
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
+        return None
+    return None
 
 
 def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription, Any]]:
@@ -1932,6 +1957,9 @@ async def reconcile_basic_plan_with_stripe(
     if subscription.plan != PlanType.basic and not _stored_paid_period_lapsed(subscription):
         return subscription
 
+    if await read_billing_db(stripe_uid_heal.stripe_binding_guard, uid):
+        return await _reconcile_verified_binding(uid, subscription, stripe_snapshot)
+
     try:
         if subscription.stripe_subscription_id:
             try:
@@ -1998,6 +2026,82 @@ async def reconcile_basic_plan_with_stripe(
             await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
             return elsewhere[0]
 
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        # Don't break other user flows on reconciliation issues.
+        logger.error(f"[reconcile_basic_plan_with_stripe] Error reconciling Stripe subscription for user {uid}: {e}")
+
+    return subscription
+
+
+async def _reconcile_verified_binding(
+    uid: str, subscription: Subscription, stripe_snapshot: Optional[Dict[str, Any]]
+) -> Subscription:
+    if subscription.provider:
+        return subscription
+    try:
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        active = None
+        replacement_customer = None
+        verified_history = False
+        if subscription.stripe_subscription_id:
+            try:
+                stripe_sub = await read_billing_stripe(
+                    stripe_read,
+                    stripe.Subscription.retrieve,
+                    'subscriptions',
+                    'retrieve',
+                    subscription.stripe_subscription_id,
+                )
+            except Exception as e:
+                if request_read_budget.get() is not None and not (
+                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+                ):
+                    raise
+                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
+                stripe_sub = None
+            if stripe_sub:
+                row = stripe_sub.to_dict()
+                metadata = row.get('metadata') or {}
+                owner = metadata.get('uid')
+                # A legacy subscription without metadata can only confirm its existing customer.
+                if (
+                    row.get('id') == subscription.stripe_subscription_id
+                    and not metadata.get('app_id')
+                    and (owner == uid or (not owner and customer_id and customer_id == row.get('customer')))
+                ):
+                    if stripe_snapshot is not None:
+                        stripe_snapshot.update(row)
+                    verified_history = owner == uid and row.get('status') in (
+                        'canceled',
+                        'incomplete_expired',
+                        'unpaid',
+                        'paused',
+                    )
+                    if row.get('status') in stripe_uid_heal.LIVE_STATUSES and row.get('customer'):
+                        direct = _first_active_paid(uid, [stripe_sub])
+                        if direct and not _stored_paid_period_lapsed(direct[0]):
+                            active, replacement_customer = direct
+
+        if not active and customer_id:
+            active = await read_billing_stripe(
+                _find_active_paid_subscription_for_customer, uid, customer_id, verify_customer=True
+            )
+        # Search only for a known customer or a verified historical Stripe relationship.
+        if not active and (customer_id or verified_history) and await read_billing_db(stripe_uid_heal.claim, uid):
+            elsewhere = await read_billing_stripe(_verified_paid_subscription_by_uid, uid)
+            if elsewhere:
+                active, replacement_customer = elsewhere
+        if active:
+            saved = await read_billing_db(
+                users_db.update_user_subscription,
+                uid,
+                active.model_dump(),
+                stripe_write=StripeSubscriptionWrite(subscription, replacement_customer, customer_id),
+            )
+            if saved == 'applied':
+                return active
     except Exception as e:
         if request_read_budget.get() is not None:
             raise

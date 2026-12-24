@@ -463,6 +463,14 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSettingsItem({required FaIconData icon, required String title, String? status, VoidCallback? onTap}) {
+    if (MediaQuery.textScalerOf(context).scale(1) >= 1.6) {
+      return OmiSettingsRow(
+        leading: FaIcon(icon, color: OmiColors.textTertiary, size: 18),
+        title: title,
+        value: status,
+        onTap: onTap,
+      );
+    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,

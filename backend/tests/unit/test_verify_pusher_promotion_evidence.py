@@ -610,7 +610,7 @@ def test_final_receipt_compares_rendered_config_keys_and_preserves_out_of_band_k
     verifier: SimpleNamespace,
 ) -> None:
     rendered_key = "BATCH_FINAL_PASS_ENABLED"
-    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    out_of_band = "OUT_OF_BAND_TEST_KEY"
     keys = verifier.workflow_rendered_config_map_keys()
     assert rendered_key in keys and out_of_band not in keys
     prior_fp = verifier.config_map_projection_fingerprints(

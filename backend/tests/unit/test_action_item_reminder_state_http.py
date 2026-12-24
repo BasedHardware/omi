@@ -266,11 +266,3 @@ def test_rename_patch_never_arms_a_task_without_a_live_reminder(scenario, seed):
 
     assert response.status_code == 200
     assert _armed_ids(scenario) == []
-
-
-def test_owner_can_set_new_due_date_after_quiet_repair(scenario):
-    scenario.repo.seed('task-1', due_at=None)
-    scenario.repo.rows['task-1'].update(source='conversation', held_due_at=DUE)
-    response = scenario.client.patch('/v1/action-items/task-1', json={'due_at': DUE.isoformat()})
-    assert response.status_code == 200 and 'held_due_at' not in response.json()
-    assert _armed_ids(scenario) == ['task-1']

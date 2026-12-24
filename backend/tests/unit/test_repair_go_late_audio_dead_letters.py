@@ -548,7 +548,7 @@ def test_retry_wins_and_age_is_rechecked_at_write():
 @pytest.mark.parametrize(
     'name', ['ACTION_ITEM_CREATION_AGE_GUARD_ENABLED', 'ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED']
 )
-def test_old_tasks_are_quiet_only_while_the_age_rules_are_on(monkeypatch, name):
+def test_nothing_is_repaired_while_an_age_rule_is_off(monkeypatch, name):
     monkeypatch.setenv(name, 'false')
     left(store(), 'age_guard_disabled')
 
@@ -568,6 +568,10 @@ def test_a_card_that_waits_for_another_recording_is_asked_about_too():
     client = store(card_row=card(v3_recording_ids=['rec', 'rec2'], **RECENT))
     client.rows[OTHER] = recording()
     left(client, 'too_recent', recent=1)
+    report = go(client, apply=False)
+    assert {key: n for key, n in report.items() if key.startswith('cards_left_') and n} == {
+        'cards_left_other_recording_failed': 1
+    }
 
 
 def test_the_cost_limit_stops_before_the_recording_that_would_pass_it(settings):
@@ -710,21 +714,6 @@ def test_card_cap_skips_oversized_and_stops_before_crossing(settings):
     assert go(client, max_cards=2)['cards_to_finish'] == 2
 
 
-def test_a_card_that_already_has_tasks_gets_notes_and_keeps_them():
-    from database.action_items import FirestoreActionItems
-
-    client = store()
-    task = (*USER, 'action_items', 'task')
-    client.rows[task] = {'conversation_id': 'card', 'description': 'Edited by the person'}
-    report = go(client)
-    assert report['recordings'] == {'repaired': 1} and report['cards_keeping_their_tasks'] == 1
-    assert client.rows[CARD]['v3_process_pending'] and client.rows[CARD]['tasks_due_date_held'] == 0
-    new = [{'description': 'Again', 'conversation_id': 'card'}]
-    tasks = FirestoreActionItems('u', firestore_client=client)
-    assert tasks.create_documents(new, document_ids=['again'], quiet_card='card') == []
-    assert [path for path in client.rows if path[2:3] == ('action_items',)] == [task]
-
-
 def test_every_card_left_alone_is_counted_once_by_its_reason():
     ids = ('card', 'new', 'desktop', 'dateless', 'done', 'hidden')
     client = store(row=recording(claims=[{'conversation_id': cid, 'start': 0, 'end': 9} for cid in ids]))
@@ -749,7 +738,7 @@ def test_every_card_left_alone_is_counted_once_by_its_reason():
     assert report['cards'] == 5  # The failed ones: every count but ``not_failed``.
 
 
-def test_dry_run_counts_sdk_reads_and_defers_task_count(monkeypatch):
+def test_dry_run_counts_sdk_reads(monkeypatch):
     from utils.observability.firestore_request_reads import trace_request_reads
 
     def jobs(client, *_):
@@ -760,7 +749,6 @@ def test_dry_run_counts_sdk_reads_and_defers_task_count(monkeypatch):
     report = go(store(), apply=False)
     assert report['firestore_reads'] == 5
     assert report['cards'] == report['cards_to_finish'] == report['people'] == 1
-    assert report['tasks'] == report['tasks_due_date_held'] == 'known only after the summary batch'
 
 
 def test_one_line_outline_still_owes_notes():
