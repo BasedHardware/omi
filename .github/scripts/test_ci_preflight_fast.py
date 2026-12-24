@@ -114,7 +114,8 @@ class WorkflowBootstrapTests(unittest.TestCase):
         """A sparse first job must materialize the helper before it can widen itself (#27906 mobile run)."""
         workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
         callers = [path for path in workflows if "ci_preflight_fast.py" in path.read_text(encoding="utf-8")]
-        self.assertGreaterEqual(len(callers), 5)
+        # Not backend-emulator-proofs.yml: it starts no heavy job on a pull request.
+        self.assertGreaterEqual(len(callers), 4)
         for path in callers:
             jobs = re.split(r"^  (?=[A-Za-z0-9_-]+:$)", path.read_text(encoding="utf-8").split("\njobs:\n", 1)[1], flags=re.M)
             text = next(job for job in jobs if "ci_preflight_fast.py" in job)
@@ -143,7 +144,7 @@ class WorkflowBootstrapTests(unittest.TestCase):
                     60,
                     f"{path.name} Stage 1 step ceiling must leave 60s beyond the fetch-retry deadline",
                 )
-        self.assertGreaterEqual(matched, 5)
+        self.assertGreaterEqual(matched, 4)
 
 
 class FetchRetryTests(unittest.TestCase):

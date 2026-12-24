@@ -36,6 +36,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
@@ -1651,7 +1652,11 @@ def get_conversations(
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
     except ListReadBudgetExhausted as error:
+        if budget.visibility_pending:
+            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
         budget.mark_exhausted(error.reason)
         record_fallback(
             component='firestore_read',
@@ -2668,19 +2673,14 @@ def _delete_conversation_under_gate(
         # have no other cleanup path once the parent doc is gone.
         delete_conversation_screen_frames(uid, conversation_id)
     else:
-        # Primary audio is primary conversation content, not cascade-only derived
-        # data. Non-cascade deletes hold no outer explicit_memory_deletion gate:
-        # acquire the audio gate before committing delete intent so a held or
-        # contended account fails closed with 409 without stranding a tombstone
-        # on a live row, wait out transient explicit_memory_deletion peers (e.g.
-        # background batch-purge units), purge primary audio and screen frames
-        # synchronously before removing the parent row, and release the gate
-        # before delete_conversation_and_frame_evidence so any retained sync-donor
-        # cleanup cannot hit a nested gate-kind conflict. Never arm
-        # conversation_erasure_jobs here because its runner cascades.
+        # Acquire before intent so contention leaves no tombstone. Keep exclusion through
+        # prompt, audio and frames, delegating only the replayable GCS prefix deletes.
+        # Release before retained sync-donor cleanup needs a different gate kind.
+        # Never arm conversation_erasure_jobs here because its runner cascades.
         with destructive_operation_gate(
             uid,
             kind='audio_conversation_deletion',
+            delegate_audio_prefixes=True,
             firestore_client=db_client,
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),

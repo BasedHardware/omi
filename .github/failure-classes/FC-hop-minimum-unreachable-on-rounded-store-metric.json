@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-hop-minimum-unreachable-on-rounded-store-metric",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A rollout gate's minimum sample must be reachable by a healthy cohort at the stage it gates, in the units the store actually reports. Play Vitals reports hourly distinct users rounded to tens and drops quiet hours, so a 20-user peak-hour minimum cannot be met by a 10% cohort of an audience that peaks at 40 an hour: the staged rollout never hops and an operator moves the track by hand.",
+  "canonical_prevention": "When the store metric is readable and only thin, meet the hop minimum from the gate's own Firebase install count for the build, and only when no install has a fatal or an ANR. Keep the test that a thin Play row with 20 clean installs hops while 19 installs, a breach or a Play read error still hold.",
+  "canonical_prevention_artifact": [
+    "app/scripts/mobile_release_health.py",
+    "app/scripts/mobile_release_health_test.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/scripts/mobile_release_health.py",
+    "app/scripts/mobile_release_health_test.py"
+  ],
+  "status": "open"
+}

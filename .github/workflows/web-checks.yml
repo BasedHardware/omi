@@ -14,7 +14,7 @@ on:
     # Superset of the detect-changes has_frontend/has_web_app/has_admin/
     # has_personas filters that gate this workflow's jobs, so a main push
     # that cannot wake any of them skips the workflow entirely.
-    paths:
+    paths: &component_paths
       - 'web/frontend/**'
       - 'web/app/**'
       - 'web/admin/**'
@@ -26,6 +26,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: main
+    paths: *component_paths
 
 concurrency:
   group: web-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
@@ -49,6 +50,7 @@ env:
 jobs:
   changes:
     name: Detect Changes
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     # Bounds the checkout, its hydration recovery and detection, so a recovering
     # checkout can never reach the job ceiling and report as cancelled.

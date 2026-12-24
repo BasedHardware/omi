@@ -433,6 +433,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       Logger.debug('Connected to device: ${device.name}');
       _logConnectStep(device.id, 'link_ready');
       deviceId = device.id;
+      SharedPreferencesUtil().recordPendantLink(device);
       await SharedPreferencesUtil().btDeviceSet(device);
       _syncSavedDevices();
       deviceName = device.name;

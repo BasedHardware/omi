@@ -57,6 +57,32 @@ deletes expired audio a paying owner could still get back, so deploy the earlier
 `expiredFence` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
 
+**Do not restore seven days until the Go audio backfill has finished.** Until
+Python saves a recording under `chunks/`, which has no delete rule, the staged
+copy is the only one. The backfill must also finish before the first kept copy
+is 14 days old. Finished means both of these:
+
+1. `max(omi_go_batch_session_audio_unsaved)` is near 0: it counts the sessions
+   that owe a save now.
+2. This query returns no row for `not saved` that has not been explained:
+
+```sql
+SELECT COALESCE(c.audio_state, 'not saved') AS state, count(*) AS pieces, count(DISTINCT s.session_id) AS recordings,
+       min(c.received_at) + interval '14 days' AS first_expiry
+FROM sessions s JOIN session_chunks c USING (uid, session_id)
+WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL
+  AND c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked', false)
+GROUP BY 1;
+```
+
+`conflict` (other audio has the piece's name), `no_retained_text` (its text
+is not in the conversation) and `row_sync_off` (the conversation's row has cloud
+sync off) also have no saved copy. Keep the staged files of
+those pieces: exclude them from any earlier deletion by `audio_state`.
+
+If the backfill cannot finish in time, extend the 14-day exception in code and
+in the bucket first. Startup refuses a 14-day rule after the exception ends.
+
 ## Development
 
 The chart follows the backend GKE Helm pattern with a digest-pinned image, pod probes

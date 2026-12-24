@@ -185,6 +185,17 @@
       "reviewed": "2026-11-13"
     },
     {
+      "collection": "session_audio_purge_jobs",
+      "owner": "Go Batch playable audio (SCA-7612)",
+      "unit": "delete of a conversation or recording, a source or rolled-back target a manual merge removes, or a playable-audio save that died, failed or lost its target",
+      "reads_per_unit_budget": 40,
+      "reads_per_day_budget": 1200000,
+      "basis": "planning-bound",
+      "source": "Read path in database/session_audio_purge_jobs.py: due scan and overdue check, one row each at most when idle, every minute (2,880/day). A v3 delete ends with one row for the card and its recording, which costs its claim 2 reads, or 1 more for each further deleted card (20 at most). Every row runs twice, 1 and 24 hours after it was written. A run reads 4 here (scan, dispatch claim, row, finish), 3 for the hold and the account gate, 1 for a removed card and 2 for a recording: 10, so 22 a delete before retries. A merged source adds 4. A save that finishes writes and deletes its row without a read. Volume: omi_listen_epoch_bump_total{writer=\"user_delete\",phase=\"pre\"} read 5,158 to 26,524 a day over the 11 days to 2026-12-23, an upper bound because it counts other writes too, among them every row a manual merge removes. 26,524 deletes read 583,528 a day, 586,408 with the idle polls; the budget is twice that. The dispatcher sends at most 120 runs a minute, 172,800 a day. Re-measure once it serves.",
+      "retention": "No TTL: a row is an erasure still owed. The save that wrote it deletes it when it finishes; otherwise the runner deletes it on its last run, 24 hours after it was written. A legal hold keeps it until release. Rows outlive an account wipe until drained.",
+      "reviewed": "2026-12-23"
+    },
+    {
       "collection": "batch_pipeline_prod_backlog_release",
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",

@@ -187,7 +187,17 @@ def gate_client(monkeypatch):
     client = _Client()
     lock = threading.Lock()
 
-    def acquire(uid, *, kind, token, firestore_client=None, now=None, expires_at=None, max_attempts=None):
+    def acquire(
+        uid,
+        *,
+        kind,
+        token,
+        firestore_client=None,
+        now=None,
+        expires_at=None,
+        max_attempts=None,
+        recoverable_audio=False,
+    ):
         with lock:
             legal_holds._acquire_destructive_operation_transaction.to_wrap(
                 client.transaction(),
@@ -197,6 +207,7 @@ def gate_client(monkeypatch):
                 token,
                 now or legal_holds.datetime.now(legal_holds.timezone.utc),
                 expires_at,
+                recoverable_audio,
             )
 
     def finish(uid, *, kind, token, outcome, firestore_client=None, now=None):
@@ -230,6 +241,7 @@ def gate_client(monkeypatch):
                 client.transaction(), client, uid, kind, token, legal_holds.datetime.now(legal_holds.timezone.utc)
             )
 
+    monkeypatch.setattr(legal_holds, '_handoff_audio_gate', legal_holds._handoff_audio_gate.to_wrap)
     monkeypatch.setattr(legal_holds, 'acquire_destructive_operation', acquire)
     monkeypatch.setattr(legal_holds, 'finish_destructive_operation', finish)
     monkeypatch.setattr(legal_holds, 'mark_remote_erasure', mark_remote)
@@ -1063,12 +1075,12 @@ def test_missing_erasure_queue_keeps_units_on_the_shared_queue(monkeypatch, purg
     fallback = MagicMock()
     monkeypatch.setattr(deletion_batch_purge, 'enqueue_conversation_batch_purge', enqueue)
     monkeypatch.setattr(deletion_batch_purge, 'record_fallback', fallback)
-    deletion_batch_purge._enqueue('j1', 1, True)
+    deletion_batch_purge._enqueue('j1', 1, {'erasure': True})
     assert sent == [('j1', 1, True, 'account-deletion')]
     assert fallback.call_args.kwargs['to_mode'] == 'account_deletion_queue'
     monkeypatch.delenv('CONVERSATION_ERASURE_TASKS_QUEUE')
     with pytest.raises(NotFound):
-        deletion_batch_purge._enqueue('j1', 1, True)  # no second queue to fall back to
+        deletion_batch_purge._enqueue('j1', 1, {'erasure': True})  # no second queue to fall back to
 
 
 def test_enqueue_sends_an_opaque_generation_task_with_its_own_audience(monkeypatch, purge_env):

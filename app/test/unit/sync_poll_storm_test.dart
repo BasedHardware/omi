@@ -245,6 +245,24 @@ void main() {
         await sync.reconcileUploadedWals();
         expect(sync.testWals.single.status, WalStatus.uploaded);
         expect(sync.testWals.single.jobId, 'job-reclaimed');
+        expect(sync.testWals.single.syncedAt, 0);
+      });
+
+      test('receipt_long_poll=$on honors a 429 even when the file has moved', () async {
+        ReliabilityExperiments.overrideForTesting(on ? {'receipt_long_poll'} : {});
+        final file = pending(0);
+        final sync = LocalWalSyncImpl(_Listener(),
+            now: () => now,
+            jobStatusFetcher: (id) async {
+              file.jobId = 'job-reclaimed';
+              return SyncJobFetch.throttled(
+                  SyncRateLimitedException(kind: SyncRateLimitKind.edgeThrottle, retryAfterSeconds: 120));
+            });
+        sync.testWals = [file];
+        await sync.reconcileUploadedWals();
+        expect(limiter.activeRetryAfterSeconds, 120);
+        expect(file.status, WalStatus.uploaded);
+        expect(file.jobId, 'job-reclaimed');
       });
     }
 

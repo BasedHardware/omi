@@ -138,8 +138,26 @@ final class OmiBleManager: NSObject {
     private var savedScanTasks: [String: DispatchWorkItem] = [:]
     private var pausedSavedScanTargets: Set<String> = []
     // Cache misses scan for five seconds per minute; known targets keep an OS connect.
-    private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
+    private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
     private var savedRetryAttempts: [String: Int] = [:]
+    /// Peripherals that advertised or exposed the Bee service (never inferred from a name). Kept across
+    /// launches so a saved Bee takes the Bee connect path on its first reconnect after a relaunch.
+    private static let beeLinksKey = "omi_ble_bee_links"
+    private lazy var beeLinks: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Self.beeLinksKey) ?? [])
+
+    private func isBeeLink(_ uuid: String) -> Bool { beeLinks.contains(uuid) }
+
+    private func markBeeLink(_ uuid: String, services: [CBUUID]) {
+        guard OmiBeeLinkPolicy.isBee(services: services), beeLinks.insert(uuid).inserted else { return }
+        // omi-perf-allow: swift-userdefaults-write-on-main -- tiny set, written only when a new Bee is first discovered
+        try? SafeDefaults.store(.array(beeLinks.sorted().map { PlistValue.string($0) }), forKey: Self.beeLinksKey)
+        logBle(uuid: uuid, event: "bee_link_detected", detail: "")
+    }
+    /// Bee links whose current service discovery asks only for the 128-bit Bee service.
+    private var beeNarrowDiscovery: Set<String> = []
+    /// Bee links whose narrow look found no Bee service; their discovery asks for every service until
+    /// the next connect.
+    private var beeWideDiscovery: Set<String> = []
     private var savedRetryTasks: [String: DispatchWorkItem] = [:]
     // Terminal setup failures must cool down across transport release, scans and foreground re-entry.
     private var savedSetupRetryAfter: [String: TimeInterval] = [:]
@@ -191,7 +209,9 @@ final class OmiBleManager: NSObject {
         guard savedReconnect.contains(uuid), shouldAutoReconnect(uuid: uuid, pairingLost: false),
               savedRetryTasks[uuid] == nil else { return }
         savedOutageStarted[uuid] = savedOutageStarted[uuid] ?? Date()
-        let delay = max(OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0),
+        // A Bee waits a flat 2 s instead of backing off, but never less than a failed setup's cooldown.
+        let delay = max(isBeeLink(uuid) ? OmiBeeLinkPolicy.reconnectDelay
+                            : OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0),
                         setupRetryRemaining(uuid))
         let task = DispatchWorkItem { [weak self, weak peripheral] in
             guard let self, let peripheral else { return }
@@ -240,7 +260,8 @@ final class OmiBleManager: NSObject {
         // A failed GATT setup still retains its separate cooldown.
         let radioDelay = source == "scan_result" ? 0
             : max(0, (savedConnectRetryAfter[uuid] ?? 0) - ProcessInfo.processInfo.systemUptime)
-        let startDelay = max(setupRetryRemaining(uuid), radioDelay)
+        let startDelay = max(setupRetryRemaining(uuid),
+                             isBeeLink(uuid) ? OmiBeeLinkPolicy.startDelay(source: source) : radioDelay)
         logBle(uuid: uuid, event: "connect_requested", detail: "source=\(source),state=\(peripheral.state.rawValue),pending_since_ms=\(since),start_delay_s=\(startDelay)")
         // The OS owns this delay too: a suspended app timer cannot strand GATT
         // recovery, and repeated foreground/scan requests cannot skip its deadline.
@@ -406,6 +427,9 @@ final class OmiBleManager: NSObject {
     /// Scanning state.
     private var isScanning = false
     private var scanTimer: Timer?
+    /// Bee service UUIDs a system-connected (bonded, non-advertising) Bee reports under; used to
+    /// surface such a Bee into discovery, since it never advertises while the system holds its link.
+    private static let beeReconnectServices = ["03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4"]
     /// Queued scan request if Bluetooth wasn't ready when startScan was called.
     private var pendingScan: (timeout: Int, serviceUuids: [String])?
 
@@ -574,6 +598,13 @@ final class OmiBleManager: NSObject {
         flutterApi = api
     }
 
+    // Flutter may destroy its context during the disconnect or termination
+    // notification. Drain on the delegate callback, while the channel is live.
+    func detachFlutterApi() {
+        audioBatches.flushAll()
+        flutterApi = nil
+    }
+
     // MARK: - Scanning
 
     func startScan(timeout: Int, serviceUuids: [String]) {
@@ -599,6 +630,45 @@ final class OmiBleManager: NSObject {
             scanTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(timeout), repeats: false) { [weak self] _ in
                 self?.stopScan()
             }
+        }
+
+        // A bonded Bee does not advertise while the system holds its link, so an unfiltered
+        // discovery scan never hears it; surface any system-connected Bee into the list directly.
+        if serviceUuids.isEmpty {
+            reportSystemConnectedBees()
+        }
+    }
+
+    /// A Bee the system already holds a link to does not advertise, so a normal discovery scan
+    /// never hears it. Surface any system-connected Bee into the discovery list the same way
+    /// didDiscover reports an advertising one, so a reset/bonded Bee can still be picked.
+    private func reportSystemConnectedBees() {
+        guard let central = centralManager, central.state == .poweredOn else { return }
+        var matched: [String: (peripheral: CBPeripheral, services: [CBUUID])] = [:]
+        for service in Self.beeReconnectServices {
+            let cbuuid = CBUUID(string: service)
+            for peripheral in central.retrieveConnectedPeripherals(withServices: [cbuuid]) {
+                let uuid = peripheralUuidString(peripheral)
+                var entry = matched[uuid] ?? (peripheral, [])
+                entry.services.append(cbuuid)
+                matched[uuid] = entry
+            }
+        }
+        for (uuid, entry) in matched {
+            entry.peripheral.delegate = self
+            peripherals[uuid] = entry.peripheral
+            markBeeLink(uuid, services: entry.services)
+            let blePeripheral = BlePeripheral(
+                uuid: uuid,
+                name: OmiBleDiscoveryNaming.discoveredName(
+                    advertisedLocalName: nil,
+                    cachedName: entry.peripheral.name,
+                    advertisementData: [:]
+                ),
+                rssi: 0,
+                serviceUuids: entry.services.map { $0.uuidString }
+            )
+            flutterApi?.onPeripheralDiscovered(peripheral: blePeripheral) { _ in }
         }
     }
 
@@ -773,7 +843,11 @@ final class OmiBleManager: NSObject {
     private func discoverServices(for peripheral: CBPeripheral, uuid: String) {
         notificationRoutes.invalidate(uuid)
         discoveryStartedAt[uuid] = ProcessInfo.processInfo.systemUptime
-        peripheral.discoverServices(nil)
+        // A Bee first looks for its 128-bit service alone. If its table doesn't show that service, the
+        // next look on this link asks for every service (see didDiscoverServices).
+        let narrowBeeLook = isBeeLink(uuid) && !beeWideDiscovery.contains(uuid)
+        if narrowBeeLook { beeNarrowDiscovery.insert(uuid) } else { beeNarrowDiscovery.remove(uuid) }
+        peripheral.discoverServices(narrowBeeLook ? [OmiBeeLinkPolicy.serviceUuid] : nil)
         scheduleDiscoveryRetry(for: peripheral, uuid: uuid)
     }
 
@@ -1408,7 +1482,6 @@ final class OmiBleManager: NSObject {
     }
 
     @objc private func markCleanExit() {
-        audioBatches.flushAll()
         try? SafeDefaults.store(.bool(false), forKey: "ble_diagnostics_run_open")
     }
 
@@ -2178,7 +2251,9 @@ extension OmiBleManager: CBCentralManagerDelegate {
             }
         }
 
-        let serviceUuids = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?.map { $0.uuidString } ?? []
+        let advertisedServices = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        markBeeLink(uuid, services: advertisedServices)
+        let serviceUuids = advertisedServices.map { $0.uuidString }
 
         let blePeripheral = BlePeripheral(
             uuid: uuid,
@@ -2251,6 +2326,8 @@ extension OmiBleManager: CBCentralManagerDelegate {
         logBle(uuid: uuid, event: "connected", detail: "")
 
         peripheral.delegate = self
+        // Each new link starts with the narrow Bee look again.
+        beeWideDiscovery.remove(uuid)
         discoverServices(for: peripheral, uuid: uuid)
     }
 
@@ -2305,7 +2382,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         // Retry previously-connected peripherals — otherwise a failed connect silently
         // drops the user. iOS queues this at the chipset level; it's free while waiting.
         if !isManual, shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost), hasEverConnected(uuid) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + OmiBeeLinkPolicy.recoveryDelay(bee: isBeeLink(uuid))) { [weak self] in
                 guard let self = self, self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
                       self.centralManager?.state == .poweredOn else { return }
                 self.issueConnect(peripheral, uuid: uuid, source: "native_recovery")
@@ -2368,7 +2445,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
         // Auto-reconnect unless manually disconnected
         if !isManual, shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + OmiBeeLinkPolicy.recoveryDelay(bee: isBeeLink(uuid))) { [weak self] in
                 guard let self = self, self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
                       self.centralManager?.state == .poweredOn else { return }
                 // iOS handles this at the BLE chipset level — zero CPU/radio cost while waiting
@@ -2395,6 +2472,16 @@ extension OmiBleManager: CBPeripheralDelegate {
         guard peripherals[uuid] === peripheral else { return }
         guard !readyNotified.contains(uuid), !failedReadyRequests.contains(uuid) else { return }
 
+        // The narrow Bee look found no 128-bit Bee service: look at every service once, without using
+        // the discovery retry.
+        if beeNarrowDiscovery.remove(uuid) != nil, error == nil,
+           !(peripheral.services ?? []).contains(where: { $0.uuid == OmiBeeLinkPolicy.serviceUuid }) {
+            beeWideDiscovery.insert(uuid)
+            logBle(uuid: uuid, event: "bee_discovery_all_services", detail: "")
+            discoverServices(for: peripheral, uuid: uuid)
+            return
+        }
+
         guard error == nil, let services = peripheral.services, !services.isEmpty else {
             logBle(uuid: uuid, event: "service_discovery_failed", detail: error?.localizedDescription ?? "no_services")
             retryDiscoveryIfNeeded(for: peripheral, uuid: uuid, reason: "services_error")
@@ -2402,6 +2489,7 @@ extension OmiBleManager: CBPeripheralDelegate {
         }
         notificationRoutes.invalidate(uuid)
         discoveredServices[uuid] = services
+        markBeeLink(uuid, services: services.map { $0.uuid })
 
         if let bleServices = completedBleServices(for: peripheral) {
             completeDeviceReady(peripheral, uuid: uuid, bleServices: bleServices, source: "discovery")
@@ -2410,7 +2498,10 @@ extension OmiBleManager: CBPeripheralDelegate {
 
         // CoreBluetooth may have restored characteristics for some services.
         for service in services where service.characteristics == nil {
-            peripheral.discoverCharacteristics(nil, for: service)
+            let beeService = isBeeLink(uuid) && service.uuid == OmiBeeLinkPolicy.serviceUuid
+            peripheral.discoverCharacteristics(beeService
+                ? [OmiBeeLinkPolicy.controlCharacteristicUuid, OmiBeeLinkPolicy.audioCharacteristicUuid] : nil,
+                for: service)
         }
     }
 

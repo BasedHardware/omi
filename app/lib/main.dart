@@ -129,6 +129,7 @@ import 'package:omi/utils/analytics/mobile_performance_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/environment_detector.dart';
 import 'package:omi/utils/analytics/rage_click_context_tracker.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
@@ -229,7 +230,6 @@ Future<void> _reportBootCrash(
   String kind,
   Object error,
   StackTrace? stack, {
-  FlutterErrorDetails? details,
   bool fatal = true,
   String errorOrigin = 'boot',
 }) async {
@@ -248,14 +248,11 @@ Future<void> _reportBootCrash(
     } catch (_) {
       // A breadcrumb transport failure must not suppress the crash report.
     }
-    if (details != null) {
-      await crashlytics.recordFlutterError(details);
-    } else {
-      try {
-        await crashlytics.setCustomKey('error_origin', errorOrigin);
-      } catch (_) {}
-      await crashlytics.recordError(error, stack, fatal: fatal);
-    }
+    try {
+      await crashlytics.setCustomKey('error_origin', errorOrigin);
+    } catch (_) {}
+    // FlutterErrorDetails can include widget diagnostics and user input.
+    await crashlytics.recordError(crashDiagnostic(error), stack, fatal: fatal);
   } catch (_) {
     // Reporting must not recursively fail startup or the global error handler.
   }
@@ -287,17 +284,21 @@ Future _init() async {
     await BootCrashHandlers.install(
       initialize: CrashlyticsManager.init,
       flutterError: (details) {
+        if (kDebugMode) FlutterError.presentError(details);
         if (PhysicalQualification.enabled) {
           unawaited(
             PhysicalQualification.runtimeEvent('flutter_error', error: details.exception, stack: details.stack),
           );
           return;
         }
-        unawaited(_reportBootCrash('flutter_error', details.exception, details.stack, details: details));
+        unawaited(
+            _reportBootCrash('flutter_error', details.exception, details.stack, fatal: false, errorOrigin: 'flutter'));
         try {
           AnalyticsManager().recordProductError(ProductErrorKind.flutterFramework);
-          Logger.instance.talker.handle(details.exception, details.stack);
-          DebugLogManager.logError(details.exception, details.stack, 'FlutterError');
+          final errorType = details.exception.runtimeType.toString();
+          // Already reported above, so keep this one on the device.
+          Logger.instance.talker.error(errorType, null, details.stack);
+          DebugLogManager.logError(errorType, details.stack, 'FlutterError');
         } catch (_) {}
       },
       platformError: (error, stack) {
@@ -452,11 +453,7 @@ Future _init() async {
   }
   ServerExperiments.instance.refreshIfDue();
   if (isAuth) {
-    PlatformManager.instance.crashReporter.identifyUser(
-      FirebaseAuth.instance.currentUser?.email ?? '',
-      SharedPreferencesUtil().fullName,
-      SharedPreferencesUtil().uid,
-    );
+    PlatformManager.instance.crashReporter.identifyUser(SharedPreferencesUtil().uid);
   }
   if (!PhysicalQualification.enabled) {
     AnalyticsManager().bindIdentity(FirebaseAuth.instance.currentUser?.uid);
@@ -587,7 +584,7 @@ void main() {
       } else {
         _startupErrorRouter.handleZoneError(error, stack);
         try {
-          debugPrint('Uncaught error: $error\n$stack');
+          debugPrint('Uncaught error: ${error.runtimeType}\n$stack');
           AnalyticsManager().recordProductError(ProductErrorKind.uncaughtDart);
         } catch (_) {}
       }
