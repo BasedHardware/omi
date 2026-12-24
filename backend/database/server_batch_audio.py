@@ -7,6 +7,7 @@ from typing import Any, Literal
 from google.cloud import firestore
 
 from config import listen_reconnect
+from config.capture_retention import RETAINED_AT
 from config.server_batch import (
     MARKER,
     PREVIEW_CUSTODY_MARKER,
@@ -17,6 +18,7 @@ from config.server_batch import (
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.home_feed_writer import note_stored_conversation
 
 
@@ -35,7 +37,33 @@ def _bound_job(client, transaction, row, uid, conversation_id):
     return job
 
 
-def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, firestore_client=None):
+def go_upload_without_live_audio(row: dict[str, Any]) -> bool:
+    """A bound Go upload with no evidence of a separate live or pusher obligation.
+
+    This alone cannot exempt a recording from registration. The producer or the
+    missing-window transaction must also fence a late first commit.
+    """
+    return bool(
+        row.get(GO_SESSION_BINDING)
+        and server_batch_owned(row)
+        and row.get('status') in {'processing', 'completed'}
+        and not row.get('server_batch_audio_received')
+        and not has_retained_audio(row)
+        and RETAINED_AT not in row
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_revision',  # Opening an upload session alone can advance it.
+                'record_wal_handoff_present',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_audio_partial',
+            )
+        )
+    )
+
+
+def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_session_id=None, firestore_client=None):
     """Serialize the notes fallback against the first stamp. A winning stamp needs a fresh admission."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
@@ -46,11 +74,24 @@ def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, fir
         if (
             row.get('finalization_job_id') != job_id
             or not server_batch_owned(row)
-            or row.get('server_batch_audio_received') is not True
             or has_retained_audio(row)
             or any(row.get(k) for k in ('deleted', 'discarded', 'is_locked', 'uses_custom_stt'))
             or not row.get('private_cloud_sync_enabled')
         ):
+            return False
+        if go_session_id is not None:
+            # An upload, first frame or normal close that beat us needs fresh admission.
+            producer = listen_reconnect.producer(row)
+            lease = listen_reconnect.utc(producer.get('lease_expires_at'))
+            if (
+                row.get(GO_SESSION_BINDING) != go_session_id
+                or not go_upload_without_live_audio(row)
+                or not row.get('transcript_segments')
+                or (producer and row.get('record_audio_closed') is True)
+                or (producer.get('phase') == 'active' and lease and lease > datetime.now(timezone.utc))
+            ):
+                return False
+        elif row.get('server_batch_audio_received') is not True:
             return False
         job = _bound_job(client, transaction, row, uid, conversation_id)
         if (
@@ -204,6 +245,7 @@ def note_server_batch_audio_received(
                 listen_reconnect.producer(row)
                 and (row.get('status') != 'in_progress' or row.get('server_batch_audio_closed'))
             )
+            or (row.get('server_batch_audio_closed') and go_upload_without_live_audio(row))
             or not listen_reconnect.write_owned(row, producer_token)
             or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         ):
