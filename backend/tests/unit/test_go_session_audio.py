@@ -615,6 +615,11 @@ def test_a_failed_listing_leaves_the_session_owed(world, monkeypatch):
     with pytest.raises(GoAdmissionUnavailable) as raised:
         save()
     assert go_session_audio.transient(raised.value) and len(world.stored) == 2 and not world.finished
+    given_up = go_session_audio.SESSIONS.labels('unlisted')._value.get()
+    assert save(last_try=True) == {'present': 2, 'unlisted': 1} and world.finished
+    assert go_session_audio.SESSIONS.labels('unlisted')._value.get() == given_up + 1
+    world.finished = 0
+    world.states.clear()
     listed = []
     monkeypatch.setattr(
         go_session_audio, 'persist_sync_playback', lambda _uid, cid, *_args, on_listing: listed.append(cid)
@@ -623,11 +628,11 @@ def test_a_failed_listing_leaves_the_session_owed(world, monkeypatch):
     assert listed == [CID] and world.finished
 
 
-def _post(payload):
+def _post(payload, retry_count=0):
     async def body():
         return payload
 
-    return asyncio.run(enrichment._run_enrichment(SimpleNamespace(json=body), SimpleNamespace(path='')))
+    return asyncio.run(enrichment._run_enrichment(SimpleNamespace(json=body), SimpleNamespace(path=''), retry_count))
 
 
 def test_route_consumes_retries_and_refuses(monkeypatch):
@@ -635,7 +640,9 @@ def test_route_consumes_retries_and_refuses(monkeypatch):
     monkeypatch.setattr(go_session_audio, 'save', calls)
     payload = {'kind': 'go_session_audio', 'uid': UID, 'session': SESSION}
     assert _post(payload).status_code == 200
-    calls.assert_called_once_with(UID, SESSION)
+    calls.assert_called_once_with(UID, SESSION, last_try=False)
+    assert _post(payload, enrichment.LAST_AUDIO_RETRY).status_code == 200
+    assert calls.call_args.kwargs == {'last_try': True}
     calls.side_effect = GoAdmissionUnavailable('later')
     assert _post(payload).status_code == 409
     calls.side_effect = KeyError('bug')

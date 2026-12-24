@@ -182,6 +182,9 @@ rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing dra
 `record_projection_rebuild_jobs` in production. Expect 0. If it is ever above 0, check whether that recording plays,
 and rebuild its list by hand once the owner's sync is on again.
 
+`omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
+playback list in ten tries. The recording plays once its next save lists it. Expect 0.
+
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of
 these stays in the bucket until the account is deleted. Nobody has measured how
