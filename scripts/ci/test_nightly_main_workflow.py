@@ -134,8 +134,9 @@ MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priori
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
 
 # SCA-9202: a merge group's plan runs on ubuntu-latest so a one-shard group can
-# finish its guardrails and shard in the same job. 70 minutes is the sum of the
-# two 35-minute hang bounds it stands in for; the nightly call stays on slim.
+# finish its guardrails and shard in the same job. 90 minutes is the sum of the
+# shard's 55-minute and guardrails' 35-minute hang bounds it stands in for; the
+# nightly call stays on slim.
 UNIT_TIER_RUNNER = (
     "${{ (vars.OMI_CI_SLIM_DISABLED == 'true' || (github.event_name == 'merge_group' "
     "&& vars.BACKEND_UNIT_MERGE_GROUP_INLINE != 'off')) && 'ubuntu-latest' || 'ubuntu-slim' }}"
@@ -145,7 +146,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
     ("backend-unit-tests.yml", "ci-tier", "runs-on"): UNIT_TIER_RUNNER,
-    ("backend-unit-tests.yml", "ci-tier", "timeout-minutes"): "70",
+    # SCA-10761: the shard hang bound rises 35 -> 55 for its bounded checkout
+    # and hydration recovery; ci-tier stands in for shard + guardrails (55+35).
+    ("backend-unit-tests.yml", "ci-tier", "timeout-minutes"): "90",
     ("backend-unit-tests.yml", "backend-unit-suite", "runs-on"): SLIM_RUNNER,
     ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "changes", "runs-on"): SLIM_RUNNER,
@@ -258,8 +261,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     # minute and measured 505-909s, and shard 4's identical re-run passed at
     # 623s (see the workflow's env comment). The ceiling rises with it: 35m
     # holds 1200s tests + 72s checkout + 90s toolchain + 420s apt, leaving the
-    # same 318s for cache save and post-actions.
-    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "35",
+    # same 318s for cache save and post-actions. SCA-10761 (FC-blobless-checkout-
+    # truncated-hydration): the sparse shard checkout now carries a 10-minute
+    # ceiling and a 10-minute hydration recovery, and 55m admits both plus the
+    # existing work budget so a recovering shard is not cancelled at 35m.
+    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "55",
     # SCA-10073: the guardrails 15m ceiling sat inside the wall distribution. Run
     # 50464042139 attempt 1 (PR #29035) was cancelled at 15m with 52% done on a
     # ~4.6x slower runner; the same commit passed attempt 2 in 324s (372s job),
