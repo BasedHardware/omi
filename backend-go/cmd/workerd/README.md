@@ -403,9 +403,10 @@ are no pages, because a chunk admitted between two pages could be missed.
 `text`: the words are written to the conversation. `silence`: admitted without speech, never recognized.
 `no_words`: recognized, nothing said. `working`: waits for recognition, allowance or writing. `failed`: ended
 without a result. `unknown`: the chunk may hold this recording's audio, but its time is a guess, it belongs to
-another conversation of the same device, it does not say which device made it, its session was deleted or lost
-its live recording, or its words were withheld or cannot be read. A caller must neither skip nor resend audio on
-`unknown`. A chunk of another device is not listed unless it is in this conversation.
+another conversation of the same device, it was aimed here and written to another conversation, it does not say
+which device made it, its session was deleted or lost its live recording, its words were withheld or cannot be
+read, or a phone retry of it came back empty. A caller must neither skip nor resend audio on `unknown`. A chunk
+of another device is not listed unless something named or aimed it at this conversation.
 
 An empty list does not allow sending audio: rows that a privacy purge removed are not listed, and neither is
 silence at a guessed time outside the stretch. The caller checks deletions itself.
@@ -413,7 +414,7 @@ silence at a guessed time outside the stretch. The caller checks deletions itsel
 | Rule | Test |
 | --- | --- |
 | Every state; text counts only once written and readable; withheld words are not "nothing said" | `TestSessionPiecesNameWhatHappenedToEachPiece` |
-| Silence without a session is listed; a card named by any chunk counts for its whole session; uncertain audio is `unknown`; another device is left out | `TestSessionPiecesKeepUncertainAudioApart` |
+| Silence without a session is listed; a card named by any chunk counts for its whole session; uncertain audio is `unknown`; another device is left out unless it was named or aimed here | `TestSessionPiecesKeepUncertainAudioApart` |
 | Only the asking owner and only the stretch, plus chunks whose time is a guess | `TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner` |
 | An answer is whole or refused, and fits the 64 KiB Python reads | `TestSessionPiecesAnswerWholeOrNotAtAll` |
 | An owner with 41,000 chunks costs a bounded read | `TestPiecesReadABoundedPartOfALargeOwner` in sessionstore |

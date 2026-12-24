@@ -99,10 +99,11 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 	f.session("owner", "s", "card", "", 2)
 	want := map[string]string{}
 	for name, p := range map[string]seededPiece{
-		"text":             {state: "complete", words: true, revision: 2},
-		"text beside":      {state: "complete", words: true, revision: 1},
-		"working old row":  {state: "complete", words: true},
-		"unknown withheld": {state: "complete", revision: 2},
+		"text":                {state: "complete", words: true, revision: 2},
+		"text beside":         {state: "complete", words: true, revision: 1},
+		"working old row":     {state: "complete", words: true},
+		"unknown withheld":    {state: "complete", revision: 2},
+		"unknown empty retry": {state: "complete", metadata: `{"source":"omi","client_device_id":"phone","phone_retry":true}`},
 		"unknown unread": {state: "complete", revision: 2,
 			result: `{"audio_seconds":100,"speech_seconds":1,"words":[{"word":"hi","timestamp":[0]}]}`},
 		"unknown says nothing": {state: "complete", revision: 2, result: `{"audio_seconds":100,"speech_seconds":1,"words":[{"word":" ","timestamp":[0,1]}]}`},
@@ -168,6 +169,8 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		"silence without a device":              {silent(nameless, ""), "unknown"},
 		"silence that names another card":       {silent(phone, `,"conversation_id":"else"`), "unknown"},
 		"silence of another device":             {silent(other, ""), ""},
+		"other silence that names the card":     {silent(other, `,"conversation_id":"card"`), "silence"},
+		"other silence matched to the card":     {silent(other, `,"device_target":"card"`), "silence"},
 		"silence at a guessed time":             {silent(phone, `,"conversation_id":"card","untrusted_capture":true`), "unknown"},
 		"another device in this card":           {heard("bound", other), "no_words"},
 		"aimed at this card, not written yet":   {heard("aimed", other), "no_words"},
@@ -182,6 +185,9 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		"matched elsewhere through a sibling":   {heard("matched elsewhere", phone), "unknown"},
 		"siblings that disagree":                {heard("matched twice", phone), "unknown"},
 		"a live card that got lost":             {heard("lost", phone), "unknown"},
+		"another device, siblings disagree":     {heard("matched twice", other), "unknown"},
+		"aimed here, written elsewhere":         {heard("moved", other), "unknown"},
+		"matched here, written elsewhere":       {heard("rematched", other), "unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newSessionAudioFixture(t)
@@ -191,14 +197,21 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 			f.session("owner", "loose", "", "", 0)
 			f.session("owner", "elsewhere", "else", "", 3)
 			// Only the first chunk of a session keeps its match, and it can lie outside the window.
-			for session, targets := range map[string][]string{"matched": {"card"}, "matched elsewhere": {"else"}, "matched twice": {"card", "else"}} {
-				f.session("owner", session, "", "", 0)
+			for session, targets := range map[string][]string{
+				"matched": {"card"}, "matched elsewhere": {"else"}, "matched twice": {"aaa", "card", "else"}, "rematched": {"card"},
+			} {
+				bound := ""
+				if session == "rematched" {
+					bound = "third"
+				}
+				f.session("owner", session, bound, "", 0)
 				for i, target := range targets {
 					f.piece("owner", session+target, seededPiece{session: session, state: "complete", start: 100 + float64(i), end: 110,
 						metadata: fmt.Sprintf(phone, `,"device_target":"`+target+`"`)})
 				}
 			}
 			f.session("owner", "lost", "", "", 0)
+			f.session("owner", "moved", "second", "card", 3)
 			f.exec("UPDATE sessions SET live=true WHERE session_id='lost'")
 			c.piece.start, c.piece.end = 1100, 1200
 			f.piece("owner", name, c.piece)

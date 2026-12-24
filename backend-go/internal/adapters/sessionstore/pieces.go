@@ -48,27 +48,30 @@ type Piece struct {
 // A silent chunk has no session, and a session without words may have no conversation. Such a chunk belongs
 // to the conversation that it, or any chunk of its session, named or was matched to. If none is named, it
 // belongs to the recording that the same source and device made at that time. A live session without a
-// conversation had one and lost it. Audio of another device has an empty state: it cannot be this recording.
+// conversation had one and lost it. Audio of another device has an empty state: it cannot be this recording,
+// unless something named or aimed it here. A phone retry that came back empty does not prove silence.
 const piecesSQL = `WITH near AS MATERIALIZED (
 	SELECT session_id FROM sessions WHERE uid=$1 AND capture_start_s<$6 AND capture_end_s>$5
 ), own AS MATERIALIZED (
 	SELECT session_id FROM sessions WHERE uid=$1 AND conversation_id=$2
 	UNION SELECT session_id FROM sessions WHERE uid=$1 AND target_conversation_id=$2 AND target_conversation_id<>''
 ), found AS MATERIALIZED (
-	(SELECT c.chunk_key,c.session_id FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL
+	(SELECT c.chunk_key,c.session_id,c.metadata->>'client_device_id' AS device FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL
 		AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5 LIMIT $7)
 	UNION
-	(SELECT c.chunk_key,c.session_id FROM near JOIN session_chunks c ON c.uid=$1 AND c.session_id=near.session_id
+	(SELECT c.chunk_key,c.session_id,c.metadata->>'client_device_id' AS device FROM near JOIN session_chunks c ON c.uid=$1 AND c.session_id=near.session_id
 		AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5 LIMIT $7)
 	UNION
-	(SELECT c.chunk_key,c.session_id FROM own JOIN session_chunks c ON c.uid=$1 AND c.session_id=own.session_id
+	(SELECT c.chunk_key,c.session_id,c.metadata->>'client_device_id' AS device FROM own JOIN session_chunks c ON c.uid=$1 AND c.session_id=own.session_id
 		AND c.metadata->'untrusted_capture'='true'::jsonb LIMIT $7)
 ), named AS MATERIALIZED (
-	SELECT s.session_id,min(name) AS first,max(name) AS last
-	FROM sessions s JOIN session_chunks c ON c.uid=$1 AND c.session_id=s.session_id
+	SELECT s.session_id,min(name) AS first,max(name) AS last,bool_or(name=$2) AS ours
+	FROM (SELECT session_id,bool_or(device<>'' AND device<>$4 AND $4<>'') AS other_device FROM found GROUP BY session_id) f
+	JOIN sessions s ON s.uid=$1 AND s.session_id=f.session_id
+	JOIN session_chunks c ON c.uid=$1 AND c.session_id=s.session_id
 	CROSS JOIN LATERAL (VALUES (c.metadata->>'conversation_id'),(c.metadata->>'device_target')) names(name)
-	WHERE s.uid=$1 AND s.session_id IN (SELECT session_id FROM found) AND name<>''
-		AND COALESCE(s.conversation_id,'')='' AND s.target_conversation_id=''
+	WHERE name<>'' AND (COALESCE(s.conversation_id,'')='' AND s.target_conversation_id=''
+		OR f.other_device AND s.conversation_id IS DISTINCT FROM $2)
 	GROUP BY s.session_id
 ), piece AS (
 	SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,c.state,c.result,c.result_revision,c.metadata,c.speech_seconds,
@@ -77,6 +80,9 @@ const piecesSQL = `WITH near AS MATERIALIZED (
 			LEAST(NULLIF(c.metadata->>'conversation_id',''),NULLIF(c.metadata->>'device_target',''))) AS first,
 		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),n.last,
 			GREATEST(NULLIF(c.metadata->>'conversation_id',''),NULLIF(c.metadata->>'device_target',''))) AS last,
+		$2 IN (COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
+			COALESCE(c.metadata->>'conversation_id',''),COALESCE(c.metadata->>'device_target','')) OR COALESCE(n.ours,false) AS ours,
+		COALESCE(c.metadata ? 'phone_retry',false) AS retried,
 		COALESCE(c.metadata->>'source','') AS source,
 		COALESCE(c.metadata->>'client_device_id','') AS device,
 		COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false) AS guessed,
@@ -86,14 +92,14 @@ const piecesSQL = `WITH near AS MATERIALIZED (
 	LEFT JOIN named n ON n.session_id=c.session_id
 ), judged AS (
 	SELECT chunk_key,capture_start_s,capture_end_s,metadata,result,speech_seconds,CASE
-		WHEN (first IS NULL OR first<>$2 OR last<>$2) AND device<>$4 AND device<>'' AND $4<>'' THEN ''
+		WHEN NOT ours AND device<>$4 AND device<>'' AND $4<>'' THEN ''
 		WHEN guessed OR refused OR deleted_at IS NOT NULL THEN 'unknown'
 		WHEN NOT (first IS NOT NULL AND first=$2 AND last=$2
 			OR first IS NULL AND live IS NOT TRUE AND source=$3 AND device=$4 AND device<>'') THEN 'unknown'
 		WHEN state='silent' THEN 'silence'
 		WHEN state='failed' THEN 'failed'
 		WHEN state<>'complete' THEN 'working'
-		WHEN result IS NULL THEN CASE WHEN result_revision IS NULL THEN 'no_words' ELSE 'unknown' END
+		WHEN result IS NULL THEN CASE WHEN result_revision IS NULL AND NOT retried THEN 'no_words' ELSE 'unknown' END
 		WHEN bound=$2 AND flushed>0 AND COALESCE(result_revision<=flushed,revision=flushed) THEN 'text'
 		ELSE 'working' END AS answer
 	FROM piece
