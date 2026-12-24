@@ -19,7 +19,11 @@ from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, ACCO
 
 logger = logging.getLogger(__name__)
 
+# A grace deletion waits up to 14 days for its due time, so the short limit runs from the due time.
+STUCK_DELETION_AFTER = timedelta(hours=72)
 OVERDUE_DELETION_AFTER = timedelta(days=20)
+# Parked until somebody acts (only a billing error that resolved itself is retried), so stuck at once.
+_PARKED_STATUSES = {ACCOUNT_DELETION_HOLD_BLOCKED_STATUS: 'blocked', 'billing_failed': 'billing_failed'}
 UNFINISHED_DELETION_STATUSES = (
     ACCOUNT_DELETION_GRACE_STATUS,
     'pending',
@@ -48,7 +52,7 @@ def is_aware_datetime(value: Any) -> TypeGuard[datetime]:
 
 @dataclass
 class OverdueDeletions:
-    """Unfinished deletions past the limit. Each failure class is counted apart so one cannot hide the others."""
+    """Unfinished deletions that are stuck. Each failure class is counted apart so one cannot hide the others."""
 
     active: int = 0
     blocked: int = 0
@@ -63,7 +67,7 @@ def _collection(firestore_client: Any = None) -> Any:
 
 
 def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None = None) -> OverdueDeletions:
-    """Count every unfinished deletion requested more than ``OVERDUE_DELETION_AFTER`` ago."""
+    """Count parked deletions, those ``STUCK_DELETION_AFTER`` past due, and any older than ``OVERDUE_DELETION_AFTER``."""
     ts = now or datetime.now(timezone.utc)
     found = OverdueDeletions()
     query = _collection(firestore_client).where('wipe_status', 'in', list(UNFINISHED_DELETION_STATUSES))
@@ -79,15 +83,12 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
                 continue
             requested_at = min(fallbacks)
         age = ts - requested_at
-        if age <= OVERDUE_DELETION_AFTER:
+        due_at = data.get('wipe_due_at')
+        # A due time left from an earlier, restored request can precede this one.
+        started_at = max(requested_at, due_at) if is_aware_datetime(due_at) else requested_at
+        kind = _PARKED_STATUSES.get(data.get('wipe_status'), 'active')
+        if kind == 'active' and age <= OVERDUE_DELETION_AFTER and ts - started_at <= STUCK_DELETION_AFTER:
             continue
-        status = data.get('wipe_status')
-        if status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
-            kind = 'blocked'
-        elif status == 'billing_failed':
-            kind = 'billing_failed'
-        else:
-            kind = 'active'
         setattr(found, kind, getattr(found, kind) + 1)
         found.oldest_age_days[kind] = max(found.oldest_age_days.get(kind, 0), age.days)
     return found

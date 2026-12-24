@@ -79,15 +79,44 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
                     'wipe_intent_at': NOW - timedelta(days=3),
                     'created_at': NOW - timedelta(days=90),
                 },
-                'at-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(days=20)},
-                'in-grace': {'wipe_status': 'pending_deletion', 'wipe_intent_at': NOW - timedelta(days=5)},
+                'at-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(hours=72)},
+                'past-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(hours=73)},
+                'blocked-today': {'wipe_status': 'blocked_operational_hold', 'wipe_intent_at': NOW},
+                'billing-today': {'wipe_status': 'billing_failed', 'wipe_intent_at': NOW},
+                # A grace deletion is late only after its due time.
+                'in-grace': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=13),
+                    'wipe_due_at': NOW + timedelta(days=1),
+                },
+                'just-due': {
+                    'wipe_status': 'retrying',
+                    'wipe_intent_at': NOW - timedelta(days=17),
+                    'wipe_due_at': NOW - timedelta(days=3),
+                },
+                'past-due': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=18),
+                    'wipe_due_at': NOW - timedelta(days=4),
+                },
+                # A due time keeps nothing quiet after 20 days, and one from an earlier request does not count.
+                'late-due': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=21),
+                    'wipe_due_at': NOW + timedelta(days=1),
+                },
+                'stale-due': {
+                    'wipe_status': 'pending',
+                    'wipe_intent_at': NOW - timedelta(days=1),
+                    'wipe_due_at': NOW - timedelta(days=60),
+                },
                 'naive-date': {'wipe_status': 'pending', 'wipe_intent_at': datetime(2025, 1, 1)},
                 'finished': {'wipe_status': 'completed', 'wipe_intent_at': NOW - timedelta(days=90)},
             }
         ),
     )
 
-    assert (found.active, found.blocked, found.billing_failed, found.undated) == (1, 1, 1, 1)
+    assert (found.active, found.blocked, found.billing_failed, found.undated) == (4, 2, 2, 1)
     assert found.oldest_age_days == {'active': 31, 'blocked': 25, 'billing_failed': 28}
 
 
