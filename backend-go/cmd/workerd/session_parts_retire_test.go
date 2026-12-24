@@ -27,19 +27,22 @@ func (b *partsBench) queued(t *testing.T, row session.Session) int {
 // New speech lands in the tail, which the parent holds, so saving a growing recording retires
 // no part. Only a chunk older than the tail replaces a part: about one per late chunk.
 func TestPartsRetireOnlyForLateChunks(t *testing.T) {
-	late := []int{100, 300, 500, 700, 900}
+	late := []int{4, 8, 12}
 	b := openPartsBench(t, true)
-	row := b.start(t, "owner-growth", "enhanced", sequence(0, 1200, late...))
-	for end := 1200; end <= 1600; end += 20 {
+	row := b.start(t, "owner-growth", "enhanced", sequence(0, 30, late...))
+	for _, end := range []int{30, 38} { // the first saves in parts, the second grows past a part
 		if err := b.flush(t, &row, sequence(0, end, late...)); err != nil {
 			t.Fatalf("flush to %d: %v", end, err)
 		}
 	}
+	if !transcriptparts.Is(b.doc(t, row)["transcript_segments"]) {
+		t.Fatal("the growing recording was never stored in parts")
+	}
 	if n := b.queued(t, row); n != 0 {
 		t.Fatalf("in-order saves queued %d parts", n)
 	}
-	t.Logf("in-order: 21 saves, %d parts, none retired", len(b.children(t, row)))
-	keys := sequence(0, 1600, late...)
+	t.Logf("in-order: 2 saves, %d parts, none retired", len(b.children(t, row)))
+	keys := sequence(0, 38, late...)
 	for i, key := range late {
 		keys = append(keys, key)
 		slices.Sort(keys)

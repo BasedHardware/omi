@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,16 +26,17 @@ import (
 const (
 	partsSecret    = "0123456789abcdef0123456789abcdef"
 	partsStart     = 1_766_000_000.0
-	partsChunkSecs = 10.6
+	partsChunkSecs = 106.0
 )
 
-// partsVocabulary is a fixed set of made-up words. Drawn by a Zipf law, speech built from it
-// compresses about as well as real speech, with no word list from the host.
+// partsVocabulary is a fixed set of made-up words, with no word list from the host. Drawn by a
+// Zipf law, speech built from it repeats words as real speech does. The words are long, so a
+// transcript reaches the size limit with few words for each flush to decode.
 var partsVocabulary = func() []string {
 	rng := rand.New(rand.NewPCG(3, 5))
 	words := make([]string, 20000)
 	for i := range words {
-		b := make([]byte, 3+rng.IntN(7))
+		b := make([]byte, 64+rng.IntN(128))
 		for j := range b {
 			b[j] = byte('a' + rng.IntN(26))
 		}
@@ -43,8 +45,38 @@ var partsVocabulary = func() []string {
 	return words
 }()
 
-// partsChunk is chunk i of a long upload: 10.6 s of word-level speech, about 2 KB of result.
+// partsResults caches each chunk's result, because every flush sends every chunk again.
+var partsResults = struct {
+	sync.Mutex
+	byChunk map[int]partsResult
+}{byChunk: map[int]partsResult{}}
+
+type partsResult struct {
+	body   []byte
+	speech float64
+}
+
+// partsChunk is chunk i of a long upload: 106 s of word-level speech, about 50 KB of result. Long
+// chunks keep the piece count, and so the number of emulator flushes, small for a long recording.
 func partsChunk(row session.Session, i int, revision int64) session.Chunk {
+	meta, err := json.Marshal(row.Metadata)
+	if err != nil {
+		panic(err)
+	}
+	partsResults.Lock()
+	result, ok := partsResults.byChunk[i]
+	if !ok {
+		result = partsSpeech(i)
+		partsResults.byChunk[i] = result
+	}
+	partsResults.Unlock()
+	capture := partsStart + float64(i)*partsChunkSecs
+	return session.Chunk{Metadata: meta, UID: row.UID, Key: session.IdempotencyKey(fmt.Sprintf("chunk-%05d", i)), SessionID: row.ID,
+		State: session.Complete, CaptureStart: capture, CaptureEnd: capture + partsChunkSecs, SpeechSeconds: result.speech,
+		ResultRevision: revision, Kind: session.ExternalUpload, Result: slices.Clone(result.body)}
+}
+
+func partsSpeech(i int) partsResult {
 	rng := rand.New(rand.NewPCG(uint64(i), 11))
 	zipf := rand.NewZipf(rng, 1.07, 2, uint64(len(partsVocabulary)-1))
 	type word struct {
@@ -84,14 +116,7 @@ func partsChunk(row session.Session, i int, revision int64) session.Chunk {
 	if err != nil {
 		panic(err)
 	}
-	meta, err := json.Marshal(row.Metadata)
-	if err != nil {
-		panic(err)
-	}
-	capture := partsStart + float64(i)*partsChunkSecs
-	return session.Chunk{Metadata: meta, UID: row.UID, Key: session.IdempotencyKey(fmt.Sprintf("chunk-%05d", i)), SessionID: row.ID,
-		State: session.Complete, CaptureStart: capture, CaptureEnd: capture + partsChunkSecs, SpeechSeconds: speech,
-		ResultRevision: revision, Kind: session.ExternalUpload, Result: result}
+	return partsResult{body: result, speech: speech}
 }
 
 type partsBench struct {
@@ -231,17 +256,19 @@ func sameSegments(t *testing.T, got, want []any) {
 	}
 }
 
-const longSession = 2000
+const longSession = 32
 
 // A long enhanced upload passes 1 MiB inline. It saves in parts under the same conversation,
-// reads back in full, takes late and new words, and retires the part they replace.
+// reads back in full, takes late and new words, and retires the part they replace. Turning the
+// switch off stops new promotions only: a new oversized session is refused as before, while
+// the conversation already in parts keeps taking words in parts.
 func TestLongSessionSavesInPartsAndTakesLateWords(t *testing.T) {
-	keys := sequence(0, longSession, 700, 1400)
+	keys := sequence(0, longSession, 10, 20)
 	off := openPartsBench(t, false)
 	refused := off.start(t, "owner-off", "enhanced", keys)
 	refusal := off.flush(t, &refused, keys)
-	if refusal == nil {
-		t.Fatal("an oversized inline transcript was stored")
+	if refusal == nil || transcriptparts.Is(off.doc(t, refused)["transcript_segments"]) {
+		t.Fatalf("an oversized transcript was stored with the switch off: %v", refusal)
 	}
 	t.Logf("without parts the flush fails: %v (cause %s)", refusal, sessionFailureCause(refusal))
 
@@ -282,7 +309,7 @@ func TestLongSessionSavesInPartsAndTakesLateWords(t *testing.T) {
 	sameSegments(t, b.read(t, row), inline.read(t, plain))
 
 	// A late chunk inside the recording and new speech after its end.
-	all := sequence(0, longSession+40, 1400)
+	all := sequence(0, longSession+2, 20)
 	if err := b.flush(t, &row, all); err != nil {
 		t.Fatalf("late flush: %v", err)
 	}
@@ -312,11 +339,16 @@ func TestLongSessionSavesInPartsAndTakesLateWords(t *testing.T) {
 		}
 	}
 
-	// A second late chunk adds to the stored retirement queue.
-	if err = b.flush(t, &row, sequence(0, longSession+80)); err != nil {
-		t.Fatalf("second late flush: %v", err)
+	// With the switch off, a second late chunk is still written in parts and adds to the
+	// stored retirement queue.
+	b.writer.PartsEnabled = nil
+	if err = b.flush(t, &row, sequence(0, longSession+4)); err != nil {
+		t.Fatalf("second late flush, switched off: %v", err)
 	}
-	if err = inline.flush(t, &plain, sequence(0, longSession+80)); err != nil {
+	if !transcriptparts.Is(b.doc(t, row)["transcript_segments"]) {
+		t.Fatal("switching off took the conversation out of parts")
+	}
+	if err = inline.flush(t, &plain, sequence(0, longSession+4)); err != nil {
 		t.Fatal(err)
 	}
 	sameSegments(t, b.read(t, row), inline.read(t, plain))
@@ -331,7 +363,7 @@ func TestLongSessionSavesInPartsAndTakesLateWords(t *testing.T) {
 
 // A small session keeps exactly the stored form it has today.
 func TestSmallSessionStoredBytesAreUnchanged(t *testing.T) {
-	keys := sequence(0, 120)
+	keys := sequence(0, 12)
 	on, off := openPartsBench(t, true), openPartsBench(t, false)
 	for _, level := range []string{"standard", "enhanced"} {
 		a, b := on.start(t, "small-"+level, level, keys), off.start(t, "small-"+level, level, keys)
@@ -400,7 +432,7 @@ func TestAbortedPartsWriteLeavesNoOrphans(t *testing.T) {
 			}
 		}
 	}
-	if err := b.flushContext(ctx, t, &row, sequence(0, longSession+40)); err == nil {
+	if err := b.flushContext(ctx, t, &row, sequence(0, longSession+6)); err == nil {
 		t.Fatal("the cut-off rewrite committed")
 	}
 	after := b.children(t, row)

@@ -111,7 +111,7 @@ func writeIntoPythonParts(t *testing.T, enabled bool) {
 	}
 	row := session.Session{UID: owner, ID: "session", ConversationID: cid, CaptureStart: partsStart, Revision: 1, Kind: session.ExternalUpload}
 	row.Metadata.ClientDeviceID, row.Metadata.Source = "ios_01234567", "omi"
-	keys := sequence(30, 60) // 318 s onwards, after Python's 200 s
+	keys := sequence(3, 6) // 318 s onwards, after Python's 200 s
 	if err := b.flush(t, &row, keys); err != nil {
 		t.Fatalf("flush into Python parts: %v", err)
 	}
