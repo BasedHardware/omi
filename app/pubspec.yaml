@@ -90,6 +90,7 @@ dependencies:
   awesome_notifications: ^0.12.1
   nordic_dfu: ^6.1.4+hotfix
   mcumgr_flutter: ^0.4.2
+  archive: ^4.0.7
   flutter_archive: ^6.0.3
   json_annotation: ^4.12.0
   json_serializable: ^6.14.1

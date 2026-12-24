@@ -8,6 +8,7 @@
     "transcriptTab": "Transkript",
     "actionItemsTab": "Görevler",
     "deleteConversationTitle": "Konuşma Silinsin mi?",
+    "conversationDeleteCloudWarning": "Bulut kopyaları hesabınızdan ve senkronize edilen tüm cihazlardan silinir. Geri alma süresi dolduğunda silme işlemi kalıcı olur.",
     "deleteConversationMessage": "Bu işlem ilişkili anıları, görevleri ve ses dosyalarını da silecektir.",
     "confirm": "Onayla",
     "cancel": "İptal",

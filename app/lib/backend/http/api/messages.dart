@@ -449,17 +449,16 @@ Future<List<MessageFile>?> _uploadFilesBatch(List<File> files, {String? appId}) 
     var response = await makeMultipartApiCall(url: url, files: files);
 
     if (response.statusCode == 200) {
-      Logger.debug('uploadFileServer response body: ${response.body}');
       return (jsonDecode(response.body) as List<dynamic>)
           .map((file) => MessageFile.fromGenerated(wire.GeneratedFileChat.fromJson(file as Map<String, dynamic>)))
           .toList();
     } else {
-      Logger.debug('Failed to upload file. Status code: ${response.statusCode} ${response.body}');
+      Logger.debug('Failed to upload file. Status code: ${response.statusCode}');
       throw Exception('Failed to upload file. Status code: ${response.statusCode}');
     }
   } catch (e) {
-    Logger.debug('An error occurred uploadFileServer: $e');
-    throw Exception('An error occurred uploadFileServer: $e');
+    Logger.debug('An error occurred uploadFileServer: ${e.runtimeType}');
+    throw Exception('An error occurred uploadFileServer: ${e.runtimeType}');
   }
 }
 

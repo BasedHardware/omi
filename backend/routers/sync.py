@@ -186,8 +186,10 @@ from utils.sync.repeat_work_metrics import (
 from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
-from config.policy.kill_switches import cloud_admission_enabled
+from config.policy.kill_switches import cloud_admission_upload_scope
+from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal, record_phone_first_upload
 from config.firestore_read_levers import lever_enabled
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
@@ -299,6 +301,33 @@ _V1_DEPRECATION_HEADERS = {'Deprecation': 'true', 'Link': '</v2/sync-local-files
 # Decode has not run at the staging seam, so the last file's duration is the
 # one admitted-audio fact this slack stands in for.
 SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
+
+
+def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
+    """The enforced allowance for an enrolled upload, or None to continue with today's behaviour.
+
+    Only a free (basic) plan is refused. A paid plan, an unknown plan or a lookup failure for a
+    percentage user falls through, so no enrolment ever adds a new refusal or 503 for them.
+    """
+    try:
+        subscription = users_db.get_user_valid_subscription(uid, provision=False)
+        plan = getattr(subscription, 'plan', None)
+        plan = getattr(plan, 'value', plan)
+        if scope == 'percent':
+            # BYOK funding is not what the enforced resolver admits (Deepgram no longer serves), so a
+            # percentage user with BYOK keeps today's answer.
+            if plan != 'basic' or byok_request or users_db.is_byok_active(uid):
+                return None
+            allowance = resolve_transcription_allowance(
+                uid, enforce=True, subscription=subscription, provision_subscription=False
+            )
+            return None if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else allowance
+        if subscription is not None and plan != 'basic':
+            return None
+    except Exception:
+        if scope == 'percent':
+            return None
+    return resolve_transcription_allowance(uid, enforce=True)
 
 
 async def _offer_shadow_upload(**kwargs) -> None:
@@ -1103,19 +1132,30 @@ async def sync_local_files_v2(
     # The edge's one allowance decision, set below once the upload is admitted; Go admission obeys it.
     claim_allowance = None
     claim_period = datetime.now(timezone.utc).strftime('%Y-%m')  # before any allowance read
-    if cloud_admission_enabled():
+    phone_first = isinstance(x_omi_phone_first, str) and x_omi_phone_first.strip() == '1'
+    # Off the event loop: the rule read may refresh the flag snapshot from Redis and Firestore.
+    upload_scope = await run_blocking(critical_executor, cloud_admission_upload_scope, uid, phone_first)
+    gate = (
+        await run_blocking(critical_executor, _enrolled_upload_allowance, uid, upload_scope, has_byok_keys())
+        if upload_scope is not None
+        else None
+    )
+    if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
         should_lock = False
-        allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
+        allowance = gate
+        record_phone_first_upload(allowance, phone_first)
         if not allowance.managed:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
                 return JSONResponse(
                     status_code=503, headers={'Retry-After': '60'}, content={'code': 'allowance_unavailable'}
                 )
-            if (x_omi_phone_first or '').strip() == '1':
+            if phone_first:
+                record_cloud_admission_refusal(allowance.reason, 'kept_on_device', upload_scope)
                 return JSONResponse(
                     status_code=202, content={'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
                 )
+            record_cloud_admission_refusal(allowance.reason, '429', upload_scope)
             return JSONResponse(
                 status_code=429,
                 headers={'Retry-After': '86400'},
@@ -1130,24 +1170,28 @@ async def sync_local_files_v2(
         # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
         # Reuse the first answer. At 0, preserve the old wrapper + conditional second lookup,
         # including its different lock decision if allowance state changes between calls.
+        # An enrolled user the gate let through (paid, trial, support credit, BYOK, reviewer, a
+        # transient lookup) gets today's answer, computed without the enrolment.
+        today = {} if upload_scope is None else {'enforce': False}
         if lever_enabled('sync_allowance_single_resolve', uid):
             allowance = await run_blocking(
-                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False, **today
             )
             has_credits = allowance.managed
         else:
-            has_credits = await run_blocking(critical_executor, has_transcription_credits, uid)
+            has_credits = await run_blocking(critical_executor, has_transcription_credits, uid, **today)
             allowance = None
         should_lock = False
         if not has_credits:
             if allowance is None:
                 allowance = await run_blocking(
-                    critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+                    critical_executor, resolve_transcription_allowance, uid, provision_subscription=False, **today
                 )
             should_lock = (
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
             )
+        record_phone_first_upload(allowance, phone_first)
         claim_allowance = allowance
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
@@ -1547,7 +1591,35 @@ async def sync_local_files_v2(
             )
         ):
             return go_session_intake.record_refusal(owner, 'go_record_snapshot')
-        if repair_identity is not None or (session_pin and not owner) or (wal_route and owner == 'batch_sync_v1'):
+        unsigned = None
+        if (
+            not has_server_capture_proof
+            and x_omi_sync_capture_manifest is None
+            and x_omi_capture_evidence is not None
+            and supplied_conversation_id
+            and recording_session_id
+            and batch_policy.live_admission_enabled
+        ):
+            unsigned = record_wal_unsigned.candidate(uid, request, routing_pin, record_end)
+        rollover_s1 = bool(
+            x_omi_capture_evidence is not None
+            and (has_server_capture_proof or unsigned is not None)
+            and request is not None
+            and strict_s1(request, capture_claims, manifest_claims)
+        )
+        # Only let this exact candidate reach the per-recording ownership check.
+        moved_original = (
+            session_pin is not None
+            and not owner
+            and rollover_s1
+            and unsigned is not None
+            and unsigned.moved_pin is not None
+        )
+        if (
+            repair_identity is not None
+            or (session_pin and not owner and not moved_original)
+            or (wal_route and owner == 'batch_sync_v1')
+        ):
             record_response = RecordUploadRoute.BATCH
         elif ledger and ledger.get('engine') == 'go':
             # An ordinary rollback may have restored this exact upload. Never append it again.
@@ -1559,30 +1631,14 @@ async def sync_local_files_v2(
             # Only the first lookup knows the original target and complete multipart.
             # Carry the first exclusion to the mismatch branch, without re-running any gate.
             # Classify the evidence envelope even when an earlier gate excludes this request.
-            unsigned = None
-            if (
-                not has_server_capture_proof
-                and x_omi_sync_capture_manifest is None
-                and x_omi_capture_evidence is not None
-                and supplied_conversation_id
-                and recording_session_id
-                and batch_policy.live_admission_enabled
-            ):
-                unsigned = record_wal_unsigned.candidate(uid, request, routing_pin, record_end)
-            rollover_s1 = bool(
-                x_omi_capture_evidence is not None
-                and (has_server_capture_proof or unsigned is not None)
-                and request is not None
-                and strict_s1(request, capture_claims, manifest_claims)
-            )
             rollover_skip = None
             if not supplied_conversation_id or supplied_conversation_id != conversation_id or not recording_session_id:
                 rollover_skip = 'skip_target'
-            elif session_pin or end_id:
+            elif end_id or (session_pin and not moved_original):
                 rollover_skip = 'skip_pin_or_checkpoint'
             elif recovery_hint or recovery_source_id:
                 rollover_skip = 'skip_recovery'
-            elif ledger or should_lock or routing_pin.engine != 'python':
+            elif ledger or should_lock or (routing_pin.engine != 'python' and not moved_original):
                 rollover_skip = 'skip_routing'
             elif custody_lease.upload_session(uid, conversation_id):
                 rollover_skip = 'skip_lease'
@@ -1596,33 +1652,46 @@ async def sync_local_files_v2(
                 rollover_skip = 'skip_capture_evidence'
             elif filenames != upload_filenames or not len(paths) == len(set(filenames)) == len(filenames):
                 rollover_skip = 'skip_multipart'
-            record_response = await route_record(
-                uid=uid,
-                conversation_id=conversation_id if isinstance(conversation_id, str) else None,
-                content_id=content_id,
-                paths=paths,
-                source=source.value,
-                client_device_id=client_device_context.client_device_id,
-                byok_enabled=byok_enabled,
-                policy=batch_policy,
-                loaded_conversation=record_snapshot if owner else None,
-                rollover_target=supplied_conversation_id if rollover_skip is None else None,
-                rollover_skip=rollover_skip,
-                rollover_s1=rollover_s1,
-                rollover_unsigned=unsigned if rollover_s1 else None,
-                evidence=intake_evidence,
-                **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
-            )
-            if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
-                upload_response_attribution.mark_capture_skip(
-                    record_response,
-                    supplied=x_omi_sync_capture_manifest is not None,
-                    verified=manifest_claims is not None,
-                    bound=has_server_capture_proof,
-                    parsed=bool(capture_claims),
+            # An unsigned request has no preloaded owner. Let intake perform
+            # its normal privacy and routing checks and only extend its existing
+            # callback for a previously owned Record conversation.
+            if moved_original:
+                record_response = RecordUploadRoute.BATCH
+                if rollover_skip is None:
+                    route_record = partial(
+                        route_record,
+                        rollover_target=supplied_conversation_id,
+                        rollover_s1=True,
+                        rollover_unsigned=unsigned,
+                    )
+            else:
+                record_response = await route_record(
+                    uid=uid,
+                    conversation_id=conversation_id if isinstance(conversation_id, str) else None,
+                    content_id=content_id,
+                    paths=paths,
+                    source=source.value,
+                    client_device_id=client_device_context.client_device_id,
+                    byok_enabled=byok_enabled,
+                    policy=batch_policy,
+                    loaded_conversation=record_snapshot if owner else None,
+                    rollover_target=supplied_conversation_id if rollover_skip is None else None,
+                    rollover_skip=rollover_skip,
+                    rollover_s1=rollover_s1,
+                    rollover_unsigned=unsigned if rollover_s1 else None,
+                    evidence=intake_evidence,
+                    **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
                 )
-            if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
-                return go_session_intake.record_refusal(owner, 'go_record_snapshot')
+                if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
+                    upload_response_attribution.mark_capture_skip(
+                        record_response,
+                        supplied=x_omi_sync_capture_manifest is not None,
+                        verified=manifest_claims is not None,
+                        bound=has_server_capture_proof,
+                        parsed=bool(capture_claims),
+                    )
+                if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
+                    return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
