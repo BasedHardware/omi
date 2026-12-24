@@ -22,6 +22,7 @@ from database._client import get_firestore_client, run_transactional
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreStore
+from database.go_conversation_purge import merged_cloud_sync
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -59,9 +60,11 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 # ``target_changed``: the target was merged away or deleted while the audio was written.
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
-# ``survivor_sync_off``: a merge wrote its survivor without cloud sync, so audio stored there could not be played.
-# Unlike the others it is looked at again whenever the session is saved, in case the survivor is corrected.
-REFUSED = ('gone', 'sync_off', 'survivor_sync_off', 'unsupported_protection')
+# ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played.
+# Unlike the others it is looked at again whenever the session is saved, in case the row is corrected.
+REFUSED = ('gone', 'sync_off', 'row_sync_off', 'unsupported_protection')
+# Rows Go created, live recordings it joined, and conversations the session's own was merged into.
+ROW_SYNC_OFF = ('created', 'joined', 'merged')
 MERGE_HOPS = 16
 # A long save records its progress this often, so one cut short does not start over.
 BATCH = 50
@@ -69,7 +72,7 @@ BATCH = 50
 SAVE_SECONDS = 45
 for _outcome in (*SETTLED, 'failed'):
     PIECES.labels(_outcome)
-for _outcome in ('saved', *REFUSED, *OWED):
+for _outcome in ('saved', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
 
 
@@ -152,7 +155,8 @@ def _mark_synced(client, uid, session, conversation_id) -> None:
     """Rows Go published before it wrote the flag lack it, so voice learning and label repair skip them.
 
     A v3 card copies the flag from the hidden recording it starts with and then keeps its own, so a
-    card built from such a row is corrected with it.
+    card built from such a row is corrected with it. The flag also permits voice learning, so every
+    recording the card draws on must allow it, and what a manual merge wrote on its result stays.
     """
     user = client.collection('users').document(uid)
     conversations = user.collection('conversations')
@@ -171,10 +175,18 @@ def _mark_synced(client, uid, session, conversation_id) -> None:
             return
         refs = [conversations.document(cid) for cid in sorted({c['conversation_id'] for c in row.get('claims') or []})]
         cards = [(card, card.get(transaction=tx).to_dict() or {}) for card in refs]
-        tx.update(ref, {'private_cloud_sync_enabled': True})
+        corrected = []
         for card, copy in cards:
-            if copy.get('v3_derived') and (copy.get('v3_recording_ids') or [''])[0] == conversation_id:
-                tx.update(card, {'private_cloud_sync_enabled': True})
+            first, *others = copy.get('v3_recording_ids') or ['']
+            if not copy.get('v3_derived') or first != conversation_id or copy.get('private_cloud_sync_enabled'):
+                continue
+            if (copy.get('external_data') or {}).get('merge_metadata'):
+                continue
+            rows = [conversations.document(rid).get(transaction=tx).to_dict() or {} for rid in others]
+            if all(merged_cloud_sync([other]) for other in rows):
+                corrected.append(card)
+        for permitted in (ref, *corrected):
+            tx.update(permitted, {'private_cloud_sync_enabled': True})
 
     run_transactional(client, commit, transient=True)
 
@@ -347,7 +359,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
     if state == 'live':
         outcome, level = _policy(client, uid, row)
         if outcome is None and row.get('private_cloud_sync_enabled') is False:
-            outcome = 'sync_off' if target == origin else 'survivor_sync_off'
+            outcome = 'row_sync_off'
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,))
@@ -368,7 +380,8 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
         go_session.settle_audio(uid, session, states, finished=True)
     elif states:
         go_session.settle_audio(uid, session, states, finished=False)
-    SESSIONS.labels(outcome).inc()
+    kind = 'merged' if target != origin else 'created' if origin == session else 'joined'
+    SESSIONS.labels(f'{outcome}_{kind}' if outcome == 'row_sync_off' else outcome).inc()
     logger.info(
         'event=go_session_audio outcome=%s %s', outcome, ' '.join(f'{k}={v}' for k, v in sorted(counts.items()))
     )

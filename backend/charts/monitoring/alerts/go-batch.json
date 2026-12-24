@@ -100,7 +100,7 @@
       "threshold": "sum(increase(omi_go_batch_session_audio_tasks_total{outcome=overdue}[1h])) > 0, for 15m",
       "user_impact": "The transcript is there but the recording cannot be played, and the staged copy expires with the bucket lifecycle.",
       "scope": "gmp-cloud-run omi_go_batch_session_audio_tasks_total on job prod-omi-workerd. Covers every outcome Python leaves owed: failed, blocked, merging, target_changed and redirect_unresolved.",
-      "verification": "Read omi_go_session_audio_sessions_total by outcome for the reason. A session is asked for again every 15 min, so one stuck session keeps this firing. Pieces that a finished save could not store (conflict, no_retained_text, staged_missing, survivor_sync_off) do not fire it: read session_chunks.audio_state. Series absent until this change is serving; provision after the workerd roll",
+      "verification": "Read omi_go_session_audio_sessions_total by outcome for the reason. A session is asked for again every 15 min, so one stuck session keeps this firing. Pieces that a finished save could not store (conflict, no_retained_text, staged_missing, row_sync_off) do not fire it: read session_chunks.audio_state. Series absent until this change is serving; provision after the workerd roll",
       "safe_next_action": "Find the sessions in workerd (audio_retry_at is set, published over a day ago) and search the backend-sync logs for event=go_session_audio. Do not settle a piece by hand: its staged audio may be the only copy.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },

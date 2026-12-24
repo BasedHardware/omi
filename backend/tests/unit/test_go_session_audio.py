@@ -189,7 +189,7 @@ class _World:
             self.finished += request['finished']
             return {'version': 1, 'saved': True}
         assert path == go_session.AUDIO_PATH
-        looked_at_again = (None, 'no_retained_text', 'conflict')  # sessionstore's ``unsavedAudio``.
+        looked_at_again = (None, 'no_retained_text', 'conflict', 'row_sync_off')  # sessionstore's ``unsavedAudio``.
         unsaved = [chunk for chunk in self.chunks if self.states.get(chunk['key']) in looked_at_again]
         rows = [chunk for chunk in unsaved if chunk['key'] > request['after']]
         reply = {'version': 1, 'conversation_id': CID}
@@ -528,7 +528,7 @@ def test_a_v3_card_plays_the_audio_saved_on_its_hidden_recording(world, monkeypa
     world.row.update(recording=True, source='omi', finished_at=world.row['started_at'] + timedelta(seconds=20))
     world.row.pop('private_cloud_sync_enabled')
     card = _card(world.row)  # Built when the text landed, before its audio was saved.
-    assert card['recording_pieces'] == [] and card['private_cloud_sync_enabled'] is False
+    assert card['recording_pieces'] == [] and 'private_cloud_sync_enabled' not in card
     cid = card['id']
     claims = [{'conversation_id': cid, **span} for span in card.pop('_v3_claims')[CID]]
     world.row['claims'] = claims

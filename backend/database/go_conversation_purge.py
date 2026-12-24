@@ -22,6 +22,12 @@ REDIRECT_FIELDS = (
 )
 
 
+def stored_cloud_sync(row) -> dict:
+    """The row's flag for a copy of it. A missing one stays missing: a Go upload has none until its audio is saved."""
+    flag = row.get('private_cloud_sync_enabled')
+    return {} if flag is None else {'private_cloud_sync_enabled': bool(flag)}
+
+
 def merged_cloud_sync(rows) -> bool:
     """Whether the row that rows are merged into has cloud sync. It permits playback and voice learning.
 

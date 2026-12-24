@@ -42,9 +42,9 @@ included. NULL is a piece no save has settled.
 | `no_words` | The piece contributed no text | No |
 | `no_retained_text` | None of its text is in the conversation | With the session's next save |
 | `conflict` | Its name holds other audio, or audio without a length or hash. It is left alone | With the session's next save |
-| `survivor_sync_off` | It was merged into a conversation that has cloud sync off, where it could not be played | With the session's next save |
+| `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |
-| `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's settings refuse a copy | No |
+| `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
 
 ```sql
 SELECT audio_state, count(*) FROM session_chunks WHERE audio_state NOT IN ('saved', 'no_words') GROUP BY 1;

@@ -131,8 +131,9 @@ Deploy in this order:
 5. Provision the `omi-go-session-audio-*` alerts. Recordings published before
    this need a [backfill](../../../backend-go/deploy/workerd/README.md).
 
-`omi_go_session_audio_sessions_total{outcome="survivor_sync_off"}` counts saves refused because the recording was
-merged into a conversation with cloud sync off. Those recordings have no player, and their staged copies expire.
+`omi_go_session_audio_sessions_total{outcome=~"row_sync_off_.*"}` counts saves refused because the conversation's
+row has cloud sync off: `created` by Go, live and `joined` by Go, or `merged` from Go recordings. Those recordings
+have no player, and their staged copies expire.
 
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
 (`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
