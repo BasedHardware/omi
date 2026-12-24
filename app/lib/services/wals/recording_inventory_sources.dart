@@ -146,7 +146,7 @@ _Decoded _decodeSqlite(String file, String kind) {
         }
         final rows = store.allRows();
         return _Decoded([for (final row in rows) _row(row)], null,
-            invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+            authoritative: store.authoritative, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
       });
     } finally {
       store.dispose();

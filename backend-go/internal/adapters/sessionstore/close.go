@@ -17,6 +17,18 @@ const maxSuccessors = 64
 // The successor's ID depends only on the closed session, so a chunk that settles after the close
 // joins the chunks moved before it. Locks go from a session to its successor, never back.
 func closeSession(ctx context.Context, tx pgx.Tx, row session.Session, closed session.ClosedError) error {
+	// A late edit or share can close a card during vendor work. Never
+	// move the retry to a successor or acknowledge it as published.
+	if len(closed.BlockedRetries) > 0 {
+		tag, err := tx.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"phone_retry_blocked":true}'::jsonb
+			WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($3) AND metadata ? 'phone_retry'`, row.UID, row.ID, closed.BlockedRetries)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != int64(len(closed.BlockedRetries)) {
+			return session.ErrInvalid
+		}
+	}
 	if len(closed.Keys) > 0 {
 		next, err := successor(ctx, tx, row)
 		if err != nil {
@@ -65,7 +77,7 @@ func moveChunks(ctx context.Context, tx pgx.Tx, uid, from, to string, keys []ses
 				last_result_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$3 RETURNING revision
 		)
-		UPDATE session_chunks SET session_id=$3,result_revision=(SELECT revision FROM advanced),
+		UPDATE session_chunks SET session_id=$3,audio_state=NULL,result_revision=(SELECT revision FROM advanced),
 			backfill_revision=CASE WHEN backfill_revision>0 THEN (SELECT revision FROM advanced) ELSE backfill_revision END
 		WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)`, uid, from, to, keys)
 	if err != nil {

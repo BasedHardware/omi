@@ -276,10 +276,19 @@ Future<LockedMinuteRun> _run(
           // Packets arrive 20 ms apart: let the batch lane's VAD queue (32 deep) drain as it would.
           if (standardBatch && i % 8 == 7) await Future<void>.delayed(Duration.zero);
         }
+        if (standardBatch) {
+          // A seal publishes on a real worker and can wake the coordinator.
+          // Keep it and refusal rescans in the second that started them.
+          await batch.pendingInference;
+          await batch.buffer.pending;
+          await batch.buffer.rescanIdle;
+        }
         await world.elapse(const Duration(seconds: 1));
         if (standardBatch) {
           grants.answer(world);
           await world.settle();
+          // Even the first state reply can start the journal's disk scan.
+          await batch.pendingInitialization;
         }
         afterSecond(second + 1);
       }
@@ -306,6 +315,8 @@ Future<LockedMinuteRun> _run(
     if (standardBatch) ListenClientState.instance.onLifecycle(AppLifecycleState.paused);
     world.coordinator.setForeground(false);
     visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
+    // Pause enqueues a tail seal outside the timer and coordinator queues.
+    await phone.testWalIoQuiescent;
     final framesBefore = await _walFrames(world);
     int? parkedAt;
     await stream(locked, (second) {

@@ -15,7 +15,7 @@ from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import home_feed_writer, home_visibility_index, pipeline_ledger
+from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -62,6 +62,7 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import TranscriptSegment, legacy_conversation_segment_id
@@ -988,17 +989,36 @@ def get_conversation_photos(uid: str, conversation_id: str, *, firestore_client:
     return photos
 
 
+def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
+    """Photo and frame children can outlive a missing conversation document."""
+    if not ids:
+        return set()
+    check_portability_read()
+    collection = db.collection('users').document(uid).collection('deleted_conversations')
+    refs = [collection.document(cid) for cid in dict.fromkeys(ids)]
+    markers = {snap.id: snap.exists for snap in db.get_all(refs, field_paths=['id'])}
+    if markers.keys() != set(ids):
+        raise RuntimeError('Incomplete export deletion check')
+    return {cid for cid, deleted in markers.items() if deleted}
+
+
 def iter_all_conversation_photos(uid: str):
     start_key = db.document(f'users/{uid}/conversations/ /photos/ ')
     end_key = db.document(f'users/{uid}/conversations//photos/')
     query = db.collection_group('photos').where(filter=FieldFilter('__name__', '>=', start_key))
     query = query.where(filter=FieldFilter('__name__', '<=', end_key))
+    previous, deleted = None, False
     for doc in iter_portability_guarded(query.stream()):
         check_portability_read()
         # Path format: users/{uid}/conversations/{conversation_id}/photos/{photo_id}
         parts = doc.reference.path.split('/')
         if len(parts) >= 6 and parts[-2] == 'photos' and parts[-4] == 'conversations':
             conversation_id = parts[-3]
+            if conversation_id != previous:
+                deleted = bool(export_deleted_ids(uid, [conversation_id]))
+                previous = conversation_id
+            if deleted:
+                continue
             yield conversation_id, prepare_photo_for_read(doc.to_dict(), uid) or doc.to_dict()
 
 
@@ -1283,6 +1303,50 @@ def _with_conversation_cursor_envelope(func):
     return wrapper
 
 
+def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed, hidden_left=None):
+    """Check candidates before publishing a checkpoint or advancing a visible offset."""
+    stream = iter(stream)
+    while True:
+        rows = []
+        ids = []
+        candidates = 0
+        # Leave room for marker verification and preparation even on a slow stream.
+        reserve = budget.remaining_seconds / 2 if budget is not None else None
+        for _ in range(100 if uid is not None else 1):
+            try:
+                doc = next(stream, None)
+            except ListReadBudgetExhausted as exc:
+                if ids:
+                    raise conversation_markers.ConversationMarkersUnavailable() from exc
+                raise
+            if doc is None:
+                break
+            row = _list_document_data(doc, include_snapshot_id)
+            candidate = row is not None and visible(row)
+            rows.append((doc, row, candidate))
+            if candidate:
+                candidates += 1
+                ids.append(doc.id)
+                if row.get('id') and row['id'] != doc.id:
+                    ids.append(row['id'])
+            if candidates >= needed or len(rows) - candidates == hidden_left:
+                break
+            if budget is not None and (
+                budget.remaining_documents < len(ids) + 2 or budget.remaining_seconds <= reserve
+            ):
+                break
+        if not rows:
+            return
+        blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
+        for doc, row, candidate in rows:
+            allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
+            if allowed:
+                needed -= 1
+            elif hidden_left is not None:
+                hidden_left -= 1
+            yield doc, row, allowed
+
+
 class _PageFill:
     """Fill one page of visible rows from a newest-first query.
 
@@ -1305,6 +1369,7 @@ class _PageFill:
         limit,
         budget,
         visible,
+        uid=None,
         scout=None,
         consume=None,
         scan=None,
@@ -1314,6 +1379,7 @@ class _PageFill:
         self.limit = limit
         self.budget = budget
         self.visible = visible
+        self.uid = uid
         self.consume = consume
         self.include_snapshot_id = include_snapshot_id
         # Lean refills (see :class:`_Scout`); None keeps full-document refills.
@@ -1359,10 +1425,16 @@ class _PageFill:
             fetched = 0
             stream = budgeted_stream_iter(query, self.budget, transaction=transaction)
             transaction = None
-            for doc in stream:
+            for doc, conversation, visible in _checked_list_rows(
+                stream,
+                self.uid,
+                self.visible,
+                self.include_snapshot_id,
+                self.budget,
+                self.limit - len(self.rows),
+                self.cap - self.skipped,
+            ):
                 fetched += 1
-                conversation = _list_document_data(doc, self.include_snapshot_id)
-                visible = conversation is not None and self.visible(conversation)
                 if self.consume is not None:
                     try:
                         self.budget.check()
@@ -1473,13 +1545,17 @@ class _PageFill:
             _, self.consumed, self.last_doc = pending[0]
             raise
         self.hydrated += len(pending)
+        checked = {
+            snapshot.id: (row, allowed)
+            for snapshot, row, allowed in _checked_list_rows(
+                snapshots.values(), self.uid, self.visible, self.include_snapshot_id, self.budget, len(pending)
+            )
+        }
         for doc, preceding_count, preceding_doc in pending:
             try:
                 if self.consume is not None:
                     self.budget.check()
-                snapshot = snapshots.get(doc.id)
-                conversation = _list_document_data(snapshot, self.include_snapshot_id) if snapshot is not None else None
-                visible = conversation is not None and self.visible(conversation)
+                conversation, visible = checked.get(doc.id, (None, False))
                 if self.consume is not None:
                     self.budget.check()
                     if visible:
@@ -1543,6 +1619,7 @@ def _collect_cursor_conversation_page(
     include_discarded,
     budget,
     bookmark,
+    uid=None,
     presentation=False,
     include_recordings=False,
     hide_home=False,
@@ -1561,6 +1638,7 @@ def _collect_cursor_conversation_page(
         conversations_ref,
         limit=limit,
         budget=budget,
+        uid=uid,
         visible=_visibility(
             include_discarded=include_discarded,
             presentation=presentation,
@@ -1709,6 +1787,7 @@ def _collect_visible_conversation_page(
             rows, last_doc = _collect_cursor_conversation_page(
                 ordered,
                 report=report,
+                uid=uid,
                 limit=limit,
                 include_discarded=include_discarded,
                 budget=budget,
@@ -1731,10 +1810,11 @@ def _collect_visible_conversation_page(
         has_more = False
         unconsumed_row_pending = False
         try:
-            for doc in budgeted_stream_iter(conversations_ref, budget):
+            stream = budgeted_stream_iter(conversations_ref, budget)
+            for doc, conversation, is_visible in _checked_list_rows(
+                stream, uid, visible, hydrate_fields is not None, budget, limit + offset
+            ):
                 try:
-                    conversation = _list_document_data(doc, hydrate_fields is not None)
-                    is_visible = conversation is not None and visible(conversation)
                     if consume_row is not None:
                         budget.check()
                     if not is_visible:
@@ -1772,6 +1852,7 @@ def _collect_visible_conversation_page(
             limit=limit,
             budget=budget,
             visible=visible,
+            uid=uid,
             scout=scout,
             consume=consume_row,
             scan=scan,
@@ -2440,6 +2521,13 @@ def persist_processing_result_with_lifecycle(
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
         if not multipart:
             conversation_headroom.make_space(transaction, conversation_ref, uid, existing, write_data)
+        # Processing materializes the model's False default here too, or a snapshot from before a playable-audio save
+        # set the flag. It never owns this one, so it neither adds a False nor replaces a True.
+        if existing.get('private_cloud_sync_enabled') is not False and not write_data.get('private_cloud_sync_enabled'):
+            write_data.pop('private_cloud_sync_enabled', None)
+        # Nor does it list audio. Its snapshot may predate files that a save has listed since.
+        if existing.get('audio_files'):
+            write_data.pop('audio_files', None)
         if masked_writes_enabled() or family_enabled:
             # Processing materializes the model's False default. Preserve an
             # absent STT marker when that default carries no authority change.
@@ -2807,10 +2895,11 @@ def get_public_shared_conversation_bounded(
             [conversation_ref, marker_ref],
             field_paths=[
                 'visibility',
+                'recording',
                 'deleted',
                 'is_locked',
-                'pre_pairing_quarantined',
-                'home_hidden_reason',
+                *PAIRING_FIELDS,
+                'v3_recording_ids',
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -2836,18 +2925,14 @@ def get_public_shared_conversation_bounded(
     if not isinstance(raw, dict):
         return None
 
-    if is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
+    if raw.get('recording') or is_soft_deleted(raw) or not pairing_allows(uid, raw, firestore_client=client):
         return None
 
     visibility = raw.get('visibility')
     is_locked = raw.get('is_locked', False)
-    public_conversation: Dict[str, Any] = {
-        'visibility': visibility,
-        'is_locked': is_locked,
-    }
+    public_conversation: Dict[str, Any] = {'visibility': visibility, 'is_locked': is_locked}
     if not isinstance(visibility, str) or visibility not in {'shared', 'public'} or is_locked:
         return public_conversation
-
     try:
         public_conversation['transcript_segments'] = _decode_public_transcript_segments_bounded(
             uid,
@@ -2864,7 +2949,10 @@ def get_public_shared_conversation_bounded(
     )
     try:
         projected = project(uid, public_conversation, firestore_client=client)
-        segments = projected['transcript_segments']
+        card = project_card(uid, conversation_id, {**raw, **projected}, firestore_client=client)
+        if not card:
+            return None
+        segments = projected['transcript_segments'] = card['transcript_segments']
         if (
             any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments)
             or len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES
@@ -3628,7 +3716,12 @@ def _read_export_conversation(doc, uid, deadline):
 
 
 def iter_all_conversations(
-    uid: str, batch_size: int = 400, include_discarded: bool = True, *, include_recordings: bool = False
+    uid: str,
+    batch_size: int = 400,
+    include_discarded: bool = True,
+    *,
+    include_recordings: bool = False,
+    on_read: Callable[[Mapping[str, Any]], None] | None = None,
 ):
     """Yield all conversations for a user, decrypted, in batches. Used for streaming data export."""
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
@@ -3642,8 +3735,17 @@ def iter_all_conversations(
             batch_ref = batch_ref.start_after(cursor)
         deadline = transcript_multipart.ReadDeadline.start()
         snapshots = list(iter_portability_guarded(batch_ref.stream()))
+        # Account export observes even hidden cards. A pending deletion can
+        # precede any change to the card itself. Read only marker existence.
+        deleted = export_deleted_ids(uid, [doc.id for doc in snapshots]) if on_read is not None else set()
         for doc in snapshots:
             check_portability_read()
+            if on_read is not None:
+                metadata = {**(doc.to_dict() or {}), 'id': doc.id}
+                if doc.id in deleted:
+                    on_read({**metadata, 'deleted': True})
+                    continue
+                on_read(metadata)
             conv = _read_export_conversation(doc, uid, deadline)
             if conv is None:
                 continue
@@ -4132,10 +4234,10 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
 
 
-def delete_conversation(uid, conversation_id, *, merged_into=None):
+def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False):
     """Delete a conversation and every subcollection underneath it.
 
-    ``merged_into`` names the row a merge moved the words to; see ``delete_document``.
+    ``merged_into`` names the row a merge moved the words to. For it and ``erase_later`` see ``delete_document``.
 
     Firestore does not cascade, and a conversation owns more than ``photos``: the per-provider
     post-processing transcripts (verbatim segment text), the Hume emotion predictions, and the
@@ -4156,7 +4258,7 @@ def delete_conversation(uid, conversation_id, *, merged_into=None):
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        delete_document(db, conversation_ref, uid, conversation_id, merged_into)
+        delete_document(db, conversation_ref, uid, conversation_id, merged_into, erase_later=erase_later)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

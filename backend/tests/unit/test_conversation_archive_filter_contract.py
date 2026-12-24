@@ -148,12 +148,14 @@ class _Firestore:
         assert uid == "user-1"
         return self
 
-    def get_all(self, refs):
+    def get_all(self, refs, **kwargs):
+        if kwargs.get('field_paths') == ['id']:
+            return [SimpleNamespace(id=ref, exists=False) for ref in refs]
         self.bulk_reads.append(refs)
         return [_Snapshot(row) for row in self.rows if row['id'] in refs]
 
     def collection(self, name):
-        assert name in {"users", "conversations"}
+        assert name in {"users", "conversations", "deleted_conversations"}
         if name == "users":
             return self
         return _Query(self.rows, self.queries)
@@ -169,7 +171,7 @@ def conversations_db():
     # Load the pure policy/registry before the fixture closes the utils import path.
     import config.dream_agent  # noqa: F401
     from utils.conversations import summary_delivery, lifecycle_clocks, home_titles, transcribing_hold, llm_input_dedupe
-    from utils.conversations import end_checkpoint_receipt, terminal_settled
+    from utils.conversations import end_checkpoint_receipt, terminal_settled, media_disclosure
     from utils.conversations import v3 as conversations_v3_package
     from utils.conversations.v3 import metrics as conversations_v3_metrics
     from utils import summary_quality
@@ -278,6 +280,7 @@ def conversations_db():
         "utils.conversations.transcribing_hold": transcribing_hold,
         "utils.conversations.lifecycle_clocks": lifecycle_clocks,
         "utils.conversations.terminal_settled": terminal_settled,
+        "utils.conversations.media_disclosure": media_disclosure,
         "utils.conversations.home_titles": home_titles,
         # database.conversations stamps v3 summary-latency receipts; keep the real pure metrics module.
         "utils.conversations.v3": conversations_v3_package,
@@ -659,6 +662,8 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
         original_get_all = firestore.get_all
 
         def raced_get_all(refs, **kwargs):
+            if kwargs.get("field_paths") == ["id"]:
+                return original_get_all(refs, **kwargs)
             older = firestore.rows[-1]
             if failure.startswith('revision'):
                 older['updated_at'] = at + timedelta(seconds=1)
@@ -694,10 +699,10 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
         assert (
             budget.docs_scanned
             == {
-                'revision_metadata': 5,  # Four projected rows and one point read.
-                'revision_order': 9,  # Also four rows from the full replay.
-                'revision_order_nanos': 9,
-                'revision_filter': 8,  # Three rows still match the full replay.
+                'revision_metadata': 9,  # Four rows, four marker checks and one point read.
+                'revision_order': 17,  # The replay checks four rows and their markers again.
+                'revision_order_nanos': 17,
+                'revision_filter': 15,  # Three rows still match the full replay.
             }[failure]
         )
     if reason is not None:

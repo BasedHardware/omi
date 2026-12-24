@@ -19,6 +19,7 @@ from database.legal_holds import (
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
 )
+from utils.multipart import settle_upload_refusal
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.firestore_contention import is_contention
 
@@ -68,7 +69,9 @@ def account_busy_response(method: str, path: str, error: BaseException) -> HTTPE
 async def _busy(request: Request, error: BaseException) -> Response:
     path = getattr(request.scope.get('route'), 'path', '')
     logger.warning('account write busy: %s %s %s', request.method, path, type(error).__name__)
-    return await http_exception_handler(request, account_busy_response(request.method, path, error))
+    response = await http_exception_handler(request, account_busy_response(request.method, path, error))
+    # The upload route wrapper has already exited, so it cannot see this answer.
+    return settle_upload_refusal(request, path, response)
 
 
 async def _contention_or_reraise(request: Request, error: Exception) -> Response:

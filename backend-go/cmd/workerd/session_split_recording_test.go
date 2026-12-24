@@ -3,8 +3,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -15,30 +17,50 @@ import (
 )
 
 func TestSplitNativeRecording(t *testing.T) {
+	// The sustained-load case shares its expected capture order with the Python
+	// ordered-merge test. Go also verifies real settlement and publication.
+	var parity struct {
+		FreshArrivals int   `json:"fresh_arrivals"`
+		CaptureOrder  []int `json:"capture_order"`
+	}
+	raw, err := os.ReadFile("testdata/split_recording_parity.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &parity); err != nil {
+		t.Fatal(err)
+	}
+
+	order := []int{1, 2, 3, 4, 5, 6, 7}
 	for _, tc := range []struct {
-		name      string
-		backfill  int
-		lateParts int
-		load      bool
+		name         string
+		backfill     int
+		lateParts    int
+		arrivals     int
+		captureOrder []int
 	}{
-		{"zero_backfill_idle", 0, 1, false},
-		{"one_backfill_idle", 1, 1, false},
-		{"one_backfill_steady_fresh", 1, 1, true},
-		{"two_late_one_slot", 1, 2, true},
+		{"zero_backfill_idle", 0, 1, 0, order},
+		{"one_backfill_idle", 1, 1, 0, order},
+		{"one_backfill_steady_fresh", 1, 1, 16, order},
+		{"pl1169_one_backfill_steady_fresh", 1, 1, parity.FreshArrivals, parity.CaptureOrder},
+		{"two_late_one_slot", 1, 2, 16, order},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := openRecordFixture(t, nil)
 			ctx := t.Context()
-			want := []string{"Part1.", "Part2.", "Part3.", "Part4.", "Part5.", "Part6.", "Part7."}
+			want := make([]string, len(tc.captureOrder))
+			for i := range want {
+				want[i] = fmt.Sprintf("Part%d.", i+1)
+			}
 			f.admitSplitRecording(len(want), tc.lateParts)
-			if tc.load {
+			if tc.arrivals > 0 {
 				// Same owner, different session. Its old chunk waits for an aged turn.
 				f.admitOtherClip(recordCapture-3600, false)
 			}
 			loadStart := float64(time.Now().Unix() - 120)
 			var settled []int
-			for round := 1; round <= 16; round++ {
-				if tc.load {
+			for round := 1; round <= max(16, tc.arrivals); round++ {
+				if round <= tc.arrivals {
 					f.admitOtherClip(loadStart+float64(6*round), true)
 				}
 				parts, total := f.claimAndSettleSplit(tc.backfill, want)
@@ -48,14 +70,14 @@ func TestSplitNativeRecording(t *testing.T) {
 				settled = append(settled, parts...)
 				t.Logf("round %02d: native=%v unrelated=%d", round, parts, total-len(parts))
 				if total == 0 {
-					if tc.load {
+					if round <= tc.arrivals {
 						t.Fatal("fresh arrival went unclaimed")
 					}
 					break
 				}
 			}
 			// Steady fresh arrivals cannot starve it: an aged turn claims it once.
-			if tc.load && f.count(`SELECT count(*) FROM session_chunks WHERE kind='external_upload'
+			if tc.arrivals > 0 && f.count(`SELECT count(*) FROM session_chunks WHERE kind='external_upload'
 				AND metadata->>'fresh'='false' AND state<>'pending' AND attempts=1`) != 1 {
 				t.Fatal("an unrelated late chunk starved behind fresh arrivals")
 			}
@@ -71,13 +93,13 @@ func TestSplitNativeRecording(t *testing.T) {
 			t.Logf("native settlement order=%v pending=%d published=%v", settled, pending, got)
 			if tc.backfill == 0 {
 				partial := append([]string{"provisional"}, want[1:]...)
-				if pending != 1 || !slices.Equal(settled, []int{2, 3, 4, 5, 6, 7}) || !slices.Equal(got, partial) {
+				if pending != 1 || !slices.Equal(settled, tc.captureOrder[1:]) || !slices.Equal(got, partial) {
 					t.Fatal("zero backfill should exclude only the late part")
 				}
 				return
 			}
-			if pending != 0 || !slices.Equal(settled, []int{1, 2, 3, 4, 5, 6, 7}) || !slices.Equal(got, want) {
-				t.Fatalf("expected all seven settled and published in capture order, got %v", got)
+			if pending != 0 || !slices.Equal(settled, tc.captureOrder) || !slices.Equal(got, want) {
+				t.Fatalf("expected all parts settled and published in capture order, settled=%v published=%v", settled, got)
 			}
 		})
 	}

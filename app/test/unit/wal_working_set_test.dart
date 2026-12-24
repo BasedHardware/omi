@@ -1142,7 +1142,7 @@ void main() {
         final sync = await startLedger();
         await pumpEventQueue(times: 50);
         sync.clearUserData();
-        await pumpEventQueue(times: 50);
+        await WalFileManager.readColdRows(const WalColdQuery(limit: 1));
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'the stamp failed');
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
@@ -1156,6 +1156,22 @@ void main() {
         await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
+      });
+
+      test('a direct switch stamps cold history with A after preferences already identify B', () async {
+        await seedAsB(pending: null);
+        SharedPreferencesUtil().uid = _owner;
+        WalFileManager.failOwnerStampForTesting = true;
+        final sync = await startLedger();
+        await pumpEventQueue(times: 50);
+        WalFileManager.failOwnerStampForTesting = false;
+        SharedPreferencesUtil().uid = 'owner-b';
+        sync.clearUserData(ownerUid: _owner);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+        await WalFileManager.coldFileReferences(const {'none.bin'});
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
+        await sync.rehydrateForCurrentUser();
+        await expectHiddenFromB(sync);
       });
 
       test('sign-out records the outgoing uid before its stamp; the next load clears it once every row is stamped',
