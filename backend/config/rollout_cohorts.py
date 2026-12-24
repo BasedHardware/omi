@@ -22,6 +22,8 @@ COHORT_ENVS = {
     # Conversations v3 holdout (V3_HOLDOUT_COHORT): runtime membership only, no env fallback.
     'conversations-v3-holdout': lambda: '',
     'v3-recording-rotation': lambda: '',
+    # Extended groups on a V3 closure budget overflow. Runtime membership only.
+    'v3-budget-groups': lambda: '',
     # Manual-finish first transcript (SCA-3024): runtime membership only, no env fallback.
     'v3-fast-finish': lambda: '',
     'batch-pipeline-shadow': lambda: '',

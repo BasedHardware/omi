@@ -665,6 +665,7 @@ async def test_raw_upload_failure_keeps_only_copy_and_retries_exact_pack(remote,
 
 @pytest.mark.asyncio
 async def test_four_concurrent_commits_backpressure_fifth_without_clearing(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     release = asyncio.Event()
@@ -714,7 +715,8 @@ async def test_cancelled_commit_keeps_frozen_pack_unacknowledged(remote, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote):
+async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     await archive.append(b'\x01\x00', 'conversation', 1000, 1)
