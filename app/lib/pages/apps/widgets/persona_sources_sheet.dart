@@ -39,7 +39,7 @@ Future<PersonaSourcesAnswer?> showPersonaSourcesSheet(
   required String name,
   bool publishing = false,
   bool usesPrivateNow = false,
-  bool answered = false,
+  bool fromSettings = false,
 }) {
   final l10n = context.l10n;
   return showOmiSheet<PersonaSourcesAnswer>(
@@ -51,7 +51,7 @@ Future<PersonaSourcesAnswer?> showPersonaSourcesSheet(
       name: name,
       publishing: publishing,
       usesPrivateNow: usesPrivateNow,
-      answered: answered,
+      fromSettings: fromSettings,
     ),
   );
 }
@@ -61,13 +61,13 @@ class _PersonaSourcesBody extends StatelessWidget {
     required this.name,
     required this.publishing,
     required this.usesPrivateNow,
-    required this.answered,
+    required this.fromSettings,
   });
 
   final String name;
   final bool publishing;
   final bool usesPrivateNow;
-  final bool answered;
+  final bool fromSettings;
 
   void _answer(BuildContext context, PersonaSources? choice) {
     // A second tap while the sheet closes must not pop the page underneath.
@@ -119,13 +119,13 @@ class _PersonaSourcesBody extends StatelessWidget {
           const SizedBox(height: OmiSpacing.xs),
           OmiButton.tertiary(
             key: const ValueKey('persona_sources_not_now'),
-            label: publishing || answered ? l10n.cancel : l10n.notNow,
+            label: publishing || fromSettings ? l10n.cancel : l10n.notNow,
             expand: true,
             onPressed: () => _answer(context, null),
           ),
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            publishing || answered ? l10n.personaSourcesChangeLater : l10n.personaSourcesLater,
+            publishing || fromSettings ? l10n.personaSourcesChangeLater : l10n.personaSourcesLater,
             style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
             textAlign: TextAlign.center,
           ),
@@ -284,7 +284,7 @@ class _PersonaSourcesGroupState extends State<PersonaSourcesGroup> {
       context,
       name: persona.name,
       usesPrivateNow: persona.privateSources != PersonaSources.publicOnly.wireName,
-      answered: persona.answered,
+      fromSettings: true,
     );
     final choice = answer?.choice;
     if (choice == null || !mounted) return;

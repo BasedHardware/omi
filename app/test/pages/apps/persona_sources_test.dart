@@ -290,6 +290,8 @@ void main() {
         expect(find.text('Not chosen yet. Can use recent conversations'), findsOneWidget);
         await captureRenderFrame(tester, '4-settings-unanswered-${brightness.name}');
         await tap(tester, const ValueKey('persona_sources_p'));
+        expect(find.text('Cancel'), findsOneWidget);
+        expect(find.textContaining('You can answer or change this'), findsNothing);
         await tap(tester, _publicOnly);
         expect(find.text('Uses public memories and X posts only'), findsOneWidget);
         await tester.pump(const Duration(seconds: 10));
