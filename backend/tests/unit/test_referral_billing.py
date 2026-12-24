@@ -7,12 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from config import pro_referral as program
+from config import pro_referral as program, summary_guarantee
+from config.subscription_promo import effective_promo_subscription_payload
 from database import go_paid_release, shopify_prepaid_grants as shop, stripe_checkout, users
 from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import Subscription
 from routers import payment, users as user_routes
-from tests.unit.test_referrals import SPEECH, env  # noqa: F401
+from tests.unit.test_referrals import env  # noqa: F401
 from utils import play_billing as play, referrals, subscription_state_machine
 
 
@@ -34,45 +35,104 @@ def releases(env):
     return sorted(row['uid'] for key, row in env.db.rows.items() if key[0] == go_paid_release.COLLECTION)
 
 
-@pytest.mark.parametrize('provider', ['stripe', 'play'])
-def test_fallback_does_not_bank_a_second_month(env, bob, monkeypatch, provider):
+@pytest.fixture(params=['stripe', 'play'])
+def fallback(request, env, bob, monkeypatch):
     assert referrals.apply('bob', inviter='alice')
     promo = bob['subscription_promo']
     promo['granted_at'] -= 60
     promo['expires_at'] -= 60
-    if provider == 'stripe':
-        fallback = payment._promo_fallback_subscription('bob', int(time.time()))
-        users.update_user_subscription('bob', payment._subscription_write_data(fallback, {'status': 'canceled'}))
-    else:
-        monkeypatch.setattr(play.play_db, 'get_user_pointer', lambda uid: 'token')
-        monkeypatch.setattr(users, 'get_user_subscription', lambda uid: Subscription(provider='play'))
-        monkeypatch.setattr(play.redis_db, 'set_credits_invalidation_signal', lambda uid: None)
+    if request.param == 'stripe':
+        snapshot = {'id': 'old', 'status': 'canceled'}
+        terminal = subscription_state_machine.project_subscription(snapshot, None, payment.get_basic_plan_limits())
+        target = payment._promo_fallback_subscription('bob', int(time.time())) or terminal
+        payload = payment._subscription_write_data(target, snapshot)
+
+        def write():
+            return users.update_user_subscription(
+                'bob', payload, stripe_write=StripeSubscriptionWrite(None, None, None)
+            )
+
+        return write
+    monkeypatch.setattr(play.play_db, 'get_user_pointer', lambda uid: 'token')
+    monkeypatch.setattr(users, 'get_user_subscription', lambda uid: Subscription(provider='play'))
+    monkeypatch.setattr(play.redis_db, 'set_credits_invalidation_signal', lambda uid: None)
+    writes = []
+    with monkeypatch.context() as prepare:
+        prepare.setattr(users, 'update_user_subscription', lambda uid, data: writes.append(data))
         assert play._revoke('bob', 'token')
-    assert bob['subscription']['current_period_end'] == promo['expires_at']
-    assert bob['subscription_promo']['status'] == 'active'
+    return lambda: users.update_user_subscription('bob', writes[0])
+
+
+@pytest.mark.parametrize('stale', [False, True])
+def test_fallback_before_or_after_shopify_then_refund(env, bob, monkeypatch, fallback, stale):
+    monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
+    env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
+    if not stale:
+        fallback()
+    assert shop.claim_grant('order', 'bob', method='auto_email', firestore_client=env.db)[0] == shop.CLAIMED
+    if stale:
+        fallback()
+    assert bob['subscription']['plan'] == 'basic'
+    assert bob['subscription_promo']['shopify_grant_id'] == 'order'
+    for _ in range(2):
+        shop.revoke_grant('order', firestore_client=env.db)
+    assert effective_promo_subscription_payload(bob['subscription'], bob['subscription_promo'])['plan'] == 'basic'
+    remaining = bob[program.CREDIT]['seconds']
+    assert 0 < remaining <= program.MONTH - 60
+    referrals.apply('bob', settled_stripe_id='old')
+    promo = bob['subscription_promo']
+    assert promo['expires_at'] - promo['granted_at'] == remaining
+    assert bob[program.CREDIT]['seconds'] == 0
+    assert program.credit_patch(bob, promo['expires_at'] + 1, settled_stripe_id='old') == ({}, [])
+
+
+def test_first_purchase_after_fallback_keeps_first_week(env, bob, monkeypatch, fallback):
+    fallback()
+    assert bob['subscription']['plan'] == 'basic'
+    assert (
+        effective_promo_subscription_payload(bob['subscription'], bob['subscription_promo'])['plan'] == 'unlimited_v2'
+    )
     assert bob[program.CREDIT]['seconds'] == 0 and 'paid_since' not in bob
-    assert program.credit_patch(bob, promo['expires_at'] + 1) == ({}, [])
+    now = int(time.time())
+    paid = Subscription(
+        plan='unlimited_v2',
+        stripe_subscription_id='new',
+        current_period_start=now,
+        current_period_end=now + program.MONTH,
+    )
+    users.update_user_subscription(
+        'bob', payment._subscription_write_data(paid, {'status': 'active', 'current_period_start': now})
+    )
+    assert bob['paid_since'] == now
+    monkeypatch.setenv(summary_guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
+    monkeypatch.setattr(
+        users,
+        'get_existing_user_subscription_and_fields_cached',
+        lambda uid, fields: (Subscription(**bob['subscription']), bob),
+    )
+    assert users.first_week_stamp_for('bob', now)['paid_since'] == now
 
 
 def test_both_activations_owe_go_release_once(env, bob):
     bob['subscription'] = {'plan': 'plus', 'current_period_end': int(time.time()) + 3600}
     assert referrals.apply('bob', inviter='alice')
     assert not releases(env)
-    referrals.apply('bob', completed_speech=SPEECH)
-    referrals.apply('bob', completed_speech=SPEECH)
+    referrals.apply('alice')
+    referrals.apply('alice')
     assert releases(env) == ['alice']
     bob['subscription'] = {'plan': 'basic'}
-    referrals.reconcile('bob')
-    referrals.reconcile('bob')
+    referrals.apply('bob')
+    referrals.apply('bob')
     assert releases(env) == ['alice', 'bob']
 
 
-@pytest.mark.parametrize('method', ['manual', 'auto_email'])
-async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeypatch, method):
+@pytest.mark.parametrize('method,elapsed', [('manual', 60), ('auto_email', 60), ('auto_email', -3)])
+async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeypatch, method, elapsed):
     monkeypatch.setattr(shop, 'writing', lambda *args: nullcontext())
     env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
     assert referrals.apply('bob', inviter='alice')
-    now = bob['subscription_promo']['granted_at'] + 60
+    now = bob['subscription_promo']['granted_at'] + elapsed
+    unused = program.MONTH - max(0, elapsed)
 
     def claim():
         return shop.claim_grant(
@@ -93,11 +153,11 @@ async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeyp
         assert claim() == shop.CLAIMED
     assert claim() == shop.ALREADY_MINE
     assert bob['subscription_promo']['shopify_grant_id'] == 'order'
-    assert bob[program.CREDIT]['seconds'] == program.MONTH - 60
+    assert bob[program.CREDIT]['seconds'] == unused
     assert program.credit_patch(bob, now + 10) == ({}, [])
     resumed, roles = program.credit_patch(bob, now + program.MONTH + 1)
     assert not roles
-    assert resumed['subscription_promo']['expires_at'] == now + 2 * program.MONTH - 59
+    assert resumed['subscription_promo']['expires_at'] == now + program.MONTH + 1 + unused
 
 
 async def test_past_due_basic_needs_terminal_snapshot_for_same_subscription(env, bob, monkeypatch):
@@ -134,7 +194,7 @@ def test_missing_end_requires_repair_then_redeems(env, bob):
     assert referrals.apply('bob', inviter='alice')
     assert bob[program.CREDIT]['needs_period_repair'] and not releases(env)
     users.update_user_subscription('bob', {'plan': 'plus', 'current_period_end': int(time.time()) - 1})
-    referrals.reconcile('bob')
+    referrals.apply('bob')
     assert 'needs_period_repair' not in bob[program.CREDIT]
     assert bob['subscription_promo']['status'] == 'active'
 
@@ -162,10 +222,10 @@ def test_first_week_checkout_then_renewal_and_grace_are_fenced(env, bob):
     assert users.update_user_subscription('bob', renewed.model_dump(), stripe_write=current) == 'applied'
     basic = Subscription().model_dump()
     assert users.update_user_subscription('bob', basic, expected_stripe_grace=paid) == 'changed'
-    referrals.reconcile('bob')
+    referrals.apply('bob')
     assert bob[program.CREDIT]['seconds'] == balance and bob['paid_since'] == now
     assert users.update_user_subscription('bob', basic, expected_stripe_grace=renewed) == 'applied'
-    referrals.reconcile('bob')
+    referrals.apply('bob')
     assert bob[program.CREDIT]['seconds'] == 0 and bob['subscription_promo']['status'] == 'active'
     assert len([e for e in env.events if e['event'] == 'Referral Pro Granted']) == 1
 

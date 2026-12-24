@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from types import SimpleNamespace
 import time
 
@@ -8,15 +9,17 @@ from fastapi.responses import RedirectResponse
 from fastapi.testclient import TestClient
 
 from config import pro_referral as program
-from database import referrals as store, users
+from database import referrals as store
 from routers import referrals as route
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import (
+    StrictFirestore,
+    StrictFirestoreCollection,
+    StrictFirestoreSnapshot,
+)
 from services.users import data_export
 from utils import app_integrations, referrals
-from utils.conversations.v3 import created
-from database.conversation_effect_fence import ConversationEffectSource
 
-SPEECH = ConversationEffectSource('first', None, None)
+FIRST = ('users', 'bob', 'conversations', 'first')
 LINK = '/v1/users/me/referral'
 CLAIM = LINK + '/claim'
 
@@ -27,7 +30,32 @@ def env(monkeypatch):
     monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', 'alice,bob')
     monkeypatch.setenv('REFERRAL_PUBLIC_BASE_URL', 'https://omi.me')
     db = StrictFirestore({('users', 'alice'): {'name': 'Test'}, ('users', 'bob'): {}}, require_begun=True)
-    db.rows['users', 'bob', 'conversations', 'first'] = {'status': 'completed'}
+    db.rows[FIRST] = speech()
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', datetime.now(timezone.utc), raising=False)
+    queries = []
+
+    class Query:
+        def order_by(self, field, direction):
+            assert (field, direction) == ('created_at', 'DESCENDING')
+            return self
+
+        def limit(self, count):
+            assert count == 8
+            return self
+
+        def stream(self, timeout, retry):
+            queries.append('speech')
+            assert timeout == 2 and retry is None
+            doc = StrictFirestoreSnapshot(db.rows[FIRST])
+            doc.id = 'first'
+            return [doc]
+
+    def where(collection, *, filter):
+        assert collection._path == FIRST[:-1]
+        assert (filter.field_path, filter.op_string, filter.value) == ('status', '==', 'completed')
+        return Query()
+
+    monkeypatch.setattr(StrictFirestoreCollection, 'where', where)
     monkeypatch.setattr(store, 'get_customer_firestore_client', lambda: db)
     monkeypatch.setattr(store, 'writing', lambda *args: nullcontext())
     events = []
@@ -42,7 +70,7 @@ def env(monkeypatch):
     monkeypatch.setattr(route.firebase_admin.auth, 'get_user', lambda uid: account)
     app = FastAPI()
     app.include_router(route.router)
-    ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events)
+    ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events, queries=queries)
     app.dependency_overrides[route.auth.get_current_user_uid] = lambda: ctx.uid
     with TestClient(app) as client:
         ctx.client = client
@@ -63,8 +91,8 @@ def test_app_web_share_one_ledger(env):
     assert not env.client.post(CLAIM, json={'code': code}).json()['claimed']
     assert 'subscription_promo' not in env.db.rows['users', 'alice']
     assert env.db.rows['users', 'bob']['subscription_promo']['plan'] == 'unlimited_v2'
-    referrals.apply('bob', completed_speech=SPEECH)
-    referrals.apply('bob', completed_speech=SPEECH)
+    referrals.apply('alice')
+    referrals.apply('alice')
     assert len(env.db.rows['users', 'alice']['referral_rewards']) == 1
     assert [event['event'] for event in env.events] == [
         'Referral Link Opened',
@@ -83,7 +111,7 @@ def test_disabled_and_invalid_pair_do_no_io(monkeypatch, env):
         assert env.client.get(LINK).status_code == 404
         assert env.client.post(CLAIM, json={'code': code}).status_code == 404
         assert referrals.resolve(code) is None
-        assert not referrals.apply('alice', completed_speech=SPEECH)
+        assert not referrals.apply('alice')
     assert not env.db.transactions and not env.events
 
 
@@ -129,20 +157,20 @@ def test_self_legacy_reciprocal_and_deleting(env):
 def test_speech_before_claim_and_rolling_cap(env):
     now = int(time.time())
     env.db.rows['users', 'alice']['referral_rewards'] = [now - 3, now - 2, now - 1]
-    referrals.apply('bob', completed_speech=SPEECH)
     assert referrals.apply('bob', inviter='alice')
+    referrals.apply('alice')
     assert env.db.rows['users', 'bob']['referral']['outcome'] == 'capped'
     assert 'subscription_promo' not in env.db.rows['users', 'alice']
     env.db.rows['users', 'alice']['referral_rewards'] = [now - program.MONTH, now - 2, now - 1]
-    referrals.apply('bob', completed_speech=SPEECH)
+    referrals.apply('alice')
     assert 'subscription_promo' not in env.db.rows['users', 'alice']
 
 
 def test_expired_cap_slot_and_delayed_claim(env):
     now = int(time.time())
     env.db.rows['users', 'alice']['referral_rewards'] = [now - program.MONTH, now - 2, now - 1]
-    referrals.apply('bob', completed_speech=SPEECH)
     assert referrals.apply('bob', inviter='alice')
+    referrals.apply('alice')
     assert len(env.db.rows['users', 'alice']['referral_rewards']) == 3
     assert env.db.rows['users', 'bob']['referral']['outcome'] == 'earned'
 
@@ -152,54 +180,26 @@ def test_both_earned_while_paid_and_redeemed_once(env):
     for member in ('bob', 'alice'):
         env.db.rows['users', member]['subscription'] = paid
     assert referrals.apply('bob', inviter='alice')
-    referrals.apply('bob', completed_speech=SPEECH)
+    referrals.apply('alice')
     assert [e['event'] for e in env.events] == ['Referral Claimed']
     for member in ('bob', 'alice'):
         data = env.db.rows['users', member]
         assert data['subscription'] == paid and 'subscription_promo' not in data
         data['subscription'] = {'plan': 'basic'}
-        referrals.reconcile(member)
-        referrals.reconcile(member)
+        referrals.apply(member)
+        referrals.apply(member)
         promo = data['subscription_promo']
         assert promo['expires_at'] - promo['granted_at'] == 30 * 86400
     assert [e['properties'].get('role') for e in env.events] == [None, 'friend', 'inviter']
 
 
-def test_commercial_write_pauses_in_same_transaction(env, monkeypatch):
-    monkeypatch.setattr(users, 'db', env.db)
-    monkeypatch.setattr(users, 'first_week_enabled', lambda: False)
-    monkeypatch.setattr(users, 'invalidate_subscription', lambda uid: None)
-    assert referrals.apply('bob', inviter='alice')
-    paid = {'plan': 'plus', 'current_period_end': int(time.time()) + 10000000, 'stripe_subscription_id': 'sub'}
-    users.update_user_subscription('bob', paid)
-    data = env.db.rows['users', 'bob']
-    assert data['subscription'] == paid
-    assert data['subscription_promo']['status'] == 'paused'
-    assert 0 < data['referral_credit']['seconds'] <= program.MONTH
-
-
 def speech():
-    return SimpleNamespace(
-        id='first',
-        sync_content_revision=None,
-        finalization_owner_epoch=None,
-        content_kind=None,
-        external_data=None,
-        discarded=False,
-        is_locked=False,
-        status='completed',
-        source='phone',
-        recording=False,
-        home_hidden=False,
-        summary_retryable=False,
-        kind='conversation',
-        transcript_segments=[SimpleNamespace(start=0, end=3, text='hello')],
-    )
+    return dict(status='completed', source='phone', transcript_segments=[dict(start=0, end=3, text='hello')])
 
 
 def test_speech_filter():
     row = speech()
-    assert referrals.qualifying_speech(row)
+    assert store.qualifying_speech('bob', row)
     for field, value in [
         ('recording', True),
         ('status', 'processing'),
@@ -209,32 +209,20 @@ def test_speech_filter():
         ('kind', 'media'),
         ('content_kind', 'media'),
         ('external_data', {'text': 'import'}),
+        ('discarded', True),
+        ('is_locked', True),
+        ('summary_retryable', True),
+        ('processing_tier', 'historical'),
+        ('deleted', True),
         ('transcript_segments', []),
-        ('transcript_segments', [SimpleNamespace(start=0, end=1, text=' ')]),
+        ('transcript_segments', [dict(start=0, end=1, text=' ')]),
     ]:
-        assert not referrals.qualifying_speech(SimpleNamespace(**{**vars(row), field: value}))
-
-
-async def test_durable_delivery_validates_source_before_reward(env, monkeypatch):
-    monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid: [])
-    assert referrals.apply('bob', inviter='alice')
-    row = speech()
-    await app_integrations.trigger_external_integrations('bob', row)
-    source = env.db.rows['users', 'bob', 'conversations', 'first']
-    for stale in ({'deleted': True}, {'discarded': True}, {'sync_content_revision': 3}):
-        source.update(stale)
-        await app_integrations.trigger_external_integrations('bob', row, idempotency_key='first', require_delivery=True)
-        source.clear()
-    assert 'referral_rewards' not in env.db.rows['users', 'alice']
-    source.update(status='completed')
-    for key in ('first', 'v3-created:first'):
-        await app_integrations.trigger_external_integrations('bob', row, idempotency_key=key, require_delivery=True)
-    assert len(env.db.rows['users', 'alice']['referral_rewards']) == 1
+        assert not store.qualifying_speech('bob', {**row, field: value})
 
 
 def test_off_matches_absent_routes_before_auth_or_body(monkeypatch, env):
     monkeypatch.delenv('PRO_REFERRAL_QA_UIDS')
+    assert env.client.app.openapi()['paths'] == {}
     env.client.app.dependency_overrides[route.auth.get_current_user_uid] = lambda: pytest.fail('resolved auth')
     for method, path, body in [('GET', LINK, ''), ('POST', CLAIM, '{}'), ('POST', CLAIM, '{')]:
         response = env.client.request(method, path, content=body, headers={'content-type': 'application/json'})
@@ -275,9 +263,9 @@ def test_inviter_eligibility_at_claim_and_award(env, monkeypatch, reason):
         assert env.client.post(CLAIM, json=body).json() == {'claimed': False, 'trial_days': 0}
     assert env.client.post(CLAIM, json=body).json()['claimed']
     block(monkeypatch)
-    referrals.on_completion('bob', speech())
+    referrals.apply('alice')
     bob = env.db.rows['users', 'bob']
-    assert bob['referral_speech_at'] and bob['referral']['outcome'] == 'ineligible'
+    assert 'outcome' not in bob['referral']
     assert 'referral_rewards' not in env.db.rows.get(('users', 'alice'), {})
     assert 'alice' not in str(bob)
     monkeypatch.setattr(data_export, 'get_user_profile', lambda uid: bob)
@@ -291,41 +279,71 @@ def test_rotated_pair_cannot_reassign_award_and_reciprocal_is_blocked(env, monke
     assert not referrals.apply('alice', inviter='bob')
     monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', 'bob,carol')
     env.db.rows['users', 'carol'] = {}
-    referrals.on_completion('bob', speech())
+    referrals.apply('carol')
     assert 'referral_rewards' not in env.db.rows['users', 'carol']
 
 
-@pytest.mark.parametrize('key', ['from_segments_client_session_id', 'capture_evidence', 'calendar_meeting_context'])
-def test_device_metadata_is_not_an_import(env, key):
-    row = speech()
-    row.source = 'desktop'
-    row.external_data = {key: 'metadata'}
-    referrals.on_completion('bob', row)
-    assert env.db.rows['users', 'bob']['referral_speech_at']
-
-
-async def test_v3_finalizer_retries_receipt_before_acknowledging(monkeypatch, env):
-    monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid: [])
-    source = env.db.rows['users', 'bob', 'conversations', 'first']
-    source.update(v3_derived=True, v3_notes_written=True, v3_created_pending=True)
-    monkeypatch.setattr(created.writers.store, 'get_firestore_client', lambda: env.db)
-    monkeypatch.setattr(created.writers, 'pending_created', lambda uid: ['first'])
-    monkeypatch.setattr(created.conversations_db, 'get_conversation', lambda uid, cid: dict(source))
-    monkeypatch.setattr(created, 'deserialize_conversation', lambda data: speech())
-    wakes = []
-    monkeypatch.setattr(created, 'enqueue', lambda uid, **kw: wakes.append(kw['source']))
+@pytest.mark.parametrize('engine', ['python', 'go'])
+def test_refresh_checks_only_pending_award_once(env, engine):
+    env.db.rows[FIRST].update(
+        source='desktop',
+        finalization_engine=engine,
+        finalization_owner_epoch=1,
+        external_data={
+            'from_segments_client_session_id': 'session',
+            'capture_evidence': {},
+            'calendar_meeting_context': {},
+        },
+    )
+    assert env.client.get(LINK).status_code == 200
     assert referrals.apply('bob', inviter='alice')
-    with monkeypatch.context() as outage:
-
-        def fail(*args, **kwargs):
-            raise TimeoutError
-
-        outage.setattr(store, 'run_transactional', fail)
-        assert await created.deliver('bob') == 0
-    assert source['v3_created_pending'] and wakes == ['created_retry']
-    assert 'referral_speech_at' not in env.db.rows['users', 'bob']
-    assert await created.deliver('bob') == 1
-    assert not source['v3_created_pending'] and source['v3_created_attempts'] == 2
-    assert env.db.rows['users', 'bob']['referral_speech_at']
+    referrals.apply('bob')
+    assert not env.queries
+    assert env.client.get(LINK).status_code == 200
+    referrals.apply('alice')
+    assert env.queries == ['speech']
     assert len(env.db.rows['users', 'alice']['referral_rewards']) == 1
+
+
+@pytest.mark.parametrize('failure', ['firebase', 'query', 'transaction'])
+async def test_outage_does_not_block_finalization_or_refresh_and_is_retried(env, monkeypatch, failure):
+    assert referrals.apply('bob', inviter='alice')
+    calls = []
+    monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid: calls.append(uid) or [])
+    monkeypatch.setattr(referrals, 'record_fallback', lambda **kwargs: None)
+
+    def fail(*args, **kwargs):
+        raise TimeoutError
+
+    with monkeypatch.context() as outage:
+        if failure == 'firebase':
+            outage.setattr(route.firebase_admin.auth, 'get_user', fail)
+        elif failure == 'query':
+            outage.setattr(StrictFirestoreCollection, 'where', fail)
+        else:
+            outage.setattr(store, 'run_transactional', fail)
+        row = SimpleNamespace(**speech(), id='first', discarded=False, is_locked=False, external_data=None)
+        for key in ('first', 'v3-created:first'):
+            await app_integrations.trigger_external_integrations(
+                'bob', row, idempotency_key=key, require_delivery=True, last_delivery_attempt=True
+            )
+        assert calls == ['bob', 'bob']
+        assert env.client.get(LINK).status_code == 200
+        assert 'referral_rewards' not in env.db.rows['users', 'alice']
+    await referrals.reconcile('alice')
+    assert len(env.db.rows['users', 'alice']['referral_rewards']) == 1
+
+
+def test_speech_change_before_commit_and_deleting_friend_are_fenced(env, monkeypatch):
+    assert referrals.apply('bob', inviter='alice')
+    source = store.recent_speech('bob')
+    monkeypatch.setattr(store, 'recent_speech', lambda uid: source)
+    for key, value in [('deleted', True), ('sync_content_revision', 2), ('discarded', True)]:
+        env.db.rows[FIRST][key] = value
+        referrals.apply('alice')
+        del env.db.rows[FIRST][key]
+        assert 'referral_rewards' not in env.db.rows['users', 'alice']
+    env.db.rows['account_deletions', 'bob'] = {'wipe_status': 'pending'}
+    referrals.apply('alice')
+    assert 'referral_rewards' not in env.db.rows['users', 'alice']

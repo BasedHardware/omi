@@ -1643,7 +1643,7 @@ async def _user_subscription_response(
     if pro_referral.enabled(uid):
         snapshot = stripe_snapshot or {}
         settled = snapshot.get('id') if snapshot.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES else None
-        await read_billing_db(referrals.reconcile, uid, settled)
+        await referrals.reconcile(uid, settled)
 
     # Then re-evaluate using our normal "valid subscription" semantics.
     subscription = await read_billing_db(get_user_valid_subscription, uid)

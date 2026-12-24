@@ -24,7 +24,7 @@ class ReferralRoute(APIRoute):
         return match, child
 
 
-router = APIRouter(tags=['referrals'], route_class=ReferralRoute)
+router = APIRouter(tags=['referrals'], route_class=ReferralRoute, include_in_schema=False)
 
 
 class ReferralLinkResponse(BaseModel):
@@ -46,12 +46,13 @@ def _available(uid: str) -> None:
 
 
 @router.get('/v1/users/me/referral')
-def get_referral_link(uid: str = Depends(auth.get_current_user_uid)) -> ReferralLinkResponse:
+async def get_referral_link(uid: str = Depends(auth.get_current_user_uid)) -> ReferralLinkResponse:
     _available(uid)
     try:
         code = referrals.signed_code(uid)
     except ValueError as error:
         raise HTTPException(status_code=503, detail='Referral unavailable') from error
+    await referrals.reconcile(uid)
     return ReferralLinkResponse(referral_url=f'https://h.omi.me/r/{code}')
 
 

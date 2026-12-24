@@ -1,101 +1,138 @@
-"""One transaction serializes claims, first speech, and the inviter's rolling cap."""
+"""One QA pair. Refresh checks for speech outside the transaction and fences the result at commit."""
 
-from contextlib import ExitStack
 import time
 from typing import Any
 
 from google.cloud import firestore
+from google.cloud.firestore_v1 import FieldFilter
 
-from config import pro_referral as program
+from config import historical_tier, pro_referral as program
 from config.subscription_promo import PROMO_FIELD
-from database import go_paid_release
+from database import conversations, go_paid_release
 from database._client import get_customer_firestore_client, run_transactional
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
-    ConversationEffectSource,
+    ProfileConversationInput,
     require_active_account,
 )
 from database.fsr_read_cache import writing
+from database.transcript_pointer import decode_stored_transcript
 
-_FIELDS = ['referral', 'referral_speech_at', 'referral_rewards', 'subscription', PROMO_FIELD, program.CREDIT]
+_FIELDS = ['referral', 'referral_pending', 'referral_rewards', 'subscription', PROMO_FIELD, program.CREDIT]
+
+
+def has_pending(uid: str, friend: str) -> bool:
+    owner = get_customer_firestore_client().collection('users').document(uid)
+    data = owner.get(field_paths=['referral_pending'], timeout=2, retry=None).to_dict() or {}
+    return data.get('referral_pending') == program.binding(friend, uid)
+
+
+def qualifying_speech(uid: str, row: dict[str, Any]) -> bool:
+    if (
+        row.get('status') != 'completed'
+        or row.get('source') not in {'omi', 'friend', 'phone', 'desktop', 'apple_watch', 'sdcard', 'phone_call'}
+        or not conversations.is_visible_conversation(row, hide_home=True)
+        or historical_tier.is_historical(row)
+        or any(
+            row.get(key)
+            for key in (
+                'is_locked',
+                'summary_retryable',
+                'sync_merged_into',
+                'backfilled',
+                'terminal_no_derived_effects',
+            )
+        )
+        or row.get('kind') not in (None, 'conversation')
+        or row.get('content_kind') not in (None, 'conversation')
+        or 'text' in (row.get('external_data') or {})
+        or not row.get('transcript_segments')
+    ):
+        return False
+    segments = decode_stored_transcript(
+        uid, row['transcript_segments'], bool(row.get('transcript_segments_compressed')), require_decryption=True
+    )
+    return any(seg.get('end', 0) > seg.get('start', 0) and (seg.get('text') or '').strip() for seg in segments)
+
+
+def recent_speech(friend: str, *, firestore_client: Any | None = None) -> ProfileConversationInput | None:
+    client = firestore_client or get_customer_firestore_client()
+    if account_deletion_blocks_user_work(friend, firestore_client=client, fresh=True):
+        return None
+    query = (
+        client.collection('users')
+        .document(friend)
+        .collection('conversations')
+        .where(filter=FieldFilter('status', '==', 'completed'))
+        .order_by('created_at', direction=firestore.Query.DESCENDING)
+        .limit(8)
+    )
+    for doc in query.stream(timeout=2, retry=None):
+        row = doc.to_dict() or {}
+        if qualifying_speech(friend, row):
+            return ProfileConversationInput(doc.id, row.get('sync_content_revision'), doc.update_time)
+    return None
 
 
 def apply_referral(
     uid: str,
+    partner: str,
     *,
-    inviter: str | None = None,
-    completed_speech: ConversationEffectSource | None = None,
-    verified_partner: str | None = None,
+    claim: bool = False,
+    speech: ProfileConversationInput | None = None,
     settled_stripe_id: str | None = None,
     firestore_client: Any | None = None,
-) -> list[tuple[str, str]]:
-    """Return only committed events. A refresh with neither input redeems deferred credit."""
-    if not program.enabled(uid) or (inviter is not None and inviter != verified_partner):
-        return []
-    if verified_partner is not None and (uid == verified_partner or not program.enabled(verified_partner)):
+) -> list[str]:
+    """Only the requesting owner can receive access in this transaction."""
+    if uid == partner or {uid, partner} != program.qa_pair():
         return []
     client = firestore_client or get_customer_firestore_client()
     owner = client.collection('users').document(uid)
+    other = client.collection('users').document(partner)
 
     @firestore.transactional
-    def apply(tx: Any) -> list[tuple[str, str]]:
-        now = int(time.time())
+    def apply(tx: Any) -> list[str]:
         require_active_account(tx, client, uid)
         snapshot = owner.get(field_paths=_FIELDS, transaction=tx)
-        data: dict[str, Any] = snapshot.to_dict() or {}
-        claim: dict[str, Any] = data.get('referral') or {}
-        if inviter and claim:
-            return []
-
-        patch, grants = program.credit_patch(
-            data, now, 'friend' if inviter else None, settled_stripe_id=settled_stripe_id
-        )
-        events = [(uid, role) for role in grants]
-        if completed_speech and not data.get('referral_speech_at'):
-            completed_speech.validate(tx, client, uid)
-            patch['referral_speech_at'] = now
-        if inviter:
-            claim = {'program': program.PROGRAM, 'binding': program.binding(uid, inviter), 'claimed_at': now}
-            patch['referral'] = claim
-            events.insert(0, (uid, 'claimed'))
-
-        speech = completed_speech or data.get('referral_speech_at')
-        pending = claim.get('program') == program.PROGRAM and not claim.get('outcome')
-        if inviter or (completed_speech and pending):
-            other = None
-            profile = None
-            if verified_partner and claim.get('binding') == program.binding(uid, verified_partner):
-                other = client.collection('users').document(verified_partner)
-                try:
-                    require_active_account(tx, client, verified_partner)
-                except ConversationEffectFenced:
-                    # Deletion blocks the reward, never the friend's own speech receipt.
-                    pass
-                else:
-                    profile = other.get(field_paths=_FIELDS, transaction=tx).to_dict()
-            prior = (profile or {}).get('referral') or {}
-            if (
-                not verified_partner
-                or other is None
-                or profile is None
-                or prior.get('referrer_uid') == uid
-                or prior.get('binding') == program.binding(verified_partner, uid)
-            ):
-                if inviter:
+        data = snapshot.to_dict() or {}
+        now = int(time.time())
+        role = None
+        patch = {}
+        peer_patch = {}
+        if claim or speech:
+            require_active_account(tx, client, partner)
+            profile = other.get(field_paths=['referral'], transaction=tx).to_dict()
+            if profile is None:
+                return []
+            prior = profile.get('referral') or {}
+            binding = program.binding(partner, uid)
+            if claim:
+                if data.get('referral') or prior.get('referrer_uid') == uid or prior.get('binding') == binding:
                     return []
-                patch['referral'] = {**claim, 'outcome': 'ineligible'}
-            elif speech:
-                rewards = [ts for ts in profile.get('referral_rewards', []) if ts > now - program.MONTH]
+                key = program.binding(uid, partner)
+                patch['referral'] = {'program': program.PROGRAM, 'binding': key, 'claimed_at': now}
+                peer_patch['referral_pending'] = key
+                role = 'friend'
+            elif (
+                speech
+                and data.get('referral_pending') == binding
+                and prior.get('binding') == binding
+                and not prior.get('outcome')
+            ):
+                speech.validate(tx, client, partner)
+                rewards = [ts for ts in data.get('referral_rewards', []) if ts > now - program.MONTH]
+                patch['referral_pending'] = None
                 if len(rewards) >= 3:
-                    patch['referral'] = {**claim, 'outcome': 'capped'}
+                    peer_patch['referral.outcome'] = 'capped'
                 else:
-                    reward, roles = program.credit_patch(profile, now, 'inviter')
-                    reward['referral_rewards'] = [*rewards, now]
-                    tx.update(other, reward)
-                    if PROMO_FIELD in reward:
-                        go_paid_release.owe(tx, client, verified_partner)
-                    events.extend((verified_partner, role) for role in roles)
-                    patch['referral'] = {**claim, 'outcome': 'earned', 'earned_at': now}
+                    role = 'inviter'
+                    patch['referral_rewards'] = [*rewards, now]
+                    peer_patch.update({'referral.outcome': 'earned', 'referral.earned_at': now})
+        credit, grants = program.credit_patch(data, now, role, settled_stripe_id=settled_stripe_id)
+        patch.update(credit)
+        if peer_patch:
+            tx.update(other, peer_patch)
         if PROMO_FIELD in patch:
             go_paid_release.owe(tx, client, uid)
         if patch:
@@ -103,13 +140,9 @@ def apply_referral(
                 tx.update(owner, patch)
             else:
                 tx.set(owner, patch, merge=True)
-        return events
+        return ['claimed', *grants] if claim else grants
 
-    # Both members may receive access in this transaction, including on a replay
-    # of the first speech receipt that arrived before signup claimed the link.
-    with ExitStack() as stack:
-        for member in program.qa_pair():
-            stack.enter_context(writing('subscription_cache', member))
+    with writing('subscription_cache', uid):
         try:
             return run_transactional(client, apply, transient=True)
         except ConversationEffectFenced:

@@ -2274,7 +2274,9 @@ def update_user_subscription(
             if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
             credit_patch = (
-                pro_referral.pause_patch(data, subscription_data_to_store, int(datetime.now(timezone.utc).timestamp()))
+                pro_referral.pause_patch(
+                    data, subscription_data_to_store, int(datetime.now(timezone.utc).timestamp()), payment_status
+                )
                 if protect_credit
                 else {}
             )

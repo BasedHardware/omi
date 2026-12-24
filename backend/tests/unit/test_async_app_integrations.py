@@ -44,7 +44,6 @@ _database_stubs = [
     "database.webhook_health",
 ]
 _utils_stubs = [
-    "utils.referrals",
     "utils.apps",
     "utils.notifications",
     "utils.conversations",

@@ -167,7 +167,6 @@ def claim_grant(
     Returns ``(outcome, ends_at)``. ``ends_at`` is set for ``claimed`` and ``already_mine``.
     """
     client = _client(firestore_client)
-    clock = now or datetime.now(timezone.utc)
     grant_ref = _grants(client).document(grant_id)
     user_ref = client.collection('users').document(uid)
 
@@ -177,6 +176,7 @@ def claim_grant(
         protect_credit = pro_referral.enabled(uid)
         fields = [*USER_FIELDS, pro_referral.CREDIT] if protect_credit else USER_FIELDS
         user_snapshot = user_ref.get(transaction=transaction, field_paths=fields)
+        clock = now or datetime.now(timezone.utc)
         grant = grant_snapshot.to_dict() if grant_snapshot.exists else None
         if not grant or grant.get('shadow'):
             return MISSING, None
@@ -206,14 +206,11 @@ def claim_grant(
                 and stored.get('current_period_end') == trial['trial_end']
             ):
                 stored = {}
-        # A purchased month takes precedence over referral access, including
-        # when Stripe or Play restored the referral as the subscription floor.
+        # A purchased month takes precedence over referral access.
         bank = pro_referral.bank_promo(user, int(clock.timestamp())) if protect_credit else {}
         if bank and trial:
             # A referral must never admit a previously blocked trial-overlap mutation.
             return HAS_PLAN, None
-        if bank and pro_referral.restored_promo(stored, user[PROMO_FIELD]):
-            stored = {}
         if grant_config.has_live_paid_plan(stored, None if bank else user.get(PROMO_FIELD), clock):
             return HAS_PLAN, None
         days = int(grant.get('days') or 0)
