@@ -3442,6 +3442,11 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          LIVE_AUDIO_HOLD_ENABLED:
+            config_map:
+              name: prod-omi-backend-config
+              key: LIVE_AUDIO_HOLD_ENABLED
+            category: ops_kill
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
           FIRESTORE_DATABASE_ID:
@@ -4046,6 +4051,9 @@ environments:
             source: environment
           X_OAUTH_REDIRECT_URI:
             source: environment
+          LIVE_AUDIO_HOLD_ENABLED:
+            source: literal
+            value: 'false'
           BATCH_FINAL_PASS_ENABLED:
             source: literal
             value: 'false'
@@ -4657,6 +4665,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_DESKTOP_SPARKLE_BRIDGE_BUILD: {value: '12594', category: rollout}
+            OMI_DESKTOP_SPARKLE_BRIDGE_TAG: {value: v0.12.594+12594-macos, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -5684,6 +5694,8 @@ environments:
             DREAM_AGENT_MANUAL_RUNS_PER_DAY: {value: '3', category: rollout}
             DREAM_AGENT_DAILY_USD: {value: '20', category: rollout}
             DREAM_AGENT_TOKENS_PER_MINUTE: {value: '2000000', category: rollout}
+            DREAM_EVIDENCE_REUSE_MODE: {value: shadow, category: rollout}
+            DREAM_EVIDENCE_REUSE_PERCENT: {value: '100', category: rollout}
             DREAM_AGENT_CANARY_UID: {value: dream-canary-prod-01, category: rollout}
             MENTOR_PIPELINE: {value: cohort, category: rollout}
             SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}

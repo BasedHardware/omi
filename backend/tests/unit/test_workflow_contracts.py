@@ -1952,20 +1952,25 @@ def test_pushd_route_stop_cannot_authorize_an_image_shipment():
         assert any(':deploy: image shipment' in error for error in violations(changed))
 
 
-def test_mobile_priority_call_cannot_forward_deployment_credentials():
+def test_mobile_pr_call_is_local_and_cannot_forward_deployment_credentials():
     policy = _workflow_policy()
     name = '.github/workflows/mobile-pr-checks.yml'
     original = (BACKEND_DIR.parent / name).read_text()
-    call = 'uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
-    for changed in (
-        original.replace(call, call + '\n    secrets: inherit'),
-        original.replace('issues: write', 'id-token: write'),
-        original.replace(call, call.replace('@main', '@candidate')),
-    ):
-        assert any(
-            'cannot prove Firestore gate coverage' in error
-            for error in policy.workflow_gate_violations(changed, name=name)
-        )
+    jobs = yaml.safe_load(original)['jobs']
+    assert set(jobs) == {'standard', 'eligibility'}
+    worker = jobs['standard']
+    assert worker['uses'] == './.github/workflows/mobile-app-checks.yml'
+    assert worker['permissions'] == {'contents': 'read', 'issues': 'read'}
+    assert 'secrets' not in worker
+    assert not policy.workflow_gate_violations(original, name=name)
+
+    # The former external call must no longer bypass the local workflow scan.
+    worker['uses'] = 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
+    external = yaml.safe_dump({'jobs': {'priority': worker}})
+    assert any(
+        'cannot prove Firestore gate coverage' in error
+        for error in policy.workflow_gate_violations(external, name=name)
+    )
 
 
 def test_firestore_notifications_forward_gate_cannot_be_bypassed():

@@ -299,8 +299,17 @@ func (s sessionGPU) reportCleanup(err error) {
 	}
 }
 
+func validCompletion(wire *batch.ResultReceipt) bool {
+	return wire != nil && (wire.Outcome == rules.Success || wire.Outcome == rules.Silence || wire.Outcome == rules.NoRecoverableSpeech)
+}
+
 func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
-	settled, err := s.store.SettlementState(ctx, a, key, token)
+	wire := report.Result
+	if !validCompletion(wire) {
+		return session.ErrInvalid
+	}
+	transcript := wire.Outcome == rules.Success
+	settled, err := s.store.SettlementState(ctx, a, key, token, transcript)
 	if err != nil {
 		return err
 	}
@@ -322,10 +331,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		}
 		return err
 	}
-	wire := report.Result
 	unit := sessionUnit(chunk, report.Lease.Key, session.Metadata{})
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
-	if wire == nil || wire.Operation != queue.OperationID(report.Lease.JobKey, "session-transcribe") ||
+	if wire.Operation != queue.OperationID(report.Lease.JobKey, "session-transcribe") ||
 		rules.ValidateComputeResult(unit, wire, hash) != nil {
 		return session.ErrInvalid
 	}
@@ -333,8 +341,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	raw, err := s.objects.OpenResult(ctx, a, key, ref)
 	if err != nil {
 		// A concurrent completion might have committed and deleted the result.
-		if same, checkErr := s.store.SettlementState(ctx, a, key, token); checkErr == nil && same {
-			return nil
+		same, checkErr := s.store.SettlementState(ctx, a, key, token, transcript)
+		if same || errors.Is(checkErr, session.ErrLease) {
+			return checkErr
 		}
 		return err
 	}

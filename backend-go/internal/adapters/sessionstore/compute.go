@@ -334,13 +334,14 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 
 // SettlementState separates a successful prior commit from a stale token before
 // adapters read an object that a prior completion may already have deleted.
-func (s *Store) SettlementState(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (settled bool, err error) {
+func (s *Store) SettlementState(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, transcript bool) (settled bool, err error) {
 	if scopeErr := a.Err(); scopeErr != nil {
 		return false, scopeErr
 	}
 	err = s.pool.QueryRow(ctx, `SELECT settled_at IS NOT NULL FROM session_chunks
-		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND authorized_at IS NOT NULL`,
-		a.Tenant(), key, token).Scan(&settled)
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND authorized_at IS NOT NULL
+		  AND (settled_at IS NULL OR (`+matchingSettlement+`))`,
+		a.Tenant(), key, token, session.Complete, transcript).Scan(&settled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
 	}

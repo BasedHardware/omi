@@ -24,6 +24,7 @@ _database_stubs = [
     "database",
     "database._client",
     "database.account_deletion_marker",
+    "database.conversation_markers",
     "database.mem_db",
     "database.redis_db",
     "database.memories",
@@ -123,6 +124,10 @@ _install_module("database._client", MagicMock())
 _deletion_marker_stub = types.ModuleType("database.account_deletion_marker")
 _deletion_marker_stub.account_deletion_blocks_user_work = lambda _uid: False
 _install_module("database.account_deletion_marker", _deletion_marker_stub)
+_card_marker_stub = types.ModuleType("database.conversation_markers")
+_card_marker_stub.deleted_ids = lambda uid, ids: set()
+_card_marker_stub.ConversationMarkersUnavailable = type('ConversationMarkersUnavailable', (RuntimeError,), {})
+_install_module("database.conversation_markers", _card_marker_stub)
 
 for submod in [
     "redis_db",
@@ -324,6 +329,34 @@ def _make_app(app_id: str, webhook_url: str, triggers_realtime=False, triggers_a
 
 
 class TestDurableExternalIntegrationFanout:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('durable', [False, True])
+    async def test_internal_check_failure_releases_probe_and_only_retries_durable(self, monkeypatch, durable):
+        app = _make_app('app-1', 'https://app.test/hook')
+        app.triggers_on_conversation_creation.return_value = True
+        conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None, client_platform='ios')
+        cb = MagicMock()
+        client = AsyncMock()
+        for name, value in {
+            'get_available_apps': [app],
+            'get_webhook_client': client,
+            'get_webhook_circuit_breaker': cb,
+            'conversation_to_dict': {},
+        }.items():
+            monkeypatch.setattr(app_integrations, name, MagicMock(return_value=value))
+        monkeypatch.setattr(
+            app_integrations, 'deleted_ids', MagicMock(side_effect=app_integrations.ConversationMarkersUnavailable())
+        )
+        result = app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=durable)
+        if durable:
+            with pytest.raises(RuntimeError, match='visibility_unavailable'):
+                await result
+        else:
+            assert await result == []
+        cb.release_unused_probe.assert_called_once_with()
+        cb.record_failure.assert_not_called()
+        client.post.assert_not_called()
+
     """The #9687 fanout boundary retries failures with a stable HTTP key."""
 
     @pytest.mark.asyncio

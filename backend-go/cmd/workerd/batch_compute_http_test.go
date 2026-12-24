@@ -135,10 +135,10 @@ func TestBatchComputeRefusesStaleTokenAndSealsViaScopedPort(t *testing.T) {
 		if got := computeRequest(t, h, "release", body, "token").Code; got != tc.code {
 			t.Fatalf("release = %d, want %d", got, tc.code)
 		}
-		// After an authorized release the same token can only replay the durable outcome.
+		// A released grant has no durable transcript, even with the original token.
 		result := batchResultWire{Operation: lease.Operation, Object: batchObjectWire{"gs://synthetic/result", 42}, Outcome: rules.Success}
 		got := computeRequest(t, h, "complete", computeJSON(t, batchCompleteWire{identity, result}), "token")
-		if tc.token != lease.Token && got.Code != http.StatusConflict || tc.token == lease.Token && (got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"changed":false`)) {
+		if got.Code != http.StatusConflict {
 			t.Fatalf("completion after release: %d %s", got.Code, got.Body)
 		}
 	}

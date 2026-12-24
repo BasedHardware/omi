@@ -344,8 +344,9 @@ but not installable until Send for review is pressed.
 
 Manual promotion and the brake retain the held setting introduced on 2026-11-21.
 The daily train uses the guarded automatic path described below. Its only
-held fallback is for a fresh 10% submission after Play explicitly rejects
-automatic review submission. Exposure increases always use a single guarded commit.
+held fallbacks are for a fresh 10% submission and an automatic halt, each after
+Play explicitly rejects automatic review submission. Exposure increases always
+use a single guarded commit.
 
 For manual promotion and the brake,
 `mobile_store_promote.py`'s
@@ -477,6 +478,11 @@ time window. A watch that starts within 30 seconds of its next window waits
 until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` on the active route to restore held mode.
+That variable never disables the brake. A health breach on a parked rollout
+still commits an immediate halt. If Play demands a held commit, the train
+reports `AUTO_HALT_QUEUED` and the rollout stays live until Send for review is
+pressed. On 2026-12-24 a parked train sent the halt of 1927 held, Play refused
+it, and the rollout stayed at 10% for 22 more minutes.
 A failed Play lifecycle read raises an alert and blocks observation stamps
 and increases. The train still checks health and can submit a confirmed halt
 at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review

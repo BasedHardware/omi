@@ -21,6 +21,7 @@ import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/mutex.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:uuid/uuid.dart';
@@ -137,8 +138,25 @@ class SyncUploadGate {
     }
   }
 
+  /// What each file of an accepted upload sent, by name; null unless every one has proof. The upload already
+  /// succeeded, so a worker failure costs the proof (the phone keeps its copy), never the receipt.
+  static Future<Map<String, String>?> _sentDigests(List<File> files) async {
+    try {
+      final digests = await sentWalDigests(files);
+      final sent = {
+        for (final (i, file) in files.indexed)
+          if (digests[i] != null) file.uri.pathSegments.last: digests[i].toString(),
+      };
+      return sent.length == files.length ? sent : null;
+    } catch (error) {
+      Logger.debug('Upload digest unavailable: $error');
+      return null;
+    }
+  }
+
   /// Bind the exception to the sealed files and their original target. Only the
-  /// conversation and session IDs are sent during a metadata check.
+  /// conversation and session IDs are sent during a metadata check. Empty, never an
+  /// error, when a file cannot be read or hashed.
   static Future<Map<String, String>> _fingerprints(
       List<File> files, String owner, String? conversation, String? session) async {
     if (owner.isEmpty ||
@@ -153,12 +171,13 @@ class SyncUploadGate {
       for (final file in files) {
         final key = RecordingWaitDeferrals.key(filePath: file.path);
         if (key == null || result.containsKey(key)) return const {};
-        final digest = file is SentWalFile ? file.digest : await sha256.bind(file.openRead()).first;
+        final digest = await walFileDigest(file);
         if (digest == null) return const {};
         result[key] =
             sha256.convert(utf8.encode(jsonEncode([owner, key, conversation, session, digest.toString()]))).toString();
       }
-    } on FileSystemException {
+    } catch (error) {
+      Logger.debug('Upload fingerprint unavailable: $error');
       return const {};
     }
     return result;
@@ -189,6 +208,13 @@ class SyncUploadGate {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
   }
+
+  /// Bumped when a recording wait ended early (see [RecordingWaitDeferrals.releases]).
+  int get recordingWaitReleases => _recordingWaits.releases;
+
+  /// When this wait can end by itself; null when it does not hold or only an event ends it.
+  int? recordingWaitEndsAt({String? recordingGroup, String? filePath}) =>
+      _recordingWaits.waitEndsAt(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
 
   /// Ask the server about recordings an earlier build parked without a reason. Sends two IDs per recording,
   /// never audio. An allowed recording joins the daily retry; the normal upload still runs every check.
@@ -536,16 +562,8 @@ class SyncUploadGate {
         );
         // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
         if (result.jobId?.startsWith('bp_wh_') == true) {
-          final sent = <String, String>{};
-          for (final file in outgoing) {
-            final digest = file is SentWalFile
-                ? file.digest
-                : file is CheckedWalFile
-                    ? await sha256.bind(file.openRead()).first
-                    : null;
-            if (digest != null) sent[file.uri.pathSegments.last] = digest.toString();
-          }
-          if (sent.length == outgoing.length) {
+          final sent = await _sentDigests(outgoing);
+          if (sent != null) {
             return UploadFilesResult.queued(result.jobId!, pollAfterMs: result.pollAfterMs, sentDigests: sent);
           }
         }
@@ -617,10 +635,13 @@ class SyncUploadGate {
               if (error.accountSyncDisabled && sameSession() && revision == _recordingWaits.accountRevision) {
                 _recordingWaits.confirmAccountSync(owner, false);
               }
-              final proofs = error.accountSyncDisabled
-                  ? checked ?? await _fingerprints(outgoing, owner, conversationId, recordingSessionId)
-                  : null;
-              await _recordingWaits.parkRefusal(owner, fileKeys, fingerprints: proofs);
+              // Store the park before hashing. A hash that fails costs the later retry, never the park.
+              final parked = await _recordingWaits.parkRefusal(owner, fileKeys,
+                  fingerprints: error.accountSyncDisabled ? checked ?? const {} : null);
+              if (error.accountSyncDisabled && checked == null && parked.isNotEmpty) {
+                final proofs = await _fingerprints(outgoing, owner, conversationId, recordingSessionId);
+                await _recordingWaits.attachProof(owner, parked, proofs);
+              }
             }
           }
         }

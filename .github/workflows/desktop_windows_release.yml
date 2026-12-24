@@ -36,6 +36,7 @@ on:
         options:
           - release_now
           - force_release
+          - draft_beta
       next_version:
         description: 'Optional explicit version to tag (for example, 1.2.0)'
         required: false
@@ -107,13 +108,18 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_MODE: ${{ github.event.inputs.release_mode || 'release_now' }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
           NEXT_VERSION: ${{ github.event.inputs.next_version || '' }}
         shell: bash
         run: |
           set -euo pipefail
 
           set_output() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+
+          case "$RELEASE_MODE" in
+            draft_beta|release_now|force_release) ;;
+            *) echo "Unknown release mode" >&2; exit 1 ;;
+          esac
 
           # --- Latest Windows release tag (source of truth for the version) ---
           LATEST=$(git tag -l 'v*-windows' | sort -V | tail -1)
@@ -163,6 +169,14 @@ jobs:
           if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
             echo "Tag ${RELEASE_TAG} already exists — aborting to avoid clobbering a release." >&2
             exit 1
+          fi
+
+          # A QA draft must not push a version, tag, sync PR, or retire another PR.
+          if [ "$RELEASE_MODE" = "draft_beta" ]; then
+            set_output should_release true
+            set_output version "$VERSION"
+            set_output release_tag "$RELEASE_TAG"
+            exit 0
           fi
 
           # --- Stamp package.json and tag that commit ---
@@ -233,10 +247,10 @@ jobs:
       run:
         working-directory: desktop/windows
     steps:
-      - name: Checkout release tag
+      - name: Checkout release tag or draft source
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan-and-tag.outputs.release_tag }}
+          ref: ${{ inputs.release_mode == 'draft_beta' && github.sha || needs.plan-and-tag.outputs.release_tag }}
 
       # Re-probe at publish time: if build-and-publish is retried (re-run failed
       # jobs), GitHub Actions reuses the cached plan-and-tag outputs and does not
@@ -265,6 +279,16 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
+
+      - name: Stamp draft version on the runner
+        if: inputs.release_mode == 'draft_beta'
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan-and-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node -e "const fs=require('fs'),j=require('./package.json');j.version=process.env.VERSION;fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
 
       - name: Provision Beta .env (dev memory serving plane)
         shell: pwsh
@@ -359,10 +383,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python ../../.github/scripts/verify_windows_release.py dist $env:VERSION
 
-      - name: Publish prerelease (beta) GitHub Release
+      - name: Create beta draft or publish prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
           RELEASE_TAG: ${{ needs.plan-and-tag.outputs.release_tag }}
           VERSION: ${{ needs.plan-and-tag.outputs.version }}
           SIGNED: ${{ steps.signing.outputs.signed }}
@@ -379,10 +404,14 @@ jobs:
 
           Install: download and run the \`.exe\`. Installed apps auto-update through \`/v2/desktop/update-feed/windows\` (beta when Settings → Receive beta updates is on; otherwise stable)."
 
-          # With explicit assets gh stages a draft, uploads, then publishes.
+          case "$RELEASE_MODE" in
+            draft_beta) flags=(--draft --target "$GITHUB_SHA") ;;
+            release_now|force_release) flags=(--verify-tag) ;;
+            *) echo "Unknown release mode" >&2; exit 1 ;;
+          esac
           # Never replace an existing release (including an owner-pinned installer).
           installer="dist/Omi-for-Windows-Setup-${VERSION}.exe"
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease \
+          gh release create "$RELEASE_TAG" "${flags[@]}" --prerelease \
             --title "Omi for Windows ${VERSION} (beta)" \
             --notes "$NOTES" \
             "$installer" "$installer.blockmap" dist/omi-setup.exe dist/latest.yml

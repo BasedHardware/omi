@@ -14,13 +14,15 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import transcript_multipart
 from database._client import get_firestore_client
+from database.conversation_markers import deleted_ids
 from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_iter
 
 logger = logging.getLogger(__name__)
-TRANSCRIPT_PAGE_SIZE = 50
+# The search contract allows 50 document reads, including one marker per row.
+TRANSCRIPT_PAGE_SIZE = 25
 
 
 class InvalidTranscriptCursor(ValueError):
@@ -51,7 +53,7 @@ def read_transcript_search_page(
     budget: ListReadBudget,
     firestore_client: Any = None,
 ) -> TranscriptScanPage:
-    """Read at most fifty raw records; signing is independent of rollout levers."""
+    """Reserve half the read budget for visibility checks; signing is independent of rollout levers."""
     scope = query_scope(dict(surface='transcript-search-v1', uid=uid, query=query, start=start_date, end=end_date))
     bookmark = None
     if cursor is not None:
@@ -73,6 +75,7 @@ def read_transcript_search_page(
         ref = ref.start_after(bookmark)
     rows: list[TranscriptScanRow] = []
     unreadable = 0
+    exhausted = False
     stream = budgeted_stream_iter(ref.limit(TRANSCRIPT_PAGE_SIZE), budget)
     try:
         for doc in stream:
@@ -91,6 +94,7 @@ def read_transcript_search_page(
                     unreadable += 1
                     logger.warning('transcript search could not decode a record (%s)', type(error).__name__)
             rows.append(TranscriptScanRow(conversation, token))
+        exhausted = len(rows) < TRANSCRIPT_PAGE_SIZE
     except ListReadBudgetExhausted:
         record_fallback(
             component='firestore_read',
@@ -100,9 +104,15 @@ def read_transcript_search_page(
             outcome='degraded',
             log=logger,
         )
-        return TranscriptScanPage(rows, exhausted=False, unreadable=unreadable)
     finally:
         close = getattr(stream, 'close', None)
         if callable(close):
             close()
-    return TranscriptScanPage(rows, exhausted=len(rows) < TRANSCRIPT_PAGE_SIZE, unreadable=unreadable)
+    # Keep the bookmark for every examined row, including a truncated prefix.
+    removed = deleted_ids(
+        uid, [entry.conversation['id'] for entry in rows if entry.conversation], client=client, budget=budget
+    )
+    for index, entry in enumerate(rows):
+        if entry.conversation and entry.conversation['id'] in removed:
+            rows[index] = TranscriptScanRow(None, entry.cursor)
+    return TranscriptScanPage(rows, exhausted=exhausted, unreadable=unreadable)
