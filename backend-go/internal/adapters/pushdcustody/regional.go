@@ -122,13 +122,13 @@ func (w Writer) publish(ctx context.Context, uid string, r route, receipt pushd.
 
 // Seal checked the frame structure. Regional discovery also requires
 // audio_frame_table.validate_frames' overlap and gap checks.
-func validTimeline(win pushd.Window) bool {
+func validTimeline(win pushd.Window) (valid, overlap bool) {
 	for i, frame := range win.Frames[1:] {
 		prev := win.Frames[i]
 		delta := frame.Start - (prev.Start + float64(prev.Samples)/float64(win.SampleRate))
 		if delta < -pushd.AudioTimelineTolerance || frame.GapBefore != (math.Abs(delta) > 0.002) {
-			return false
+			return false, delta < -pushd.AudioTimelineTolerance
 		}
 	}
-	return true
+	return true, false
 }
