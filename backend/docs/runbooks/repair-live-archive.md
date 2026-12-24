@@ -24,18 +24,26 @@ the approved retention procedure.
 .venv/bin/python -m scripts.repair_live_archive undo --list selected.jsonl --execute --limit 5
 ```
 
-Use zero-based `--offset` on writes. Limits above five require `--over-five`
-(max 71). Plan lists numbered outcomes for at most ten rows. Audio seconds
-are the maximum before VAD. Uncovered time lacks both live audio and words.
+Use zero-based `--offset` on writes, at most five per invocation. For lists
+of up to ten jobs, plan shows numbered rows with reads, finished cards,
+cards to release, cards waiting for another recording and cards whose claims
+overlap the gap (`cards_getting_words`). That last count is an upper bound
+until recognition. Audio seconds are the maximum before VAD. Uncovered
+time lacks both stored audio and words.
 Only encrypted live batches in the custody bucket qualify. Sync copies,
 proven sync windows and existing speech are excluded. A result crossing
 a removed gap is withheld. A claimed recording without a staged result
 needs operator investigation. Never clear its claim. Rerun apply to resume
 a staged result if versions still match.
 
-Hidden captures need speech and a keep verdict. Single-source quiet cards
-receive only additions inside their existing claims. No matching card means
-source words only, with no new Home card. Let the sweep finish before settle.
+No card means `no_card` before spending. Hidden captures need speech and
+a keep verdict. Visible captures complete even on silence. Words go in
+clock order and only inside a card's own claim. Covered cards keep their
+notes and receive no new work. Transcription failures get a quiet finish
+even without new words, unless another recording still fails. Those cards
+keep their failure and any new words. Pending, discarded, locked, edited
+and deleted cards are skipped individually. Account and recording fences
+still stop the whole repair. Let the sweep finish before settle.
 Investigate changed or unproven rows privately. Undo restores each recording
 and its changed cards together only at the logged versions and digests.
 It retains payment custody and cannot reverse provider spend or search indexing.

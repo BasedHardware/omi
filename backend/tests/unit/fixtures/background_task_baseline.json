@@ -205,13 +205,6 @@
     },
     {
       "path": "utils/conversations/process_conversation.py",
-      "function": "_process_conversation_steps",
-      "kind": "submit_with_context",
-      "count": 1,
-      "why": "Quiet repair submits only the search vector after persistence. Exit can delay search indexing but cannot lose the stored transcript or notes."
-    },
-    {
-      "path": "utils/conversations/process_conversation.py",
       "function": "_process_conversation_steps.derived_effects_steps",
       "kind": "submit_with_context",
       "count": 5,

@@ -7,6 +7,9 @@ from collections import Counter
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import hashlib
+from functools import cache
+from heapq import merge
+from operator import itemgetter
 import json
 import logging
 import math
@@ -15,7 +18,7 @@ from types import SimpleNamespace
 
 from google.cloud.firestore_v1 import _helpers, types
 
-from scripts import capture_empty_recovery as core
+from scripts import capture_empty_recovery as core, repair_go_late_audio_dead_letters as quiet
 from scripts.capture_empty_recovery import CUSTODY_BUCKET, Refused, require
 from scripts.capture_empty_recovery_privacy import MaskedClient
 from config.record_audio import record_identity
@@ -54,8 +57,11 @@ def segments(uid, row):
 
 
 def transcript(mod, uid, row, extra):
+    # Merge in clock order without sorting or rewriting the original utterances.
+    start = itemgetter('start')
+    merged = list(merge(segments(uid, row), sorted(extra, key=start), key=start))
     return dict(
-        transcript_segments=core.encode_segments(mod, uid, segments(uid, row) + extra, row['data_protection_level']),
+        transcript_segments=core.encode_segments(mod, uid, merged, row['data_protection_level']),
         transcript_segments_compressed=True,
         has_content=True,
     )
@@ -94,12 +100,27 @@ def eligible(job, row, jid):
         require(job.get('status') == 'dead_letter', 'other_job')
 
 
-def protected(row):
-    from scripts.repair_go_late_audio_dead_letters import protected as skip
+def owner_fields(uid, row):
+    from database.conversations import _reveal_user_corrections_for_read
+
+    values = dict(row)
+    _reveal_user_corrections_for_read(values, uid)
+    return {k: values[k] for k in OWNER_EDIT_FIELDS if values.get(k)}
+
+
+def edited(uid, row):
     from database.conversations_v3_rederive import summary_edited
 
-    require(not skip({**row, 'discarded': False}), 'protected')
-    require(not any(row.get(k) for k in OWNER_EDIT_FIELDS) and not summary_edited(row), 'edited')
+    return bool(owner_fields(uid, row)) or summary_edited(row)
+
+
+def protected(uid, row):
+    require(not quiet.protected({**row, 'discarded': False}), 'protected')
+    require(not edited(uid, row), 'edited')
+    privacy(row)
+
+
+def privacy(row):
     require(
         row.get('data_protection_level') in ('enhanced', 'standard')
         and row.get('private_cloud_sync_enabled') is True
@@ -140,12 +161,12 @@ def layout(row, words, blobs, mod, report):
         require(span and blob.generation, 'missing_bounds')
         a = round((span.get('playback_start', span['start']) - origin) * RATE)
         b = a + round(span['samples'] * RATE / span['sample_rate'])
+        stored.append((a, b))
         if blob.metadata.get('rendition') == 'sync-pcm-reencode':
             covered.append((a, b))
         else:
             require(not blob.metadata.get('rendition'), 'unknown_rendition')
             live.append((a, b, blob, span))
-            stored.append((a, b))
     parts = []
     for a, b, blob, span in sorted(live, key=lambda s: s[0]):
         if b <= 0 or a >= size:
@@ -209,9 +230,7 @@ def recognize(audio, totals):
         return []
     with pre_recorded.held_single_attempt():
         try:
-            response = pre_recorded.modulate_prerecorded_from_bytes(
-                wav, language=None, return_language=True, attempts=2
-            )
+            response = pre_recorded.modulate_prerecorded_from_bytes(wav, language=None, return_language=True)
         except Exception:
             totals['uncertain_dispatch_seconds'] += duration
             raise
@@ -263,8 +282,6 @@ def batch_ref(db, uid, rid):
 
 
 def find(db, bucket, since, cap, output, totals):
-    from scripts.repair_go_late_audio_dead_letters import user_conversations
-
     for field, status in [('terminal_at', 'dead_letter'), ('live_archive_wait_started_at', 'completed')]:
         query = db.collection(JOBS).where(filter=core.FieldFilter(field, '>=', since)).order_by(field)
         while cap > totals['reads']:
@@ -281,10 +298,10 @@ def find(db, bucket, since, cap, output, totals):
                     return
                 uid, rid = job['uid'], job['conversation_id']
                 totals['reads'] += 1
-                row = user_conversations(db, uid).document(rid).get(retry=None).to_dict()
+                row = quiet.user_conversations(db, uid).document(rid).get(retry=None).to_dict()
                 try:
                     eligible(job, row, snap.id)
-                    protected(row)
+                    protected(uid, row)
                     require(not row.get(MARK) and job.get('requires_byok') is False, 'claimed_or_byok')
                     totals['reads'] += 1
                     require(not batch_ref(db, uid, rid).get(retry=None).exists, 'batch_job')
@@ -306,7 +323,6 @@ def stable_card(uid, row):
 
     words = segments(uid, row)
     fields = (
-        *OWNER_EDIT_FIELDS,
         'started_at',
         'finished_at',
         'created_at',
@@ -314,7 +330,6 @@ def stable_card(uid, row):
         'notes',
         'action_items',
         'events',
-        'visibility',
         'v3_recording_ids',
         'sync_content_revision',
         'recording_pieces',
@@ -325,7 +340,9 @@ def stable_card(uid, row):
     )
     return digest(
         dict(
-            owner={k: row[k] for k in fields if row.get(k)},
+            visibility=row.get('visibility') or 'private',
+            owner=owner_fields(uid, row),
+            fields={k: row[k] for k in fields if row.get(k)},
             speech=transcript_sha256(words),
             clocks=[dict(start=float(w['start']), end=float(w['end'])) for w in words],
         )
@@ -333,9 +350,54 @@ def stable_card(uid, row):
 
 
 def quiet_patch(card):
-    from scripts.repair_go_late_audio_dead_letters import card_patch
+    return {
+        **quiet.card_patch(card),
+        MARK: {'state': 'completed'},
+        **({'title_locked': True} if (card.get('structured') or {}).get('title') else {}),
+    }
 
-    return {**card_patch(card), MARK: {'state': 'completed'}}
+
+def card_action(card, rid, blocked):
+    if (
+        not card.get('v3_derived')
+        or rid not in (card.get('v3_recording_ids') or [])
+        or card.get('v3_process_pending')
+        or card.get('v3_pending')
+        or card.get('status') in ('processing', 'in_progress')
+        or card.get('v3_unlocked')
+        or card.get('v3_created_pending')
+        or card.get('v3_memory_pending')
+    ):
+        return 'left_busy'
+    patch = quiet_patch(card)
+    if patch['tile_state'] == 'done':
+        return 'finished'
+    if MARK in card or not card.get('v3_process_failed') or card.get('v3_process_failure_reason') != 'transcription':
+        return 'left_other'
+    if any(blocked(r) for r in card['v3_recording_ids'] if r != rid):
+        return 'wait'
+    if quiet.outside({'card': {**card, **patch}}, datetime.now(timezone.utc), committed=True):
+        return 'left_outside_quiet'
+    return 'release'
+
+
+def inside_claims(row, card, cid, words, *, forecast):
+    start = card['started_at']
+    offset = (row['started_at'] - start).total_seconds()
+    duration = (card['finished_at'] - start).total_seconds()
+    spans = [
+        ((c['start'] - start).total_seconds(), (c['end'] - start).total_seconds())
+        for c in row['claims']
+        if c['conversation_id'] == cid
+    ]
+    for word in words:
+        a, b = word['start'] + offset, word['end'] + offset
+        if forecast:
+            if any(max(left, a, 0) < min(right, b, duration) for left, right in spans):
+                yield word
+                return
+        elif 0 <= a < b <= duration and any(left <= a and b <= right for left, right in spans):
+            yield {**word, 'start': a, 'end': b}
 
 
 class Recording:
@@ -357,8 +419,6 @@ class Recording:
         self.history[step] = entry
 
     def read(self, tx):
-        from scripts import repair_go_late_audio_dead_letters as quiet
-
         def get(ref):
             self.report['reads'] += 1
             return ref.get(transaction=tx)
@@ -375,10 +435,31 @@ class Recording:
         require(not get(batch_ref(self.db, uid, rid)).exists, 'batch_job')
         ids = {c['conversation_id'] for c in row.get('claims') or []}
         require(len(ids) <= quiet.MAX_CARDS and rid not in ids, 'card_shape')
-        docs = {rid: source, **{cid: get(rows.document(cid)) for cid in sorted(ids)}}
-        for snap in docs.values():
-            require(snap.exists, 'deleted')
-            protected(snap.to_dict())
+        protected(uid, row)
+        docs, self.actions = {rid: source}, {}
+        written = self.history.get('write_intent', {}).get('hashes', {})
+
+        @cache
+        def blocked(other):
+            return quiet.policy.transcription_failed(get(rows.document(other)).to_dict() or {})
+
+        tombstones = self.db.collection('users').document(uid).collection('deleted_conversations')
+        for cid in sorted(ids):
+            snap = get(rows.document(cid))
+            card = snap.to_dict()
+            if not card or card.get('deleted') or card.get('is_deleted') or get(tombstones.document(cid)).exists:
+                self.actions[cid] = 'left_deleted'
+                continue
+            privacy(card)
+            reason = quiet.protected(card) or ('edited' if edited(uid, card) else None)
+            if reason:
+                self.actions[cid] = 'left_' + reason
+                continue
+            self.actions[cid] = card_action(card, rid, blocked)
+            # A busy neighbour can advance during recognition. Bind only candidates and
+            # previously written cards (including a release now in progress).
+            if cid in written or not self.actions[cid].startswith('left_'):
+                docs[cid] = snap
         hold = get(self.db.collection(quiet.legal_holds.LEGAL_HOLDS_COLLECTION).document(uid))
         require(not (quiet.legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'), 'legal_hold')
         masked = MaskedClient(self.db, self.report, 'reads')
@@ -391,31 +472,27 @@ class Recording:
         return {k: revision(v) for k, v in self.docs.items()}
 
     def commit(self, step, patches, *, restore=False):
-        from scripts import repair_go_late_audio_dead_letters as quiet
-
         from database.conversations_v3_processing import processing_hash
+        from database.conversations_v3_row_codec import decode_row
 
-        expected = self.versions()
+        expected, actions = self.versions(), self.actions
         after = {k: patch if restore else {**self.docs[k].to_dict(), **patch} for k, patch in patches.items()}
         require(all(len(wire(data)) < 1_040_000 for data in after.values()), 'document_size')
+        released = {k: v for k, v in after.items() if step == 'write' and k != self.rid and v.get('v3_process_pending')}
         self.log(
             step + '_intent',
             before={k: base64.b64encode(wire(self.docs[k].to_dict())).decode() for k in patches},
             hashes={k: digest(data) for k, data in after.items()},
             versions=expected,
-            stable={k: stable_card(self.uid, v) for k, v in after.items() if k != self.rid},
-            inputs={
-                k: processing_hash({**v, 'transcript_segments': segments(self.uid, v)})
-                for k, v in after.items()
-                if k != self.rid
-            },
+            stable={k: stable_card(self.uid, v) for k, v in released.items()},
+            inputs={k: processing_hash(decode_row(self.uid, self.docs[k], data=dict(v))) for k, v in released.items()},
         )
 
         def write(tx):
             self.read(tx)
             require(self.versions() == expected, 'changed')
             if step in ('claim', 'write'):
-                self.check_cards()
+                require(all(self.actions[k] == actions[k] for k in expected if k != self.rid), 'changed')
             for k, data in after.items():
                 tx.set(self.docs[k].reference, data)
 
@@ -427,38 +504,39 @@ class Recording:
             step, versions={**expected, **{k: r.update_time.isoformat() for k, r in zip(patches, tx.write_results)}}
         )
 
-    def check_cards(self):
-        from scripts import repair_go_late_audio_dead_letters as quiet
-
-        for cid, snap in self.docs.items():
-            if cid == self.rid:
+    def cards(self, mod, row, words, *, plan=False):
+        patches = {}
+        for cid, action in self.actions.items():
+            if action.startswith('left_'):
+                self.report['cards_' + action] += 1
                 continue
-            card = snap.to_dict()
-            require(
-                MARK not in card
-                and card.get('v3_derived')
-                and card.get('v3_recording_ids') == [self.rid]
-                and not card.get('discarded')
-                and not card.get('v3_process_pending')
-                and not card.get('v3_notes_written')
-                and not any(
-                    (card.get('structured') or {}).get(k) for k in ('action_items', 'overview', 'sections', 'events')
-                ),
-                'card_busy_or_shared',
-            )
-            # Check the exact release shape. Quiet processing suppresses even recent tasks.
-            candidate = {**card, **quiet_patch(card)}
-            require(not quiet.outside({cid: candidate}, datetime.now(timezone.utc), committed=True), 'outside_quiet')
+            card = self.docs[cid].to_dict()
+            inside = list(inside_claims(row, card, cid, words, forecast=plan))
+            self.report['cards_getting_words'] += bool(inside)
+            if action == 'release':
+                self.report['cards_to_release'] += 1
+                patches[cid] = quiet_patch(card)
+            elif action == 'wait':
+                self.report['card_waits_for_other_recording'] += 1
+            else:
+                self.report['cards_finished'] += 1
+                if inside and not plan:
+                    self.report['words_in_finished_card'] += 1
+            if inside and not plan:
+                patches.setdefault(cid, {}).update(transcript(mod, self.uid, card, inside))
+        return patches
 
     def repair(self, mod, storage, apply):
         row = self.read(None)
         uid, rid = self.uid, self.rid
+        self.report['cards'] = len(self.actions)
+        if all(a == 'left_deleted' for a in self.actions.values()):
+            self.report['cards_left_deleted'] = len(self.actions)
+            raise Refused('no_card')
         old = segments(uid, row)
         self.report['group'] = 'C' if row.get('discarded') else 'B' if old else 'A'
-        self.report['cards'] = len(self.docs) - 1
         require(not row.get('v3_pending'), 'builder_pending')
         require(MARK in row or row.get('finalization_status') in ('dead_letter', 'completed'), 'other_job')
-        self.check_cards()
         if MARK in row:
             require(
                 (row[MARK] or {}).get('state') == 'claimed'
@@ -467,22 +545,26 @@ class Recording:
                 and 'write' not in self.history,
                 'claimed',
             )
-            require(self.versions() == self.history['claim']['versions'], 'changed')
-            if not apply:
-                return 'resume_staged'
             extra = self.history['result']['words']
+            if not apply:
+                require(self.versions() == self.history['claim']['versions'], 'changed')
+                self.cards(mod, row, extra, plan=True)
+                return 'resume_staged'
         else:
             require('claim' not in self.history and 'result' not in self.history, 'prior_intent')
             blobs = listed(storage.bucket(CUSTODY_BUCKET), uid, rid)
             parts = layout(row, old, blobs, mod, self.report)
             if not apply:
+                # A plan knows only which claims intersect audio, not where speech will fall.
+                gaps = [dict(start=a / RATE, end=b / RATE) for a, b, _, _ in parts]
+                self.cards(mod, row, gaps, plan=True)
                 return 'append_and_assess' if row.get('discarded') else 'append_if_speech'
             audio = prepare(mod, storage, uid, rid, parts)
             self.commit('claim', {rid: {MARK: {'state': 'claimed', 'token': self.ledger.token()}}})
             extra = recognize(audio, self.totals)
             self.log('result', words=extra)
             row = self.read(None)
-            require(self.versions() == self.history['claim']['versions'], 'changed')
+        require(self.versions() == self.history['claim']['versions'], 'changed')
         outcome = 'words' if extra else 'no_speech'
         patch = {MARK: {**row[MARK], 'state': 'held'}}
         patches = {rid: patch}
@@ -497,44 +579,23 @@ class Recording:
 
                     patch.update(discarded=False, relevance_decision=decision.as_record())
                     home_visibility_index.stamp(patch, row)
-            if outcome == 'words':
-                patch[MARK]['state'] = 'completed'
-                patch.update(
-                    {
-                        'status': 'completed',
-                        'finalization_status': 'completed',
-                        'summary_retryable': False,
-                        'v3_quiet_repair': True,
-                    }
-                )
-                patches.update(self.notes(mod, row, extra))
+        if not patch.get('discarded', row.get('discarded')):
+            patch[MARK]['state'] = 'completed'
+            patch.update(
+                {
+                    'status': 'completed',
+                    'finalization_status': 'completed',
+                    'summary_retryable': False,
+                    'v3_quiet_repair': True,
+                }
+            )
+            if old and not row.get('has_content'):
+                patch['has_content'] = True
+            patches.update(self.cards(mod, row, extra))
         self.commit('write', patches)
         if outcome == 'words' and len(patches) == 1:
             self.totals['words_only'] += 1
         return outcome
-
-    def notes(self, mod, row, extra):
-        patches = {}
-        for cid, snap in self.docs.items():
-            if cid == self.rid:
-                continue
-            card = snap.to_dict()
-            offset = (row['started_at'] - card['started_at']).total_seconds()
-            duration = (card['finished_at'] - card['started_at']).total_seconds()
-            inside = []
-            for s in extra:
-                a, b = s['start'] + offset, s['end'] + offset
-                if 0 <= a < b <= duration and any(
-                    c['conversation_id'] == cid
-                    and (c['start'] - card['started_at']).total_seconds() <= a
-                    and b <= (c['end'] - card['started_at']).total_seconds()
-                    for c in row['claims']
-                ):
-                    inside.append({**s, 'start': a, 'end': b})
-            if inside:
-                patches[cid] = {**transcript(mod, self.uid, card, inside), **quiet_patch(card)}
-
-        return patches
 
     def finish(self, undo, apply):
         require('write' in self.history and 'undo' not in self.history, 'no_write')
@@ -543,21 +604,23 @@ class Recording:
         receipt = self.history.get('settled', self.history['write'])
         versions = receipt['versions']
         hashes = receipt.get('hashes', intent['hashes'])
-        require(self.docs.keys() == versions.keys(), 'changed')
+        require(hashes.keys() <= self.docs.keys(), 'changed')
         notes = 0
-        for cid, snap in self.docs.items():
+        for cid in hashes:
+            snap = self.docs[cid]
             data = snap.to_dict()
-            if cid != self.rid and cid in hashes:
-                notes += bool(data.get('v3_notes_written'))
-            if cid == self.rid and not undo and digest(data) == hashes[cid]:
-                self.totals['words_landed'] += bool(self.history['result']['words'])
-            if revision(snap) == versions[cid] and (cid not in hashes or digest(data) == hashes[cid]):
-                if cid != self.rid and cid in hashes and data.get('v3_process_pending') and not undo:
-                    return 'waiting'
+            unchanged = revision(snap) == versions[cid] and digest(data) == hashes[cid]
+            if cid == self.rid:
+                require(unchanged, 'changed')
+                if not undo:
+                    self.totals['words_landed'] += bool(self.history['result']['words'])
                 continue
-            require(not undo and 'settled' not in self.history and cid != self.rid and cid in hashes, 'changed')
-            if data.get('v3_process_pending'):
+            notes += bool(data.get('v3_notes_written') and quiet.card_patch(data)['tile_state'] == 'done')
+            if not undo and cid in intent['inputs'] and data.get('v3_process_pending'):
                 return 'waiting'
+            if unchanged:
+                continue
+            require(not undo and 'settled' not in self.history and cid in intent['inputs'], 'changed')
             require(data.get('v3_process_fingerprint') == intent['inputs'][cid], 'unproven_processor')
             require(data.get('summary_covers_through'), 'notes_missing')
             require(
@@ -566,7 +629,7 @@ class Recording:
                 and not data.get('v3_process_failed')
                 and data.get('summary_covers_through') >= data['finished_at']
                 and data.get('status') == 'completed'
-                and data.get('v3_recording_ids') == [self.rid]
+                and self.rid in data.get('v3_recording_ids', [])
                 and stable_card(self.uid, data) == intent['stable'][cid],
                 'changed',
             )
@@ -587,7 +650,7 @@ def run(args, totals, details):
     mutating = args.action == 'apply' or args.execute
     require(not args.execute or args.action == 'undo', 'undo_only')
     require(not mutating or os.getenv('GCP_AGENT_TIER') == 'prod-operator', 'operator_required')
-    require(0 < args.limit <= (71 if args.over_five else 5), 'cap')
+    require(0 < args.limit <= 5, 'cap')
     db = core.firestore.Client(project=core.PROJECT, database=core.operator_firestore_database(core.PROJECT))
     with ExitStack() as stack:
 
@@ -619,7 +682,14 @@ def run(args, totals, details):
         if args.action == 'apply':
             require(os.getenv('MODULATE_API_KEY'), 'provider_required')
         for index, jid in enumerate(jobs, 1):
-            report = Counter()
+            report = Counter(
+                audio_seconds=0,
+                cards_finished=0,
+                cards_to_release=0,
+                card_waits_for_other_recording=0,
+                cards_getting_words=0,
+                reads=0,
+            )
             try:
                 item = Recording(db, jid, ledger, totals, report)
                 if args.action in ('apply', 'plan'):
@@ -636,7 +706,6 @@ def run(args, totals, details):
                 totals[report['group']] += 1
             if args.action == 'plan' and len(jobs) <= 10:
                 report.setdefault('uncovered_seconds', None)
-                report.setdefault('audio_seconds', 0)
                 details.append(dict(number=index, outcome=outcome, **report))
             if outcome == 'failed_closed' and mutating:
                 break
@@ -651,7 +720,6 @@ def main(argv=None):
     parser.add_argument('--max-reads', type=int)
     parser.add_argument('--offset', type=int, default=0)
     parser.add_argument('--limit', type=int, default=5)
-    parser.add_argument('--over-five', action='store_true')
     parser.add_argument('--execute', action='store_true')
     totals, details = Counter(sent_seconds=0), []
     prior = logging.root.manager.disable

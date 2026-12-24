@@ -801,7 +801,6 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         # its just-ended Home row by it. NOT projection-family.
         'v3_manual_cut_at',
         'v3_pending',
-        'v3_quiet_repair',
         'v3_process_pending',
         'v3_quiet_repair',
         'v3_recording_ids',
