@@ -25,6 +25,10 @@
 
 set -euo pipefail
 
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$APP_DIR/scripts/use_flutter.sh"
+use_app_flutter "$APP_DIR"
+
 echo "👋 Yo folks! Welcome to the OMI Mobile Project - We're hiring! Join us on Discord: http://discord.omi.me"
 echo "Prerequisites (stable versions, use these or higher):"
 echo ""

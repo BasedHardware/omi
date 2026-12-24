@@ -29,7 +29,7 @@ from typing import Any
 
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import private_archive_bucket, raw_live_regional_bucket
 from database import record_wal_sample as authority_reads
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_handoff import HandoffConflict
@@ -49,6 +49,7 @@ from utils.batch_pipeline.record_wal_sample import (
 )
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest
 from utils.executors import run_blocking, start_background_task, storage_executor, sync_executor
+from utils.other.audio_frame_table import CaptureFrameOverlap
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +91,8 @@ _CHECK_FAILED_REASONS = {
     'manifest does not bind capture geometry': 'manifest_binding',
     'unsupported live capture geometry': 'manifest_binding',
     'conflicting live manifests': 'manifest_conflict',
+    'regional raw-live inventory scope mismatch': 'regional_receipt',
+    'regional raw-live object differs from its receipt': 'regional_receipt',
     'missing canonical WAL sample evidence': 'media_evidence',
     'capture pack owner mismatch': 'media_evidence',
     'live object metadata generation missing': 'media_evidence',
@@ -355,7 +358,8 @@ def _derive_slices(
                 return None
             if path.startswith(raw_prefix):
                 saw_raw = True
-                if ref.get('bucket') != archive_bucket:
+                bucket = ref.get('bucket')
+                if not bucket or bucket not in {archive_bucket, raw_live_regional_bucket()}:
                     continue
                 ref_gen = ref.get('generation')
                 first = ref.get('offset_frame')
@@ -379,6 +383,7 @@ def _derive_slices(
                         'generation': ref_gen,
                         'first': first,
                         'count': count,
+                        **({} if bucket == archive_bucket else {'bucket': bucket}),
                     }
                 )
             elif path.startswith(chunk_prefix):
@@ -452,6 +457,7 @@ def verdict(
     retained=None,
     allow_chunk_windows=True,
     original_only=False,
+    recover_frame_overlap=False,
     proof=None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
@@ -547,12 +553,15 @@ def verdict(
     except ArtifactReadLimit:
         return PacketDiff('timed_out' if time.monotonic() >= budget.deadline else 'over_limit')
     except Exception as error:
+        # Only strict uploads have PCM and bounded exact-file recovery after a failed proof.
+        state = 'frame_overlap' if recover_frame_overlap and isinstance(error, CaptureFrameOverlap) else 'check_failed'
         logger.info(
-            'event=record_wal_packet_diff outcome=check_failed exception_type=%s reason=%s',
+            'event=record_wal_packet_diff outcome=%s exception_type=%s reason=%s',
+            state,
             type(error).__name__,
             _check_failed_reason(error),
         )
-        return PacketDiff('check_failed')
+        return PacketDiff(state)
 
 
 def _read_local_files(paths) -> list[tuple[str, int, list[Packet]]]:
@@ -729,6 +738,7 @@ async def evaluate(
             jobs=jobs,
             artifacts=artifacts_factory,
             coalesced=coalesced,
+            recover_frame_overlap=mode == 'enforce',
         )
         return result, None
 

@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // PlanReader reads the owner's server-side subscription under the deletion
@@ -130,6 +131,10 @@ type PaidRelease struct {
 	State   string
 	Chunks  int64
 	Seconds float64
+	// Reopened of the Chunks had expired. OverLimit more wait for another call.
+	// Gone more had expired and their stored copy no longer exists. They are
+	// counted only for a release under the edge's allowance decision.
+	Reopened, OverLimit, Gone int64
 }
 
 // ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
@@ -137,7 +142,10 @@ type PaidRelease struct {
 // for an unpaid owner, so it cannot spend the free allowance. A repeated key
 // returns its first state and releases nothing. A dry run reports the same
 // answer and writes nothing.
-func (s *Store) ReleasePaid(ctx context.Context, uid, key string, dryRun bool) (PaidRelease, error) {
+//
+// The edge's signed allowance decision, when it sent one, replaces the plan read
+// here, and audio that expired while held is released too if Copies still finds it.
+func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
 	out := PaidRelease{State: "unpaid"}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -145,8 +153,15 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string, dryRun bool) (
 		if errors.Is(err, rules.ErrSubscription) {
 			return nil
 		}
-		if err != nil || !plan.paid() {
+		if err != nil {
 			return err
+		}
+		if bindClaim(&plan, claim); plan.Claim != nil {
+			out, err = s.releaseCovered(ctx, a, key, plan, dryRun)
+			return err
+		}
+		if !plan.paid() {
+			return nil
 		}
 		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
 		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}

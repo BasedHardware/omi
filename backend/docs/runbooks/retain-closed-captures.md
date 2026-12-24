@@ -5,6 +5,11 @@ owns production rollout. No STT, LLM, audio access, content reads, deletion,
 status changes or recording relaxation. Keep SCA-9808 off. Go and missing
 finish clocks remain separate (SCA-9678, SCA-6701).
 
+**[Production writes disabled](../listen_pusher_pipeline/changes/2026-12-23-retention-writer.md).**
+The CLI refuses apply and rollback, including
+restarts, before opening a client or checkpoint. The [control](#writer-exclusion)
+is offline only. No production initialization, access grant or rollout is approved.
+
 ## Order and stop conditions
 
 1. Obtain independent review and merge through Release. Reconcile the generated
@@ -21,10 +26,10 @@ finish clocks remain separate (SCA-9678, SCA-6701).
    residual. Reconcile any drift with Pipeline including preexisting markers,
    unexpected post-cutoff markers, pending work, reader errors or changing
    traffic. Stop before apply on any discrepancy. Do not target a fixed quota.
-4. After the operator handoff, apply with the verified count. Stop with Ctrl-C
-   or at a page bound. An error or version mismatch pauses the run. Check
-   serving, count drift and the checkpoint summary before resuming the same
-   command. Never run parallel copies, replay an old checkpoint or remove a
+4. Stop until the trusted execution path below is approved and verified.
+   A future executor must use the reconciled eligible count. Pause on any
+   discrepancy, interrupt or error. Require a new grant before resuming.
+   Never run parallel copies, replay an old checkpoint or remove a
    changed row's marker manually. Keep the private checkpoint through rollback.
 5. Repeat readback and compare to the fresh served gauge. Report eligible,
    marked, skipped, changed, pending, residual, post-cutoff and all five stock
@@ -126,6 +131,75 @@ field. At 410k markers, a 102-byte document name yields about 75 MiB
 Budget about 410 [billed reads](https://firebase.google.com/docs/firestore/pricing#aggregation_queries)
 per full count at that size, one at zero. This is an operator check only.
 
+## Writer exclusion
+
+The offline implementation in `scripts/retention_control.py` accepts only
+loopback Firestore demo clients. It uses one content-free document at
+`batch_pipeline_prod_maintenance/retention_sca9909`. No paths, user data,
+checkpoints or credentials go in it. Only the private SQLite plan stores
+candidate paths. Neither a dry run nor readback touches the control.
+
+### Required authority before production
+
+- Release must own the only controller that can initialize, hold, grant
+  or authorize recovery. Require an isolated executor pinned to the reviewed
+  source with private durable checkpoints. Bind checkpoint, direction, count
+  and limits inside that process. A requester may submit only a one-use
+  epoch for a bound run and receive counts. No shell, arbitrary payloads,
+  Firestore credentials, checkpoint access, impersonation, deployment or
+  arbitrary job overrides for requesters. No production transport exists here.
+- Scope any future dedicated identity to `based-hardware / omi-uc1`.
+  Bootstrap needs `datastore.entities.create` for one create-only record.
+  The trusted process needs `datastore.entities.get` for point reads and
+  `datastore.entities.update` for conditional control and marker writes,
+  plus the existing authorized workerd privacy channel. No document delete,
+  jobs database or index administration. Keep scan and counts under the
+  existing read-only path. Validate effective permissions and denials before
+  use. [Firestore IAM](https://firebase.google.com/docs/firestore/security/iam)
+  does not express these specific transition checks. The trusted process
+  must enforce them. A project-wide datastore user can bypass this protocol.
+  [Server clients bypass client rules](https://firebase.google.com/docs/firestore/security/get-started).
+- Require evidence excluding older scripts and existing processes, copied
+  binaries, direct REST and Admin SDK mutations, manual and scheduled retries,
+  V3 raw restores and full-document imports or proof of disjoint scope.
+  Account for active access grants and all requests already sent. Respect
+  erasure and stop on drift. A deploy lock or a local file lock is insufficient.
+  Require zero unresolved operations through serving verification and readback.
+- Rollback of an approved access change must first stop new requests, hold,
+  reconcile, remove the dedicated execution and grant permissions, and verify
+  denial. Leave the record held and both guards and indexes in place. Never
+  restore the unfenced script as a fallback. No access change is part of this PR.
+
+### Offline protocol and recovery
+
+1. Initialize held once. Missing or invalid state stops the operation. Release
+   arms against the exact observed held version. The executor must consume
+   that epoch once with the bound checkpoint UUID and direction. There is
+   no expiry, automatic takeover or ability to adopt a newer version.
+2. Persist the pending page in SQLite. Conditionally record its opaque ID
+   before privacy requests. Include the control transition to committed in the
+   [same atomic batch](https://firebase.google.com/docs/firestore/manage-data/transactions)
+   as all marker updates. Chain returned update times through each page and
+   close. Only a clean close after privacy and SQLite acknowledgements returns
+   the record to held.
+3. A hold changes the version and verifies the returned revision with a fresh
+   read. If the hold wins, the entire delayed page fails without changing
+   conversation state. If the page wins, a stale hold fails. On missing reply
+   or conflict, stop and establish a fresh hold. A stopped executor remains
+   unresolved even after repeated holds. No timeout proves drain.
+4. Before recovery require all prior processes and outstanding privacy calls
+   accounted for. Release can rearm a stopped operation only for the original
+   checkpoint and direction. A pending committed page requires the exact
+   control commit revision on every row and the expected marker postimage.
+   Retry outstanding undo acknowledgements. A pending uncommitted page
+   requires every original preimage and repeats the privacy checks. Missing
+   evidence, drift or unknown workerd outcomes keep the operation stopped.
+   Preserve the private checkpoint. Never copy or recreate it to resume.
+5. Record only counts and times. Require held, zero active or unknown requests,
+   zero pending rows and uninterrupted exclusion. Follow [guard rollback](#guard-rollback)
+   for a fresh unfiltered zero under exclusion and again immediately before
+   any inverse. Hold through serving and readback.
+
 ## Required writer coordination
 
 Keep the operation off until Release has the schema and writer approval
@@ -137,12 +211,12 @@ The native ramp, pins, tag writes and SCA-9808 stay off.
 
 Apply and rollback require the existing authorized Python privacy caller,
 its existing `GO_BATCH_WORKERD_URL` and `GO_BATCH_WORKERD_AUDIENCE`, and
-the operator gate below. A local operator login alone does not grant this
+the trusted executor above. A local operator login alone does not grant this
 identity. Stop if that environment is unavailable. Never provision a jobs
 database credential or change IAM for the script. Dry-run and readback
 do not require the writer.
 
-The script sends the checkpoint timestamp, path components and document
+The authorized privacy caller sends the checkpoint timestamp, path components and document
 version to `POST /internal/batch/privacy/record-retention`. A block must
 return 204 for every row before the Firestore page can commit. A grant
 with an unknown outcome keeps the block in place even after lease expiry.
@@ -177,24 +251,9 @@ checkpoint="$HOME/sca-9909/run.sqlite"
 .venv/bin/python -m scripts.retain_closed_captures --checkpoint "$checkpoint" --pages 10000 --rate 200
 ```
 
-Require `scan_complete=1`. Set `ELIGIBLE` to the reconciled dry-run integer,
-not the historical estimate. Apply only as the designated production operator.
-
-```bash
-source ~/.local/bin/gcp-agent-env.sh prod-operator
-export FIRESTORE_DATABASE_ID=omi-uc1
-.venv/bin/python -m scripts.retain_closed_captures --checkpoint "$checkpoint" --apply --expected-eligible "${ELIGIBLE:?}" --pages 10000 --rate 50
-.venv/bin/python -m scripts.retain_closed_captures --readback
-```
-
-Rollback is a separate decision. Stop apply, keep guards serving and recording
-relaxation off. Use the original checkpoint and count. Rollback is one-way
-for this checkpoint. It removes only its own timestamp from unchanged rows.
-
-```bash
-.venv/bin/python -m scripts.retain_closed_captures --checkpoint "$checkpoint" --rollback --expected-eligible "${ELIGIBLE:?}" --pages 10000 --rate 50
-.venv/bin/python -m scripts.retain_closed_captures --readback
-```
+Require `scan_complete=1` and reconcile counts. Stop here. Any future
+rollback requires separate approval, the original checkpoint and the
+original count. Rollback is one-way for that checkpoint.
 
 ## Query plan and costs
 
@@ -204,8 +263,10 @@ the existing status, record_audio_closed, finished_at index. Only in_progress,
 closed=true, timestamp finishes strictly before 2026-12-18T06:22:17Z with
 the marker absent enter the plan. Each write rechecks the projected fields
 and dry-run revision and commits with an update-time precondition. A lost
-acknowledgement is reconciled by the pending paths and unique run timestamp.
-Only one field is masked. The tool refuses writes if the privacy fence would
+acknowledgement requires the pending paths, last page receipt in the control,
+exact commit version and expected marker postimage. Budget two control writes
+per page (16,396 for 409,891 rows) plus initialization, grant, claim, hold,
+close and retry transitions. Only one conversation field is masked. The tool refuses writes if the privacy fence would
 rotate a token. For N examined and E eligible rows, budget N projected reads
 for discovery, E reads and at most E writes for apply, plus retries, query
 charges and readback. Rollback adds one operator read and at most one write per tag.

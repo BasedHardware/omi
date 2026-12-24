@@ -62,7 +62,11 @@ def load_real_module(name: str, path: Path):
 
 _REAL_MODULES = {}
 # Real modules that also survive cleanup(); see cleanup().
-_PROCESS_MODULES = ('utils.observability.firestore_request_reads', 'utils.sync.upload_response_attribution')
+_PROCESS_MODULES = (
+    'utils.observability.firestore_request_reads',
+    'utils.sync.upload_response_attribution',
+    'utils.stt.parakeet_request_metrics',
+)
 
 
 def _real_module_once(qualified: str, path: Path, marker: str):
@@ -128,6 +132,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     handles a suite layers extra attributes onto.
     """
     sys.modules.pop('utils.chat_turn', None)
+    # Rebind the Lead Agent hand-off to this harness's database and executor stubs.
+    sys.modules.pop('utils.voice_inbox', None)
     # Rebind the session resolver to this harness's database.chat stub.
     sys.modules.pop('utils.chat_session_target', None)
     # These suites exercise chat responses, not the real billing observer.
@@ -176,6 +182,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
     product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
     install('database.voice_chat_wake').publish_voice_message = AsyncMock()
+    # utils.voice_inbox (the Lead Agent hand-off) reads and writes Firestore through these.
+    install('database.lead_agent').get_lead_agent_key = MagicMock(return_value=None)
+    install('database.voice_inbox')
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
     redis_db.check_rate_limit = MagicMock(return_value=(True, 99, 0))
@@ -191,6 +200,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     executors.storage_executor = MagicMock()
     executors.sync_executor = MagicMock()
     executors.submit_with_context = MagicMock()
+    executors.start_background_task = MagicMock()
 
     async def run_blocking_side_effect(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -261,6 +271,13 @@ def wire_common_stubs(install) -> SimpleNamespace:
     # product_metrics stub, so a double replaces it. These suites never upload a sync file.
     retry_mark = install('utils.sync.upload_retry_mark', ModuleType('utils.sync.upload_retry_mark'))
     retry_mark.settle = lambda answer, headers, names: answer
+
+    # The real utils.chat imports the parakeet request histogram, which registers at import.
+    _real_module_once(
+        'utils.stt.parakeet_request_metrics',
+        BACKEND_DIR / 'utils' / 'stt' / 'parakeet_request_metrics.py',
+        'parakeet_caller',
+    )
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 

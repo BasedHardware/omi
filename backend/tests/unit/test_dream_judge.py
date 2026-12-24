@@ -16,6 +16,12 @@ from utils.dream_harness_transport import MAIN_LANE, VERIFY_LANE
 from utils.llm.shaped_agent import Turn
 
 
+@pytest.fixture(autouse=True)
+def fresh_sweep_calls(monkeypatch):
+    # Scheduled passes without a sweep ID share a process-wide quota.
+    monkeypatch.setattr(dream_judge, '_sweep_calls', {})
+
+
 def test_rare_kinds_are_always_judged_and_common_kinds_by_a_salted_key_share():
     assert dream_judge.stratum('merge_people', 'agent:merge_people:x', percent=0) == 'always'
     assert dream_judge.stratum('dismiss_person', 'agent:dismiss_person:x', percent=0) is None
@@ -259,7 +265,6 @@ def test_one_call_covers_every_edit_a_pass_can_apply():
 
 def test_judge_calls_are_capped_per_sweep(monkeypatch):
     monkeypatch.setenv(dream_judge.CALLS_PER_SWEEP_ENV, '2')
-    dream_judge._sweep_calls.clear()
     assert [dream_judge.take_call('sweep-a') for _ in range(3)] == [True, True, False]
     assert dream_judge.take_call('sweep-b') is True
     monkeypatch.setenv(dream_judge.CALLS_PER_SWEEP_ENV, 'x')
@@ -268,7 +273,6 @@ def test_judge_calls_are_capped_per_sweep(monkeypatch):
 
 def test_manual_runs_are_not_judged(runtime, monkeypatch):
     monkeypatch.setenv(dream_judge.COMMON_PERCENT_ENV, '100')
-    dream_judge._sweep_calls.clear()
     judged = []
     report = asyncio.run(dream_agent.run_pass(UID, turn=_pass_model(judged), trigger='manual'))
     assert report['outcomes'][0]['status'] == 'applied' and judged == []
@@ -320,7 +324,6 @@ def test_export_requires_explicit_owner_consent():
 
 def test_overlapping_sweeps_keep_their_own_counts(monkeypatch):
     monkeypatch.setenv(dream_judge.CALLS_PER_SWEEP_ENV, '1')
-    dream_judge._sweep_calls.clear()
     assert dream_judge.take_call('sweep-a') is True
     assert dream_judge.take_call('sweep-b') is True
     # sweep-b starting did not reset sweep-a.
@@ -329,7 +332,6 @@ def test_overlapping_sweeps_keep_their_own_counts(monkeypatch):
 
 def test_operator_runs_with_judge_false_are_not_judged(runtime, monkeypatch):
     monkeypatch.setenv(dream_judge.COMMON_PERCENT_ENV, '100')
-    dream_judge._sweep_calls.clear()
     judged = []
     report = asyncio.run(dream_agent.run_pass(UID, turn=_pass_model(judged), judge=False))
     assert report['outcomes'][0]['status'] == 'applied' and judged == []

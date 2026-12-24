@@ -1114,7 +1114,18 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'result',
-    ['complete', 'empty', 'draining', 'pages', 'replay', 'deleted_target', 'cancelled', 'repinned', 'unavailable'],
+    [
+        'complete',
+        'empty',
+        'draining',
+        'pages',
+        'replay',
+        'expired',
+        'deleted_target',
+        'cancelled',
+        'repinned',
+        'unavailable',
+    ],
 )
 async def test_parked_owner_retries_only_fenced_admission(vad_intake, monkeypatch, result):
     store, artifacts, classify, _ = vad_intake
@@ -1140,7 +1151,7 @@ async def test_parked_owner_retries_only_fenced_admission(vad_intake, monkeypatc
         if result == 'unavailable':
             raise go_session.GoAdmissionUnavailable('lost response')
         if result == 'pages' or (result != 'empty' and len(calls) == 1):
-            if result in ('replay', 'deleted_target', 'cancelled'):
+            if result in ('replay', 'expired', 'deleted_target', 'cancelled'):
                 status = 'owner_cancelled' if result == 'cancelled' else 'go_session_receipt'
                 store.rows[ledger] = {'engine': 'go', 'status': status, 'job_id': handle}
             return EnginePin('to_python', epoch)
@@ -1155,6 +1166,8 @@ async def test_parked_owner_retries_only_fenced_admission(vad_intake, monkeypatc
             job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='backfill'
         )
     )
+    if result == 'expired':
+        status.return_value = _go_status(handle)
     monkeypatch.setattr(go_session, 'status', status)
     decode = Mock(side_effect=one_unit)
     stage = Mock(wraps=artifacts.stage_audio)
@@ -1167,16 +1180,16 @@ async def test_parked_owner_retries_only_fenced_admission(vad_intake, monkeypatc
     stage.assert_called_once()
     classify.assert_called_once()
     assert len(calls) == (1 if result in ('draining', 'unavailable', 'empty') else 2)
-    assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty'))
+    assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty', 'expired'))
     if result == 'deleted_target':
         assert response.status_code == 409
         check.assert_called_once_with(store, args['uid'], 'target', store.rows[ledger])
         status.assert_not_called()
         return
-    if result in ('complete', 'empty', 'replay', 'cancelled'):
+    if result in ('complete', 'empty', 'expired', 'replay', 'cancelled'):
         assert response.status_code == 202
         body = json.loads(bytes(response.body))
-        assert body['job_id'] == ('bp_retry' if result in ('complete', 'empty') else handle)
+        assert body['job_id'] == ('bp_retry' if result in ('complete', 'empty', 'expired') else handle)
         if result == 'cancelled':
             assert body['reason_code'] == 'owner_cancelled'
         replay = await intake.accept_upload(**args, decode=decode)
@@ -1198,7 +1211,152 @@ async def test_parked_owner_retries_only_fenced_admission(vad_intake, monkeypatc
             }[result],
             '-',
         )
-    assert status.call_count == (2 if result == 'replay' else 0)
+    assert status.call_count == {'replay': 2, 'expired': 1}.get(result, 0)
+
+
+def _go_status(handle, status='failed', reason='allowance_expired', **extra):
+    answer = dict(job_id=handle, status=status, total_files=1, total_segments=1, poll_after_ms=0, lane='backfill')
+    if reason is not None:
+        answer['reason_code'] = reason
+    return answer | extra
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'case',
+    [
+        'expired',
+        'missing_reason',
+        'plain_failed',
+        'partial',
+        'completed',
+        'processing',
+        'other_reason',
+        'unreadable',
+        'absent',
+        'target',
+        'record',
+        'go_pinned',
+        'returned_to_go',
+        'old_workerd',
+    ],
+)
+async def test_go_receipt_for_expired_allowance_is_a_new_attempt_only_when_every_chunk_lapsed(
+    vad_intake, monkeypatch, case
+):
+    store, artifacts, classify, _ = vad_intake
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+    args = upload_arguments()
+    owner = 'owners', owner_key(args['uid'])
+    ledger = 'content', f"{args['uid']}/{args['content_id']}"
+    handle = 'bp_go_' + 'b' * 64
+    store.rows[owner] = {'batch_engine': 'python', 'batch_engine_epoch': 5}
+    receipt = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle}
+    store.rows[ledger] = dict(receipt)
+    answer = {
+        'expired': _go_status(handle),
+        'missing_reason': _go_status(handle, reason=None),
+        'old_workerd': _go_status(handle, reason=None),
+        'plain_failed': _go_status(handle, reason=None),
+        'partial': _go_status(handle, status='partial_failure'),
+        'completed': _go_status(handle, status='completed'),
+        'processing': _go_status(handle, status='processing', reason=None),
+        'other_reason': _go_status(handle, reason='allowance_held'),
+        'unreadable': go_session.GoAdmissionUnavailable('status lost'),
+        'absent': None,
+        'target': _go_status(handle),
+        'record': _go_status(handle),
+        'go_pinned': _go_status(handle),
+        'returned_to_go': _go_status(handle),
+    }[case]
+    if case == 'target':
+        args['conversation_id'] = 'target'
+        monkeypatch.setattr(go_session_intake, 'check_replay_target', Mock())
+    if case == 'record':
+        store.rows[ledger]['record_content_id'] = 'record'
+    if case == 'go_pinned':
+        store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 5}
+        args['routing_pin'] = EnginePin('go', 5)
+    if case == 'returned_to_go':
+        # Parked by the rollback, then returned to Go at a later epoch: the expired receipt stays.
+        store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 5}
+        store.rows[ledger]['engine_epoch'] = 2
+        args['routing_pin'] = EnginePin('go', 5)
+    status = Mock(side_effect=answer) if isinstance(answer, Exception) else Mock(return_value=answer)
+    monkeypatch.setattr(go_session, 'status', status)
+    decode = Mock(side_effect=one_unit)
+    response = await intake.accept_upload(**args, decode=decode)
+    jobs = sum(table == 'jobs' for table, _ in store.rows)
+    if case == 'expired':
+        assert response is not None and response.status_code == 202
+        assert json.loads(bytes(response.body))['job_id'] == 'bp_retry'
+        assert jobs == 1 and store.rows[ledger].get('engine') != 'go'
+        # The same retry now replays the new job and never admits a second one.
+        again = await intake.accept_upload(**args, decode=decode)
+        assert again is not None and again.body == response.body
+        assert sum(table == 'jobs' for table, _ in store.rows) == 1
+        return
+    assert jobs == 0 and store.rows[ledger]['engine'] == 'go'
+    assert response is not None
+    if case in ('unreadable', 'absent'):
+        assert response.status_code == 503
+    elif case == 'record':
+        assert response.status_code == 503
+    elif case in ('go_pinned', 'returned_to_go'):
+        assert response.status_code == 202 and json.loads(bytes(response.body))['status'] == 'failed'
+    else:
+        assert response.status_code in (202, 409)
+        if response.status_code == 202:
+            assert json.loads(bytes(response.body))['job_id'] == handle
+    decode.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'pin,reopenable,readmitted',
+    [
+        (EnginePin('go', 5), True, True),
+        (EnginePin('go', 5), False, False),
+        (EnginePin('python', 5), True, True),
+        (EnginePin('python', 5), False, True),
+        (None, False, True),
+    ],
+    ids=['go_reopens', 'go_keeps_expired', 'python_expired', 'python_expired_plain', 'no_pin'],
+)
+async def test_expired_receipt_and_reopen_never_both_answer(monkeypatch, pin, reopenable, readmitted):
+    """A receipt from an earlier epoch whose upload lapsed: an owner back in Go re-admits it only when Go
+    would transcribe it again; any owner not in Go re-admits it as an expired upload."""
+    handle = 'bp_go_' + 'd' * 64
+    receipt = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle, 'engine_epoch': 2}
+    answer = _go_status(handle, **({'reopenable': True} if reopenable else {}))
+    monkeypatch.setattr(go_session, 'status', Mock(return_value=answer))
+    response = await go_session_intake.prior_go_response('uid', receipt, None, pin=pin, readmit_expired=True)
+    if readmitted:
+        assert response is None
+    else:
+        assert response is not None and json.loads(bytes(response.body))['job_id'] == handle
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reuploads_of_an_expired_go_receipt_admit_one_job(vad_intake, monkeypatch):
+    store, artifacts, classify, _ = vad_intake
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+    args = upload_arguments()
+    handle = 'bp_go_' + 'c' * 64
+    store.rows['owners', owner_key(args['uid'])] = {'batch_engine': 'python', 'batch_engine_epoch': 5}
+    store.rows['content', f"{args['uid']}/{args['content_id']}"] = {
+        'engine': 'go',
+        'status': 'go_session_receipt',
+        'job_id': handle,
+    }
+    monkeypatch.setattr(go_session, 'status', Mock(return_value=_go_status(handle)))
+    first, second = await asyncio.gather(
+        intake.accept_upload(**args, decode=Mock(side_effect=one_unit)),
+        intake.accept_upload(**args, decode=Mock(side_effect=one_unit)),
+    )
+    assert sum(table == 'jobs' for table, _ in store.rows) == 1
+    assert {first.status_code, second.status_code} <= {202, 409}
+    assert 202 in (first.status_code, second.status_code)
 
 
 @pytest.mark.asyncio

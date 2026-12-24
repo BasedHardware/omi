@@ -8,10 +8,6 @@ on:
         description: Conclusion of the required aggregate
         value: ${{ jobs.mobile-release-eligibility.outputs.eligibility }}
     inputs:
-      standard_runner:
-        description: Use standard runners for candidate workflow definitions
-        type: boolean
-        default: false
       nightly_main_sha:
         description: Main SHA pinned by the unfiltered nightly caller
         type: string
@@ -61,145 +57,10 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  admit:
-    name: Verify priority runner admission
-    # Only the main-pinned worker is permitted by the runner group. Validate
-    # its caller and every repository code directory used by Detect Changes
-    # before either short job can select the paid label.
-    if: >-
-      github.event_name == 'pull_request' && !inputs.standard_runner && inputs.nightly_main_sha == ''
-      && vars.OMI_PR_PRIORITY_DISABLED != 'true'
-      && github.workflow_ref == format('BasedHardware/omi/.github/workflows/mobile-pr-checks.yml@{0}', github.ref)
-      && github.repository_id == '776121034' && github.event.pull_request.head.repo.id == 776121034
-      && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id)
-    runs-on: ubuntu-slim
-    # Admits the 5-minute checkout, its 5-minute recovery, the 5-minute
-    # candidate fetch and the diff, with runner overhead.
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    outputs:
-      priority: ${{ steps.verify.outputs.priority }}
-    steps:
-      - name: Checkout code
-        id: checkout
-        uses: actions/checkout@v7
-        # Retried by the recovery step below: actions/checkout's own retries
-        # span only ~40s, shorter than a brief github.com outage.
-        continue-on-error: true
-        timeout-minutes: 5
-        with:
-          ref: ${{ job.workflow_sha }}
-          filter: blob:none
-          sparse-checkout: .github/workflows
-      - name: Recover checkout after a truncated fetch
-        # A shallow blobless checkout has no recovery inside actions/checkout,
-        # so a runner egress outage that outlasts its ~40s built-in retry reds
-        # a clean commit unless this step waits it out
-        # (FC-blobless-checkout-truncated-hydration).
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        timeout-minutes: 5
-        env:
-          TARGET_SHA: ${{ job.workflow_sha }}
-          SPARSE_PATTERNS: .github/workflows
-        run: |
-          read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
-          # Ride out a transient github.com outage inside the step ceiling.
-          retry_deadline=$(( SECONDS + 240 ))
-          attempt=0
-          retry_delay=10
-          while :; do
-            attempt=$(( attempt + 1 ))
-            echo "::notice::checkout attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f .git/index.lock
-            if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \
-                 --filter=blob:none --depth=1 origin "$TARGET_SHA" \
-               && git sparse-checkout init --cone \
-               && git sparse-checkout set "${sparse_paths[@]}" \
-               && git checkout --progress --force "$TARGET_SHA"; then
-              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
-              # (errors) both retry rather than reading as complete.
-              if git diff --quiet HEAD --; then
-                exit 0
-              fi
-            fi
-            remaining=$(( retry_deadline - SECONDS ))
-            if (( remaining <= 0 )); then
-              break
-            fi
-            sleep_for=$retry_delay
-            if (( sleep_for >= remaining )); then
-              # Leave budget for another attempt instead of sleeping the
-              # remaining window away.
-              sleep_for=$(( remaining / 2 ))
-            fi
-            if (( sleep_for < 1 )); then
-              sleep_for=1
-            fi
-            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
-            sleep "$sleep_for"
-            retry_delay=$(( retry_delay * 2 ))
-            if (( retry_delay > 60 )); then
-              retry_delay=60
-            fi
-          done
-          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
-          exit 1
-      - name: Check immutable workflow and classifier revisions
-        id: verify
-        timeout-minutes: 5
-        env:
-          WORKER_REF: ${{ job.workflow_ref }}
-          CANDIDATE: ${{ github.sha }}
-          CALLER: ${{ github.workflow_sha }}
-        run: |
-          set -eu
-          [[ "$WORKER_REF" == 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@refs/heads/main' ]] || exit 0
-          [[ "$CANDIDATE" == "$CALLER" ]] || exit 0
-          # The candidate fetch is the step's only network call; retry it
-          # through a brief github.com outage inside the step ceiling.
-          retry_deadline=$(( SECONDS + 240 ))
-          attempt=0
-          retry_delay=5
-          while :; do
-            attempt=$(( attempt + 1 ))
-            echo "::notice::candidate fetch attempt ${attempt}"
-            if git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"; then
-              break
-            fi
-            remaining=$(( retry_deadline - SECONDS ))
-            if (( remaining <= 0 )); then
-              echo "::error::candidate fetch still fails after ${attempt} attempts in $(( SECONDS ))s"
-              exit 1
-            fi
-            sleep_for=$retry_delay
-            if (( sleep_for >= remaining )); then
-              sleep_for=$(( remaining / 2 ))
-            fi
-            if (( sleep_for < 1 )); then
-              sleep_for=1
-            fi
-            echo "::warning::candidate fetch attempt ${attempt} failed; $(( remaining ))s left, retrying in ${sleep_for}s"
-            sleep "$sleep_for"
-            retry_delay=$(( retry_delay * 2 ))
-            if (( retry_delay > 30 )); then
-              retry_delay=30
-            fi
-          done
-          if git diff --quiet --no-renames HEAD "$CANDIDATE" -- .github/workflows/mobile-{pr,app}-checks.yml .github/actions .github/scripts scripts desktop/macos/scripts; then
-            echo 'priority=true' >> "$GITHUB_OUTPUT"
-          else
-            echo '::notice::Mobile CI definitions or classifier inputs differ from main. Using standard runners.'
-          fi
-
   changes:
     name: Detect Changes
-    needs: admit
     if: ${{ !cancelled() && github.event_name != 'merge_group' }}
-    runs-on: ${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # Bounds the checkout, its hydration recovery and detection, so a recovering
     # checkout can never reach the job ceiling and report as cancelled.
     timeout-minutes: 30
@@ -346,9 +207,6 @@ jobs:
           DIFF_BASE: ${{ steps.changes.outputs.diff_base }}
         run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"
 
-  # GitHub's implicit success() includes transitive ancestors. Admission is
-  # intentionally skipped on standard/main runs. Require a successful classifier
-  # and a live run explicitly so selected suites still execute on those routes.
   generated-files:
     name: Generated Files
     runs-on: ubuntu-latest
@@ -710,19 +568,118 @@ jobs:
           path: journey-evidence
           if-no-files-found: warn
 
+      # The app's real upload code against the real API (SCA-6004), on the
+      # scheduled run only. These steps stay last, so a setup failure here cannot
+      # hide the journey result above; any failure still turns the run red.
+      - name: Set up Python for the upload stack
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 3
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Set up uv for the upload stack
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 3
+        # astral-sh/setup-uv v7.4, same pin as backend-hermetic-e2e.yml.
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+        with:
+          version: "0.11.13"
+          enable-cache: true
+          cache-dependency-glob: backend/pylock*.toml
+
+      - name: Install backend dependencies for the upload stack
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 6
+        working-directory: backend
+        run: |
+          uv venv .venv
+          uv pip sync pylock.toml --python .venv/bin/python
+
+      - name: Set up Node.js for the Firestore emulator
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 3
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install the pinned Firebase CLI
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 5
+        run: |
+          npm ci --ignore-scripts --prefer-offline --no-audit --fund=false
+          echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Set up Java for the Firestore emulator
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 3
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Redis server
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 5
+        # Same install as backend-hermetic-e2e.yml; the reasons are recorded there.
+        run: |
+          . /etc/os-release
+          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME}-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
+          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
+          Dir::Etc::sourceparts "-";
+          APT::Install-Recommends "false";
+          EOF
+          refresh_deadline=$(( SECONDS + 180 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          do
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
+            sleep 5
+          done
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
+          redis-server --version
+
+      - name: Phone upload stack (real app code, real API)
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        timeout-minutes: 10
+        run: backend/testing/phone_upload_stack/run.sh
+
   # Gradle resolves its plugin classpath from Maven Central, which throttles the
   # shared runner egress with HTTP 429. The properties are shared by every
   # Android Gradle job, and two cold attempts (Flutter's own retry) can add
   # up to 2 x 310 s of backoff, so every Android Gradle job carries the
   # emulator job's 35-minute ceiling instead of a 25-minute one that cannot
   # hold the measured cold path plus a throttle.
+  # Not on pull requests (SCA-9202): the JVM and emulator jobs cover the same
+  # paths there. Main pushes still run it, so a release candidate has built it.
   android-compile-smoke:
     name: Android Compile Smoke
     runs-on: ubuntu-latest
     needs: changes
     if: >-
       !cancelled() && needs.changes.result == 'success'
-      && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
+      && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true')))
     timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
@@ -1450,14 +1407,18 @@ jobs:
   # Splitting keeps the same coverage on the same wall clock (the jobs run in
   # parallel) without either suite spending the other's budget.
   dart-tests-kiritimati:
-    # Full far-timezone suite runs for changed main, merge-group and manual
-    # admission sources, plus nightly. An unrelated fork does not claim it.
+    # Full far-timezone suite runs on the daily schedule, in the nightly call
+    # and for manual admission sources. Main pushes skip it (David 2026-12-23,
+    # SCA-9202): release admission needs a green first attempt on the exact
+    # main SHA, and one flaky far-timezone test would deny a SHA that proof.
+    # A phone patch rehearsal (a manual run on release/ota-*) skips it too: the
+    # main Dart suite still runs on the exact patch.
     name: Dart Tests (Pacific/Kiritimati)
     runs-on: ubuntu-latest
     needs: changes
     if: >-
       !cancelled() && needs.changes.result == 'success'
-      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true'))
+      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/ota-'))) && needs.changes.outputs.has_app_dart == 'true'))
     timeout-minutes: 60
     steps:
       - name: Checkout code
@@ -1518,7 +1479,7 @@ jobs:
     needs: changes
     if: >-
       !cancelled() && needs.changes.result == 'success'
-      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true'))
+      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/ota-'))) && needs.changes.outputs.has_app_dart == 'true'))
     timeout-minutes: 60
     steps:
       - name: Checkout code
@@ -1804,9 +1765,8 @@ jobs:
     name: Mobile Release Eligibility
     outputs:
       eligibility: ${{ steps.aggregate.outcome }}
-    runs-on: ${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     needs:
-      - admit
       - changes
       - generated-files
       - analyze-and-test
@@ -1873,7 +1833,7 @@ jobs:
           HAS_IOS: ${{ needs.changes.outputs.has_app_ios_compile }}
           GENERATED_EXPECTED: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_flutter_generated == 'true' }}
           JOURNEYS_EXPECTED: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true') }}
-          ANDROID_COMPILE_EXPECTED: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true') }}
+          ANDROID_COMPILE_EXPECTED: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') }}
           ANDROID_UNIT_EXPECTED: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true') }}
           IOS_EXPECTED: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_ios_compile == 'true' }}
           GENERATED_FILES_RESULT: ${{ needs.generated-files.result }}
@@ -1888,7 +1848,7 @@ jobs:
           DART_TIMEZONE_PAGO_PAGO_RESULT: ${{ needs.dart-tests-pago-pago.result }}
           # Mirrors the two timezone jobs' own `if`. When it is true a skipped
           # or cancelled suite is a missing result, not an inapplicable one.
-          DART_TIMEZONE_EXPECTED: ${{ inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true') }}
+          DART_TIMEZONE_EXPECTED: ${{ inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/ota-'))) && needs.changes.outputs.has_app_dart == 'true') }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == merge_group ]]; then

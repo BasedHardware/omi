@@ -2,10 +2,12 @@
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
 import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
+from utils.action_item_visibility import visible_action_items
 import database.conversations as conversations_db
 import utils.mcp_action_items as mcp_action_items
 from utils.memory.product_authorization import ProductAuthorizationContext
@@ -26,7 +28,7 @@ from utils.mcp_server.cursors import (
     timestamp_keyset_position,
 )
 from utils.mcp_server.constants import MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
-from utils.mcp_server.errors import ToolExecutionError, raise_action_item_index_error
+from utils.mcp_server.errors import ToolExecutionError, raise_action_item_index_error, raise_tool_error_from_http
 from utils.mcp_server.handlers.conversations import is_safe_conversation_id
 from utils.mcp_server.helpers import parse_mcp_date
 from utils.mcp_server.payloads import admitted_prefix_count
@@ -35,6 +37,13 @@ from utils.mcp_server.payloads import admitted_prefix_count
 # and for source_started_at, which is added only to admitted items.
 _RESPONSE_MAX_CHARS = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - 2048
 _SOURCE_STARTED_AT_RESERVE = 128
+
+
+def _visible_items(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    try:
+        return visible_action_items(uid, items)
+    except HTTPException as exc:
+        raise_tool_error_from_http(exc)
 
 
 def action_items_list_page_core(
@@ -76,10 +85,13 @@ def action_items_list_page_core(
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
     page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
-    items = [clean_action_item(i) for i in page]
+    visible = _visible_items(uid, page)
+    items = [clean_action_item(i) for i in visible]
     admitted = _admitted(items, max_response_chars)
     if admitted < len(items):
-        items, consumed, has_more = items[:admitted], admitted, True
+        # The storage offset also counts rows hidden by a conversation marker.
+        consumed = next(i for i, row in enumerate(page) if row is visible[admitted])
+        items, has_more = items[:admitted], True
     next_cursor = None
     if has_more:
         next_cursor = encode_cursor(
@@ -128,7 +140,7 @@ def action_items_sync_page_core(
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
     items: List[Dict[str, Any]] = []
-    for row in rows:
+    for row in _visible_items(uid, rows):
         cleaned = clean_action_item(row)
         cleaned["updated_at"] = row.get("updated_at")
         if row.get("deleted", False):
@@ -240,7 +252,7 @@ def search_action_items(
         items = mcp_action_items.search_action_items(uid, arguments.get("query"), limit=arguments.get("limit", 10))
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
-    result = {"action_items": items}
+    result = {"action_items": _visible_items(uid, items)}
     return localize_timestamps(result, zone) if zone is not None else result
 
 

@@ -302,6 +302,31 @@ _S1_PROOF_REASONS = frozenset(
 )
 
 
+ROLLOVER_PROBE = Counter(
+    'omi_record_wal_handoff_rollover_probe_total',
+    'Sampled session refusals by read-only exact proof outcome',
+    ['outcome'],
+)
+_PROBE_RESULTS = frozenset(
+    {
+        'exact_packets',
+        'exact_pcm',
+        'audio_bytes_differ',
+        'wal_audio_outside_record',
+        'record_unit_exhausted',
+        'wal_audio_past_record',
+        'unproven',
+        'excluded',
+        'unsupported',
+        'authority_refused',
+        'over_limit',
+        'busy',
+        'timeout',
+        'unknown',
+    }
+)
+
+
 def _record_refusal(
     route: str,
     answer: Any,
@@ -323,6 +348,11 @@ def _record_refusal(
         'reason': bounded_reason(reason),
         'branch': branch if branch in _LOG_BRANCHES else UNKNOWN,
     }
+    if status == 409 and branch == 'session_mismatch':
+        probe = getattr(answer, 'rollover_probe', None)
+        if type(probe) is str and probe in _PROBE_RESULTS:
+            event['rollover_probe'] = probe
+            ROLLOVER_PROBE.labels(probe).inc()
     if rollover == 's1_not_attested':
         proof = getattr(answer, 's1_proof', None)
         if type(proof) is str and proof in _S1_PROOF_REASONS:

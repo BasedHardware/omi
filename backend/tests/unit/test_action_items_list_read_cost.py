@@ -1,4 +1,4 @@
-"""GET /v1/action-items must not read Firestore for a repeat poll.
+"""GET /v1/action-items should avoid repeated task scans on a repeat poll.
 
 `action_items_list` was 48.8% of every billable Firestore document read
 (~$328/day) before #12258 restored its 12/min per-uid cap by exempting the
@@ -10,9 +10,7 @@ backlog.
 
 These tests pin the two properties that make the residual go away:
 
-* a cache hit and a 304 both perform **zero** Firestore reads (asserted as zero
-  calls to `action_items_db.get_action_items`, the one function that streams
-  documents), and
+* cache hits and 304s skip task queries, checking live markers only for linked sources, and
 * a refused hot-loop poll is refused *before* any Firestore call.
 
 A test that only asserted "returns the right body" would pass on a design that
@@ -26,6 +24,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
+
+from database import conversation_markers
 
 import database.action_items_cache as ai_cache
 import routers.action_items as action_items_router
@@ -476,3 +477,37 @@ def test_refused_counter_collapses_unknown_labels_to_a_closed_set():
     keys = set(OMI_ACTION_ITEMS_LIST_REFUSED_TOTAL._metrics)
     assert (poison, poison) not in keys
     assert ('other', 'other') in keys
+
+
+def test_list_rechecks_sources_before_etag_and_filters_on_cache_miss(fake_redis):
+    rows = [dict(_item('linked'), conversation_id='removed'), _item('own')]
+    response = _Response()
+    with (
+        patch.object(action_items_router.action_items_db, 'get_action_items', return_value=rows) as query,
+        patch.object(conversation_markers, 'deleted_ids', return_value=set()) as markers,
+    ):
+        assert len(_call(request=_request(), response=response)['action_items']) == 2
+        old = response.headers['ETag']
+        markers.return_value = {'removed'}
+        changed = _call(request=_request({'If-None-Match': old}))
+        assert changed.status_code == 200
+        assert [item['id'] for item in json.loads(changed.body)['action_items']] == ['own']
+        new = changed.headers['ETag']
+        assert new != old
+        assert _call(request=_request({'If-None-Match': new})).status_code == 304
+        assert _call(request=_request({'If-None-Match': old})).status_code == 200
+        query.assert_called_once()
+        markers.side_effect = conversation_markers.ConversationMarkersUnavailable()
+        with pytest.raises(HTTPException) as error:
+            _call(request=_request({'If-None-Match': new}))
+        assert error.value.status_code == 503
+        markers.side_effect = None
+        ai_cache.bump_action_items_list_version('user-1')
+        fresh = _Response()
+        assert [item.id for item in _call(request=_request(), response=fresh)['action_items']] == ['own']
+        assert fresh.headers['ETag'] == new
+        assert query.call_count == 2
+        assert len(markers.call_args_list) == 6
+        for call in markers.call_args_list:
+            assert call.args == ('user-1', ['removed'])
+            assert isinstance(call.kwargs['budget'], _Budget)

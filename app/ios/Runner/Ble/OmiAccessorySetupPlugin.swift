@@ -885,7 +885,7 @@ private final class OmiAccessorySessionCore {
             "bluetooth_permission": permission,
         ]
         if active { summary["authorized_count"] = min(session.accessories.filter { $0.state == .authorized }.count, 100) }
-        if let failure = error as NSError?, failure.domain == ASErrorDomain,
+        if let failure = error as NSError?, failure.domain == OmiAccessoryPickerPolicy.errorDomain,
            (-9999...9999).contains(failure.code) {
             summary["error"] = failure.code
         }
@@ -1019,7 +1019,7 @@ private final class OmiAccessorySessionCore {
             NSLog("[OmiAccessorySetup] showPicker failed: \(error.localizedDescription)")
             let failure = error as NSError
             guard case .picking = self.operation, generation == self.pickGeneration else { return }
-            guard !retried, failure.domain == ASErrorDomain, failure.code == Self.pickerRestricted else {
+            guard !retried, failure.domain == OmiAccessoryPickerPolicy.errorDomain, failure.code == Self.pickerRestricted else {
                 if retried { self.pickRetry = "failed" }
                 self.finishOperation(error: error)
                 return
@@ -1078,7 +1078,7 @@ private final class OmiAccessorySessionCore {
     }
 
     private static func errorCode(_ error: NSError) -> String {
-        error.domain == ASErrorDomain ? "ASErrorDomain:\(error.code)" : "native_error"
+        error.domain == OmiAccessoryPickerPolicy.errorDomain ? "ASErrorDomain:\(error.code)" : "native_error"
     }
 
     /// Ends a pick. The picker reports the chosen accessory before it dismisses.
@@ -1122,7 +1122,7 @@ private final class OmiAccessorySessionCore {
             }
             let failure = error ?? setupError
             if let failure = failure as NSError? {
-                if failure.domain == ASErrorDomain, failure.code == ASError.Code.userCancelled.rawValue {
+                if failure.domain == OmiAccessoryPickerPolicy.errorDomain, failure.code == ASError.Code.userCancelled.rawValue {
                     var result: [String: Any] = [
                         "outcome": "cancelled", "error": Self.errorCode(failure), "sessionLaunch": sessionLaunch,
                         "discovery": discovery.payload,
