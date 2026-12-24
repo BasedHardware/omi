@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { ToastHost } from '../components/ui/ToastHost'
+import { Conversations } from './Conversations'
+import {
+  conversationsCache,
+  refreshCloudConversations,
+  type ConversationRow
+} from '../lib/pageCache'
+
+const h = vi.hoisted(() => ({ get: vi.fn(), del: vi.fn(), local: vi.fn() }))
+vi.mock('../lib/apiClient', () => ({ omiApi: { get: h.get, delete: h.del } }))
+vi.mock('../lib/analytics', () => ({ trackEvent: vi.fn() }))
+vi.mock('../lib/conversations/folders', () => ({
+  fetchFolders: async () => [],
+  loadCachedFolders: async () => []
+}))
+vi.mock('../lib/sync/conversationSync', () => ({ retryUnsyncedConversations: async () => false }))
+
+function row(id: string): ConversationRow {
+  return { id, title: id, source: 'cloud', preview: '', subtitle: '', sortAt: 1000 }
+}
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.useFakeTimers()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  localStorage.setItem('omi.lastSignedInUid', 'owner')
+  vi.stubGlobal('omi', { listLocalConversations: async () => [], deleteLocalConversation: h.local })
+  conversationsCache.loaded = true
+  conversationsCache.rows = [row('Alpha'), row('Beta')]
+  h.get.mockResolvedValue({ data: [] })
+})
+afterEach(() => {
+  for (const button of screen.queryAllByLabelText('Dismiss')) fireEvent.click(button)
+  cleanup()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+function mount(): void {
+  render(
+    <MemoryRouter initialEntries={['/conversations']}>
+      <Conversations />
+      <ToastHost />
+    </MemoryRouter>
+  )
+}
+const expire = async (): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000)
+  })
+}
+function removeFirst(): void {
+  fireEvent.click(screen.getAllByLabelText('Delete')[0])
+  expect(screen.queryByText('Alpha')).toBeNull()
+}
+function removeAll(): void {
+  fireEvent.click(screen.getByTitle('Select conversations'))
+  fireEvent.click(screen.getByText('Select all'))
+  fireEvent.click(screen.getByText('Delete'))
+}
+it('restores a declined 409 and shows an error', async () => {
+  h.del.mockRejectedValue({ response: { status: 409 } })
+  mount()
+  removeFirst()
+  await expire()
+  expect(screen.getByText('Alpha')).toBeTruthy()
+  expect(screen.getByText('Delete failed')).toBeTruthy()
+  expect(h.del).toHaveBeenCalledWith(
+    '/v1/conversations/Alpha?cascade=true',
+    expect.objectContaining({ headers: { 'X-Omi-Delete-Intent': 'manual' } })
+  )
+})
+it('restores only failed members of a batch, including in the shared cache', async () => {
+  h.del.mockResolvedValueOnce({}).mockRejectedValueOnce(Error('offline'))
+  mount()
+  removeAll()
+  await expire()
+  expect(screen.queryByText('Alpha')).toBeNull()
+  expect(screen.getByText('Beta')).toBeTruthy()
+  expect(conversationsCache.rows?.map((row) => row.id)).toEqual(['Beta'])
+  expect(screen.getByText(/Could not delete 1 of 2 conversations/)).toBeTruthy()
+})
+it('keeps a newer title and a new conversation that arrived before the failure', async () => {
+  h.get.mockResolvedValue({
+    data: [
+      { id: 'Alpha', structured: { title: 'Edited' } },
+      { id: 'New', structured: { title: 'Fresh row' } }
+    ]
+  })
+  h.del.mockRejectedValue(Error('offline'))
+  mount()
+  removeFirst()
+  await act(async () => {
+    refreshCloudConversations()
+    await vi.advanceTimersByTimeAsync(400)
+  })
+  await expire()
+  expect(screen.getByText('Edited')).toBeTruthy()
+  expect(screen.getByText('Fresh row')).toBeTruthy()
+  expect(screen.queryByText('Alpha')).toBeNull()
+})
+it('does not send after switching accounts in the undo window', async () => {
+  mount()
+  removeFirst()
+  localStorage.setItem('omi.lastSignedInUid', 'other')
+  await expire()
+  expect(h.del).not.toHaveBeenCalled()
+  expect(screen.queryByText('Alpha')).toBeNull()
+  expect(screen.queryByText('Delete failed')).toBeNull()
+})
+it('stops the batch and never restores the old account after a switch mid-request', async () => {
+  let fail!: (reason: Error) => void
+  h.del.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject
+    })
+  )
+  mount()
+  removeAll()
+  await expire()
+  localStorage.setItem('omi.lastSignedInUid', 'other')
+  h.get.mockResolvedValue({ data: [{ id: 'Other', structured: { title: 'Other' } }] })
+  await act(async () => {
+    refreshCloudConversations()
+    await vi.advanceTimersByTimeAsync(400)
+  })
+  await act(async () => {
+    fail(Error('409'))
+  })
+  expect(h.del).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('Delete failed')).toBeNull()
+  expect(screen.getByText('Other')).toBeTruthy()
+  expect(screen.queryByText('Alpha')).toBeNull()
+  expect(screen.queryByText('Beta')).toBeNull()
+})
+it('Undo never sends a request', async () => {
+  mount()
+  removeFirst()
+  fireEvent.click(screen.getByText('Undo'))
+  await expire()
+  expect(h.del).not.toHaveBeenCalled()
+  expect(screen.getByText('Alpha')).toBeTruthy()
+})

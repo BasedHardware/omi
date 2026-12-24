@@ -16,8 +16,10 @@ const h = vi.hoisted(() => ({
   invalidateConversationsCache: vi.fn()
 }))
 
+vi.mock('./firebase', () => ({ auth: { currentUser: {} } }))
 vi.mock('./apiClient', () => ({ omiApi: { get: h.get, delete: h.del } }))
 vi.mock('./memoriesBulk', () => ({
+  listTruncatedFromResponse: () => false,
   fetchAllMemories: h.fetchAllMemories,
   deleteMemoriesPaced: h.deleteMemoriesPaced
 }))
@@ -40,7 +42,7 @@ beforeEach(() => {
     listLocalConversations,
     deleteLocalConversation: vi.fn(async () => {})
   }
-  h.get.mockResolvedValue({ data: [] })
+  h.get.mockResolvedValue({ status: 200, data: [{ id: 'working', status: 'processing' }] })
   h.fetchAllMemories.mockResolvedValue([])
   h.deleteMemoriesPaced.mockResolvedValue({ deleted: 0, failed: 0 })
 })
@@ -74,24 +76,6 @@ describe('scheduled passes', () => {
     await runRetentionSweep('scheduled')
     expect(h.fetchAllMemories).toHaveBeenCalledTimes(1)
     expect(h.get).toHaveBeenCalledWith('/v1/conversations', expect.anything())
-  })
-})
-
-describe('cloud deletes', () => {
-  it('asks the server to remove memories extracted from the recording', async () => {
-    vi.useFakeTimers()
-    h.getPreferences.mockReturnValue({ retentionMode: 'live' })
-    h.get.mockResolvedValue({
-      data: [{ id: 'conv-1', status: 'completed', transcript_segments: [] }]
-    })
-    h.del.mockResolvedValue({})
-
-    const pending = runRetentionSweep('manual')
-    await vi.runAllTimersAsync()
-    await pending
-
-    expect(h.del).toHaveBeenCalledWith('/v1/conversations/conv-1?cascade=true')
-    vi.useRealTimers()
   })
 })
 

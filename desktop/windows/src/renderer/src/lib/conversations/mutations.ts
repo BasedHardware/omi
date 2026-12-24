@@ -4,6 +4,7 @@
 // rows may be passed here — local-only/chat rows have no backend id (see
 // isCloudBacked in filtering.ts).
 
+import type { AxiosRequestConfig } from 'axios'
 import { omiApi } from '../apiClient'
 import { cloudConversationDeletePath } from './cloudConversationDelete'
 import { trackEvent } from '../analytics'
@@ -29,9 +30,13 @@ export async function setConversationTitle(id: string, title: string): Promise<v
   await omiApi.patch(`/v1/conversations/${id}/title`, null, { params: { title } })
 }
 
-/** Delete a cloud conversation and the memories taken from it. */
-export async function deleteCloudConversation(id: string): Promise<void> {
-  await omiApi.delete(cloudConversationDeletePath(id))
+/** Only for the detail confirmation and list delete after the Undo window. */
+export async function deleteCloudConversation(id: string, canSend?: () => boolean): Promise<void> {
+  const config: AxiosRequestConfig & { __canSend?: () => boolean } = {
+    headers: { 'X-Omi-Delete-Intent': 'manual' },
+    __canSend: canSend
+  }
+  await omiApi.delete(cloudConversationDeletePath(id), config)
 }
 
 /** Mac's "Copy link" (APIClient.getConversationShareLink): flip the conversation

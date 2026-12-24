@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Auto-cleanup now keeps locked conversations and unsynced recordings, and checks for missing data before deleting anything."
+  ]
+}
