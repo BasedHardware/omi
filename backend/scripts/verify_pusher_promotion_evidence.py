@@ -549,16 +549,19 @@ def _validate_final_deployment(
         if prior_projection is not None:
             if projection["preserved_config_sha256"] != prior_projection["prior_preserved_config_sha256"]:
                 errors.append("final production ConfigMap preserved non-rendered keys changed from the pre-roll state")
-        elif isinstance(preroll_receipt, dict) and DIGEST_RE.fullmatch(
-            str(preroll_receipt.get("prior_config_sha256") or "")
+        elif (
+            isinstance(preroll_receipt, dict)
+            and DIGEST_RE.fullmatch(str(preroll_receipt.get("prior_config_sha256") or ""))
+            and final_receipt.get("config_sha256") == preroll_receipt.get("prior_config_sha256")
         ):
-            # Legacy pre-roll receipt without projection digests: the canary comparison
-            # above authenticates rendered keys, and the rollback evidence check binds the
-            # restored shared map to the forward pre-rollback state. A legacy pre-roll
-            # receipt cannot reconstruct its preserved subset while rendered values changed.
+            # Legacy pre-roll receipt without projection digests: exact whole-map equality
+            # proves every key, rendered or preserved, stayed unchanged from the pre-roll state.
             pass
         else:
-            errors.append("final production ConfigMap preserved keys require a pre-roll receipt digest")
+            errors.append(
+                "final production ConfigMap preserved keys require the pre-roll receipt digest "
+                "or an unchanged whole-map pre-roll hash"
+            )
     elif final_receipt.get("config_sha256") != canary_receipt.get("config_sha256"):
         errors.append("final production ConfigMap does not match the isolated canary-qualified ConfigMap")
     return errors
@@ -1591,12 +1594,6 @@ def verify_forward_receipt(
                     errors.append("live ConfigMap preserved non-rendered keys drifted from the pre-roll state")
             elif legacy_forward_receipt:
                 # Whole-map equality with the authenticated forward receipt is already required above.
-                pass
-            elif legacy_forward_evidence:
-                # A legacy canary receipt without projection digests authenticates the
-                # rendered map. Legacy pre-roll receipts cannot reconstruct a preserved
-                # key digest beside changed rendered values, so only the canary-qualified
-                # rendered keys can be checked for that pre-fix artifact generation.
                 pass
             elif (
                 isinstance(preroll_receipt, dict)

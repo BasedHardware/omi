@@ -1049,8 +1049,9 @@ def test_legacy_forward_artifacts_accept_out_of_band_key_with_unchanged_whole_ma
     changed_rendered = f.verifier.config_map_projection_fingerprints(
         {"data": {rendered_key: "true", out_of_band: "true"}}, rendered_keys=keys
     )
-    assert (
-        _check_forward(
+    assert any(
+        "pre-roll receipt lacks the preserved ConfigMap digest" in e
+        for e in _check_forward(
             f.verifier,
             packet,
             run,
@@ -1066,7 +1067,6 @@ def test_legacy_forward_artifacts_accept_out_of_band_key_with_unchanged_whole_ma
             canary_receipt={**legacy_canary, "config_sha256": changed_rendered["rendered_config_sha256"]},
             preroll_receipt=legacy_preroll,
         )
-        == []
     )
 
 
