@@ -39,7 +39,7 @@ const renderTab = (): void => {
 }
 
 beforeEach(() => {
-  omiApiGet.mockReset().mockResolvedValue({ data: [] })
+  omiApiGet.mockReset().mockResolvedValue({ status: 200, data: [] })
   omiApiPost.mockReset()
   extractMemories.mockReset()
   ;(globalThis as unknown as { window: { omi: unknown } }).window.omi = {

@@ -17,8 +17,12 @@ import {
   deleteMemoriesPaced
 } from './memoriesBulk'
 
-function page(ids: string[]): { data: Partial<Memory>[] } {
-  return { data: ids.map((id) => ({ id, uid: 'u', content: id, created_at: '', updated_at: '' })) }
+function page(ids: string[]): { status: number; data: Partial<Memory>[] } {
+  const date = '2026-01-01T00:00:00Z'
+  return {
+    status: 200,
+    data: ids.map((id) => ({ id, uid: 'u', content: id, created_at: date, updated_at: date }))
+  }
 }
 
 beforeEach(() => {
@@ -71,54 +75,84 @@ describe('fetchAllMemories', () => {
     })
   })
 
-  it('dedupes by id and stops once a full page adds nothing new (server ignoring offset)', async () => {
-    const ids = Array.from({ length: 200 }, (_, i) => `id${i}`)
-    omiApiGet.mockResolvedValueOnce(page(ids)).mockResolvedValueOnce(page(ids))
+  it('walks equal timestamps and empty cursor windows without switching back to offsets', async () => {
+    const ids = Array.from({ length: 1234 }, (_, i) => `id${i}`)
+    const cursor = (token: string) => ({ 'X-Omi-Memory-Next-Cursor': token })
+    omiApiGet
+      .mockResolvedValueOnce({ ...page([]), headers: cursor('a') })
+      .mockResolvedValueOnce({ ...page(ids.slice(0, 500)), headers: cursor('b') })
+      .mockResolvedValueOnce({ ...page([]), headers: cursor('c') })
+      .mockResolvedValueOnce({ ...page(ids.slice(500, 1000)), headers: cursor('d') })
+      .mockResolvedValueOnce(page(ids.slice(1000)))
 
-    const all = await fetchAllMemories()
+    expect((await fetchAllMemories()).map((m) => m.id)).toEqual(ids)
+    expect(omiApiGet.mock.calls.map(([, config]) => config.params)).toEqual([
+      { limit: 500, offset: 0 },
+      { limit: 500, cursor: 'a' },
+      { limit: 500, cursor: 'b' },
+      { limit: 500, cursor: 'c' },
+      { limit: 500, cursor: 'd' }
+    ])
+  })
 
-    expect(all).toHaveLength(200)
+  it('supports short legacy pages without a cursor up to the first empty response', async () => {
+    omiApiGet
+      .mockResolvedValueOnce({ status: 200, data: { memories: page(['a']).data } })
+      .mockResolvedValueOnce(page(['b', 'c']))
+      .mockResolvedValueOnce(page([]))
+    expect((await fetchAllMemories()).map((m) => m.id)).toEqual(['a', 'b', 'c'])
+    expect(omiApiGet.mock.calls.map(([, config]) => config.params.offset)).toEqual([0, 1, 3])
+  })
+
+  it('rejects a full but truncated first page without requesting offset 500', async () => {
+    omiApiGet.mockResolvedValueOnce({
+      ...page(Array.from({ length: 500 }, (_, i) => String(i))),
+      headers: { 'X-Omi-List-Truncated': 'true' }
+    })
+    await expect(fetchAllMemories()).rejects.toThrow('truncated')
+    expect(omiApiGet).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { ...page(['b']), headers: { 'x-omi-list-truncated': 'true' } },
+    { ...page([]), headers: { 'x-omi-memory-next-cursor': 'x', 'x-omi-list-truncated': 'true' } },
+    { ...page([]), headers: { 'x-omi-has-more': 'true' } },
+    { ...page([]), headers: { 'x-omi-memory-next-cursor': 'x', 'x-omi-has-more': 'false' } },
+    { ...page([]), headers: { 'x-omi-memory-next-cursor': ' ' } },
+    { ...page([]), headers: { 'x-omi-memory-next-cursor': ['x', 'y'] } },
+    { ...page([]), headers: { 'x-omi-memory-next-cursor': 'x, y' } },
+    { ...page([]), headers: { 'x-omi-next-cursor': 'x' } },
+    { ...page([]), status: 206 },
+    { status: 200, data: {} },
+    { status: 200, data: { memories: [], next_cursor: 'x' } },
+    { status: 200, data: [null] },
+    page(['']),
+    page(['a', 'b'])
+  ])('rejects ambiguous cursor page %# without returning the prefix', async (last) => {
+    omiApiGet
+      .mockResolvedValueOnce({ ...page(['a']), headers: { 'x-omi-memory-next-cursor': 'first' } })
+      .mockResolvedValueOnce(last)
+    await expect(fetchAllMemoriesPaged()).rejects.toThrow('truncated')
     expect(omiApiGet).toHaveBeenCalledTimes(2)
   })
 
-  it('throws when the server truncates a cursor page without a continuation', async () => {
-    omiApiGet
-      .mockResolvedValueOnce({
-        ...page(['history-1']),
-        headers: { 'x-omi-memory-next-cursor': 'cursor-1' }
-      })
-      // Budget-truncated mid-walk: rows arrive but no continuation cursor is
-      // returned, so the pager re-requests the SAME cursor…
-      .mockResolvedValueOnce({
-        ...page(['history-2']),
-        headers: { 'x-omi-list-truncated': 'true' }
-      })
-      // …and gets the identical page back (zero new ids). That natural break
-      // must surface as an error, not a silently partial export/purge.
-      .mockResolvedValueOnce({
-        ...page(['history-2']),
-        headers: { 'x-omi-list-truncated': 'true' }
-      })
-
-    await expect(fetchAllMemoriesPaged()).rejects.toThrow(
-      'Memory list was truncated by the server read budget; result may be incomplete'
-    )
+  it.each([
+    page(['a']),
+    page(['a', 'b']),
+    { ...page(['b']), headers: { 'x-omi-memory-next-cursor': 'late' } }
+  ])('rejects overlapping legacy offsets or a late change of protocol %#', async (last) => {
+    omiApiGet.mockResolvedValueOnce(page(['a'])).mockResolvedValueOnce(last)
+    await expect(fetchAllMemories()).rejects.toThrow('truncated')
+    expect(omiApiGet).toHaveBeenCalledTimes(2)
   })
 
-  it('still resolves when an offset-mode truncation is followed by a complete page', async () => {
+  it('propagates an HTTP failure without falling back to offsets', async () => {
+    const failure = { response: { status: 503 } }
     omiApiGet
-      .mockResolvedValueOnce({
-        ...page(['m0']),
-        headers: { 'x-omi-list-truncated': 'true' }
-      })
-      .mockResolvedValueOnce(page(['m1']))
-      .mockResolvedValueOnce({ data: [] })
-
-    const all = await fetchAllMemories()
-
-    // Offset mode recovers from a budget-truncated page by advancing by the
-    // rows it did receive; only a truncated FINAL response is fatal.
-    expect(all.map((m) => m.id)).toEqual(['m0', 'm1'])
+      .mockResolvedValueOnce({ ...page(['a']), headers: { 'x-omi-memory-next-cursor': 'first' } })
+      .mockRejectedValueOnce(failure)
+    await expect(fetchAllMemories()).rejects.toBe(failure)
+    expect(omiApiGet).toHaveBeenCalledTimes(2)
   })
 
   it('parses the memory cursor header case-insensitively', () => {

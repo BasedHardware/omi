@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, act, cleanup } from '@testing-library/react'
+import { renderHook, act, cleanup, waitFor } from '@testing-library/react'
 
 // C9: the backend binds PATCH /v3/memories/{id} and /v3/memories/{id}/visibility
 // `value` as a QUERY param (a plain `value: str` function arg — see edit_memory /
@@ -21,6 +21,7 @@ vi.mock('../lib/apiClient', () => ({
   }
 }))
 
+import { cache, resetMemoriesCache } from '../lib/memoriesCache'
 import { useMemories, type Memory } from './useMemories'
 
 const memory = (id: string, content: string, visibility?: string): unknown => ({
@@ -33,7 +34,10 @@ const memory = (id: string, content: string, visibility?: string): unknown => ({
 })
 
 beforeEach(() => {
-  omiApiGet.mockReset().mockResolvedValue({ data: [memory('m1', 'Original content', 'private')] })
+  omiApiGet.mockReset().mockImplementation(async (_, { params }) => ({
+    status: 200,
+    data: params.offset === 0 ? [memory('m1', 'Original content', 'private')] : []
+  }))
   omiApiPost.mockReset()
   omiApiPatch.mockReset().mockResolvedValue({ data: { status: 'ok' } })
   omiApiDelete.mockReset().mockResolvedValue({ data: { status: 'ok' } })
@@ -44,7 +48,7 @@ function fakeBackend(total: number, deviceScopeHeader?: string, lifecycleHeader?
   return async (
     _path: string,
     config: { params: { limit: number; offset: number } }
-  ): Promise<{ data: Partial<Memory>[]; headers?: Record<string, string> }> => {
+  ): Promise<{ status: number; data: Partial<Memory>[]; headers?: Record<string, string> }> => {
     const { limit, offset } = config.params
     const effectiveLimit = Math.min(limit, 500)
     const end = Math.min(offset + effectiveLimit, total)
@@ -54,6 +58,7 @@ function fakeBackend(total: number, deviceScopeHeader?: string, lifecycleHeader?
         : Array.from({ length: end - offset }, (_, i) => memory(`m${offset + i}`, `c${offset + i}`))
     ) as Partial<Memory>[]
     return {
+      status: 200,
       data,
       headers: {
         ...(deviceScopeHeader
@@ -141,7 +146,8 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
 
 describe('useMemories — pagination and delete', () => {
   it('keeps legacy/v1/future text rows readable while evidence stays optional and inert', async () => {
-    omiApiGet.mockResolvedValue({
+    const firstPage = {
+      status: 200,
       data: [
         memory('legacy', 'Legacy text'),
         {
@@ -186,10 +192,12 @@ describe('useMemories — pagination and delete', () => {
           valid_at: '2026-08-23T00:00:00Z',
           subject_entity_id: 'user-1',
           evidence: [null, 'malformed']
-        },
-        { id: 'malformed', uid: 'u', content: '   ' }
+        }
       ]
-    })
+    }
+    omiApiGet.mockImplementation(async (_, { params }) =>
+      params.offset ? { status: 200, data: [] } : firstPage
+    )
     const { result } = renderHook(() => useMemories())
 
     await act(async () => {
@@ -313,4 +321,76 @@ describe('useMemories — pagination and delete', () => {
     expect(result.current.memories.some((m) => m.id === 'm0')).toBe(true)
   })
 
+})
+
+describe('useMemories snapshot validation', () => {
+  afterEach(() => {
+    cleanup()
+    resetMemoriesCache()
+    localStorage.clear()
+  })
+
+  it('retries a failed first load on the next mount and clears the stale error', async () => {
+    resetMemoriesCache()
+    localStorage.setItem('omi.lastSignedInUid', 'u')
+    localStorage.setItem('omi.cache.memories.u', JSON.stringify([memory('old', 'previous')]))
+    omiApiGet.mockRejectedValueOnce({ response: { data: { detail: 'unavailable' } } })
+    const first = renderHook(() => useMemories())
+    await waitFor(() => expect(first.result.current.error).toBe('unavailable'))
+    expect(first.result.current.memories.map((m) => m.id)).toEqual(['old'])
+    expect(cache.loaded).toBe(false)
+    first.unmount()
+
+    const second = renderHook(() => useMemories())
+    await waitFor(() => expect(second.result.current.error).toBeNull())
+    expect(second.result.current.memories.map((m) => m.id)).toEqual(['m1'])
+  })
+
+  it.each(['failed', 'truncated', 'malformed'])(
+    'keeps the complete cache after a %s second page',
+    async (reason) => {
+      resetMemoriesCache()
+      localStorage.setItem('omi.lastSignedInUid', 'u')
+      omiApiGet.mockImplementation(fakeBackend(3, 'true'))
+      const { result } = renderHook(() => useMemories())
+      await act(async () => {
+        await result.current.refresh()
+      })
+      const before = cache.list
+      const persisted = localStorage.getItem('omi.cache.memories.u')
+      expect(before).toHaveLength(3)
+      expect(persisted).toBeTruthy()
+      omiApiGet.mockResolvedValueOnce({
+        status: 200,
+        data: [memory('partial', 'partial')],
+        headers: {
+          'x-omi-memory-next-cursor': 'next',
+          'x-omi-memory-device-scope-supported': 'false'
+        }
+      })
+      if (reason === 'failed') omiApiGet.mockRejectedValueOnce(new Error('offline'))
+      else if (reason === 'truncated')
+        omiApiGet.mockResolvedValueOnce({
+          status: 200,
+          data: [],
+          headers: { 'x-omi-list-truncated': 'true' }
+        })
+      else
+        omiApiGet.mockResolvedValueOnce({
+          status: 200,
+          data: [{ id: 'malformed', uid: 'u', content: '   ' }]
+        })
+      await expect(result.current.refresh()).rejects.toThrow()
+      expect(cache.list).toBe(before)
+      expect(cache.canonicalLifecycleExposed).toBe(true)
+      expect(result.current.memories).toBe(before)
+      expect(localStorage.getItem('omi.cache.memories.u')).toBe(persisted)
+      omiApiGet.mockImplementation(fakeBackend(4, 'false'))
+      await act(async () => {
+        await result.current.refresh()
+      })
+      expect(result.current.memories).toHaveLength(4)
+      expect(result.current.canonicalLifecycleExposed).toBe(false)
+    }
+  )
 })

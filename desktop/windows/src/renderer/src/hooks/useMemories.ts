@@ -28,16 +28,22 @@ export type CreateMemoryExtra = { category?: string; tags?: string[] }
 // Fetch EVERY memory for the page via the shared pager (server page cap 500).
 // Read the existing device-scope capability (paired with lifecycle); sort
 // newest-first because the server does not guarantee created_at order.
-async function fetchMemories(): Promise<Memory[]> {
+type MemorySnapshot = { list: Memory[]; lifecycle: boolean | null }
+
+async function fetchMemories(): Promise<MemorySnapshot> {
+  let lifecycle: boolean | null = null
   const onResponse = (r: MemoriesResponse): void => {
-    const lifecycleExposed = canonicalLifecycleFromResponse(r)
-    if (lifecycleExposed !== null) cache.canonicalLifecycleExposed = lifecycleExposed
+    lifecycle = canonicalLifecycleFromResponse(r) ?? lifecycle
   }
-  const list = await fetchAllMemoriesPaged(onResponse)
-  return list
-    .map(parseKnowledgeLedgerMemory)
-    .filter((memory): memory is Memory => memory !== null)
+  const rows = await fetchAllMemoriesPaged(onResponse)
+  const list = rows
+    .map((row) => {
+      const memory = parseKnowledgeLedgerMemory(row)
+      if (!memory) throw new Error('Incomplete memory row')
+      return memory
+    })
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  return { list, lifecycle }
 }
 
 // Shared by editMemory and setMemoryVisibility: both PATCH a single field and
@@ -96,6 +102,15 @@ export function useMemories(): {
     }
   }, [])
 
+  // Publish capabilities and rows together, only after the entire walk succeeds.
+  function publishSnapshot({ list, lifecycle }: MemorySnapshot): void {
+    if (lifecycle !== null) cache.canonicalLifecycleExposed = lifecycle
+    cache.loaded = true
+    cache.error = null
+    setError(null)
+    publish(list)
+  }
+
   useEffect(() => {
     if (cache.loaded) return
 
@@ -103,16 +118,15 @@ export function useMemories(): {
     const originUid = getCacheUid()
     ;(async () => {
       try {
-        const list = await fetchMemories()
+        const snapshot = await fetchMemories()
         // Account-switch guard (belt-and-suspenders alongside `cancelled`): drop the
         // publish if the account changed while the fetch was in flight, so it can't
         // write A's memories under B's uid on a future in-place switch.
         if (!cancelled && getCacheUid() === originUid) {
-          cache.error = null
-          publish(list)
+          publishSnapshot(snapshot)
         }
       } catch (e) {
-        if (!cancelled) {
+        if (!cancelled && getCacheUid() === originUid) {
           const msg =
             (e as { response?: { data?: { detail?: string } }; message: string }).response?.data
               ?.detail ?? (e as Error).message
@@ -120,14 +134,7 @@ export function useMemories(): {
           setError(msg)
         }
       } finally {
-        if (!cancelled) {
-          // Only mark the module cache "loaded" if this fetch still belongs to the
-          // current account. Otherwise a stale fetch would leave loaded=true with
-          // list=null (reset by teardown), so account B would skip its own
-          // revalidation (if (cache.loaded) return) and show an empty list.
-          if (getCacheUid() === originUid) cache.loaded = true
-          setLoading(false)
-        }
+        if (!cancelled) setLoading(false)
       }
     })()
     return () => {
@@ -143,10 +150,10 @@ export function useMemories(): {
     if (!text) return
     const originUid = getCacheUid()
     await omiApi.post('/v3/memories', { content: text, ...extra })
-    const list = await fetchMemories()
+    const snapshot = await fetchMemories()
     // Drop the publish if the account switched while the request was in flight
     // (same guard as the revalidation effect) — never write A's memories under B.
-    if (getCacheUid() === originUid) publish(list)
+    if (getCacheUid() === originUid) publishSnapshot(snapshot)
   }
 
   // Edit a memory's content.
@@ -191,8 +198,8 @@ export function useMemories(): {
   // import so the Memories page and export count reflect the new memories.
   const refresh = async (): Promise<void> => {
     const originUid = getCacheUid()
-    const list = await fetchMemories()
-    if (getCacheUid() === originUid) publish(list)
+    const snapshot = await fetchMemories()
+    if (getCacheUid() === originUid) publishSnapshot(snapshot)
   }
 
   return {
