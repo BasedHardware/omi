@@ -1,7 +1,7 @@
 import { omiApi } from './apiClient'
 import { auth } from './firebase'
 import { getCacheUid } from './persistentCache'
-import { fetchAllMemories } from './memoriesBulk'
+import { captureMemorySession, fetchAllMemories } from './memoriesBulk'
 import type { Memory } from '../hooks/useMemories'
 
 // Provenance tag the (now-removed) app-index pipeline stamped on every "Uses
@@ -26,10 +26,10 @@ export function appMemoryIdsToDelete(memories: Memory[]): string[] {
 // Finish the entire read and verify ownership before the first deletion.
 // The interceptor rechecks the same session after token waits and on retries.
 export async function purgeAppMemories(): Promise<number> {
-  const owner = auth.currentUser
-  const uid = owner?.uid
-  const sameOwner = (): boolean => !!uid && auth.currentUser === owner && getCacheUid() === uid
-  if (!sameOwner()) throw new Error('App memory cleanup requires a signed-in owner')
+  const uid = auth.currentUser?.uid
+  if (!uid || uid !== getCacheUid())
+    throw new Error('App memory cleanup requires a signed-in owner')
+  const sameOwner = captureMemorySession()
   const all = await fetchAllMemories({ requireComplete: true })
   if (!sameOwner() || all.some((memory) => memory.uid !== uid))
     throw new Error('App memory cleanup owner changed')
@@ -51,11 +51,11 @@ const PURGE_FLAG = 'omi.appMemories.purged'
 export async function purgeAppMemoriesOnce(): Promise<void> {
   try {
     if (localStorage.getItem(PURGE_FLAG)) return
-    const owner = auth.currentUser
-    if (!owner?.uid || owner.uid !== getCacheUid()) return
+    const uid = auth.currentUser?.uid
+    if (!uid || uid !== getCacheUid()) return
+    const sameOwner = captureMemorySession()
     await purgeAppMemories()
-    if (auth.currentUser === owner && owner.uid === getCacheUid())
-      localStorage.setItem(PURGE_FLAG, '1')
+    if (sameOwner()) localStorage.setItem(PURGE_FLAG, '1')
   } catch (e) {
     console.warn('[appIndex] one-time app-memory purge failed; will retry next launch', e)
   }
