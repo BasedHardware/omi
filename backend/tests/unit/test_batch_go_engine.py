@@ -895,6 +895,7 @@ def test_serving_never_parks_an_owner(monkeypatch, step0, engine):
     assert not hasattr(go_session_intake, 'park_external_go_owner')
     finish = MagicMock()
     monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    monkeypatch.setattr(go_session_intake, 'settle_parked_go_owner', finish)
     with pytest.raises(go_session.GoAdmissionUnavailable):
         asyncio.run(go_session_intake.resume_external_handback(OWNER, None, EnginePin(engine, 4)))
     finish.assert_not_called()

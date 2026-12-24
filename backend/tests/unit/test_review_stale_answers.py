@@ -74,12 +74,12 @@ def harness(monkeypatch):
     monkeypatch.setattr(
         entity_pages.knowledge_graph,
         'get_knowledge_node',
-        lambda uid, key: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
     )
     monkeypatch.setattr(
         entity_pages.users,
         'get_person',
-        lambda uid, key: store.user(uid).collection('people').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('people').document(key).get().to_dict(),
     )
     for key in ('a', 'b'):
         store.user(UID).collection('people').document(key).set({'name': key})
@@ -120,7 +120,7 @@ def test_entity_question_admission_preserves_offer_source(harness, monkeypatch, 
     store.enqueue_review_proposal(UID, item, evidence_version='v1', source=source)
     proposal(item.item_id).set({'dream_origin': dream_origin}, merge=True)
     monkeypatch.setattr(review, 'dream_visible', lambda uid: dream_allowed)
-    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid: [])
+    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid, **kwargs: [])
     monkeypatch.setattr(entity_pages, '_facts', lambda *args: ([], [], set()))
     monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: {})
     if exhausted:

@@ -501,10 +501,24 @@ class GoEpochDraining(GoAdmissionUnavailable):
     """Workerd acknowledged the seal but still has work in this epoch."""
 
 
-def sealed_receipts(uid, epoch, after):
+SEAL_PATH = '/internal/batch/session-seal'
+
+
+def sealed_receipts(uid, epoch, after, *, early=False):
+    """One page of the epoch's receipts. ``early`` does not wait for the epoch's work to settle.
+
+    A workerd built before the early form refuses its field with 422 and seals nothing; the page is then
+    asked for in the old form, which waits for the drain.
+    """
     if type(epoch) is not int or not 0 < epoch < 2**63 - 1:
         raise ValueError('invalid Go Batch engine epoch')
-    reply = _call('POST', '/internal/batch/session-seal', uid, _json_bytes({'epoch': epoch, 'after': after}))
+    request = {'epoch': epoch, 'after': after}
+    try:
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes({**request, 'early': True} if early else request))
+    except GoAdmissionRefused as error:
+        if not early or error.reason is not AdmissionFailure.INVALID:
+            raise
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes(request))
     if (
         reply is None
         or type(reply.get('version')) is not int

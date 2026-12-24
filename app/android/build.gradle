@@ -19,8 +19,8 @@ allprojects {
 // flutter_sound 9.30.0 records on the main looper: FlautoRecorderEngine re-posts
 // its AudioRecord poll to main once per buffer, so main never idles and Android
 // reports ANRs (writeData, FlautoRecorderEngine.java:530). Upstream master still
-// has it. Build the engine from flutter_sound_core/, whose only change from tag
-// 9.30.0 is reading on its own thread (flutter_sound_core/README.md).
+// has it. Build the patched 9.30.0 engine from flutter_sound_core/ to move
+// mic reads and final MediaPlayer release off main (flutter_sound_core/README.md).
 // The engine is only valid for that plugin version: fail the build if pub resolves another.
 def flutterSoundPlugin = new groovy.json.JsonSlurper().parse(rootProject.file('../.flutter-plugins-dependencies'))
         .plugins.android.find { it.name == 'flutter_sound' }
