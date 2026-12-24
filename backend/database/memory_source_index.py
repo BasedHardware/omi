@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 ENV = 'MEMORY_HISTORICAL_SOURCE_INDEX'
 DOC = 'historical_source_index'
+SCHEMA_VERSION = 2
 MAX_KEYS = 40_000
 _OFF_VALUES = frozenset({'off', 'false', '0', 'no', 'disabled'})
 
@@ -133,7 +134,12 @@ def read(uid: str, *, firestore_client: Any = None) -> Snapshot:
     writers = raw_writers if isinstance(raw_writers, int) and not isinstance(raw_writers, bool) else 1
     keys: Optional[frozenset[str]] = None
     encoded = data.get('keys')
-    if isinstance(encoded, str) and data.get('indexed_epoch') == epoch and writers <= 0:
+    if (
+        isinstance(encoded, str)
+        and data.get('schema_version') == SCHEMA_VERSION
+        and data.get('indexed_epoch') == epoch
+        and writers <= 0
+    ):
         keys = frozenset(key for key in encoded.split(',') if key)
     return Snapshot(exists=True, update_time=snapshot.update_time, epoch=epoch, keys=keys, writers=writers)
 
@@ -154,7 +160,7 @@ def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, fire
     else:
         database = _db(firestore_client)
         ref = _ref(database, uid)
-        payload = {'keys': ','.join(keys), 'key_count': len(keys), 'built_at': now}
+        payload = {'keys': ','.join(keys), 'key_count': len(keys), 'built_at': now, 'schema_version': SCHEMA_VERSION}
         try:
             if observed.exists:
                 # A bump since ``observed`` moves update_time and fails this.

@@ -26,7 +26,12 @@ from database._client import data_plane_db as db
 from database.firestore_transaction_retry import transaction_with_safe_rollback
 from database.dream_effect_fence import assert_active as assert_dream_effect_active
 from database.required_intake_fence import assert_current as assert_required_intake_sources_current
-from database.conversation_effect_fence import ConversationEffectSource, require_active_account
+from database.conversation_effect_fence import (
+    TOMBSTONES as CONVERSATION_TOMBSTONES_COLLECTION,
+    ConversationEffectSource,
+    ConversationEffectSourceChanged,
+    require_active_account,
+)
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -1506,6 +1511,12 @@ def _replace_conversation_source_firestore_transaction(
             raise ValueError("replacement effect source must match the conversation")
         require_active_account(transaction, db_client, uid)
         effect_source.validate(transaction, db_client, uid)
+    elif writes:
+        tombstone_snapshot = db_client.document(
+            f"users/{uid}/{CONVERSATION_TOMBSTONES_COLLECTION}/{conversation_id}"
+        ).get(transaction=transaction)
+        if getattr(tombstone_snapshot, "exists", False) is True:
+            raise ConversationEffectSourceChanged("conversation effect source unavailable")
     if writes or not require_deletion_gate:
         assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
     else:
@@ -1596,32 +1607,24 @@ def _replace_conversation_source_firestore_transaction(
 
     if _control_fence(control) != _control_fence(observed_control):
         raise ConversationSourceReplacementConflict("memory control changed during conversation replacement")
-    replacement_writer_classes = {
-        (
-            MemoryWriterClass.ledger
-            if write.patch_payload.get("ledger_schema_version") == "knowledge_ledger.v1"
-            else MemoryWriterClass.compatibility
-        )
-        for write in writes
-    }
-    if not replacement_writer_classes:
+    if writes:
         replacement_writer_classes = {
             (
                 MemoryWriterClass.ledger
-                if item.ledger_schema_version == "knowledge_ledger.v1"
+                if write.patch_payload.get("ledger_schema_version") == "knowledge_ledger.v1"
                 else MemoryWriterClass.compatibility
             )
-            for item in expected_source_items
+            for write in writes
         }
-    if len(replacement_writer_classes) > 1:
-        raise ConversationSourceReplacementConflict("conversation replacement mixes writer authorities")
-    try:
-        require_writer_admitted(
-            control,
-            next(iter(replacement_writer_classes), MemoryWriterClass.compatibility),
-        )
-    except WriterAdmissionError as exc:
-        raise ConversationSourceReplacementConflict(str(exc)) from exc
+        if len(replacement_writer_classes) > 1:
+            raise ConversationSourceReplacementConflict("conversation replacement mixes writer authorities")
+        try:
+            require_writer_admitted(
+                control,
+                next(iter(replacement_writer_classes), MemoryWriterClass.compatibility),
+            )
+        except WriterAdmissionError as exc:
+            raise ConversationSourceReplacementConflict(str(exc)) from exc
     if (
         replacement_operation.uid != uid
         or replacement_operation.operation_type != MemoryOperationType.source_replacement
@@ -1676,10 +1679,11 @@ def _replace_conversation_source_firestore_transaction(
                 evidence_snapshot,
                 payload_from_snapshot=_typed_doc,
             )
-            if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
+            if evidence.source_id != embedded.source_id or evidence.conversation_id != embedded.conversation_id:
                 raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
             item_evidence.append(evidence)
-            old_evidence_ids.add(evidence.evidence_id)
+            if evidence.source_id == conversation_id or evidence.conversation_id == conversation_id:
+                old_evidence_ids.add(evidence.evidence_id)
         evidence_by_old_item[memory_id] = item_evidence
 
     terminal_source_ids = {
@@ -1853,6 +1857,11 @@ def _replace_conversation_source_firestore_transaction(
     tombstoned_evidence: Dict[str, MemoryEvidence] = {}
     delete_events: List[MemoryOutboxEvent] = []
     scrub_source_identity = not writes
+    reactivated_evidence_ids = {
+        ev.evidence_id
+        for reactivated_item, _ in authoritative_reactivation_by_id.values()
+        for ev in reactivated_item.evidence
+    }
     for memory_id, item in authoritative_by_id.items():
         next_evidence: List[MemoryEvidence] = []
         for evidence in evidence_by_old_item[memory_id]:
@@ -1860,7 +1869,12 @@ def _replace_conversation_source_firestore_transaction(
                 evidence,
                 scrub_source_identity=scrub_source_identity,
             )
-            tombstoned_evidence[scrubbed.evidence_id] = scrubbed
+            if evidence.evidence_id not in reactivated_evidence_ids and (
+                evidence.source_id == conversation_id
+                or evidence.conversation_id == conversation_id
+                or (evidence.source_type != "conversation" and not evidence.conversation_id)
+            ):
+                tombstoned_evidence[scrubbed.evidence_id] = scrubbed
             next_evidence.append(scrubbed)
         tombstoned = _privacy_tombstoned_memory_item(
             item,

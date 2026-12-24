@@ -890,6 +890,18 @@ class HistoricalMemoryAdapter:
             payload["updated_at"] = payload["created_at"]
         if not include_locked_content and payload.get("is_locked") and isinstance(payload.get("content"), str):
             payload["content"] = _truncate_locked_preview_text(payload["content"])
+        # Older legacy rows stored the origin conversation id in ``memory_id``
+        # without setting ``conversation_id``. Preserve it before ``MemoryDB``
+        # normalizes ``memory_id`` back to ``id``.
+        raw_conversation_id = payload.get("conversation_id")
+        raw_memory_id = payload.get("memory_id")
+        if (
+            (not isinstance(raw_conversation_id, str) or not raw_conversation_id.strip())
+            and isinstance(raw_memory_id, str)
+            and raw_memory_id.strip()
+            and raw_memory_id.strip() != payload.get("id")
+        ):
+            payload["conversation_id"] = raw_memory_id.strip()
         memory = MemoryDB.model_validate(payload)
         # Historical rows are logically grandfathered Long-term records.  This
         # adapter classification is deliberately not a fabricated promotion
@@ -4902,6 +4914,7 @@ class MemoryService:
                     status_code=503,
                     detail="Conversation memory replacement receipt cleanup unavailable",
                 ) from exc
+        self._invalidate_prompt_cache(uid)
         return result
 
     def replace_conversation_memories(

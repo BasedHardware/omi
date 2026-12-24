@@ -2156,25 +2156,35 @@ def _extract_memories_canonical(
             sensitivity_labels,
         ) in parsed_memories
     ]
-    memory_service.replace_conversation_memories(
-        uid,
-        conversation.id,
-        replacement_payloads,
-        **({"effect_source": effect_source} if effect_source is not None else {}),
-    )
-    # Decision work starts only after durable capture. Failure retains the source
-    # and is observable; Dream's paid/allowlist cleanup ramp cannot gate intake.
-    if replacement_payloads and not is_locked:
-        from utils.memory.canonical_consolidation import complete_observation_intake
-
-        complete_observation_intake(
+    try:
+        memory_service.replace_conversation_memories(
             uid,
-            memory_ids=[memory.id for memory, *_ in parsed_memories if memory.id],
-            db_client=db_client,
-            now=datetime.now(timezone.utc),
-            run_id=f'observation-intake:{conversation.id}',
-            **({'effect_source': effect_source} if effect_source is not None else {}),
+            conversation.id,
+            replacement_payloads,
+            **({"effect_source": effect_source} if effect_source is not None else {}),
         )
+        # Decision work starts only after durable capture. Failure retains the source
+        # and is observable; Dream's paid/allowlist cleanup ramp cannot gate intake.
+        if replacement_payloads and not is_locked:
+            from utils.memory.canonical_consolidation import complete_observation_intake
+
+            complete_observation_intake(
+                uid,
+                memory_ids=[memory.id for memory, *_ in parsed_memories if memory.id],
+                db_client=db_client,
+                now=datetime.now(timezone.utc),
+                run_id=f'observation-intake:{conversation.id}',
+                **({'effect_source': effect_source} if effect_source is not None else {}),
+            )
+    except ConversationEffectFenced:
+        if effect_source is not None:
+            raise
+        logger.info(
+            "canonical memory extraction skipped: conversation deleted uid=%s conversation=%s",
+            uid,
+            conversation.id,
+        )
+        return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
     if llm_input_dedupe.l1_succeeded(uid, conversation, l1_digest, db_client=db_client):
         record_feature(uid, conversation, 'l1', 'durable')
         conversation.l1_llm_input_hash = l1_digest

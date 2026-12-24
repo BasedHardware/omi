@@ -1,0 +1,972 @@
+"""Regression tests for deleted conversation memories leaking into Ask Omi (#29688).
+
+Covers three backend paths that left deleted conversations' memories visible:
+1. Older rows in ``users/{uid}/memories/{id}`` stored the origin conversation
+   id in ``memory_id`` without ``conversation_id`` or ``evidence``. Loading them
+   straight into ``MemoryDB`` overwrote ``memory_id`` with ``id``, hiding them
+   from retraction scans and leaving them cached in ``historical_source_index``
+   and ``_prompt_data_cache``.
+2. In-flight canonical extraction calls without ``effect_source`` (live
+   finalization, inline processing, demand enrichment) committed new memories
+   after ``DELETE /v1/conversations/{id}?cascade=true`` recorded a tombstone in
+   ``users/{uid}/deleted_conversations/{id}``.
+3. Canonical retraction ran writer-mode admission checks even for empty
+   privacy retractions (failing in ``WriterMode.ledger`` for empty,
+   pre-migration compatibility, or mixed items) and rejected multi-conversation
+   merged ``preserved_evidence`` items, leaving source memories alive.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import BackgroundTasks
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition
+from google.cloud.firestore_v1.transforms import Increment
+from langchain_core.runnables import RunnableConfig
+
+os.environ.setdefault(
+    "ENCRYPTION_SECRET",
+    "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
+)
+
+from database import memories as memories_db
+from database import memory_source_index as msi
+from database.conversation_effect_fence import ConversationEffectSource, ConversationEffectSourceChanged
+from models.conversation import Conversation
+from models.memories import MemoryDB
+from models.memory_apply import MemoryControlState, WriterMode, memory_content_hash
+from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
+from models.memory_promotion import PromotionGraphPlan
+from models.product_memory import LedgerWriteReason, MemoryItem, MemoryItemStatus, MemoryTier, ProcessingState
+from models.structured import Structured
+from models.transcript_segment import TranscriptSegment
+from utils.llms import memory as llms_memory
+from utils.memory import canonical_memory_adapter as canonical_adapter
+from utils.memory import memory_service as service_mod
+from utils.memory import read_resilience
+from utils.memory import retraction_scope
+from utils.retrieval.tool_services import memories as memory_tool_service
+from utils.retrieval.tools import memory_tools
+
+UID = "legacy-retract-owner"
+CONV_ID = "conv-deleted-1"
+OTHER_CONV_ID = "conv-live-2"
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+
+
+class _Snapshot:
+    def __init__(self, doc_id, data, update_time, ref):
+        self.id = doc_id
+        self._data = dict(data) if data is not None else None
+        self.exists = data is not None
+        self.update_time = update_time
+        self.reference = ref
+
+    def to_dict(self):
+        return dict(self._data) if self._data is not None else None
+
+
+class _DocRef:
+    def __init__(self, db, path):
+        self._db = db
+        self.path = path
+        self.id = path[-1]
+
+    def collection(self, name):
+        return _CollectionRef(self._db, self.path + (name,))
+
+    def get(self, transaction=None, field_paths=None):
+        data = self._db.docs.get(self.path)
+        if data is not None and field_paths is not None:
+            data = {key: value for key, value in data.items() if key in field_paths}
+        return _Snapshot(self.id, data, self._db.update_times.get(self.path), self)
+
+    def _write(self, data):
+        self._db.clock += 1
+        self._db.docs[self.path] = dict(data)
+        self._db.update_times[self.path] = self._db.clock
+
+    def set(self, data, merge=False):
+        current = dict(self._db.docs.get(self.path) or {}) if merge else {}
+        for key, value in data.items():
+            current[key] = current.get(key, 0) + value.value if isinstance(value, Increment) else value
+        self._write(current)
+
+    def update(self, data, option=None):
+        if self.path not in self._db.docs:
+            raise memories_db.FirestoreNotFound("missing")
+        if option is not None and option.last_update_time != self._db.update_times.get(self.path):
+            raise FailedPrecondition("stale")
+        self._write({**self._db.docs[self.path], **data})
+
+    def create(self, data):
+        if self.path in self._db.docs:
+            raise AlreadyExists("exists")
+        self._write(data)
+
+    def delete(self):
+        self._db.clock += 1
+        self._db.docs.pop(self.path, None)
+
+
+class _CollectionRef:
+    def __init__(self, db, path):
+        self._db = db
+        self.path = path
+
+    def document(self, doc_id):
+        return _DocRef(self._db, self.path + (doc_id,))
+
+    def stream(self):
+        prefix_len = len(self.path) + 1
+        out = []
+        for path, data in sorted(self._db.docs.items()):
+            if len(path) == prefix_len and path[: len(self.path)] == self.path:
+                out.append(_Snapshot(path[-1], data, self._db.update_times.get(path), _DocRef(self._db, path)))
+        return out
+
+
+class _FakeDb:
+    def __init__(self):
+        self.docs: dict[tuple[str, ...], dict] = {}
+        self.update_times: dict[tuple[str, ...], int] = {}
+        self.clock = 0
+
+    def collection(self, name):
+        return _CollectionRef(self, (name,))
+
+    def document(self, path):
+        parts = tuple(path.split("/"))
+        return _DocRef(self, parts)
+
+    @staticmethod
+    def write_option(*, last_update_time):
+        return SimpleNamespace(last_update_time=last_update_time)
+
+
+@pytest.fixture(autouse=True)
+def _reset_read_retry_allowance():
+    allowance = read_resilience._retry_allowance
+    with allowance._lock:
+        allowance._updated = None
+        allowance._in_flight = 0
+    yield
+
+
+def _legacy_doc(doc_id: str, content: str, *, memory_id: str | None = None, conversation_id: str | None = None):
+    doc = {
+        "id": doc_id,
+        "content": content,
+        "category": "interesting",
+        "visibility": "private",
+        "created_at": NOW,
+        "updated_at": NOW,
+        "evidence": [],
+    }
+    if memory_id is not None:
+        doc["memory_id"] = memory_id
+    if conversation_id is not None:
+        doc["conversation_id"] = conversation_id
+    return doc
+
+
+def _wire_legacy_history(monkeypatch, db: _FakeDb):
+    """Run real HistoricalMemoryAdapter adapt/scan/cleanup against in-memory rows."""
+
+    def _rows_for_user(uid):
+        prefix = ("users", uid, "memories")
+        return [
+            dict(data)
+            for path, data in sorted(db.docs.items())
+            if len(path) == 4 and path[:3] == prefix and not data.get("deleted")
+        ]
+
+    def _scan_updated(uid, *, limit=100, start_after=None, budget=None, firestore_client=None):
+        del limit, budget, firestore_client
+        rows = [row for row in _rows_for_user(uid) if row.get("updated_at") is not None]
+        rows.sort(key=lambda row: (-row["updated_at"].timestamp(), row["id"]))
+        if start_after is not None:
+            cursor_time, cursor_id = start_after
+            rows = [
+                row
+                for row in rows
+                if (-row["updated_at"].timestamp(), row["id"]) > (-cursor_time.timestamp(), cursor_id)
+            ]
+        cursors = [(row["updated_at"], row["id"]) for row in rows]
+        return rows, cursors, True
+
+    def _scan_created(uid, *, limit=100, start_after=None, budget=None, firestore_client=None):
+        del limit, start_after, budget, firestore_client
+        return [], [], True
+
+    def _index_rows(uid, limit, offset, budget=None, index_state=None, firestore_client=None):
+        del budget, index_state, firestore_client
+        rows = _rows_for_user(uid)
+        rows.sort(key=lambda row: (-row["updated_at"].timestamp(), row["id"]))
+        return rows[offset : offset + limit]
+
+    def _get_by_ids(uid, ids, budget=None, firestore_client=None):
+        del budget, firestore_client
+        out = []
+        for memory_id in ids:
+            row = db.docs.get(("users", uid, "memories", memory_id))
+            if row is not None:
+                out.append(dict(row))
+        return out
+
+    def _delete_memory(uid, memory_id, firestore_client=None):
+        del firestore_client
+        db.docs.pop(("users", uid, "memories", memory_id), None)
+
+    monkeypatch.setattr(memories_db, "scan_memories_updated_at_page", _scan_updated)
+    monkeypatch.setattr(memories_db, "scan_memories_created_at_page", _scan_created)
+    monkeypatch.setattr(memories_db, "list_memory_updated_or_created_index", _index_rows)
+    monkeypatch.setattr(memories_db, "get_memories_by_ids", _get_by_ids)
+    monkeypatch.setattr(memories_db, "delete_memory", _delete_memory)
+    monkeypatch.setattr(memories_db, "prepare_memory_for_read", lambda raw, uid: dict(raw))
+    monkeypatch.setattr(service_mod, "delete_memory_vector", lambda uid, memory_id: None)
+    monkeypatch.setattr(service_mod, "_revalidate_explicit_deletion", lambda *a, **k: None)
+
+
+def _stub_canonical_empty(monkeypatch, service: service_mod.MemoryService):
+    monkeypatch.setattr(
+        service_mod,
+        "retract_conversation_sourced_memories",
+        lambda *a, **k: {"retracted_memory_ids": [], "committed_memory_ids": []},
+    )
+    monkeypatch.setattr(service_mod, "_purge_required_canonical_projections", lambda *a, **k: None)
+    monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", lambda *a, **k: None)
+    monkeypatch.setattr(service_mod, "_delete_historical_privacy_overrides", lambda *a, **k: None)
+    monkeypatch.setattr(service, "_write_historical_overrides", lambda *a, **k: None)
+    monkeypatch.setattr(service, "_canonical_read", lambda *a, **k: [])
+    monkeypatch.setattr(service, "canonical_statuses", lambda *a, **k: {})
+
+
+def test_historical_adapter_preserves_legacy_memory_id_as_conversation_id_without_breaking_alias():
+    migrated = service_mod.HistoricalMemoryAdapter._historical_memory(
+        _legacy_doc("mem-1", "User prefers jasmine tea", memory_id=CONV_ID),
+        uid=UID,
+    )
+    assert migrated.conversation_id == CONV_ID
+    assert migrated.memory_id == "mem-1"
+
+    manual = service_mod.HistoricalMemoryAdapter._historical_memory(
+        _legacy_doc("mem-2", "Manual fact", memory_id="mem-2"),
+        uid=UID,
+    )
+    assert manual.conversation_id is None
+    assert manual.memory_id == "mem-2"
+
+    explicit = service_mod.HistoricalMemoryAdapter._historical_memory(
+        _legacy_doc("mem-3", "Explicit fact", memory_id="stale-conv", conversation_id="conv-explicit"),
+        uid=UID,
+    )
+    assert explicit.conversation_id == "conv-explicit"
+    assert explicit.memory_id == "mem-3"
+
+
+def test_cascade_delete_retracts_legacy_memory_id_row_and_hides_it_from_ask_omi(monkeypatch):
+    from contextlib import nullcontext
+    from routers import conversations as conversations_router
+
+    monkeypatch.delenv(msi.ENV, raising=False)
+    monkeypatch.setenv("MEMORY_MODE", "write")
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
+    db = _FakeDb()
+    db.docs[("users", UID, "memories", "mem-target")] = _legacy_doc(
+        "mem-target", "User dislikes cilantro", memory_id=CONV_ID
+    )
+    db.docs[("users", UID, "memories", "mem-other")] = _legacy_doc(
+        "mem-other", "User lives in Austin", memory_id=OTHER_CONV_ID
+    )
+    db.docs[("users", UID, "memories", "mem-manual")] = _legacy_doc(
+        "mem-manual", "User prefers dark mode", memory_id="mem-manual"
+    )
+    _wire_legacy_history(monkeypatch, db)
+
+    # Track historical vector rows so search_memories_tool proves vector purge too.
+    live_vectors = {"mem-target", "mem-other", "mem-manual"}
+    monkeypatch.setattr(service_mod, "delete_memory_vector", lambda uid, memory_id: live_vectors.discard(memory_id))
+    monkeypatch.setattr(
+        service_mod.HistoricalMemoryAdapter,
+        "search",
+        lambda self, uid, query, *, limit=5, device_scope_request=None, **kw: [
+            service_mod.MemorySearchMatch(
+                memory=service_mod.HistoricalMemoryAdapter._historical_memory(
+                    dict(db.docs[("users", uid, "memories", mid)]),
+                    uid=uid,
+                ),
+                score=0.9,
+            )
+            for mid in sorted(live_vectors)
+            if ("users", uid, "memories", mid) in db.docs
+            and query.lower() in db.docs[("users", uid, "memories", mid)]["content"].lower()
+        ][:limit],
+    )
+
+    service = service_mod.MemoryService(db_client=db)
+    _stub_canonical_empty(monkeypatch, service)
+    monkeypatch.setattr(service._canonical, "search", lambda *a, **k: [])
+
+    from utils.model_text import DisplayClock
+
+    monkeypatch.setattr(memory_tools, "MemoryService", lambda db_client=None: service)
+    monkeypatch.setattr(memory_tools, "clock_for_config", lambda *a, **k: DisplayClock.utc())
+    monkeypatch.setattr(memory_tool_service, "MemoryService", lambda db_client=None: service)
+    monkeypatch.setattr(memory_tool_service, "clock_for_uid", lambda *a, **k: DisplayClock.utc())
+    config = RunnableConfig(configurable={"user_id": UID})
+
+    before_contents = {m.id: m.content for m in service.read(UID, limit=20)}
+    assert "mem-target" in before_contents
+    assert "User dislikes cilantro" in memory_tools.get_memories_tool.invoke({"limit": 20}, config=config)
+    assert "User dislikes cilantro" in memory_tools.search_memories_tool.invoke(
+        {"query": "cilantro", "limit": 5}, config=config
+    )
+    assert "User dislikes cilantro" in memory_tool_service.get_memories_text(UID, limit=20)
+
+    monkeypatch.setattr(conversations_router, "MemoryService", lambda db_client=None: service)
+    monkeypatch.setattr(conversations_router, "db_client_module", SimpleNamespace(db=db))
+    monkeypatch.setattr(conversations_router, "accepts_conversation_deletes", lambda: False)
+    monkeypatch.setattr(conversations_router, "_legal_hold_defers_delete", lambda _uid: False)
+    monkeypatch.setattr(conversations_router, "destructive_operation_gate", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(service_mod, "destructive_operation_gate", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(conversations_router, "deferred_batch_purges", lambda _uid: nullcontext())
+    monkeypatch.setattr(conversations_router.conversation_tombstones, "is_deleted", lambda *a, **k: False)
+    monkeypatch.setattr(conversations_router.conversation_tombstones, "record_deletion", lambda *a, **k: None)
+    monkeypatch.setattr(
+        conversations_router.conversations_db,
+        "get_conversation_raw_snapshot",
+        lambda *a, **k: {"id": CONV_ID},
+    )
+    monkeypatch.setattr(conversations_router, "delete_owner_prompt_embedding_cache", lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router.action_items_db, "get_action_items_by_conversation", lambda *a, **k: [])
+    monkeypatch.setattr(
+        conversations_router.action_items_db, "delete_action_items_for_conversation", lambda *a, **k: None
+    )
+    monkeypatch.setattr(conversations_router, "delete_privacy_conversation_audio", lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router, "delete_conversation_screen_frames", lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router, "delete_conversation_and_frame_evidence", lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router, "delete_vector", lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router, "delete_transcript_chunk_vectors", lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router, "record_product_event", lambda *a, **k: None)
+
+    response = conversations_router.delete_conversation(
+        CONV_ID,
+        BackgroundTasks(),
+        cascade=True,
+        http_request=MagicMock(),
+        uid=UID,
+    )
+    assert response.status_code == 204
+    assert ("users", UID, "memories", "mem-target") not in db.docs
+    assert "mem-target" not in live_vectors
+    assert ("users", UID, "memories", "mem-other") in db.docs
+    assert ("users", UID, "memories", "mem-manual") in db.docs
+
+    after_contents = {m.id: m.content for m in service.read(UID, limit=20)}
+    assert "mem-target" not in after_contents
+    assert set(after_contents) == {"mem-other", "mem-manual"}
+    after_tool = memory_tools.get_memories_tool.invoke({"limit": 20}, config=config)
+    assert "User dislikes cilantro" not in after_tool
+    assert "User lives in Austin" in after_tool
+    assert "User prefers dark mode" in after_tool
+    assert "User dislikes cilantro" not in memory_tools.search_memories_tool.invoke(
+        {"query": "cilantro", "limit": 5}, config=config
+    )
+    after_desktop_tool = memory_tool_service.get_memories_text(UID, limit=20)
+    assert "User dislikes cilantro" not in after_desktop_tool
+    assert "User lives in Austin" in after_desktop_tool
+    assert "User prefers dark mode" in after_desktop_tool
+
+
+def test_stale_unversioned_source_index_rebuilds_and_retracts_legacy_memory_id_row(monkeypatch):
+    monkeypatch.delenv(msi.ENV, raising=False)
+    db = _FakeDb()
+    db.docs[("users", UID, "memories", "mem-target")] = _legacy_doc(
+        "mem-target", "Old legacy memory", memory_id=CONV_ID
+    )
+    # Pre-fix index has no schema_version and missed legacy memory_id keys.
+    db.docs[("users", UID, "memory_state", msi.DOC)] = {
+        "epoch": 0,
+        "indexed_epoch": 0,
+        "writers": 0,
+        "keys": "",
+        "key_count": 0,
+    }
+    db.update_times[("users", UID, "memory_state", msi.DOC)] = 1
+    db.clock = 1
+    _wire_legacy_history(monkeypatch, db)
+
+    service = service_mod.MemoryService(db_client=db)
+    scans = 0
+    original_all_live = service.history.all_live
+
+    def counting_all_live(uid):
+        nonlocal scans
+        scans += 1
+        return original_all_live(uid)
+
+    matched = msi.retraction_historical_ids(
+        UID,
+        CONV_ID,
+        scan=lambda: counting_all_live(UID),
+        fresh_pages=memories_db.historical_scan_memo_suspended,
+        firestore_client=db,
+    )
+    assert matched == ["mem-target"]
+    assert scans == 1
+
+    rebuilt = db.docs[("users", UID, "memory_state", msi.DOC)]
+    assert rebuilt["schema_version"] == msi.SCHEMA_VERSION
+    assert msi.source_key(CONV_ID) in rebuilt["keys"].split(",")
+
+    # Once rebuilt with the current schema version, unrelated deletes skip the scan.
+    assert (
+        msi.retraction_historical_ids(
+            UID,
+            "unrelated-conv",
+            scan=lambda: counting_all_live(UID),
+            fresh_pages=memories_db.historical_scan_memo_suspended,
+            firestore_client=db,
+        )
+        == []
+    )
+    assert scans == 1
+
+
+def test_retraction_scope_does_not_skip_when_legacy_memory_id_row_exists(monkeypatch):
+    monkeypatch.setenv("MEMORY_MODE", "off")
+    db = _FakeDb()
+    db.docs[("users", UID, "memories", "mem-target")] = _legacy_doc(
+        "mem-target", "Fenced legacy memory", memory_id=CONV_ID
+    )
+    _wire_legacy_history(monkeypatch, db)
+    service = service_mod.MemoryService(db_client=db)
+
+    monkeypatch.setattr(retraction_scope, "fetch_authoritative_product_memory_items_for_source", lambda *a, **k: [])
+    monkeypatch.setattr(retraction_scope, "canonical_commit_epoch", lambda *a, **k: ("missing_state_head",))
+
+    assert CONV_ID in retraction_scope.historical_source_conversation_ids(UID, memory_service=service)
+    assert retraction_scope.source_retraction_is_a_noop(UID, CONV_ID, memory_service=service, db_client=db) is False
+    assert retraction_scope.retraction_can_be_skipped(UID, CONV_ID, memory_service=service, db_client=db) is False
+
+
+def test_retract_conversation_memories_invalidates_prompt_data_cache(monkeypatch):
+    monkeypatch.delenv(msi.ENV, raising=False)
+    db = _FakeDb()
+    db.docs[("users", UID, "memories", "mem-target")] = _legacy_doc(
+        "mem-target", "Cached memory text", memory_id=CONV_ID
+    )
+    _wire_legacy_history(monkeypatch, db)
+    service = service_mod.MemoryService(db_client=db)
+    _stub_canonical_empty(monkeypatch, service)
+
+    cached_memory = MemoryDB(
+        id="mem-target",
+        uid=UID,
+        content="Cached memory text",
+        conversation_id=CONV_ID,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    with llms_memory._prompt_data_cache_lock:
+        llms_memory._prompt_data_cache[UID] = ("Owner", [], [], [cached_memory])
+
+    try:
+        service.retract_conversation_memories(UID, CONV_ID, claim_destructive_gate=False)
+        with llms_memory._prompt_data_cache_lock:
+            assert UID not in llms_memory._prompt_data_cache
+    finally:
+        llms_memory.clear_prompt_data_cache(UID)
+
+
+def _wire_canonical_store(monkeypatch):
+    """Run real canonical replacement transaction logic against an in-memory DB."""
+    from contextlib import nullcontext
+    from database import memory_apply_store as apply_store
+    from tests.unit.fixtures.canonical_memory_fakes import _CollectionRef as _CanonicalCollectionRef
+    from tests.unit.fixtures.canonical_memory_fakes import _FakeDb as _CanonicalFakeDb
+    from tests.unit.fixtures.canonical_memory_fakes import _trusted_account_generation
+    from tests.unit.universal_memory_test_helpers import reset_universal_memory_fixture
+
+    # product_memory_read_service passes direction=DESCENDING when scanning newest first.
+    monkeypatch.setattr(
+        _CanonicalCollectionRef,
+        "order_by",
+        lambda self, field_path, direction=None: _CanonicalCollectionRef(
+            self._db,
+            self.path,
+            filters=self._filters,
+            order_fields=(*self._order_fields, field_path),
+            limit_count=self._limit_count,
+            cursor=self._cursor,
+        ),
+    )
+
+    reset_universal_memory_fixture(monkeypatch)
+    monkeypatch.setattr(
+        canonical_adapter,
+        "read_memory_v3_trusted_account_generation",
+        lambda **_: _trusted_account_generation(),
+    )
+    monkeypatch.setattr(canonical_adapter, "assert_account_deletion_permitted", lambda *a, **k: None)
+    monkeypatch.setattr(canonical_adapter, "destructive_operation_gate", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(canonical_adapter, "purge_canonical_memory_projections", lambda *a, **k: None)
+    monkeypatch.setattr(canonical_adapter, "current_destructive_operation_token", lambda *a, **k: "gate-token")
+    monkeypatch.setattr(apply_store, "assert_no_destructive_operation_transaction", lambda *a, **k: None)
+    monkeypatch.setattr(apply_store, "assert_destructive_operation_transaction", lambda *a, **k: None)
+    monkeypatch.setattr(apply_store, "assert_destructive_gate_still_ours", lambda *a, **k: None)
+
+    raw_txn = apply_store._replace_conversation_source_firestore_transaction
+    txn_fn = getattr(raw_txn, "__wrapped__", raw_txn)
+
+    def _run_local_txn(transaction, *args, **kwargs):
+        transaction._begin()
+        try:
+            result = txn_fn(transaction, *args, **kwargs)
+            transaction._commit()
+            return result
+        except Exception:
+            transaction._rollback()
+            raise
+        finally:
+            transaction._clean_up()
+
+    monkeypatch.setattr(apply_store, "_replace_conversation_source_firestore_transaction", _run_local_txn)
+
+    db = _CanonicalFakeDb(
+        {
+            f"users/{UID}/memory_state/apply_control": MemoryControlState(
+                uid=UID,
+                head_commit_id="head0",
+                account_generation=1,
+                source_generation=1,
+            ).model_dump(mode="json"),
+        }
+    )
+    return db
+
+
+def test_cascade_delete_retracts_both_canonical_and_legacy_copies_for_same_conversation(monkeypatch):
+    from tests.unit.fixtures.canonical_memory_fakes import _sample_memory_payload
+
+    monkeypatch.setenv("MEMORY_MODE", "write")
+    monkeypatch.setenv(msi.ENV, "off")
+    db = _wire_canonical_store(monkeypatch)
+    # Seed a canonical memory sourced from CONV_ID.
+    payload = _sample_memory_payload(uid=UID, conversation_id=CONV_ID, content="User hates cilantro")
+    seeded = canonical_adapter.replace_conversation_sourced_memories(
+        UID,
+        CONV_ID,
+        [payload],
+        db_client=db,
+        empty_set_intent="extraction",
+    )
+    assert len(seeded["committed_memory_ids"]) == 1
+    canonical_id = seeded["committed_memory_ids"][0]
+
+    # Seed a separate legacy historical row linked only via memory_id=CONV_ID.
+    legacy_path = f"users/{UID}/memories/mem-legacy-dup"
+    legacy_row = _legacy_doc("mem-legacy-dup", "User hates cilantro (legacy)", memory_id=CONV_ID)
+    db.docs[legacy_path] = legacy_row
+
+    def _legacy_live(uid, *, limit=100, start_after=None, **k):
+        del limit, k
+        prefix = f"users/{uid}/memories/"
+        rows = [dict(v) for path, v in sorted(db.docs.items()) if path.startswith(prefix) and not v.get("deleted")]
+        if start_after is not None:
+            return [], [], True
+        return rows, [(row["updated_at"], row["id"]) for row in rows], True
+
+    monkeypatch.setattr(memories_db, "scan_memories_updated_at_page", _legacy_live)
+    monkeypatch.setattr(memories_db, "scan_memories_created_at_page", lambda *a, **k: ([], [], True))
+    monkeypatch.setattr(
+        memories_db,
+        "list_memory_updated_or_created_index",
+        lambda uid, limit, offset, **k: _legacy_live(uid)[0][offset : offset + limit],
+    )
+    monkeypatch.setattr(
+        memories_db,
+        "get_memories_by_ids",
+        lambda uid, ids, **k: [
+            dict(db.docs[f"users/{uid}/memories/{mid}"]) for mid in ids if f"users/{uid}/memories/{mid}" in db.docs
+        ],
+    )
+    monkeypatch.setattr(
+        memories_db, "delete_memory", lambda uid, memory_id, **k: db.docs.pop(f"users/{uid}/memories/{memory_id}", None)
+    )
+    monkeypatch.setattr(memories_db, "prepare_memory_for_read", lambda raw, uid: dict(raw))
+    monkeypatch.setattr(service_mod, "delete_memory_vector", lambda uid, memory_id: None)
+    monkeypatch.setattr(service_mod, "_revalidate_explicit_deletion", lambda *a, **k: None)
+    monkeypatch.setattr(service_mod, "_purge_required_canonical_projections", lambda *a, **k: None)
+    monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", lambda *a, **k: None)
+    monkeypatch.setattr(service_mod, "purge_source_replacement_receipts_for_memories", lambda *a, **k: None)
+    monkeypatch.setattr(service_mod, "_delete_historical_privacy_overrides", lambda *a, **k: None)
+
+    service = service_mod.MemoryService(db_client=db)
+    monkeypatch.setattr(service, "_write_historical_overrides", lambda *a, **k: None)
+
+    before_canonical = {m.id for m in canonical_adapter.read_canonical_memories(UID, db_client=db)}
+    before_ids = before_canonical | {m.memory.id for m in service.history.all_live(UID)}
+    assert canonical_id in before_ids
+    assert "mem-legacy-dup" in before_ids
+
+    service.retract_conversation_memories(UID, CONV_ID, claim_destructive_gate=False)
+
+    assert legacy_path not in db.docs
+    canonical_doc = db.docs[f"users/{UID}/memory_items/{canonical_id}"]
+    assert canonical_doc["status"] == MemoryItemStatus.tombstoned.value
+    assert canonical_adapter.read_canonical_memories(UID, db_client=db) == []
+    assert service.history.all_live(UID) == []
+
+
+def test_replace_conversation_sourced_memories_refuses_writes_for_tombstoned_conversation_without_effect_source(
+    monkeypatch,
+):
+    from tests.unit.fixtures.canonical_memory_fakes import _sample_memory_payload
+
+    db = _wire_canonical_store(monkeypatch)
+    db.docs[f"users/{UID}/deleted_conversations/{CONV_ID}"] = {
+        "conversation_id": CONV_ID,
+        "deleted_at": NOW,
+    }
+    payload = _sample_memory_payload(uid=UID, conversation_id=CONV_ID, content="Late post-delete fact")
+
+    with pytest.raises(ConversationEffectSourceChanged):
+        canonical_adapter.replace_conversation_sourced_memories(
+            UID,
+            CONV_ID,
+            [payload],
+            db_client=db,
+            empty_set_intent="extraction",
+            effect_source=None,
+        )
+
+    assert not any(path.startswith(f"users/{UID}/memory_items/") for path in db.docs)
+
+    # Empty retraction on an already-tombstoned conversation must keep working.
+    retracted = canonical_adapter.replace_conversation_sourced_memories(
+        UID,
+        CONV_ID,
+        [],
+        db_client=db,
+        claim_destructive_gate=False,
+    )
+    assert retracted["retracted_memory_ids"] == []
+    assert retracted["committed_memory_ids"] == []
+
+
+def test_extract_memories_canonical_skips_deleted_tombstoned_conversation_when_effect_source_is_none(monkeypatch):
+    from utils.conversations import llm_input_dedupe
+    from utils.conversations import process_conversation as pc
+    from utils.memory import canonical_consolidation
+
+    db = _wire_canonical_store(monkeypatch)
+    db.docs[f"users/{UID}/deleted_conversations/{CONV_ID}"] = {
+        "conversation_id": CONV_ID,
+        "deleted_at": NOW,
+    }
+    conversation = Conversation(
+        id=CONV_ID,
+        sync_content_revision=1,
+        finalization_owner_epoch=1,
+        created_at=NOW,
+        started_at=NOW,
+        finished_at=NOW,
+        source="omi",
+        language="en",
+        structured=Structured(title="Deleted chat"),
+        transcript_segments=[TranscriptSegment(text="I moved to Seattle yesterday.", start=0, end=5, is_user=True)],
+    )
+    candidate = SimpleNamespace(
+        content="User moved to Seattle",
+        category="system",
+        about="user",
+        speaker_label="user",
+        evidence_quotes=["I moved to Seattle yesterday."],
+        risk_flags=[],
+        archive_class=pc.L1MemoryArchiveClass.general,
+        confidence=0.9,
+        model_dump=lambda **kw: {"content": "User moved to Seattle", "category": "system"},
+    )
+    intake_mock = MagicMock()
+    monkeypatch.setattr(canonical_consolidation, "complete_observation_intake", intake_mock)
+    monkeypatch.setattr(pc.users_db, "get_user_language_preference", lambda *_: "en")
+    monkeypatch.setattr(pc.notification_db, "get_user_time_zone", lambda *_: "UTC")
+    monkeypatch.setattr(pc, "get_user_name", lambda *_: "Owner")
+    monkeypatch.setattr(pc, "conversation_known_spellings", lambda *_: "Omi")
+    monkeypatch.setattr(pc, "_stored_meeting_context", lambda *_: None)
+    monkeypatch.setattr(pc, "rich_roster_inputs", lambda *_: (None, False))
+    monkeypatch.setattr(pc, "conversation_transcript_and_speaker_map", lambda *_: ("I moved to Seattle yesterday.", {}))
+    monkeypatch.setattr(pc, "may_attribute_to_owner", lambda *a, **k: True)
+    monkeypatch.setattr(pc, "_rejected_memory_examples_for_l1", lambda *_, **__: ())
+    monkeypatch.setattr(pc, "extract_canonical_l1_memory_candidates", lambda *a, **k: [candidate])
+    monkeypatch.setattr(llm_input_dedupe, "l1_succeeded", lambda *a, **k: False)
+    monkeypatch.setattr(pc, "record_usage", lambda *a, **k: None)
+
+    service = service_mod.MemoryService(db_client=db)
+    monkeypatch.setattr(pc, "MemoryService", lambda db_client=None: service)
+    monkeypatch.setattr(service, "_write_historical_overrides", lambda *a, **k: None)
+    monkeypatch.setattr(memories_db, "get_non_filtered_memories", lambda *a, **k: [])
+    monkeypatch.setattr(memories_db, "scan_memories_updated_at_page", lambda *a, **k: ([], [], True))
+    monkeypatch.setattr(memories_db, "scan_memories_created_at_page", lambda *a, **k: ([], [], True))
+    monkeypatch.setattr(memories_db, "list_memory_updated_or_created_index", lambda *a, **k: [])
+
+    result = pc._extract_memories_canonical(UID, conversation, db_client=db)
+    assert result.count == 0
+    intake_mock.assert_not_called()
+    assert not any(path.startswith(f"users/{UID}/memory_items/") for path in db.docs)
+    assert canonical_adapter.read_canonical_memories(UID, db_client=db) == []
+
+    # Callers that supply effect_source must still see ConversationEffectFenced.
+    effect_source = ConversationEffectSource(CONV_ID, 1, 1)
+    with pytest.raises(ConversationEffectSourceChanged):
+        pc._extract_memories_canonical(UID, conversation, db_client=db, effect_source=effect_source)
+
+
+def _seed_ledger_control(db, *, source_generation: int = 1):
+    db.docs[f"users/{UID}/memory_state/apply_control"] = MemoryControlState(
+        uid=UID,
+        head_commit_id="head0",
+        account_generation=1,
+        source_generation=source_generation,
+        writer_mode=WriterMode.ledger,
+        writer_epoch=1,
+    ).model_dump(mode="json")
+
+
+def test_retract_conversation_sourced_memories_finishes_in_ledger_mode_for_empty_compatibility_and_mixed_items(
+    monkeypatch,
+):
+    from datetime import timedelta
+
+    monkeypatch.setenv("MEMORY_MODE", "write")
+    monkeypatch.setattr(canonical_adapter, "_RETRACT_CONFLICT_BACKOFF_SECONDS", (0.0,))
+    monkeypatch.setattr(canonical_adapter.time, "sleep", lambda *_: None)
+    db = _wire_canonical_store(monkeypatch)
+    _seed_ledger_control(db)
+
+    # Case A: empty canonical retraction in ledger mode (e.g. legacy-only conversation).
+    empty_result = canonical_adapter.retract_conversation_sourced_memories(UID, CONV_ID, db_client=db)
+    assert empty_result["retracted_memory_ids"] == []
+    assert empty_result["source_generation"] == 2
+
+    # Case B: mixed pre-migration compatibility row + knowledge_ledger.v1 row.
+    mixed_conv_id = "conv-ledger-mixed-2"
+    ev_compat = MemoryEvidence(
+        evidence_id="ev-compat",
+        source_type="conversation",
+        source_id=mixed_conv_id,
+        source_version="source_generation:2",
+        conversation_id=mixed_conv_id,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_ledger = MemoryEvidence(
+        evidence_id="ev-ledger",
+        source_type="conversation",
+        source_id=mixed_conv_id,
+        source_version="source_generation:2",
+        conversation_id=mixed_conv_id,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    compat_item = MemoryItem(
+        memory_id="mem-compat",
+        uid=UID,
+        version=1,
+        tier=MemoryTier.short_term,
+        status=MemoryItemStatus.active,
+        processing_state=ProcessingState.processed,
+        content="Pre-migration short-term memory",
+        evidence=[ev_compat],
+        source_state=SourceState.active,
+        captured_at=NOW,
+        updated_at=NOW,
+        expires_at=NOW + timedelta(days=30),
+        ledger_commit_id="commit_1",
+        ledger_sequence=1,
+        source_commit_id="commit_1",
+        source_commit_sequence=1,
+        content_hash=memory_content_hash(content="Pre-migration short-term memory", evidence_ids=["ev-compat"]),
+        account_generation=1,
+        ledger_schema_version=None,
+        sensitivity_labels=[],
+        visibility="private",
+        user_asserted=False,
+    )
+    ledger_item = MemoryItem(
+        memory_id="mem-ledger",
+        uid=UID,
+        version=1,
+        tier=MemoryTier.long_term,
+        status=MemoryItemStatus.active,
+        processing_state=ProcessingState.processed,
+        content="Ledger long-term memory",
+        evidence=[ev_ledger],
+        source_state=SourceState.active,
+        captured_at=NOW,
+        updated_at=NOW,
+        ledger_commit_id="commit_1",
+        ledger_sequence=1,
+        source_commit_id="commit_1",
+        source_commit_sequence=1,
+        content_hash=memory_content_hash(content="Ledger long-term memory", evidence_ids=["ev-ledger"]),
+        account_generation=1,
+        ledger_schema_version="knowledge_ledger.v1",
+        write_reason=LedgerWriteReason.agent_reusable_conclusion,
+        intent_backed=True,
+        sensitivity_labels=[],
+        visibility="private",
+        user_asserted=False,
+    )
+    db.docs[f"users/{UID}/memory_evidence/ev-compat"] = ev_compat.model_dump(mode="json")
+    db.docs[f"users/{UID}/memory_evidence/ev-ledger"] = ev_ledger.model_dump(mode="json")
+    db.docs[f"users/{UID}/memory_items/mem-compat"] = compat_item.model_dump(mode="json")
+    db.docs[f"users/{UID}/memory_items/mem-ledger"] = ledger_item.model_dump(mode="json")
+
+    result = canonical_adapter.retract_conversation_sourced_memories(UID, mixed_conv_id, db_client=db)
+    assert set(result["retracted_memory_ids"]) == {"mem-compat", "mem-ledger"}
+    assert db.docs[f"users/{UID}/memory_items/mem-compat"]["status"] == MemoryItemStatus.tombstoned.value
+    assert db.docs[f"users/{UID}/memory_items/mem-ledger"]["status"] == MemoryItemStatus.tombstoned.value
+    assert canonical_adapter.read_canonical_memories(UID, db_client=db) == []
+
+
+def test_retract_conversation_sourced_memories_retracts_multi_conversation_merged_item_and_reactivates_survivor(
+    monkeypatch,
+):
+    monkeypatch.setenv("MEMORY_MODE", "write")
+    monkeypatch.setattr(canonical_adapter, "_RETRACT_CONFLICT_BACKOFF_SECONDS", (0.0,))
+    monkeypatch.setattr(canonical_adapter.time, "sleep", lambda *_: None)
+    db = _wire_canonical_store(monkeypatch)
+    _seed_ledger_control(db)
+
+    ev_a = MemoryEvidence(
+        evidence_id="ev-a",
+        source_type="conversation",
+        source_id=CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_b = MemoryEvidence(
+        evidence_id="ev-b",
+        source_type="conversation",
+        source_id=OTHER_CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=OTHER_CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_agent = MemoryEvidence(
+        evidence_id="ev-agent",
+        source_type="agent_conclusion",
+        source_id="mem-a",
+        source_version="v1",
+        conversation_id=None,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    plan_a = PromotionGraphPlan(subject_entity_id="user", predicate="dislikes", arguments={"item": "cilantro"})
+    plan_b = PromotionGraphPlan(subject_entity_id="user", predicate="lives_in", arguments={"city": "Austin"})
+    mem_a = MemoryItem(
+        memory_id="mem-a",
+        uid=UID,
+        version=1,
+        tier=MemoryTier.long_term,
+        status=MemoryItemStatus.superseded,
+        processing_state=ProcessingState.processed,
+        content="User dislikes cilantro",
+        evidence=[ev_a],
+        source_state=SourceState.active,
+        captured_at=NOW,
+        updated_at=NOW,
+        ledger_commit_id="commit_1",
+        ledger_sequence=1,
+        source_commit_id="commit_1",
+        source_commit_sequence=1,
+        content_hash=memory_content_hash(content="User dislikes cilantro", evidence_ids=["ev-a"]),
+        account_generation=1,
+        ledger_schema_version="knowledge_ledger.v1",
+        write_reason=LedgerWriteReason.agent_reusable_conclusion,
+        intent_backed=True,
+        canonical_memory_id="mem-merged",
+        superseded_by="mem-merged",
+        promotion={"graph_plan": plan_a.model_dump(mode="json")},
+        sensitivity_labels=[],
+        visibility="private",
+        user_asserted=False,
+    )
+    mem_b = MemoryItem(
+        memory_id="mem-b",
+        uid=UID,
+        version=1,
+        tier=MemoryTier.long_term,
+        status=MemoryItemStatus.superseded,
+        processing_state=ProcessingState.processed,
+        content="User lives in Austin",
+        evidence=[ev_b],
+        source_state=SourceState.active,
+        captured_at=NOW,
+        updated_at=NOW,
+        ledger_commit_id="commit_1",
+        ledger_sequence=1,
+        source_commit_id="commit_1",
+        source_commit_sequence=1,
+        content_hash=memory_content_hash(content="User lives in Austin", evidence_ids=["ev-b"]),
+        account_generation=1,
+        ledger_schema_version="knowledge_ledger.v1",
+        write_reason=LedgerWriteReason.agent_reusable_conclusion,
+        intent_backed=True,
+        canonical_memory_id="mem-merged",
+        superseded_by="mem-merged",
+        promotion={"graph_plan": plan_b.model_dump(mode="json")},
+        sensitivity_labels=[],
+        visibility="private",
+        user_asserted=False,
+    )
+    mem_merged = MemoryItem(
+        memory_id="mem-merged",
+        uid=UID,
+        version=1,
+        tier=MemoryTier.long_term,
+        status=MemoryItemStatus.active,
+        processing_state=ProcessingState.processed,
+        content="User dislikes cilantro and lives in Austin",
+        evidence=[ev_agent, ev_a, ev_b],
+        source_state=SourceState.active,
+        captured_at=NOW,
+        updated_at=NOW,
+        ledger_commit_id="commit_2",
+        ledger_sequence=2,
+        source_commit_id="commit_2",
+        source_commit_sequence=2,
+        content_hash=memory_content_hash(
+            content="User dislikes cilantro and lives in Austin",
+            evidence_ids=["ev-agent", "ev-a", "ev-b"],
+        ),
+        account_generation=1,
+        ledger_schema_version="knowledge_ledger.v1",
+        write_reason=LedgerWriteReason.agent_reusable_conclusion,
+        intent_backed=True,
+        sensitivity_labels=[],
+        visibility="private",
+        user_asserted=False,
+    )
+    for ev in (ev_a, ev_b, ev_agent):
+        db.docs[f"users/{UID}/memory_evidence/{ev.evidence_id}"] = ev.model_dump(mode="json")
+    for item in (mem_a, mem_b, mem_merged):
+        db.docs[f"users/{UID}/memory_items/{item.memory_id}"] = item.model_dump(mode="json")
+
+    result = canonical_adapter.retract_conversation_sourced_memories(UID, CONV_ID, db_client=db)
+
+    assert set(result["retracted_memory_ids"]) == {"mem-a", "mem-merged"}
+    assert result["reactivated_memory_ids"] == ["mem-b"]
+    assert db.docs[f"users/{UID}/memory_items/mem-merged"]["status"] == "tombstoned"
+    assert db.docs[f"users/{UID}/memory_items/mem-a"]["status"] == "tombstoned"
+    assert db.docs[f"users/{UID}/memory_items/mem-b"]["status"] == "active"
+    assert db.docs[f"users/{UID}/memory_evidence/ev-a"]["source_state"] == "tombstoned"
+    assert db.docs[f"users/{UID}/memory_evidence/ev-agent"]["source_state"] == "tombstoned"
+    assert db.docs[f"users/{UID}/memory_evidence/ev-b"]["source_state"] == "active"
+    assert [m.content for m in canonical_adapter.read_canonical_memories(UID, db_client=db)] == ["User lives in Austin"]
