@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/devtail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change) (doc, error) {
@@ -64,10 +65,18 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 }
 
 func tombstoneConversation(tx *docstore.Tx, ref, tomb docstore.Ref, row doc, id, op string, now time.Time) error {
+	parts, err := transcriptparts.Children(tx, ref)
+	if err != nil {
+		return err
+	}
 	payload := docstore.ConversationTombstone(id, row, now)
 	payload["cleanup_pending"] = op
 	payload["client_session_id"] = nested(row, "external_data")["from_segments_client_session_id"]
 	if err := tx.Create(tomb, payload); err != nil {
+		return err
+	}
+	// Transcript parts, live or retired, go with the conversation in the same commit.
+	if err := transcriptparts.Erase(tx, parts); err != nil {
 		return err
 	}
 	return tx.Delete(ref)
