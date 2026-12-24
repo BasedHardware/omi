@@ -207,6 +207,7 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(git("branch", "--show-current"), b"main\n")
 
 
+@unittest.skipIf(os.name == "nt", "the dispatch lock needs fcntl")
 class DispatchTest(unittest.TestCase):
     A = "release/ota-" + "a" * 12 + "-" + "1" * 12
     B = "release/ota-" + "b" * 12 + "-" + "2" * 12
@@ -231,6 +232,9 @@ class DispatchTest(unittest.TestCase):
     # The clock the script reads: sleeping lets GitHub catch up.
     def monotonic(self):
         return self.clock
+
+    def time(self):
+        return 1_000_000 + self.clock
 
     def sleep(self, seconds):
         self.clock += seconds
@@ -302,9 +306,46 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual((self.posts, self.clock), ([], 300))
 
     def test_an_unlisted_run_is_reported_and_not_dispatched_twice(self):
-        with patch.object(self, "sleep", lambda seconds: None), self.assertRaisesRegex(ValueError, "do not dispatch again"):
-            dispatch(self.A)
+        with patch.object(self, "sleep", lambda seconds: None):
+            with self.assertRaisesRegex(ValueError, "Look for it before dispatching again"):
+                dispatch(self.A)
+            # The next caller has the lock but still finds the slot taken.
+            for branch in (self.A, self.B):
+                with self.assertRaisesRegex(ValueError, "GitHub has not listed"):
+                    dispatch(branch)
         self.assertEqual(self.posts, [self.A])
+        # If no run ever appeared, the slot frees itself.
+        self.pending = []
+        self.clock += 600
+        self.assertEqual(dispatch(self.B)["branch"], self.B)
+
+    def failing_post(self, message, *, accepted):
+        def gh_api(*args):
+            if "POST" not in args:
+                return self.gh_api(*args)
+            if accepted:
+                self.gh_api(*args)
+            raise subprocess.CalledProcessError(1, "gh", stderr=message)
+
+        return patch.object(prepare_mobile_patch, "gh_api", gh_api)
+
+    def test_a_lost_reply_to_an_accepted_dispatch_still_finds_the_run(self):
+        with self.failing_post(b"gh: Server Error (HTTP 502)", accepted=True):
+            self.assertEqual(dispatch(self.A)["run"], "run/1")
+        self.assertEqual(self.posts, [self.A])
+
+    def test_a_lost_reply_without_a_run_keeps_the_slot_taken(self):
+        with self.failing_post(b"connection reset by peer", accepted=False):
+            with self.assertRaisesRegex(ValueError, "Look for it before dispatching again"):
+                dispatch(self.A)
+        with self.assertRaisesRegex(ValueError, "GitHub has not listed"):
+            dispatch(self.A)
+
+    def test_a_refused_dispatch_leaves_the_slot_free(self):
+        with self.failing_post(b"gh: No ref found (HTTP 422)", accepted=False):
+            with self.assertRaises(subprocess.CalledProcessError):
+                dispatch(self.A)
+        self.assertEqual(dispatch(self.B)["branch"], self.B)
 
     def test_a_failed_read_after_dispatch_does_not_hide_the_run(self):
         answer = self.gh_api

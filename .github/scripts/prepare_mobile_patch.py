@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -135,7 +134,10 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
 
 REPOSITORY = "BasedHardware/omi"
 WORKFLOW_API = f"repos/{REPOSITORY}/actions/workflows/mobile-app-checks.yml"
+# Locked while a dispatch is in progress. It holds the time of a dispatch whose
+# run GitHub has not listed yet, which keeps the slot taken for UNLISTED_SECONDS.
 DISPATCH_LOCK = Path.home() / ".cache/omi/ota-rehearsal.lock"
+UNLISTED_SECONDS = 600
 
 
 def gh_api(*args: str) -> bytes:
@@ -157,12 +159,14 @@ def dispatch(branch: str, *, wait_minutes: float = 0) -> dict:
     this host. A dispatch from another host or straight from GitHub is seen only
     once its run is listed.
     """
+    import fcntl  # Not on Windows, where building a candidate still works.
+
     if not re.fullmatch(r"release/ota-[0-9a-f]{12}-[0-9a-f]{12}", branch):
         raise ValueError("Expected a release/ota-* branch made by --create-branch")
     DISPATCH_LOCK.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + wait_minutes * 60
     while True:
-        with DISPATCH_LOCK.open("a") as lock:
+        with DISPATCH_LOCK.open("a+") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -170,9 +174,23 @@ def dispatch(branch: str, *, wait_minutes: float = 0) -> dict:
             else:
                 known = rehearsals()
                 active = [run["html_url"] for run in known if run["status"] != "completed"]
+                lock.seek(0)
+                if time.time() - float(lock.read() or 0) < UNLISTED_SECONDS:
+                    active.append("a recent dispatch from this host that GitHub has not listed")
                 if not active:
-                    gh_api("-X", "POST", f"{WORKFLOW_API}/dispatches", "-f", f"ref={branch}")
-                    return _started(branch, {run["id"] for run in known})
+                    lock.truncate(0)
+                    lock.write(str(time.time()))
+                    lock.flush()
+                    try:
+                        gh_api("-X", "POST", f"{WORKFLOW_API}/dispatches", "-f", f"ref={branch}")
+                    except subprocess.CalledProcessError as exc:
+                        if b"(HTTP 4" in (exc.stderr or b""):
+                            lock.truncate(0)  # GitHub refused it, so no run exists.
+                            raise
+                        # Any other failure can follow an accepted dispatch: look for the run.
+                    started = _started(branch, {run["id"] for run in known})
+                    lock.truncate(0)
+                    return started
                 holder = ", ".join(active)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -188,11 +206,14 @@ def _started(branch: str, known: set[int]) -> dict:
         try:
             listed = rehearsals()
         except subprocess.CalledProcessError:
-            continue  # The dispatch went through; a failed read must not hide that.
+            continue  # The run may exist; a failed read must not hide that.
         for run in listed:
             if run["id"] not in known and run["head_branch"] == branch:
                 return {"branch": branch, "commit": run["head_sha"], "run": run["html_url"]}
-    raise ValueError(f"{branch} was dispatched but its run is not listed yet. Look for it; do not dispatch again")
+    raise ValueError(
+        f"GitHub may have started {branch}, but its run is not listed yet. Look for it before dispatching again; "
+        f"this host refuses for {UNLISTED_SECONDS // 60} minutes"
+    )
 
 
 if __name__ == "__main__":
