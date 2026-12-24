@@ -53,6 +53,14 @@ before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
 metrics on both platforms and defaults to 12 hours per published stage.
 Use positive whole hours. Removing overrides restores the defaults.
 
+To hold one approved iOS build before rollout, set repository variable
+`IOS_PENDING_RELEASE_HOLD` to its exact `X.Y.Z/build` (for example `1.0.621/1926`)
+before the run queues. Confirm `ios=hold (operator hold on approved X.Y.Z/build)`
+in the train summary once admission passes. Only a matching approved build
+stops before phase attachment and release. Android, TestFlight, App Review
+and active rollouts keep their usual checks. Delete the variable to restore
+normal admission on the next run. It is unset by default.
+
 ### Urgent iOS fix and optional must-have notice
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
