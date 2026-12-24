@@ -230,14 +230,15 @@ def test_due_record_page_keeps_available_at_order_and_accepts_larger_batch(state
 @pytest.mark.parametrize(
     'above,reads', [(None, ['record_recovery_waiting', 'record_pending']), (0, ['record_pending'])]
 )
-def test_due_records_keeps_the_page_bounds_and_promotes_only_on_the_first_read(above, reads):
+def test_due_records_keeps_the_page_bounds_and_promotes_only_on_the_first_read(monkeypatch, above, reads):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     query = Mock()
     for step in ('collection', 'where', 'order_by', 'limit'):
         getattr(query, step).return_value = query
     row = Mock(id='synthetic')
     row.to_dict.return_value = {'available_at': 0}
     query.stream.side_effect = [[]] * (len(reads) - 1) + [[row]]
-    store = FirestoreStore('batch_pipeline_test_live', firestore_client=query)
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=query)
     assert store.due_records(1000, 999, above=above) == [('synthetic', 0)]
     states = [request.args[2] for request in query.where.call_args_list if request.args[0] == 'state']
     assert states == reads
