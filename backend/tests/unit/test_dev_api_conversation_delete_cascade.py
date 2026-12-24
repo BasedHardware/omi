@@ -304,6 +304,11 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
+def _bind_attrs(monkeypatch, bindings):
+    for entry in bindings:
+        monkeypatch.setattr(*entry)
+
+
 def _seed_two_conversations(monkeypatch):
     import database._client as db_client_module
     import utils.memory.atom_keyword_index as atom_keyword_index
@@ -311,10 +316,15 @@ def _seed_two_conversations(monkeypatch):
     from utils.retrieval.tool_services import memories as memories_tool
 
     reset_universal_memory_fixture(monkeypatch)
-    monkeypatch.setattr(atom_keyword_index, 'delete_atom_keyword_doc', lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(
-        'utils.memory.canonical_memory_adapter.read_memory_v3_trusted_account_generation',
-        lambda **_: SimpleNamespace(account_generation=1, head_commit_id='head0', read_error_reason=None),
+    _bind_attrs(
+        monkeypatch,
+        [
+            (atom_keyword_index, 'delete_atom_keyword_doc', lambda *_args, **_kwargs: True),
+            (
+                'utils.memory.canonical_memory_adapter.read_memory_v3_trusted_account_generation',
+                lambda **_: SimpleNamespace(account_generation=1, head_commit_id='head0', read_error_reason=None),
+            ),
+        ],
     )
 
     db = _FakeDb(
@@ -332,59 +342,58 @@ def _seed_two_conversations(monkeypatch):
     write_canonical_extraction_memory(UID, _memory_payload('conv-a', FACT_A), db_client=db)
     write_canonical_extraction_memory(UID, _memory_payload('conv-b', FACT_B), db_client=db)
 
-    monkeypatch.setattr(db_client_module, 'db', db)
-    monkeypatch.setattr(memory_service_module, 'destructive_operation_gate', lambda *a, **k: nullcontext('tok'))
-    monkeypatch.setattr(
-        'utils.memory.retraction_scope.canonical_intake_is_fenced',
-        lambda: False,
+    _bind_attrs(
+        monkeypatch,
+        [
+            (db_client_module, 'db', db),
+            (memory_service_module, 'destructive_operation_gate', lambda *a, **k: nullcontext('tok')),
+            ('utils.memory.retraction_scope.canonical_intake_is_fenced', lambda: False),
+            ('database.memory_source_index.retraction_historical_ids', lambda *_a, **_kw: []),
+            (
+                conversations_db,
+                'get_conversation',
+                lambda uid, cid, **kw: db.docs.get(f'users/{uid}/conversations/{cid}'),
+            ),
+            (
+                conversations_db,
+                'get_conversation_raw_snapshot',
+                lambda uid, cid, **kw: db.docs.get(f'users/{uid}/conversations/{cid}'),
+            ),
+            (
+                dev_routes.conversation_tombstones,
+                'is_deleted',
+                lambda uid, cid: f'users/{uid}/deleted_conversations/{cid}' in db.docs,
+            ),
+            (
+                dev_routes.conversation_tombstones,
+                'record_deletion',
+                lambda uid, cid: db.docs.__setitem__(f'users/{uid}/deleted_conversations/{cid}', {'id': cid}),
+            ),
+            ('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext()),
+            ('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock()),
+            ('utils.other.storage.delete_privacy_conversation_audio', MagicMock()),
+            ('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock()),
+            (
+                'services.conversation_frame_evidence.delete_conversation_and_frame_evidence',
+                lambda uid, cid: db.docs.pop(f'users/{uid}/conversations/{cid}', None),
+            ),
+            (dev_routes.vector_db, 'delete_vector', MagicMock()),
+            (dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock()),
+        ],
     )
-    monkeypatch.setattr(
-        'database.memory_source_index.retraction_historical_ids',
-        lambda *_a, **_kw: [],
-    )
-    monkeypatch.setattr(
-        conversations_db,
-        'get_conversation',
-        lambda uid, cid, **kw: db.docs.get(f'users/{uid}/conversations/{cid}'),
-    )
-    monkeypatch.setattr(
-        conversations_db,
-        'get_conversation_raw_snapshot',
-        lambda uid, cid, **kw: db.docs.get(f'users/{uid}/conversations/{cid}'),
-    )
-    monkeypatch.setattr(
-        dev_routes.conversation_tombstones,
-        'is_deleted',
-        lambda uid, cid: f'users/{uid}/deleted_conversations/{cid}' in db.docs,
-    )
-    monkeypatch.setattr(
-        dev_routes.conversation_tombstones,
-        'record_deletion',
-        lambda uid, cid: db.docs.__setitem__(f'users/{uid}/deleted_conversations/{cid}', {'id': cid}),
-    )
-    monkeypatch.setattr('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext())
-    monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
-    monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', MagicMock())
-    monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
-    monkeypatch.setattr(
-        'services.conversation_frame_evidence.delete_conversation_and_frame_evidence',
-        lambda uid, cid: db.docs.pop(f'users/{uid}/conversations/{cid}', None),
-    )
-    monkeypatch.setattr(dev_routes.vector_db, 'delete_vector', MagicMock())
-    monkeypatch.setattr(dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock())
 
     monkeypatch.setitem(sys.modules, 'utils.user_clock', SimpleNamespace(clock_for_uid=lambda uid: DisplayClock.utc()))
     monkeypatch.setitem(
         sys.modules, 'utils.retrieval.tool_services.conversations', SimpleNamespace(parse_iso_date=None)
     )
-    monkeypatch.setattr(memories_tool, 'firestore_db', db)
+    _bind_attrs(monkeypatch, [(memories_tool, 'firestore_db', db)])
 
     def make_reader_service(db_client):
         svc = MemoryService(db_client=db_client)
         svc.history.read = lambda *a, **kw: []
         return svc
 
-    monkeypatch.setattr(memories_tool, 'MemoryService', make_reader_service)
+    _bind_attrs(monkeypatch, [(memories_tool, 'MemoryService', make_reader_service)])
 
     def read_facts() -> list[str]:
         text = memories_tool.get_memories_text(UID, now=datetime(2026, 6, 2, tzinfo=timezone.utc))
@@ -397,7 +406,7 @@ def _seed_two_conversations(monkeypatch):
 @pytest.mark.parametrize('query', ['', '?cascade=false'])
 def test_dev_delete_default_keeps_derived_memories(monkeypatch, query):
     db, read_facts = _seed_two_conversations(monkeypatch)
-    monkeypatch.setattr('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext())
+    _bind_attrs(monkeypatch, [('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext())])
     assert read_facts() == [FACT_A, FACT_B]
 
     with _client() as client:
@@ -428,7 +437,7 @@ def test_dev_delete_cascade_retracts_only_deleted_conversation_memory(monkeypatc
             gate_events.append(('exit', kind))
             active_gate.pop()
 
-    monkeypatch.setattr('database.legal_holds.destructive_operation_gate', track_gate)
+    _bind_attrs(monkeypatch, [('database.legal_holds.destructive_operation_gate', track_gate)])
     assert read_facts() == [FACT_A, FACT_B]
 
     with _client() as client:
@@ -449,23 +458,33 @@ def test_dev_delete_cascade_retracts_only_deleted_conversation_memory(monkeypatc
 
 
 def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monkeypatch):
-    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid, **kw: {'id': cid})
-    monkeypatch.setattr(dev_routes.conversation_tombstones, 'record_deletion', MagicMock())
-    monkeypatch.setattr('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext())
-    monkeypatch.setattr('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext())
-    monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
-    monkeypatch.setattr('utils.memory.retraction_scope.retraction_can_be_skipped', lambda *a, **kw: False)
-    monkeypatch.setattr(
-        MemoryService,
-        'retract_conversation_memories',
-        MagicMock(side_effect=ConversationReplacementConflictError('cas conflict')),
+    _bind_attrs(
+        monkeypatch,
+        [
+            (conversations_db, 'get_conversation', lambda uid, cid, **kw: {'id': cid}),
+            (dev_routes.conversation_tombstones, 'record_deletion', MagicMock()),
+            ('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext()),
+            ('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext()),
+            ('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock()),
+            ('utils.memory.retraction_scope.retraction_can_be_skipped', lambda *a, **kw: False),
+            (
+                MemoryService,
+                'retract_conversation_memories',
+                MagicMock(side_effect=ConversationReplacementConflictError('cas conflict')),
+            ),
+        ],
     )
     mock_audio = MagicMock()
     mock_frames = MagicMock()
     mock_evidence = MagicMock()
-    monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', mock_audio)
-    monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', mock_frames)
-    monkeypatch.setattr('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence)
+    _bind_attrs(
+        monkeypatch,
+        [
+            ('utils.other.storage.delete_privacy_conversation_audio', mock_audio),
+            ('utils.screen_frames.store.delete_conversation_screen_frames', mock_frames),
+            ('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence),
+        ],
+    )
 
     with _client() as client:
         resp = client.delete('/v1/dev/user/conversations/conv-1?cascade=true')
@@ -483,15 +502,20 @@ def test_dev_delete_cascade_legal_hold_returns_409_without_tombstone_or_retracti
         raise LegalHoldActive('active hold')
         yield
 
-    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid, **kw: {'id': cid})
+    _bind_attrs(monkeypatch, [(conversations_db, 'get_conversation', lambda uid, cid, **kw: {'id': cid})])
     mock_record = MagicMock()
     mock_retract = MagicMock()
     mock_evidence = MagicMock()
-    monkeypatch.setattr(dev_routes.conversation_tombstones, 'record_deletion', mock_record)
-    monkeypatch.setattr('database.legal_holds.destructive_operation_gate', held_gate)
-    monkeypatch.setattr('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext())
-    monkeypatch.setattr(MemoryService, 'retract_conversation_memories', mock_retract)
-    monkeypatch.setattr('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence)
+    _bind_attrs(
+        monkeypatch,
+        [
+            (dev_routes.conversation_tombstones, 'record_deletion', mock_record),
+            ('database.legal_holds.destructive_operation_gate', held_gate),
+            ('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext()),
+            (MemoryService, 'retract_conversation_memories', mock_retract),
+            ('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence),
+        ],
+    )
 
     with _client() as client:
         resp = client.delete('/v1/dev/user/conversations/conv-1?cascade=true')
@@ -504,21 +528,26 @@ def test_dev_delete_cascade_legal_hold_returns_409_without_tombstone_or_retracti
 
 
 def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
-    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid, **kw: {'id': cid})
+    _bind_attrs(monkeypatch, [(conversations_db, 'get_conversation', lambda uid, cid, **kw: {'id': cid})])
     mock_record = MagicMock()
     mock_retract = MagicMock()
     mock_evidence = MagicMock()
-    monkeypatch.setattr(dev_routes.conversation_tombstones, 'record_deletion', mock_record)
-    monkeypatch.setattr('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext())
-    monkeypatch.setattr('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext())
-    monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
-    monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', MagicMock())
-    monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
-    monkeypatch.setattr('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence)
-    monkeypatch.setattr('utils.memory.retraction_scope.retraction_can_be_skipped', lambda *a, **kw: True)
-    monkeypatch.setattr(MemoryService, 'retract_conversation_memories', mock_retract)
-    monkeypatch.setattr(dev_routes.vector_db, 'delete_vector', MagicMock())
-    monkeypatch.setattr(dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock())
+    _bind_attrs(
+        monkeypatch,
+        [
+            (dev_routes.conversation_tombstones, 'record_deletion', mock_record),
+            ('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext()),
+            ('utils.conversations.deletion_batch_purge.deferred_batch_purges', lambda uid: nullcontext()),
+            ('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock()),
+            ('utils.other.storage.delete_privacy_conversation_audio', MagicMock()),
+            ('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock()),
+            ('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence),
+            ('utils.memory.retraction_scope.retraction_can_be_skipped', lambda *a, **kw: True),
+            (MemoryService, 'retract_conversation_memories', mock_retract),
+            (dev_routes.vector_db, 'delete_vector', MagicMock()),
+            (dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock()),
+        ],
+    )
 
     with _client() as client:
         resp = client.delete('/v1/dev/user/conversations/conv-1?cascade=true')
