@@ -32,7 +32,8 @@ class Bucket:
     name = holds.DEFAULT_SYNCING_LOCAL_BUCKET
 
     def __init__(self):
-        self.files, self.refuse_patch, self.on_upload, self.on_patch = {}, None, lambda: None, lambda: None
+        self.files, self.refuse_patch, self.refuse_delete = {}, None, None
+        self.on_upload = self.on_patch = lambda: None
 
     def blob(self, name):
         return Blob(self, name)
@@ -99,6 +100,8 @@ class Blob:
         self._load(version)
 
     def delete(self, if_generation_match, if_metageneration_match, timeout, retry):
+        if self.bucket.refuse_delete:
+            raise self.bucket.refuse_delete
         version = self.bucket.live(self.name)
         if (version.generation, version.metageneration) != (if_generation_match, if_metageneration_match):
             raise PreconditionFailed('changed')
@@ -324,9 +327,9 @@ def test_a_hold_placed_after_the_gate_ran_out_keeps_the_file(world, name, monkey
     assert version.temporary_hold == (step == 'carries_legal_hold') and counted('hold') == before + 1
 
 
-def test_a_change_between_reading_and_erasing_is_retried(world, name, monkeypatch):
+def test_a_change_between_reading_and_erasing_is_retried(world, name):
     receipt = upload(name)
-    monkeypatch.setattr(Blob, 'delete', MagicMock(side_effect=PreconditionFailed('metageneration')))
+    world.refuse_delete = PreconditionFailed('metageneration')
     before = counted('busy')
     erase(name, receipt)
     assert counted('busy') == before + 1 and len(world.stored(name)) == 1
@@ -352,8 +355,8 @@ def test_the_same_client_file_name_can_be_sent_twice_under_a_hold(world):
 
 
 def test_an_unreadable_hold_fails_neither_the_upload_nor_the_file(world, name, monkeypatch):
-    read = legal_holds.read_legal_hold
-    monkeypatch.setattr(legal_holds, 'read_legal_hold', MagicMock(side_effect=ServiceUnavailable('down')))
+    read, unreadable = legal_holds.read_legal_hold, MagicMock(side_effect=ServiceUnavailable('down'))
+    monkeypatch.setattr(legal_holds, 'read_legal_hold', unreadable)
     before = counted('unverified')
     receipt = upload(name)
     assert counted('unverified') == before + 1
@@ -364,7 +367,7 @@ def test_an_unreadable_hold_fails_neither_the_upload_nor_the_file(world, name, m
     retry, delay = world.later.call_args.args
     assert delay == storage.SYNCING_TEMPORAL_DELETE_DELAY_SECONDS == 480
 
-    monkeypatch.setattr(legal_holds, 'read_legal_hold', read)
+    unreadable.side_effect = read
     storage.delete_syncing_temporal_file(retry)
     assert world.stored(name) == []
 
@@ -410,13 +413,13 @@ def test_a_refused_protection_is_counted_and_the_erase_protects_instead(world, n
 
 
 @pytest.mark.parametrize('seen_first', [True, False])
-def test_a_storage_refusal_for_another_hold_stays_quiet(world, name, seen_first, monkeypatch):
+def test_a_storage_refusal_for_another_hold_stays_quiet(world, name, seen_first):
     receipt = upload(name)
     before = counted('hold')
     if seen_first:
         world.stored(name)[0].temporary_hold = True  # An operator's own hold, with no marker of ours.
     else:
-        monkeypatch.setattr(Blob, 'delete', MagicMock(side_effect=HELD))
+        world.refuse_delete = HELD
     erase(name, receipt)
     assert len(world.stored(name)) == 1 and counted('hold') == before + 1
     world.later.assert_not_called()
