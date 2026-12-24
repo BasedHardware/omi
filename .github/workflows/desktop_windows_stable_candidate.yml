@@ -21,13 +21,13 @@ jobs:
         shell: pwsh
     env:
       # Separate, reviewed hotfix tree. Never build the current desktop app here.
-      CANDIDATE_SHA: abc095ff0e8a9cf186e64392e86ff655e9e608ad
+      CANDIDATE_SHA: ae593a1c337ca440d3685ffe800fe0670d521605
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.CANDIDATE_SHA }}
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
@@ -40,7 +40,7 @@ jobs:
       - name: Check the reviewed base and select the production profile
         run: |
           if ((git rev-parse HEAD) -ne $env:CANDIDATE_SHA) { throw 'Unexpected candidate SHA' }
-          if ((git rev-parse 'HEAD~4') -ne '0f70bada12fe3d8f91151c84177a1949a2d8e44d') { throw 'Unexpected Windows base' }
+          if ((git rev-parse 'HEAD~5') -ne '0f70bada12fe3d8f91151c84177a1949a2d8e44d') { throw 'Unexpected Windows base' }
           Copy-Item .env.example .env
           if (!(Select-String -Quiet -Path .env -Pattern '^VITE_OMI_API_BASE=https://api\.omi\.me$')) {
             throw 'Expected production API'
