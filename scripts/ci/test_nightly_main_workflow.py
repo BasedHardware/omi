@@ -114,7 +114,10 @@ PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 # Release Eligibility runs on pull requests only to report its required check
 # (the job is skipped there); every main push already runs its verdict.
 PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml", "release-eligibility.yml"}
-NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
+NIGHTLY_ONLY_WORKFLOWS = {
+    "backend-slow-timing-tests.yml", "backend-checks.yml", "openapi-contract.yml",
+    "desktop-backend-contracts.yml", "runtime_image_contracts.yml",
+}
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
 REMOVED_NIGHTLY_JOBS = {
