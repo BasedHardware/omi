@@ -4040,7 +4040,7 @@ environments:
             source: environment
           LIVE_AUDIO_HOLD_ENABLED:
             source: literal
-            value: 'false'
+            value: 'true'
           BATCH_FINAL_PASS_ENABLED:
             source: literal
             value: 'false'
