@@ -37,13 +37,19 @@ const synced = {
   id: 'local',
   kind: 'recording',
   transcript: 'hi',
-  startedAt: 1000,
-  endedAt: 2000,
+  startedAt: Date.parse(empty.started_at),
+  endedAt: Date.parse(empty.finished_at),
   syncState: 'done',
   cloudId: 'cloud',
   segments: [{ text: 'hi' }]
 }
-const spoken = { ...empty, transcript_segments: [{ text: 'hi' }] }
+const spoken = {
+  ...empty,
+  source: 'desktop',
+  client_platform: 'windows',
+  external_data: { from_segments_client_session_id: 'local' },
+  transcript_segments: [{ text: 'hi' }]
+}
 const junk = {
   id: 'memory',
   content: 'Uses Warp',
@@ -59,6 +65,7 @@ const response = (data: unknown, headers: Record<string, string> = {}) => ({
 })
 const localDelete = vi.fn()
 const listLocals = vi.fn()
+const getLocal = vi.fn()
 const list = vi.fn()
 const detail = vi.fn()
 const memories = vi.fn()
@@ -70,8 +77,13 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'log').mockImplementation(() => {})
-  vi.stubGlobal('omi', { listLocalConversations: listLocals, deleteLocalConversation: localDelete })
+  vi.stubGlobal('omi', {
+    listLocalConversations: listLocals,
+    getLocalConversation: getLocal,
+    deleteLocalConversation: localDelete
+  })
   listLocals.mockResolvedValue([])
+  getLocal.mockResolvedValue(synced)
   list.mockResolvedValue(response([empty]))
   detail.mockResolvedValue(response(empty))
   memories.mockResolvedValue(response([]))
@@ -123,6 +135,19 @@ it.each([
   { finished_at: 'invalid' },
   { record_audio_partial: { reason: 'budget_limit' } },
   { capture_coverage: 'incomplete' },
+  { capture_coverage: 'unknown' },
+  { capture_coverage: 'future' },
+  { home_step: 'transcribing' },
+  { home_step: 'writing_notes' },
+  { home_step: 'future' },
+  { recording_pieces: {} },
+  { user_corrections: {} },
+  { excluded_speakers: '' },
+  { recording: 0 },
+  { summary_retryable: '' },
+  { processing_state: '' },
+  { transcription_wait: false },
+  { structured: { ...empty.structured, note_claims: {} } },
   { transcript_segments: undefined },
   { processing_state: 'local_pending' },
   { transcription_admission: 'processing' },
@@ -167,6 +192,7 @@ it.each([
   response([]),
   response([empty], { 'X-Omi-List-Truncated': 'true' }),
   response([empty], { 'x-omi-has-more': 'true' }),
+  response([empty], { 'X-Omi-Has-More': ' True ' }),
   { ...response([empty]), status: 206 }
 ])('does no cleanup after a failed or incomplete conversation read %j', async (result) => {
   if (result) list.mockResolvedValue(result)
@@ -266,3 +292,66 @@ it('fences both automatic delete requests when the Firebase session changes', as
   session.currentUser = { uid: 'other' }
   for (const [, config] of api.delete.mock.calls) expect(config.__canSend()).toBe(false)
 })
+
+it.each([
+  { external_data: { from_segments_client_session_id: 'another' } },
+  { external_data: null },
+  { source: 'phone' },
+  { started_at: empty.finished_at },
+  { is_locked: true },
+  { home_step: 'transcribing' },
+  { transcript_segments: [{ text: 'bye' }] }
+])('requires a fresh, finished detail for the same local recording %j', async (patch) => {
+  list.mockResolvedValue(response([spoken]))
+  detail.mockResolvedValue(response({ ...spoken, ...patch }))
+  listLocals.mockResolvedValue([synced])
+  await run()
+  expect(detail).toHaveBeenCalledOnce()
+  expect(localDelete).not.toHaveBeenCalled()
+})
+it.each([
+  { title: 'My own title' },
+  { transcript: 'modified' },
+  { syncState: 'pending' },
+  { cloudId: 'new' }
+])('preserves a local change before delete %j', async (patch) => {
+  list.mockResolvedValue(response([spoken]))
+  detail.mockResolvedValue(response(spoken))
+  listLocals.mockResolvedValue([synced])
+  getLocal.mockResolvedValue({ ...synced, ...patch })
+  await run()
+  expect(localDelete).not.toHaveBeenCalled()
+})
+it('rejects mismatched session or unsynced user title at selection', async () => {
+  list.mockResolvedValue(response([spoken]))
+  detail.mockResolvedValue(response(spoken))
+  listLocals.mockResolvedValue([
+    { ...synced, id: 'other' },
+    { ...synced, title: 'My own title' }
+  ])
+  await run()
+  expect(detail).not.toHaveBeenCalled()
+  expect(localDelete).not.toHaveBeenCalled()
+})
+it('rechecks owner after the last local read', async () => {
+  list.mockResolvedValue(response([spoken]))
+  detail.mockResolvedValue(response(spoken))
+  listLocals.mockResolvedValue([synced])
+  getLocal.mockImplementation(() => {
+    session.currentUser = { uid: 'other' }
+    return synced
+  })
+  await run()
+  expect(localDelete).not.toHaveBeenCalled()
+})
+it.each([' True ', 'TRUE', 'unknown'])(
+  'blocks all deletes for ambiguous memory continuation %s on a later page',
+  async (value) => {
+    memories
+      .mockResolvedValueOnce(response([junk], { 'X-Omi-Memory-Next-Cursor': 'next' }))
+      .mockResolvedValueOnce(response([], { 'X-Omi-Has-More': value }))
+    await run()
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(localDelete).not.toHaveBeenCalled()
+  }
+)

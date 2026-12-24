@@ -1,9 +1,15 @@
 import type { AxiosRequestConfig } from 'axios'
+import type { LocalConversation } from '../../../shared/types'
 import { auth } from './firebase'
 import { getCacheUid } from './persistentCache'
 import { omiApi } from './apiClient'
 import { cloudConversationDeletePath } from './conversations/cloudConversationDelete'
-import { fetchAllMemories, deleteMemoriesPaced, listTruncatedFromResponse } from './memoriesBulk'
+import {
+  fetchAllMemories,
+  deleteMemoriesPaced,
+  incompleteConversationPage,
+  listTruncatedFromResponse
+} from './memoriesBulk'
 import { planRetention, memoryJunkBreakdown, type SweepConvo } from './retentionRules'
 import { invalidateConversationsCache } from './pageCache'
 import { getPreferences } from './preferences'
@@ -16,8 +22,13 @@ const PAGE_SIZE = 200
 
 // These server presentation hints are omitted from the generated schema.
 type RetentionConversation = CloudConversation & {
+  home_step?: string
   transcription_wait?: string
   transcription_admission?: string
+}
+
+function emptyArray(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 0
 }
 
 function finished(c: RetentionConversation): boolean {
@@ -32,19 +43,23 @@ function finished(c: RetentionConversation): boolean {
     typeof c.started_at === 'string' &&
     typeof c.finished_at === 'string' &&
     Date.parse(c.finished_at) >= Date.parse(c.started_at) &&
-    !!c.structured &&
-    !c.summary_on_open &&
-    !c.summary_retryable &&
-    !c.recording &&
-    !c.record_audio_partial &&
-    c.capture_coverage !== 'incomplete' &&
-    !c.processing_deferred &&
-    !c.deferred &&
-    (!c.processing_state || c.processing_state === 'none') &&
-    (!c.tile_state || c.tile_state === 'done') &&
-    !c.transcription_wait &&
-    !c.transcription_admission &&
-    !c.transcript_segments_compressed &&
+    typeof c.structured?.title === 'string' &&
+    [
+      c.summary_on_open,
+      c.summary_retryable,
+      c.recording,
+      c.processing_deferred,
+      c.deferred,
+      c.transcript_segments_compressed
+    ].every((value) => value == null || value === false) &&
+    c.record_audio_partial == null &&
+    (c.capture_coverage == null || c.capture_coverage === 'mapped') &&
+    (c.processing_state == null || c.processing_state === 'none') &&
+    (c.tile_state == null || c.tile_state === 'done') &&
+    (c.home_step == null || c.home_step === 'ready' || c.home_step === 'noise') &&
+    c.transcription_wait == null &&
+    c.transcription_admission == null &&
+    (c.recording_pieces == null || emptyArray(c.recording_pieces)) &&
     Array.isArray(c.transcript_segments)
   )
 }
@@ -55,18 +70,18 @@ function empty(c: RetentionConversation): boolean {
   // Require the full note and attachment collections. An omitted field in
   // a projection is not evidence that the corresponding content is empty.
   return (
-    c.transcript_segments?.length === 0 &&
-    !c.conversation_audio &&
-    !c.recording_pieces?.length &&
-    !c.live_summary &&
-    !c.client_processing &&
-    !c.user_overview?.trim() &&
-    !c.user_corrections?.length &&
-    !c.external_data &&
-    !c.apps_results?.length &&
-    !c.plugins_results?.length &&
-    !c.excluded_speakers?.length &&
-    !note.note_claims?.length &&
+    emptyArray(c.transcript_segments) &&
+    [c.conversation_audio, c.live_summary, c.client_processing, c.external_data].every(
+      (value) => value == null
+    ) &&
+    (c.user_overview == null || (typeof c.user_overview === 'string' && !c.user_overview.trim())) &&
+    [
+      c.user_corrections,
+      c.apps_results,
+      c.plugins_results,
+      c.excluded_speakers,
+      note.note_claims
+    ].every((value) => value == null || emptyArray(value)) &&
     [note.title, note.overview, note.gist].every(
       (value) => typeof value === 'string' && !value.trim()
     ) &&
@@ -78,7 +93,7 @@ function empty(c: RetentionConversation): boolean {
       note.events,
       note.insights,
       note.participants
-    ].every((items) => Array.isArray(items) && items.length === 0)
+    ].every(emptyArray)
   )
 }
 
@@ -91,7 +106,36 @@ function segmentText(segments?: { text: string }[] | null): string {
     .replace(/\s+/g, ' ')
 }
 
-async function loadConvos(): Promise<SweepConvo[]> {
+// A legacy timestamp match is sufficient to hide a duplicate in the list,
+// but deletion needs the exact session sent by buildFromSegmentsRequest.
+function syncedCopy(local: LocalConversation, peer: CloudConversation): boolean {
+  if (
+    !finished(peer) ||
+    local.kind !== 'recording' ||
+    local.syncState !== 'done' ||
+    local.cloudId !== peer.id ||
+    peer.source !== 'desktop' ||
+    peer.client_platform !== 'windows' ||
+    peer.external_data?.from_segments_client_session_id !== local.id ||
+    !peer.started_at ||
+    !peer.finished_at ||
+    Date.parse(peer.started_at) !== local.startedAt ||
+    Date.parse(peer.finished_at) !== local.endedAt ||
+    local.endedAt <= local.startedAt ||
+    typeof local.transcript !== 'string' ||
+    (local.title != null && local.title !== peer.structured.title)
+  )
+    return false
+  const text = local.transcript.trim().replace(/\s+/g, ' ')
+  return (
+    !!text && segmentText(peer.transcript_segments) === text && segmentText(local.segments) === text
+  )
+}
+
+async function loadConvos(): Promise<{
+  convos: SweepConvo[]
+  locals: Map<string, LocalConversation>
+}> {
   const response = await omiApi.get<CloudConversation[]>('/v1/conversations', {
     params: { limit: PAGE_SIZE, offset: 0 }
   })
@@ -100,9 +144,7 @@ async function loadConvos(): Promise<SweepConvo[]> {
     response.status !== 200 ||
     !Array.isArray(list) ||
     list.length === 0 ||
-    listTruncatedFromResponse(response) ||
-    (list.length < PAGE_SIZE &&
-      (response.headers?.['x-omi-has-more'] === 'true' || response.headers?.['x-omi-next-cursor']))
+    incompleteConversationPage(response, PAGE_SIZE)
   )
     throw new Error('Incomplete conversation list during cleanup')
 
@@ -112,32 +154,30 @@ async function loadConvos(): Promise<SweepConvo[]> {
     if (empty(c)) out.push({ id: c.id, source: 'cloud', text: '' })
   }
 
-  // A done outbox row can still point to a processing conversation. Keep the
-  // local transcript until the server actually returns the finished copy.
+  const locals = new Map<string, LocalConversation>()
   for (const c of await window.omi.listLocalConversations()) {
     const peer = c.cloudId && cloud.get(c.cloudId)
-    if (
-      c.kind !== 'recording' ||
-      c.syncState !== 'done' ||
-      !peer ||
-      !finished(peer) ||
-      !Number.isFinite(c.startedAt) ||
-      !Number.isFinite(c.endedAt) ||
-      c.endedAt <= c.startedAt ||
-      typeof c.transcript !== 'string'
-    )
-      continue
-    const text = c.transcript.trim().replace(/\s+/g, ' ')
-    if (!text || segmentText(peer.transcript_segments) !== text || segmentText(c.segments) !== text)
-      continue
+    if (!peer || !syncedCopy(c, peer)) continue
+    locals.set(c.id, c)
     out.push({ id: c.id, source: 'local', kind: c.kind, text: c.transcript })
   }
-  return out
+  return { convos: out, locals }
+}
+
+// status_poll reads the full detail without starting on-open processing.
+async function readDetail(id: string): Promise<CloudConversation | null> {
+  const detail = await omiApi.get<CloudConversation>(`/v1/conversations/${id}`, {
+    params: { status_poll: 1 }
+  })
+  return detail.status === 200 && !listTruncatedFromResponse(detail) && detail.data?.id === id
+    ? detail.data
+    : null
 }
 
 // Delete conversations paced under the rate cap (live mode only).
 async function deleteConvosPaced(
   localIds: string[],
+  locals: Map<string, LocalConversation>,
   cloudIds: string[],
   canSend: () => boolean
 ): Promise<number> {
@@ -149,8 +189,17 @@ async function deleteConvosPaced(
   for (const id of localIds) {
     if (!canSend()) return n
     try {
-      await window.omi.deleteLocalConversation(id)
-      n++
+      const original = locals.get(id)
+      if (!original?.cloudId) continue
+      const detail = await readDetail(original.cloudId)
+      if (!canSend()) return n
+      if (detail && syncedCopy(original, detail)) {
+        const local = await window.omi.getLocalConversation(id)
+        if (local?.id === id && syncedCopy(local, detail) && canSend()) {
+          await window.omi.deleteLocalConversation(id)
+          n++
+        }
+      }
     } catch (e) {
       console.warn('[retention] local convo delete failed:', id, (e as Error).message)
     }
@@ -159,17 +208,8 @@ async function deleteConvosPaced(
   for (const id of cloudIds) {
     if (!canSend()) return n
     try {
-      // status_poll reads the full detail without starting on-open processing.
-      const detail = await omiApi.get<CloudConversation>(`/v1/conversations/${id}`, {
-        params: { status_poll: 1 }
-      })
-      if (
-        detail.status === 200 &&
-        !listTruncatedFromResponse(detail) &&
-        detail.data?.id === id &&
-        empty(detail.data) &&
-        canSend()
-      ) {
+      const detail = await readDetail(id)
+      if (detail && empty(detail) && canSend()) {
         await omiApi.delete(cloudConversationDeletePath(id), config)
         n++
       }
@@ -203,7 +243,7 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
   const sameOwner = (): boolean => auth.currentUser === owner && getCacheUid() === owner.uid
   running = true
   try {
-    const [convos, memories] = await Promise.all([
+    const [{ convos, locals }, memories] = await Promise.all([
       loadConvos(),
       fetchAllMemories({ requireComplete: true })
     ])
@@ -242,7 +282,7 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
 
     // mode === 'live'
     const canSend = (): boolean => sameOwner() && getPreferences().retentionMode === 'live'
-    const convoN = await deleteConvosPaced(plan.localConvoIds, plan.cloudConvoIds, canSend)
+    const convoN = await deleteConvosPaced(plan.localConvoIds, locals, plan.cloudConvoIds, canSend)
     const memRes = await deleteMemoriesPaced(
       plan.memoryIds,
       () => {},

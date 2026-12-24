@@ -212,3 +212,106 @@ it.each([false, true])(
     )
   }
 )
+
+it.each(['cloud', 'local'])(
+  'skips sync adoption if owner changes during the %s read',
+  async (phase) => {
+    const update = vi.fn()
+    const local = [
+      {
+        id: 'B-local',
+        startedAt: 1000,
+        endedAt: 2000,
+        syncState: 'unconfirmed',
+        segments: [{ text: 'hi' }]
+      }
+    ]
+    const cloud = {
+      data: [
+        {
+          id: 'A-cloud',
+          source: 'desktop',
+          started_at: new Date(1000).toISOString(),
+          finished_at: new Date(2000).toISOString()
+        }
+      ]
+    }
+    const change = () => {
+      session.currentUser = { uid: 'other' }
+      localStorage.setItem('omi.lastSignedInUid', 'other')
+    }
+    const read = vi.fn(async () => {
+      if (phase === 'local') change()
+      return local
+    })
+    vi.stubGlobal('omi', { listLocalConversations: read, updateLocalConversationSync: update })
+    h.get.mockImplementation(async () => {
+      if (phase === 'cloud') change()
+      return cloud
+    })
+    mount()
+    await act(async () => {
+      refreshCloudConversations()
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    expect(h.get).toHaveBeenCalledOnce()
+    expect(update).not.toHaveBeenCalled()
+    if (phase === 'cloud') expect(read).not.toHaveBeenCalled()
+  }
+)
+it('keeps a full edited snapshot through a later truncated refresh and 409', async () => {
+  h.del.mockRejectedValueOnce({ response: { status: 409 } })
+  h.get
+    .mockResolvedValueOnce({
+      data: [
+        { id: 'Beta', structured: { title: 'Beta' } },
+        { id: 'Alpha', structured: { title: 'Edited' } },
+        { id: 'New', structured: { title: 'Fresh' } }
+      ]
+    })
+    .mockResolvedValueOnce({
+      data: [
+        { id: 'Alpha', structured: { title: 'Alpha' } },
+        { id: 'New', structured: { title: 'Fresh' } }
+      ],
+      headers: { 'X-Omi-List-Truncated': ' True ' }
+    })
+  mount()
+  removeFirst()
+  for (let i = 0; i < 2; i++)
+    await act(async () => {
+      refreshCloudConversations()
+      await vi.advanceTimersByTimeAsync(400)
+    })
+  await expire()
+  expect(h.get).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('Delete failed')).toBeTruthy()
+  expect(conversationsCache.rows?.map((r) => r.title)).toEqual(['Beta', 'Edited', 'Fresh'])
+  expect(screen.getByText('Edited')).toBeTruthy()
+  expect(screen.getByText('Beta')).toBeTruthy()
+  expect(screen.getByText('Fresh')).toBeTruthy()
+})
+it('adds fresh rows from a truncated response without reverting edits or dropping omitted rows', async () => {
+  h.del.mockRejectedValueOnce({ response: { status: 409 } })
+  h.get
+    .mockResolvedValueOnce({
+      data: [
+        { id: 'Beta', structured: { title: 'Beta' } },
+        { id: 'Alpha', structured: { title: 'Edited' } }
+      ]
+    })
+    .mockResolvedValueOnce({
+      data: [{ id: 'New', structured: { title: 'Fresh' } }],
+      headers: { 'X-Omi-List-Truncated': 'true' }
+    })
+  mount()
+  removeFirst()
+  for (let i = 0; i < 2; i++)
+    await act(async () => {
+      refreshCloudConversations()
+      await vi.advanceTimersByTimeAsync(400)
+    })
+  await expire()
+  expect(conversationsCache.rows?.map((r) => r.title)).toEqual(['Beta', 'Edited', 'Fresh'])
+  expect(screen.getByText('Fresh')).toBeTruthy()
+})

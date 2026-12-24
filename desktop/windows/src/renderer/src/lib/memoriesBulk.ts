@@ -52,8 +52,26 @@ export function nextMemoryCursor(response: MemoriesResponse): string | undefined
   return headerValue(response.headers, MEMORY_NEXT_CURSOR_HEADER)
 }
 
+// A malformed completeness flag cannot prove a page is complete.
+function flagged(response: MemoriesResponse, name: string): boolean {
+  return Object.entries(response.headers ?? {}).some(
+    ([key, value]) =>
+      key.toLowerCase() === name &&
+      (typeof value !== 'string' || value.trim().toLowerCase() !== 'false')
+  )
+}
+
 export function listTruncatedFromResponse(response: MemoriesResponse): boolean {
-  return headerValue(response.headers, MEMORY_LIST_TRUNCATED_HEADER)?.toLowerCase() === 'true'
+  return flagged(response, MEMORY_LIST_TRUNCATED_HEADER)
+}
+
+export function incompleteConversationPage(response: MemoriesResponse, limit: number): boolean {
+  return (
+    listTruncatedFromResponse(response) ||
+    !Array.isArray(response.data) ||
+    (response.data.length < limit &&
+      (flagged(response, 'x-omi-has-more') || !!headerValue(response.headers, 'x-omi-next-cursor')))
+  )
 }
 
 // Page through every memory. GET /v3/memories clamps `limit` to at most 500
@@ -92,7 +110,7 @@ export async function fetchAllMemoriesPaged(
         r.status !== 200 ||
         !Array.isArray(r.data) ||
         lastTruncated ||
-        (!nextCursor && headerValue(r.headers, 'x-omi-has-more') === 'true') ||
+        (!nextCursor && flagged(r, 'x-omi-has-more')) ||
         (nextCursor && nextCursor === cursor)
       )
         throw new Error(MEMORY_TRUNCATED_MESSAGE)
