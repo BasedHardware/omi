@@ -346,7 +346,7 @@ async def follow_payment_failed(event_invoice: Mapping[str, Any]) -> str:
 
     No thread is held between asks. The last ask decides on whatever Stripe holds by then.
     """
-    wait = Wait()
+    wait, outcome = Wait(), UNDATED
     for seconds in (*RETRY_DATE_WAITS_SECONDS, None):
         wait.last_ask = seconds is None
         outcome = await run_blocking(stripe_executor, handle_payment_failed, event_invoice, wait=wait)
