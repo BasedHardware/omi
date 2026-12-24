@@ -3067,6 +3067,7 @@ class ListenReceiver(ReplayFilterMixin):
                     except asyncio.CancelledError:
                         self.stt_drain_complete.set()
                         self.host.state.active = False
+                        self.raw_archive.hand_over()
                         raise  # Custody remains supervised and keeps the PCM alive.
                     except Exception as error:
                         mark_listen_internal_error(self.host.state)
@@ -3078,7 +3079,7 @@ class ListenReceiver(ReplayFilterMixin):
                 # Archive I/O runs only after transcript drain, outside the STT
                 # shutdown deadline. Its bounded wait cannot cancel STT tails.
                 try:
-                    await self.raw_archive.close()
+                    await self.raw_archive.leave()
                 except Exception as error:
                     logger.warning('archive tail flush failed: %s', type(error).__name__)
 

@@ -34,6 +34,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deleteConversationTitle => 'Ištrinti pokalbį?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Debesijos kopijos ištrinamos iš jūsų paskyros ir visų sinchronizuotų įrenginių. Pasibaigus atšaukimo laikui, jų atkurti nebegalėsite.';
+
+  @override
   String get deleteConversationMessage => 'Tai taip pat ištrins susijusius prisiminimus, užduotis ir garso failus.';
 
   @override
@@ -9361,6 +9365,29 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Išjungiama…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Baigę sąranką dukart paspauskite „Omi“ mygtuką, kad pradėtumėte įrašymą.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Visada įjungta';
+
+  @override
+  String get deviceRecordingAutomaticHint => '„Omi“ įrašo automatiškai.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Nepavyko patvirtinti įrašymo būsenos. Patikrinkite ryšį ir bandykite dar kartą.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kada „Omi“ turėtų įrašyti?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Prireikus';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kai telefonas prijungtas, dukart paspauskite „Omi“ mygtuką, kad pradėtumėte arba pristabdytumėte įrašymą.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Tinkinti dvigubą bakstelėjimą';
 
   @override
@@ -17574,6 +17601,177 @@ class AppLocalizationsLt extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Ryšio istorija nepasiekiama';
 
   @override
+  String get beeAudioKeyTitle => 'Bee garso raktas';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee programinė įranga 0.6.1 ir naujesnė šifruoja garsą. Omi jį iššifruoja šiame telefone naudodama jūsų apyrankės raktą. Apyrankė, kuri jau turi raktą, naujo nepriims, todėl Omi reikia rakto, kurį ji jau naudoja. Gaukite jį prisijungę prie Bee arba įklijuokite, jei jį turite. Raktą reikia gauti tik kartą, vėliau jis naudojamas pakartotinai.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Šiai apyrankei raktas neišsaugotas';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Išsaugota: visas Bee rakto prieigos raktas';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Išsaugota: 16 baitų garso raktas';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Paskutinis prisijungimas: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Gauti raktą prisijungus prie Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi siunčia tokias pačias užklausas kaip Bee programėlė. Įklijuokite seanso prieigos raktą (x-bee-token antraštę iš Bee programėlės užklausos) ir atkūrimo frazę arba tos pačios užklausos x-bee-proof ir x-bee-secret reikšmes. Jos siunčiamos tik į Bee serverius ir neišsaugomos. Išsaugomas tik gautas raktas, saugioje šio telefono saugykloje.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Pirmiausia prijunkite apyrankę, kad Omi galėtų nuskaityti jos įrenginio ID.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Seanso prieigos raktas (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Atkūrimo frazė';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Arba vietoj atkūrimo frazės:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Įrodymas (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Paslaptis (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Gauti raktą';
+
+  @override
+  String get beeAudioKeyFetching => 'Gaunama...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Įklijuokite turimą raktą';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Įklijuokite 16 baitų garso raktą arba visą 108 baitų Bee rakto prieigos raktą hex arba base64 formatu. Tinka ir visas rakto diegimo kadras, pradinis 18 C0 pašalinamas automatiškai.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Raktas arba rakto prieigos raktas';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Tikėtasi 16 baitų rakto arba 108 baitų Bee rakto prieigos rakto hex arba base64 formatu.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Šis rakto prieigos raktas išduotas kitai apyrankei.';
+
+  @override
+  String get beeAudioKeySave => 'Išsaugoti raktą';
+
+  @override
+  String get beeAudioKeyReplace => 'Pakeisti raktą';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopijuoti raktą';
+
+  @override
+  String get beeAudioKeyRemove => 'Pašalinti raktą';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Pašalinti Bee garso raktą?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi negalės iššifruoti šios apyrankės garso, kol vėl nepridėsite rakto. Apyrankėje esantis raktas nesikeičia. Jei norite raktą pasilikti, pirmiausia jį nukopijuokite.';
+
+  @override
+  String get beeAudioKeySaved => 'Raktas išsaugotas. Norėdami jį naudoti, atjunkite apyrankę ir vėl ją prijunkite.';
+
+  @override
+  String get beeAudioKeyCopied => 'Raktas nukopijuotas. Laikykite jį privačioje vietoje.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Nepavyko išsaugoti rakto.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Nepavyko gauti rakto. Bandykite dar kartą.';
+
+  @override
+  String get beeFetchSessionRejected =>
+      'Bee nepriėmė seanso prieigos rakto. Nukopijuokite naują ir bandykite dar kartą.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee negrąžino atkūrimo rakto šiai paskyrai.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Atkūrimo frazė nesutapo. Patikrinkite žodžius ir bandykite dar kartą.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee nepriėmė įrodymo ir paslapties.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee atsakyme nebuvo šios apyrankės rakto prieigos rakto.';
+
+  @override
+  String get beeFetchNetwork => 'Nepavyko pasiekti Bee serverių. Patikrinkite ryšį ir bandykite dar kartą.';
+
+  @override
+  String get beeFetchServerError => 'Bee serveris grąžino klaidą. Bandykite vėliau.';
+
+  @override
+  String get beeEncryptionReady => 'Šifruotas garsas veikia.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Raktas nustatytas. Laukiama garso iš apyrankės, kad jis būtų patvirtintas.';
+
+  @override
+  String get beeEncryptionOpus => 'Apyrankė siunčia Opus garsą, kurio Omi iš Bee dar nedekoduoja.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Apyrankė neatsakė į saugaus ID užklausą.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Apyrankė jau turi raktą. Gaukite arba įklijuokite jį čia, tada prisijunkite iš naujo.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Apyrankė dar neturi rakto, jai reikia viso 108 baitų Bee rakto prieigos rakto. Gaukite jį prisijungę prie Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Apyrankė neatsakė į rakto diegimą.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Apyrankė atmetė rakto prieigos raktą.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Apyrankė neatsiuntė seanso nonce.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Garsas gaunamas, bet neiššifruojamas. Išsaugotas raktas tikriausiai ne šios apyrankės.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Nepavyko nustatyti šifruoto garso. Prisijunkite iš naujo ir bandykite dar kartą.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Jūsų $name veikia su programine įranga v$version, kuri šifruoja garsą.\n\nOmi gali jį iškoduoti, kai turės apyrankės garso raktą: atidarykite Įrenginio nustatymai, bakstelėkite Bee garso raktas, gaukite raktą prisijungę prie Bee arba įklijuokite turimą raktą, tada prisijunkite iš naujo.\n\nKol raktas nepridėtas, garso įrašymas su šia programine įranga neveiks.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopijuoti raktą?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bet kas, turintis šį raktą, gali iššifruoti jūsų apyrankės garsą, o kitos programos gali skaityti iškarpinę. Iškart įklijuokite jį į privačią vietą. Omi išvalo iškarpinę po 1 minutės.';
+
+  @override
   String get restoreNoPlanHint =>
       'Aktyvaus plano nerasta. Ar jūsų pirkimas apima Pro? Nuorodą ar kodą rasite užsakymo el. laiške.';
 
@@ -17605,4 +17803,47 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atkūrimas nebuvo baigtas';
+
+  @override
+  String get leadAgentTitle => 'Pagrindinis agentas';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Bakstelėkite pakabuką ir kalbėkite. $name gaus tai, ką sakote, ir atsakys atskirame pokalbyje.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name dar nenustatė balso. Nukopijuokite šią užklausą ir įklijuokite ją $name pokalbyje. Viskas, ką iki tol sakote, lauks savo eilės.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopijuoti balso sąrankos užklausą';
+
+  @override
+  String get leadAgentStatusListening => 'Pagrindinis · Klauso';
+
+  @override
+  String get leadAgentStatusWebhook => 'Pagrindinis · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Pagrindinis · Eilėje neprisijungus';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Balsas paruoštas';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Išsiųsta: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Išsiųsta: $name · Pristatyta';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Išsiųsta: $name · Eilėje';
+  }
 }

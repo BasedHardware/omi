@@ -37,8 +37,9 @@ type RouteKey struct{ Method, Pattern string }
 
 // Binding is the only part of a route supplied by a constructor.
 type Binding struct {
-	Handle apix.HandlerFunc
-	Verify apix.SignedVerifier
+	Handle  apix.HandlerFunc
+	Verify  apix.SignedVerifier
+	Refused func(apix.Refusal) (header map[string]string, body any)
 }
 
 // UnitDescriptor declares routes without constructing dependencies. Mode covers
@@ -326,6 +327,7 @@ func (d UnitDescriptor) bind(deps *batch) (apix.Unit, error) {
 		}
 		u.Routes[i].Handle = b.Handle
 		u.Routes[i].Verify = b.Verify
+		u.Routes[i].Refused = b.Refused
 	}
 	return u, nil
 }

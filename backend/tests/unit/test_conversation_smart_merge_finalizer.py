@@ -56,9 +56,6 @@ def harness(monkeypatch):
     calls = []
     row = {'id': 'n', 'status': 'completed', 'source': 'omi', 'discarded': False, **_BOUND}
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
-    # The live-episode hook runs after fanout completion; its own tests cover it.
-    monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
-    # This row has no live episode; retain the enabled notes-scheduling prelude.
 
     async def fake_run_blocking(_executor, function, *args, **kwargs):
         if function is finalizer.conversations_db.get_conversation:
@@ -66,8 +63,6 @@ def harness(monkeypatch):
             return row
         if function is finalizer.reserve_recording:
             # Exercise the real default-off gate; it must not claim a route or touch Firestore.
-            return function(*args, **kwargs)
-        if function is finalizer.apply_call_metadata:
             return function(*args, **kwargs)
         calls.append(function)
         if function is finalizer.finalization_jobs_db.get_finalization_job:
@@ -321,7 +316,7 @@ async def test_donor_resume_failure_stays_retryable_and_never_claims(harness, re
 
 
 @pytest.mark.asyncio
-async def test_pusher_finalizer_refreshes_expired_shadow_cohort_before_admission(harness, monkeypatch):
+async def test_pusher_finalizer_refreshes_expired_cohort_before_processing(harness, monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     conversation = _Conversation()
     conversation.status = ConversationStatus.processing
@@ -332,13 +327,16 @@ async def test_pusher_finalizer_refreshes_expired_shadow_cohort_before_admission
 
     def read(uid):
         reads.append(uid)
-        return {'prod': {'transcription-shadow': membership[0]}}
+        return {'prod': {'dream-agent': membership[0]}}
 
-    def admit(uid, _conversation):
-        seen.append(rollout_cohorts.in_rollout_cohort(uid, 'transcription-shadow'))
-        raise RuntimeError('stop after real shadow admission boundary')
+    warm = finalizer.warm_rollout_cohorts
 
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', admit)
+    async def warm_then_stop(uid):
+        await warm(uid)
+        seen.append(rollout_cohorts.in_rollout_cohort(uid, 'dream-agent'))
+        raise RuntimeError('stop before processing')
+
+    monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', warm_then_stop)
     rollout_cohorts.configure_rollout_runtime()
     cache = rollout_cohorts._TTLReads(read)
     monkeypatch.setattr(rollout_cohorts, '_cache', cache)

@@ -86,7 +86,9 @@ def test_postgres_batch_selector_contract():
         ],
         store.first_pending_in: [((connection, owner), {'result_ready': ready}) for ready in (True, False)],
         store.pending_page_in: [((connection, owner, 160), {'after': after}) for after in (None, (0, segment))],
-        tx._fresh_first: [((owner,), {'ready': ready}) for ready in (True, False)],
+        tx._fresh_first: [
+            ((owner,), {'ready': ready, 'after': after}) for ready in (True, False) for after in (None, (0, segment))
+        ],
         tx.ready_predecessor: [((owner, 0, segment), {})],
         outbox._enqueue: [((connection, segment, owner, {}, now, None, 'max', now), {})],
         outbox.claim: [((10, 60), {'now': now})],

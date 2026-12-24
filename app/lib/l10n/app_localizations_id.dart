@@ -34,6 +34,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get deleteConversationTitle => 'Hapus Percakapan?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Salinan di cloud akan dihapus dari akun Anda dan semua perangkat yang disinkronkan. Penghapusan bersifat permanen setelah waktu untuk membatalkan habis.';
+
+  @override
   String get deleteConversationMessage => 'Ini juga akan menghapus kenangan, tugas, dan file audio terkait.';
 
   @override
@@ -9351,6 +9355,28 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Mematikan…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Setelah penyiapan, tekan tombol Omi dua kali untuk mulai merekam.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Selalu aktif';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi merekam secara otomatis.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Status rekaman tidak dapat dikonfirmasi. Periksa koneksi dan coba lagi.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kapan Omi merekam?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Saat diperlukan';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Saat ponsel terhubung, tekan tombol Omi dua kali untuk memulai atau menjeda rekaman.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Sesuaikan Ketuk Dua Kali';
 
   @override
@@ -17570,6 +17596,175 @@ class AppLocalizationsId extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Riwayat koneksi tidak tersedia';
 
   @override
+  String get beeAudioKeyTitle => 'Kunci audio Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Firmware Bee 0.6.1 dan yang lebih baru mengenkripsi audio. Omi mendekripsinya di ponsel ini dengan kunci gelang Anda. Gelang yang sudah memiliki kunci tidak akan menerima kunci baru, jadi Omi memerlukan kunci yang sudah digunakannya. Ambil kunci dengan login Bee Anda, atau tempel jika Anda memilikinya. Kunci hanya perlu diambil sekali dan digunakan kembali setelahnya.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Tidak ada kunci tersimpan untuk gelang ini';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Tersimpan: token kunci Bee lengkap';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Tersimpan: kunci audio 16 byte';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Koneksi terakhir: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Ambil kunci dengan login Bee Anda';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi membuat permintaan yang sama seperti aplikasi Bee. Tempel token sesi Anda (header x-bee-token dari permintaan aplikasi Bee) dan frasa pemulihan Anda, atau nilai x-bee-proof dan x-bee-secret dari permintaan yang sama. Data ini hanya dikirim ke server Bee dan tidak disimpan. Hanya kunci yang diambil yang disimpan, di penyimpanan aman ponsel ini.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Hubungkan gelang terlebih dahulu agar Omi dapat membaca ID perangkatnya.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token sesi (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Frasa pemulihan';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Atau, sebagai ganti frasa pemulihan:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bukti (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Rahasia (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Ambil kunci';
+
+  @override
+  String get beeAudioKeyFetching => 'Mengambil...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Tempel kunci yang sudah Anda miliki';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Tempel kunci audio 16 byte atau token kunci Bee lengkap 108 byte, dalam format hex atau base64. Seluruh frame pemasangan kunci juga bisa, awalan 18 C0 akan dihapus otomatis.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Kunci atau token kunci';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Diperlukan kunci 16 byte atau token kunci Bee 108 byte, dalam format hex atau base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Token kunci ini diterbitkan untuk gelang lain.';
+
+  @override
+  String get beeAudioKeySave => 'Simpan kunci';
+
+  @override
+  String get beeAudioKeyReplace => 'Ganti kunci';
+
+  @override
+  String get beeAudioKeyCopy => 'Salin kunci';
+
+  @override
+  String get beeAudioKeyRemove => 'Hapus kunci';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Hapus kunci audio Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi tidak dapat mendekripsi audio dari gelang ini sampai Anda menambahkan kunci lagi. Kunci di gelang tidak berubah. Salin kunci terlebih dahulu jika Anda ingin menyimpannya.';
+
+  @override
+  String get beeAudioKeySaved => 'Kunci disimpan. Putuskan lalu hubungkan kembali gelang untuk menggunakannya.';
+
+  @override
+  String get beeAudioKeyCopied => 'Kunci disalin. Simpan di tempat pribadi.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Tidak dapat menyimpan kunci.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Tidak dapat mengambil kunci. Coba lagi.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee tidak menerima token sesi. Salin token baru dan coba lagi.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee tidak mengembalikan kunci pemulihan untuk akun ini.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Frasa pemulihan tidak cocok. Periksa kata-katanya dan coba lagi.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee tidak menerima bukti dan rahasia.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Balasan Bee tidak berisi token kunci untuk gelang ini.';
+
+  @override
+  String get beeFetchNetwork => 'Tidak dapat menjangkau server Bee. Periksa koneksi Anda dan coba lagi.';
+
+  @override
+  String get beeFetchServerError => 'Server Bee mengembalikan kesalahan. Coba lagi nanti.';
+
+  @override
+  String get beeEncryptionReady => 'Audio terenkripsi berfungsi.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Kunci diatur. Menunggu audio dari gelang untuk memastikannya.';
+
+  @override
+  String get beeEncryptionOpus => 'Gelang mengirim audio Opus, yang belum dapat didekode Omi dari Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Gelang tidak menjawab permintaan ID aman.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Gelang sudah memiliki kunci. Ambil atau tempel kunci di sini, lalu hubungkan kembali.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Gelang belum memiliki kunci dan memerlukan token kunci Bee lengkap 108 byte. Ambil dengan login Bee Anda.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Gelang tidak merespons pemasangan kunci.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Gelang menolak token kunci.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Gelang tidak mengirim nonce sesi.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Audio masuk tetapi tidak dapat didekripsi. Kunci yang tersimpan kemungkinan bukan milik gelang ini.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Penyiapan audio terenkripsi gagal. Hubungkan kembali untuk mencoba lagi.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name Anda menjalankan firmware v$version, yang mengenkripsi audionya.\n\nOmi dapat mendekodenya setelah memiliki kunci audio gelang: buka Pengaturan Perangkat, ketuk Kunci audio Bee, ambil kunci dengan login Bee Anda atau tempel kunci yang sudah Anda miliki, lalu hubungkan kembali.\n\nSebelum kunci ditambahkan, perekaman audio tidak akan berfungsi dengan firmware ini.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Salin kunci?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Siapa pun yang memiliki kunci ini dapat mendekripsi audio gelang Anda, dan aplikasi lain dapat membaca papan klip. Segera tempel kunci di tempat pribadi. Omi menghapus papan klip setelah 1 menit.';
+
+  @override
   String get restoreNoPlanHint =>
       'Tidak ditemukan paket aktif. Apakah pembelian Anda menyertakan Pro? Periksa email pesanan Anda untuk tautan atau kode.';
 
@@ -17601,4 +17796,47 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
+
+  @override
+  String get leadAgentTitle => 'Agen Utama';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Ketuk Pendant Anda dan bicara. $name menerima apa yang Anda ucapkan dan membalas di chatnya sendiri.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name belum menyiapkan suara. Salin prompt ini dan tempelkan ke $name. Apa pun yang Anda ucapkan sebelum itu akan menunggunya.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Salin prompt penyiapan suara';
+
+  @override
+  String get leadAgentStatusListening => 'Utama · Mendengarkan';
+
+  @override
+  String get leadAgentStatusWebhook => 'Utama · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Utama · Mengantre saat offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Suara siap';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Terkirim ke $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Terkirim ke $name · Diterima';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Terkirim ke $name · Mengantre';
+  }
 }

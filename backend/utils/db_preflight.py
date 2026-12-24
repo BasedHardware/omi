@@ -31,8 +31,13 @@ def _sample_workers() -> None:
         return
     _next_sample = now + 60
     try:
-        workers = {thread.ident for thread in threading.enumerate() if thread.name.startswith('db_')}
+        workers = {
+            thread.ident: thread.name
+            for thread in threading.enumerate()
+            if thread.name.startswith('db_') or re.fullmatch(r'mcp_auth_\d+', thread.name)
+        }
         paths: Counter[str] = Counter()
+        auth_stacks: dict[str, str] = {}
         for ident, frame in sys._current_frames().items():  # type: ignore[reportPrivateUsage]
             if ident not in workers:
                 continue
@@ -45,19 +50,30 @@ def _sample_workers() -> None:
                 if re.fullmatch(r'[a-zA-Z0-9_.-]{1,80}\.py', name):
                     locations.append(f'{name}:{frame.f_lineno}')
                 frame = frame.f_back
-            paths[' <- '.join(locations)] += 1
-        logger.warning('event=db_preflight_expired active=%d stacks=%s', db_executor.active_count, paths.most_common(8))
+            stack = ' <- '.join(locations)
+            name = workers[ident]
+            if name.startswith('mcp_auth_'):
+                auth_stacks[name] = stack
+            else:
+                paths[stack] += 1
+        logger.warning(
+            'event=db_preflight_expired active=%d stacks=%s mcp_auth_stacks=%s',
+            db_executor.active_count,
+            paths.most_common(8),
+            auth_stacks,
+        )
     except Exception:
         logger.warning('event=db_preflight_expired sample=unavailable')
 
 
 @asynccontextmanager
-async def db_preflight_budget() -> AsyncIterator[None]:
+async def db_preflight_budget(*, timeout: float | None = None) -> AsyncIterator[None]:
     """Include queue time. Only use for reads or fenced, retry-safe preflight operations.
 
     Cancellation skips queued work. A worker that already started can still finish.
     """
-    deadline = asyncio.timeout(DB_PREFLIGHT_SECONDS)
+    limit = DB_PREFLIGHT_SECONDS if timeout is None else min(DB_PREFLIGHT_SECONDS, timeout)
+    deadline = asyncio.timeout(limit)
     try:
         async with deadline:
             yield

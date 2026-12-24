@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -21,7 +22,9 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/gen/siri_pigeon.g.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
@@ -40,6 +43,7 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/ui/ui.dart';
@@ -62,6 +66,10 @@ class _FakeDevice extends ChangeNotifier implements DeviceProvider {
   BtDevice? paired;
   @override
   BtDevice? connectedDevice;
+  @override
+  bool get isConnected => connectedDevice != null;
+  @override
+  BtDevice? get capabilityNormalizedDevice => connectedDevice;
   @override
   BtDevice? get pairedDevice => paired;
 
@@ -228,6 +236,17 @@ class _FakeCapture extends ChangeNotifier implements CaptureProvider {
     if (liveCaptureSource == 'phone') liveCaptureSource = null;
     if (finishError != null) throw finishError!;
     return finishAnswer ?? (throw FinishMadeNoRequest());
+  }
+
+  int pendantStarts = 0;
+  @override
+  bool get isPendantBatchRecording => false;
+  @override
+  bool get isPendantAwaitingReconnect => false;
+  @override
+  Future<void> streamDeviceRecording({BtDevice? device}) async {
+    pendantStarts++;
+    liveCaptureSource = 'omi';
   }
 
   @override
@@ -1449,6 +1468,73 @@ void main() {
       expect((outcome as FinishFailed).reason, FinishFailure.custodyUnconfirmed);
       expect(failed.finishes, 1);
       expect(failed.starts, 0);
+    });
+  });
+
+  group('"Start listening with Omi" shortcut (#29418)', () {
+    final siri = SiriIntegration.forTest(SiriIndexApi(), 'owner');
+
+    Future<void> pumpApp(WidgetTester tester, _FakeCapture capture, {BtDevice? connected}) async {
+      Future<bool> opener(String route, {bool Function()? canOpen}) async => true;
+      HomeNavigation.register(opener);
+      addTearDown(() => HomeNavigation.unregister(opener));
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+          ChangeNotifierProvider<DeviceProvider>.value(value: _FakeDevice()..connectedDevice = connected),
+        ],
+        child: MaterialApp(
+          navigatorKey: globalNavigatorKey,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(),
+        ),
+      ));
+    }
+
+    Matcher throwsCode(String code) => throwsA(isA<PlatformException>().having((e) => e.code, 'code', code));
+
+    testWidgets('no pendant: starts the phone mic once', (tester) async {
+      final capture = _FakeCapture();
+      await pumpApp(tester, capture);
+      await siri.setListening(true);
+      await siri.setListening(true);
+      expect(capture.starts, 1);
+      expect(capture.pendantStarts, 0);
+    });
+
+    testWidgets('cold start: waits for Home, then starts', (tester) async {
+      final capture = _FakeCapture();
+      final listening = siri.setListening(true);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(capture.starts, 0);
+      await pumpApp(tester, capture);
+      await tester.pump(const Duration(milliseconds: 100));
+      await listening;
+      expect(capture.starts, 1);
+    });
+
+    testWidgets('denied microphone: says so, with the button\'s Open Settings', (tester) async {
+      final capture = _FakeCapture()..startError = const MicrophonePermissionDenied();
+      await pumpApp(tester, capture);
+      await expectLater(siri.setListening(true), throwsCode('mic_permission_denied'));
+      await tester.pump();
+      expect(find.text('Open Settings'), findsOneWidget);
+    });
+
+    testWidgets('phone may not start: unchanged device message', (tester) async {
+      final capture = _FakeCapture()..canStartPhoneMic = false;
+      await pumpApp(tester, capture);
+      await expectLater(siri.setListening(true), throwsCode('device_required'));
+      expect(capture.starts, 0);
+    });
+
+    testWidgets('connected pendant: records from the pendant', (tester) async {
+      final capture = _FakeCapture();
+      await pumpApp(tester, capture, connected: BtDevice(id: 'd', name: 'Omi', type: DeviceType.omi, rssi: 0));
+      await siri.setListening(true);
+      expect(capture.pendantStarts, 1);
+      expect(capture.starts, 0);
     });
   });
 }

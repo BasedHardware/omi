@@ -46,20 +46,6 @@ extension _MemoriesProviderLoading on MemoriesProvider {
     _loading = true;
     _notify();
 
-    if (_filterThisDeviceOnly) {
-      // Best-effort: if device-id hydration fails, fall through and load all
-      // memories (local device filtering is skipped) rather than leaving
-      // _loading stuck true, which was set just above.
-      try {
-        await _ensureClientDeviceInitialized();
-      } catch (e) {
-        Logger.error('MemoriesProvider: device init during load failed (non-fatal): $e');
-      }
-      if (generation != _sessionGeneration || loadSequence != _loadSequence) {
-        return;
-      }
-    }
-
     // Page until a short page: backend no longer expands the first page to 5000
     // (prod GET /v3/memories 504s). Cap total fetch so a huge account cannot hang the UI.
     const maxPages = 20;

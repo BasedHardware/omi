@@ -26,6 +26,7 @@
 import { startTranscription, type TranscriptionHandle } from '../lib/transcriptionClient'
 import {
   getLiveMicSessionHealth,
+  holdLiveMicResume,
   onLiveMicSessionHealth,
   waitForLiveMicSessionReady
 } from './liveMicSession'
@@ -63,9 +64,11 @@ export async function startMeetingSession(args: {
   const startingHandles = new Set<TranscriptionHandle>()
   let systemHandle: TranscriptionHandle | null = null
   let idleRestarts = 0
+  let releaseMicHold = (): void => {}
 
   const stopStartingHandles = (): void => {
     stopped = true
+    releaseMicHold()
     for (const handle of startingHandles) {
       try {
         handle.stop()
@@ -148,6 +151,8 @@ export async function startMeetingSession(args: {
       })
     )
   } else if (liveMicHealth !== 'ready') {
+    // This meeting owns the mic until it stops, even if always-on capture could resume.
+    if (!stopped) releaseMicHold = holdLiveMicResume()
     starts.push(startLane('mic', 'conversation'))
   }
 

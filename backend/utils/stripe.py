@@ -224,6 +224,7 @@ def create_subscription_checkout_session(
     local_currency_code: Optional[str] = None,
     coupon_id: Optional[str] = None,
     superwall_metadata: Optional[Mapping[str, str]] = None,
+    checkout_platform: Optional[str] = None,
 ):
     """Create a Stripe Checkout session for a subscription.
 
@@ -265,6 +266,10 @@ def create_subscription_checkout_session(
             if promotion_attribution and key in promotion_attribution
         }
         metadata = {**attribution, **(superwall_metadata or {}), 'uid': uid, 'sub_type': 'unlimited'}
+
+        metadata.pop('omi_checkout_platform', None)
+        if checkout_platform in ('ios', 'android', 'web', 'macos', 'windows', 'linux'):
+            metadata['omi_checkout_platform'] = checkout_platform
 
         # session creation parameters
         session_params: Dict[str, Any] = {

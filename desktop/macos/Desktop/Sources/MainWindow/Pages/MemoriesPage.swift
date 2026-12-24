@@ -984,7 +984,7 @@ class MemoriesViewModel: ObservableObject {
       )
       guard isCurrentScope(token) else { return }
       searchResults = displayCacheMemories(results, for: token)
-      log("MemoriesViewModel: Search for '\(query)' found \(results.count) results")
+      log("MemoriesViewModel: Search found \(results.count) results")
     } catch {
       guard isCurrentScope(token) else { return }
       logError("MemoriesViewModel: Search failed", error: error)
