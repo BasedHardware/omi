@@ -363,6 +363,13 @@ async def _save_schedule_plan(uid: str, subscription: Subscription, fence: Strip
     return saved != 'deleting'
 
 
+def _record_schedule_mismatch() -> None:
+    from utils.observability.billing_ledger import SCHEDULE_MISMATCH
+
+    SCHEDULE_MISMATCH.inc()
+    logger.warning('stripe_binding_guard result=schedule_mismatch')
+
+
 def _schedule_matches_binding(uid: str, subscription_id: str, live: dict, fence: StripeSubscriptionWrite) -> bool:
     metadata = live.get('metadata') or {}
     customer = _stripe_id(live.get('customer'))
@@ -2973,6 +2980,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     and is_paid_plan(current.plan)
                     and (not current.current_period_end or current.current_period_end >= int(time.time()))
                 ):
+                    from utils.observability.billing_ledger import SCHEDULE_KEPT
+
+                    SCHEDULE_KEPT.inc()
                     logger.info('stripe_binding_guard result=kept_active_schedule')
                     return {"status": "success"}
                 schedule_fence = StripeSubscriptionWrite(current, None, fields.get('stripe_customer_id'))
@@ -2987,7 +2997,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         if schedule_fence and not _schedule_matches_binding(
                             uid, new_subscription_id, new_stripe_obj, schedule_fence
                         ):
-                            logger.warning('stripe_binding_guard result=schedule_mismatch')
+                            _record_schedule_mismatch()
                             return {"status": "success"}
                         new_subscription = _build_subscription_from_stripe_object(
                             new_stripe_obj, **await _schedule_cancel_grace(new_stripe_obj)
@@ -3035,7 +3045,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         if schedule_fence and not _schedule_matches_binding(
                             uid, subscription_id, subscription_obj, schedule_fence
                         ):
-                            logger.warning('stripe_binding_guard result=schedule_mismatch')
+                            _record_schedule_mismatch()
                             return {"status": "success"}
 
                         new_subscription = _build_subscription_from_stripe_object(
