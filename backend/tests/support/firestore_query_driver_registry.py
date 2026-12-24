@@ -220,7 +220,7 @@ BODY_DIGEST = {
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.held_copy_deletions.erase_intake': '46877f84e6ebc96e255149b9a7fc9a2e566a3939d6cd23652a0f4acace8c990c',
-    'database.held_copy_deletions.release_transcribed': 'b16c4e16c674c43eb82b7d78e156d94d5a3ddf4645469ee691efad219599c63d',
+    'database.held_copy_deletions.release_transcribed': '7cf647ef2117ddf323e5700cedbb35437734e5f0efdaee9e1c5cbcaa18737512',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
@@ -543,10 +543,22 @@ for _name, _extra in {
     'oldest_pending': {},
     'undone': {'base': {'uid': UID}},
     'owe': {'base': {'uid': UID}},
+    'owns_copies': {'base': {'uid': UID}},
     'copies': {'base': {'uid': UID}, 'neutrals': {'limit': _LIMIT}, 'domains': {'after': [None, 'bp_go_a']}},
     '_waiting': {'base': {'uid': UID, 'intake_id': 'bp_a'}},
 }.items():
     _add(DriverEntry(f'database.held_copy_deletions.{_name}', **_extra))
+_add(
+    DriverEntry(
+        'database.held_copy_deletions.keep_owed_words',
+        base={
+            'namespace': 'batch_pipeline_prod',
+            'uid': UID,
+            'part': SimpleNamespace(id='p', to_dict=dict),
+            'conversation_id': 'c1',
+        },
+    )
+)
 for _name in ('erase_intake', 'release_transcribed'):
     _function = f'database.held_copy_deletions.{_name}'
     _add(

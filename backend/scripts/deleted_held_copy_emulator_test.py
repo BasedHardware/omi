@@ -29,6 +29,7 @@ from google.cloud import firestore
 from database import (
     batch_go_privacy,
     batch_pipeline_conversation_purge as conversation_purge,
+    batch_pipeline_purge as inline_purge,
     batch_pipeline_store,
     cap_hold_redrive as redrive_store,
     conversation_batch_purge_jobs as purge_jobs,
@@ -530,6 +531,69 @@ def shared_upload_that_lost_its_needed_part_first(owner):
         owner.assert_kept(path)
 
 
+def shared_upload_that_lost_a_part_to_a_manual_merge(owner):
+    """A manual merge purges its sources at once, without the background job. The copy must remember that too."""
+    owner.conversation('donor', deleted=True, sync_merged_into='joined')
+    owner.conversation('joined', sync_merged_from=['donor'])
+    claimed_recording(owner, 'recording')
+    owner.conversation('plain')
+    for needed, why in (('donor', 'merged'), ('recording', 'claimed'), ('plain', None)):
+        owner.conversation(f'gone-{needed}')
+        owner.python_upload(f'bp_{needed}', [needed, f'gone-{needed}'])
+        path = owner.held(needed, job=f'bp_{needed}')
+        conversation_tombstones.record_deletion(owner.uid, needed)
+        upload = owner.client.collection(f'{NS}_intakes').document(f'bp_{needed}').get().to_dict()
+        assert upload['segment_ids'] == [f'bp_{needed}-1'], upload['segment_ids']
+        assert owner.kept_reason(needed) == why, owner.kept_reason(needed)
+        owner.delete(f'gone-{needed}')
+        owner.sweep(slow_pass_arrived=True)
+        (owner.assert_kept if why else owner.assert_erased)(path)
+
+
+def shared_upload_whose_deleted_part_lost_its_job(owner):
+    """Another purge took the job, and with it the names. Nothing says that no living conversation needs the part."""
+    owner.tombstone('gone')
+    owner.conversation('live')
+    for name, why in (('whole', None), ('lost', 'unknown')):
+        owner.python_upload(f'bp_{name}', ['gone', 'live'])
+        owner.transcribed(f'bp_{name}-1')
+        owner.held(name, job=f'bp_{name}')
+        if why:
+            owner.client.collection(f'{NS}_jobs').document(f'bp_{name}-0').delete()
+        held_copy_deletions.release_transcribed(
+            owner.client,
+            NS,
+            owner.uid,
+            owner.client.collection(f'{NS}_intakes').document(f'bp_{name}'),
+            {f'bp_{name}-0'},
+            {'gone'},
+            fence=lambda _tx: None,
+            in_transaction=lambda body: conversation_purge._in_transaction(owner.client, body),
+        )
+        assert owner.kept_reason(name) == why, (name, owner.kept_reason(name))
+    assert owner.states() == ['batch_admitted', 'completed'], owner.states()
+
+
+def transcribed_part_that_also_names_an_earlier_deletion(owner):
+    """The date limit counts every deleted conversation of the part, not only the one deleted now."""
+    owner.conversation('live')
+    owner.client.collection(f'{NS}_owners').document(privacy_owner_key(owner.uid)).set({'owner_id': owner.uid})
+    for name, days, why in (('long-ago', 40, 'before_cutoff'), ('just-now', 0, None)):
+        owner.tombstone(name, deleted_at=purge_jobs._now() - timedelta(days=days))
+        for whole in (False, True):
+            hold, gone = f'{name}-{whole}', f'gone-{name}-{whole}'
+            owner.conversation(gone)
+            owner.python_upload(f'bp_{hold}', [gone] if whole else [gone, 'live'], projected=whole)
+            for index in range(1 if whole else 2):
+                owner.transcribed(f'bp_{hold}-{index}')
+            owner.client.collection(f'{NS}_jobs').document(f'bp_{hold}-0').update({'conversation_ids': [gone, name]})
+            path = owner.held(hold, job=f'bp_{hold}')
+            owner.delete(gone)
+            owner.sweep()
+            assert owner.kept_reason(hold) == why, (hold, owner.kept_reason(hold))
+            (owner.assert_kept if why else owner.assert_erased)(path)
+
+
 def merged_part_of_an_upload_that_completes_later(owner):
     """The rest of the upload gets its words. The usage is due, and the copy still owes the merged part its words."""
     owner.conversation('donor', deleted=True, sync_merged_into='joined')
@@ -1008,6 +1072,9 @@ CASES = (
     copy_kept_for_a_failed_part,
     shared_upload_whose_deleted_part_feeds_another_card,
     shared_upload_that_lost_its_needed_part_first,
+    shared_upload_that_lost_a_part_to_a_manual_merge,
+    shared_upload_whose_deleted_part_lost_its_job,
+    transcribed_part_that_also_names_an_earlier_deletion,
     merged_part_of_an_upload_that_completes_later,
     transcribed_upload_with_an_unrelated_merge,
     shared_upload_whose_other_part_was_merged,
@@ -1071,11 +1138,13 @@ def main():
             stack.enter_context(patch.object(cap_hold_reservations, 'get_firestore_client', lambda: client))
             stack.enter_context(patch.object(conversation_tombstones, 'db', client))
             stack.enter_context(patch.object(batch_pipeline_store, 'get_data_plane_firestore_client', lambda: client))
-            stack.enter_context(patch.object(conversation_purge, 'get_data_plane_firestore_client', lambda: client))
+            for module in (conversation_purge, inline_purge):
+                stack.enter_context(patch.object(module, 'get_data_plane_firestore_client', lambda: client))
+                stack.enter_context(patch.object(module, 'purge_jobstore_owner', lambda *_a: 0))
+            stack.enter_context(patch.object(inline_purge, 'purge_record_wal_owner', lambda *_a: None))
             stack.enter_context(patch.object(legal_holds, 'account_deletion_firestore_client', lambda **_k: client))
             stack.enter_context(patch.object(cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket))
             stack.enter_context(patch.object(conversation_purge, 'conversation_objects', lambda *_a, **_k: []))
-            stack.enter_context(patch.object(conversation_purge, 'purge_jobstore_owner', lambda *_a: 0))
             stack.enter_context(patch.object(batch_go_privacy, 'push_conversation_deletion', lambda *_a, **_k: True))
             stack.enter_context(
                 patch.object(

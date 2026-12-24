@@ -52,6 +52,9 @@ class Owner:
         snapshot = SimpleNamespace(exists=row is not None, to_dict=lambda: row)
         return SimpleNamespace(get=lambda field_paths=None, transaction=None: snapshot)
 
+    def get_all(self, references, transaction=None):
+        return [reference.get() for reference in references]
+
 
 def deleted(date, **fields):
     return {'deleted_at': date, 'merged_into': None, **fields}

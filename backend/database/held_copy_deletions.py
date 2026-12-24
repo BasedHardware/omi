@@ -52,6 +52,10 @@ def _holds(client: Any, uid: str) -> Any:
     return client.collection('users').document(uid).collection(HOLDS)
 
 
+def owns_copies(client: Any, uid: str) -> bool:
+    return bool(list(_holds(client, uid).limit(1).stream()))
+
+
 def reference(client: Any, uid: str, upload_job: str = '') -> Any:
     """One row per owner for their deleted conversations, and one per cancelled upload."""
     key = hashlib.sha256(f'held-copy\x00{uid}\x00{upload_job}'.encode()).hexdigest()
@@ -66,7 +70,7 @@ def upload_fields(uid: str, upload_job: str) -> dict[str, Any]:
 
 def owe(client: Any, uid: str) -> None:
     """Owe the copies of the conversations that a purge is about to erase."""
-    if list(_holds(client, uid).limit(1).stream()):
+    if owns_copies(client, uid):
         now = _now()
         reference(client, uid).set({OWNER: uid, ASKED: now, DUE: now, AFTER: firestore.DELETE_FIELD}, merge=True)
 
@@ -175,13 +179,18 @@ def release(client: Any, hold: Any, job_id: str, state: str, why: Kept | None = 
     return released
 
 
+def _tombstones(client: Any, uid: str, names: Iterable[str], tx: Any = None) -> list[Any]:
+    deleted = client.collection('users').document(uid).collection(TOMBSTONES)
+    references = [deleted.document(name) for name in sorted(names) if '/' not in name]
+    return list(client.get_all(references, transaction=tx)) if references else []
+
+
 def _too_early(client: Any, uid: str, conversations: Iterable[str], tx: Any = None) -> Kept | None:
     """Whether a deletion is older than the configured limit. A deletion with no readable date counts as older."""
     since = held_copies_deleted_since()
     if since is None:
         return None
-    tombstones = client.collection('users').document(uid).collection(TOMBSTONES)
-    rows = [tombstones.document(name).get(transaction=tx).to_dict() or {} for name in sorted(conversations)]
+    rows = [row.to_dict() or {} for row in _tombstones(client, uid, conversations, tx)]
     dates = [date for row in rows if isinstance(date := row.get('deleted_at'), datetime)]
     if not dates or len(dates) < len(rows):
         return Kept.NO_DATE
@@ -262,6 +271,21 @@ def _why_kept(tx: Any, client: Any, uid: str, names: Iterable[str]) -> Kept | No
     return next((why for why, _ in fates if why), None) or _too_early(client, uid, {end for _, end in fates}, tx)
 
 
+def _deleted(tx: Any, client: Any, uid: str, names: set[str]) -> set[str]:
+    """The conversations among these that were deleted, now or by an earlier request."""
+    return {tombstone.id for tombstone in _tombstones(client, uid, names, tx) if tombstone.exists}
+
+
+def _owed_words(tx: Any, client: Any, uid: str, parts: list[set[str]], gone: AbstractSet[str]) -> Kept | None:
+    """Why the audio of deleted parts without words can still feed a living conversation."""
+    if not all(parts):
+        return Kept.UNKNOWN  # Another purge erased the job, and with it the names.
+    names: set[str] = set().union(*parts)
+    if any(_fate(tx, client, uid, name)[0] for name in sorted(names - gone)):
+        return Kept.CLAIMED
+    return next((why for name in sorted(names & gone) if (why := _fate(tx, client, uid, name)[0])), None)
+
+
 def _parts(tx: Any, client: Any, namespace: str, parts: Iterable[str]) -> list[set[str]]:
     """The conversations that each part of an upload names."""
     jobs = client.collection(f'{namespace}_jobs')
@@ -290,13 +314,13 @@ def _needed(
 ) -> Kept | None:
     """Why this upload's copy must stay, or None when no living conversation can still need it. Reads only."""
     parts = _parts(tx, client, namespace, intake.get('segment_ids') or [])
-    named = set().union(*parts)
+    named: set[str] = set().union(*parts)
     content_ref = sync_content_reference(client, uid, str(intake.get('content_id') or '-'))
     ledger = content_ref.get(transaction=tx).to_dict() or {}
     result: Any = ledger.get('result') if ledger.get('status') == 'completed' else None
     if is_valid_completed_sync_content_result(result) and not result.get('no_recoverable_speech_segments'):
         # Transcribed: the words no longer depend on the copy.
-        return _too_early(client, uid, named & gone or gone, tx)
+        return _too_early(client, uid, _deleted(tx, client, uid, named) or gone, tx)
     if intake.get('coalesce_group') or intake.get('coalesce_target'):
         return Kept.COALESCED
     if not parts:
@@ -390,18 +414,39 @@ def release_transcribed(
             parts = intake.get('segment_ids') or []
             others = [part for part in parts if part not in purged]
             lost = [part for part in parts if part in purged]
-            names = set().union(*_parts(tx, client, namespace, lost))
-            deleted = names & set(gone)
+            names = _parts(tx, client, namespace, lost)
             if not _have_words(tx, client, namespace, lost):
-                if any(_fate(tx, client, uid, name)[0] for name in sorted(names - deleted)):
-                    return Kept.CLAIMED
-                if used := next((why for name in sorted(deleted) if (why := _fate(tx, client, uid, name)[0])), None):
+                if used := _owed_words(tx, client, uid, names, set(gone)):
                     return used
             if not others or not _have_words(tx, client, namespace, others):
                 return Kept.SHARED
-            return _too_early(client, uid, deleted, tx)
+            return _too_early(client, uid, _deleted(tx, client, uid, set().union(*names)) or gone, tx)
 
         why, rows = _settle_holds(tx, holds, intake_ref.id, needed)
         return [] if why in (Kept.SHARED, Kept.RETAINED) else _write(tx, rows, why)
 
     _count(in_transaction(body))
+
+
+def keep_owed_words(client: Any, namespace: str, uid: str, part: Any, conversation_id: str) -> None:
+    """Before ``purge_batch_owner`` erases one part of an upload: mark the copy if a living conversation needs the part.
+
+    A manual merge purges its sources there and then. The upload forgets the part, and a later deletion of the other
+    parts would find nothing that still needs the audio.
+    """
+
+    @firestore.transactional
+    def commit(tx: Any, upload: str, holds: list[Any]) -> list[tuple[Kept | None, Kept | None]]:
+        def needed() -> Kept | None:
+            words = _have_words(tx, client, namespace, [part.id])
+            return None if words else _owed_words(tx, client, uid, [_named(part.to_dict() or {})], {conversation_id})
+
+        why, rows = _settle_holds(tx, holds, upload, needed)
+        return _write(tx, rows, why) if why in OWED_WORDS else []
+
+    uploads = client.collection(f'{namespace}_intakes').where(
+        filter=firestore.FieldFilter('segment_ids', 'array_contains', part.id)
+    )
+    for upload in uploads.select([]).limit(5).stream():
+        if holds := _waiting(client, uid, upload.id):
+            _count(commit(client.transaction(), upload.id, holds))
