@@ -1,4 +1,7 @@
 import { omiApi } from './apiClient'
+import { auth } from './firebase'
+import { cache } from './memoriesCache'
+import { getCacheUid } from './persistentCache'
 import type { Memory } from '../hooks/useMemories'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -91,10 +94,24 @@ export function incompleteConversationPage(response: MemoriesResponse, limit: nu
 const MEMORIES_PAGE_LIMIT = 500
 const MAX_MEMORY_PAGES = 10_000
 
+// Sign-out resets the cache before Firebase signs out and keeps the last UID.
+// A late response must not rehydrate that cache, even on a same-UID sign-in.
+export function captureMemorySession(): () => boolean {
+  const { generation } = cache
+  const owner = auth.currentUser
+  const uid = getCacheUid()
+  return () =>
+    cache.generation === generation &&
+    auth.currentUser === owner &&
+    getCacheUid() === uid &&
+    (!uid || owner?.uid === uid)
+}
+
 export async function fetchAllMemoriesPaged(
   onResponse?: (res: MemoriesResponse) => void,
   options: FetchMemoriesOptions = {}
 ): Promise<Memory[]> {
+  const isCurrent = captureMemorySession()
   const byId = new Map<string, Memory>()
   const path = options.path ?? '/v3/memories'
   let offset = 0
@@ -104,7 +121,9 @@ export async function fetchAllMemoriesPaged(
     const params: Record<string, string | number> = { limit: MEMORIES_PAGE_LIMIT }
     if (cursor) params.cursor = cursor
     else params.offset = offset
-    const r = await omiApi.get(path, { params })
+    const config = { params, __canSend: isCurrent }
+    const r = await omiApi.get(path, config)
+    if (!isCurrent()) throw new Error('Memory session changed')
     const nextCursor = nextMemoryCursor(r)
     const hasMore = continuationHeader(r, 'x-omi-has-more')?.toLowerCase()
     // Older readers also accepted a plain { memories: [...] } envelope. Never

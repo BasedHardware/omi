@@ -166,6 +166,7 @@ describe('purgeAppMemories', () => {
 
     await expect(purgeAppMemories()).rejects.toThrow()
     expect(omiApiGet).toHaveBeenLastCalledWith('/v3/memories', {
+      __canSend: expect.any(Function),
       params: { limit: 500, cursor: 'next' }
     })
     expect(omiApiDelete).not.toHaveBeenCalled()

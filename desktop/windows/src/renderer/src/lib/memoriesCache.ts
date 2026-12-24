@@ -14,6 +14,7 @@ import {
 } from './persistentCache'
 
 export const cache = {
+  generation: 0,
   list: null as Memory[] | null,
   error: null as string | null,
   loaded: false,
@@ -64,6 +65,7 @@ export function hydrateFromDisk(): void {
 // singleton. The per-uid disk snapshot is purged separately by
 // clearAllPersistedCaches in the same teardown. Called from authTeardown.
 export function resetMemoriesCache(): void {
+  cache.generation++
   cache.list = null
   cache.error = null
   cache.loaded = false

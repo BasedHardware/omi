@@ -7,6 +7,8 @@ import { renderHook, act, cleanup, waitFor } from '@testing-library/react'
 // update_memory_visibility in backend/routers/memories.py), not a JSON body. Mac
 // sends `{value}` as a body and may 422 in production; these tests pin the
 // query-param form so a future edit can't silently regress to Mac's shape.
+const session = vi.hoisted(() => ({ currentUser: { uid: 'u' } }))
+vi.mock('../lib/firebase', () => ({ auth: session }))
 const omiApiGet = vi.fn()
 const omiApiPost = vi.fn()
 const omiApiPatch = vi.fn()
@@ -254,6 +256,7 @@ describe('useMemories — pagination and delete', () => {
     expect(result.current.memories).toHaveLength(1200)
     expect(result.current.memories.some((m) => m.id === 'm1199')).toBe(true)
     expect(omiApiGet).toHaveBeenCalledWith('/v3/memories', {
+      __canSend: expect.any(Function),
       params: { limit: 500, offset: 500 }
     })
   })
@@ -320,7 +323,6 @@ describe('useMemories — pagination and delete', () => {
     // The failed delete is walked back — the row is still present.
     expect(result.current.memories.some((m) => m.id === 'm0')).toBe(true)
   })
-
 })
 
 describe('useMemories snapshot validation', () => {
@@ -345,6 +347,47 @@ describe('useMemories snapshot validation', () => {
     await waitFor(() => expect(second.result.current.error).toBeNull())
     expect(second.result.current.memories.map((m) => m.id)).toEqual(['m1'])
   })
+
+  it.each(['reset', 'same-uid replacement', 'stale error'])(
+    'does not resume a stale refresh after %s',
+    async (change) => {
+      resetMemoriesCache()
+      localStorage.setItem('omi.lastSignedInUid', 'u')
+      const { result, unmount } = renderHook(() => useMemories())
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      omiApiGet.mockClear()
+      let finish!: () => void
+      omiApiGet.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              change === 'stale error'
+                ? reject(new Error('old session error'))
+                : resolve({
+                    status: 200,
+                    data: [memory('old', 'old session')],
+                    headers: { 'x-omi-memory-next-cursor': 'stale' }
+                  })
+          })
+      )
+      const pending = result.current.refresh()
+      const canSend = omiApiGet.mock.calls[0][1].__canSend
+      expect(canSend()).toBe(true)
+      unmount()
+      if (change === 'same-uid replacement') session.currentUser = { uid: 'u' }
+      else resetMemoriesCache()
+      localStorage.removeItem('omi.cache.memories.u')
+      const before = cache.list
+      expect(canSend()).toBe(false)
+      finish()
+      await pending
+      expect(omiApiGet).toHaveBeenCalledTimes(1)
+      expect(cache.list).toBe(before)
+      expect(cache.loaded).toBe(change === 'same-uid replacement')
+      expect(cache.error).toBeNull()
+      expect(localStorage.getItem('omi.cache.memories.u')).toBeNull()
+    }
+  )
 
   it.each(['failed', 'truncated', 'malformed'])(
     'keeps the complete cache after a %s second page',
@@ -380,7 +423,10 @@ describe('useMemories snapshot validation', () => {
           status: 200,
           data: [{ id: 'malformed', uid: 'u', content: '   ' }]
         })
-      await expect(result.current.refresh()).rejects.toThrow()
+      await act(async () => {
+        await result.current.refresh()
+      })
+      expect(result.current.error).toBeTruthy()
       expect(cache.list).toBe(before)
       expect(cache.canonicalLifecycleExposed).toBe(true)
       expect(result.current.memories).toBe(before)

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Memory } from '../hooks/useMemories'
 
+vi.mock('./firebase', () => ({ auth: { currentUser: null } }))
 const omiApiGet = vi.fn()
 const omiApiDelete = vi.fn()
 vi.mock('./apiClient', () => ({
@@ -54,13 +55,9 @@ describe('fetchAllMemories', () => {
 
     expect(all).toHaveLength(1200)
     expect(all.some((m) => m.id === 'm1199')).toBe(true)
-    expect(omiApiGet).toHaveBeenCalledWith('/v3/memories', { params: { limit: 500, offset: 0 } })
-    expect(omiApiGet).toHaveBeenCalledWith('/v3/memories', {
-      params: { limit: 500, offset: 500 }
-    })
-    expect(omiApiGet).toHaveBeenCalledWith('/v3/memories', {
-      params: { limit: 500, offset: 1000 }
-    })
+    expect(omiApiGet.mock.calls.map(([, config]) => config.params.offset)).toEqual([
+      0, 500, 1000, 1200
+    ])
   })
 
   it('pages a large account without small hops', async () => {
@@ -71,6 +68,7 @@ describe('fetchAllMemories', () => {
     expect(all).toHaveLength(2500)
     expect(omiApiGet.mock.calls.length).toBeLessThan(8)
     expect(omiApiGet).toHaveBeenCalledWith('/v3/memories', {
+      __canSend: expect.any(Function),
       params: { limit: 500, offset: 2000 }
     })
   })

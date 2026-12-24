@@ -2,16 +2,11 @@ import { useEffect, useState } from 'react'
 import { omiApi } from '../lib/apiClient'
 import {
   canonicalLifecycleFromResponse,
+  captureMemorySession,
   fetchAllMemoriesPaged,
   type MemoriesResponse
 } from '../lib/memoriesBulk'
-import {
-  cache,
-  hydrateFromDisk,
-  publish,
-  subscribers,
-} from '../lib/memoriesCache'
-import { getCacheUid } from '../lib/persistentCache'
+import { cache, hydrateFromDisk, publish, subscribers } from '../lib/memoriesCache'
 import {
   parseKnowledgeLedgerMemory,
   type KnowledgeLedgerMemory
@@ -59,7 +54,7 @@ async function patchMemoryOptimistic(
   value: string,
   apply: (m: Memory) => Memory
 ): Promise<void> {
-  const originUid = getCacheUid()
+  const isCurrent = captureMemorySession()
   const prev = cache.list ?? []
   publish(prev.map((m) => (m.id === id ? apply(m) : m)))
   try {
@@ -67,8 +62,33 @@ async function patchMemoryOptimistic(
   } catch (e) {
     // Revert only if still the same account — a switch mid-request already reset
     // A's cache, so re-publishing A's `prev` list would stamp it under B.
-    if (getCacheUid() === originUid) publish(prev)
+    if (isCurrent()) publish(prev)
     throw e
+  }
+}
+
+// Startup, focus and post-import reads all keep the last complete snapshot
+// on failure. Only publish capabilities and rows together after a full walk.
+async function revalidate(
+  isCurrent: () => boolean,
+  setError: (error: string | null) => void
+): Promise<void> {
+  try {
+    const { list, lifecycle } = await fetchMemories()
+    if (!isCurrent()) return
+    if (lifecycle !== null) cache.canonicalLifecycleExposed = lifecycle
+    cache.loaded = true
+    cache.error = null
+    setError(null)
+    publish(list)
+  } catch (e) {
+    if (!isCurrent()) return
+    const detail = (e as { response?: { data?: { detail?: unknown } } } | null)?.response?.data
+      ?.detail
+    const msg =
+      typeof detail === 'string' ? detail : e instanceof Error ? e.message : 'Memory refresh failed'
+    cache.error = msg
+    setError(msg)
   }
 }
 
@@ -102,41 +122,14 @@ export function useMemories(): {
     }
   }, [])
 
-  // Publish capabilities and rows together, only after the entire walk succeeds.
-  function publishSnapshot({ list, lifecycle }: MemorySnapshot): void {
-    if (lifecycle !== null) cache.canonicalLifecycleExposed = lifecycle
-    cache.loaded = true
-    cache.error = null
-    setError(null)
-    publish(list)
-  }
-
   useEffect(() => {
     if (cache.loaded) return
 
     let cancelled = false
-    const originUid = getCacheUid()
-    ;(async () => {
-      try {
-        const snapshot = await fetchMemories()
-        // Account-switch guard (belt-and-suspenders alongside `cancelled`): drop the
-        // publish if the account changed while the fetch was in flight, so it can't
-        // write A's memories under B's uid on a future in-place switch.
-        if (!cancelled && getCacheUid() === originUid) {
-          publishSnapshot(snapshot)
-        }
-      } catch (e) {
-        if (!cancelled && getCacheUid() === originUid) {
-          const msg =
-            (e as { response?: { data?: { detail?: string } }; message: string }).response?.data
-              ?.detail ?? (e as Error).message
-          cache.error = msg
-          setError(msg)
-        }
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    })()
+    const isCurrent = captureMemorySession()
+    void revalidate(() => !cancelled && isCurrent(), setError).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
     return () => {
       cancelled = true
     }
@@ -148,12 +141,9 @@ export function useMemories(): {
   const createMemory = async (content: string, extra?: CreateMemoryExtra): Promise<void> => {
     const text = content.trim()
     if (!text) return
-    const originUid = getCacheUid()
+    const isCurrent = captureMemorySession()
     await omiApi.post('/v3/memories', { content: text, ...extra })
-    const snapshot = await fetchMemories()
-    // Drop the publish if the account switched while the request was in flight
-    // (same guard as the revalidation effect) — never write A's memories under B.
-    if (getCacheUid() === originUid) publishSnapshot(snapshot)
+    if (isCurrent()) await revalidate(isCurrent, setError)
   }
 
   // Edit a memory's content.
@@ -180,27 +170,21 @@ export function useMemories(): {
   // the time this fires the delete is committed — there's no server call to
   // walk back, only the local list to restore if the request errors.
   const deleteMemory = async (id: string): Promise<void> => {
-    const originUid = getCacheUid()
+    const isCurrent = captureMemorySession()
     const prev = cache.list ?? []
-    publish(
-      prev.filter((m) => m.id !== id),
-      )
+    publish(prev.filter((m) => m.id !== id))
     try {
       await omiApi.delete(`/v3/memories/${id}`)
     } catch (e) {
       // Same-account revert only — see patchMemoryOptimistic.
-      if (getCacheUid() === originUid) publish(prev)
+      if (isCurrent()) publish(prev)
       throw e
     }
   }
 
   // Re-pull the server list and broadcast to all mounts. Used after a bulk
   // import so the Memories page and export count reflect the new memories.
-  const refresh = async (): Promise<void> => {
-    const originUid = getCacheUid()
-    const snapshot = await fetchMemories()
-    if (getCacheUid() === originUid) publishSnapshot(snapshot)
-  }
+  const refresh = (): Promise<void> => revalidate(captureMemorySession(), setError)
 
   return {
     memories,

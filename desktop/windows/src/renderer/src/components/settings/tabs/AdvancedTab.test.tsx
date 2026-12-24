@@ -10,6 +10,9 @@ import { SettingsSearchProvider } from '../SettingsSearchProvider'
 const omiApiGet = vi.fn()
 const omiApiPost = vi.fn()
 
+vi.mock('../../../lib/firebase', () => ({
+  auth: { currentUser: null, onAuthStateChanged: () => () => {} }
+}))
 vi.mock('../../../lib/apiClient', () => ({
   omiApi: {
     get: (...args: unknown[]) => omiApiGet(...args),
@@ -98,6 +101,22 @@ describe('AdvancedTab memory import batching (C8)', () => {
     expect(omiApiPost.mock.calls[2][1].memories).toHaveLength(50)
     // Payload shape matches BatchMemoriesRequest: { memories: [{ content }] }.
     expect(omiApiPost.mock.calls[0][1].memories[0]).toEqual({ content: 'Fact number 0' })
+  })
+
+  it('finishes a successful import when reloading the list fails', async () => {
+    extractMemories.mockResolvedValue({ memories: ['one', 'two'], profile: '' })
+    omiApiPost.mockResolvedValue({ data: { created_count: 2, memories: [] } })
+    renderTab()
+    fireEvent.change(screen.getByPlaceholderText(/Paste the assistant/), {
+      target: { value: 'pasted export' }
+    })
+    fireEvent.click(screen.getByText('Extract memories'))
+    const button = await screen.findByText('Import 2 memories')
+    omiApiGet.mockClear().mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(button)
+    await waitFor(() => expect(omiApiGet).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByText('Import 2 memories')).toBeNull())
+    expect(omiApiPost).toHaveBeenCalledTimes(1)
   })
 
   it('never calls the single-memory POST /v3/memories endpoint during import', async () => {
