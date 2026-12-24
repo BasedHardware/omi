@@ -1861,7 +1861,7 @@ def test_inherited_datasource_targets_join_the_promql_gate():
     skipped, so the extra ``}`` that broke two shipped panels passed this gate
     everywhere the datasource lived on the panel.
     """
-    panel = {
+    panel: dict = {
         "datasource": {"type": "prometheus", "uid": "prometheus"},
         "targets": [
             {"expr": 'sum(rate(omi_x_total{outcome="failure"}}[$__rate_interval]))', "refId": "A"},
@@ -2369,6 +2369,20 @@ def test_go_audio_conflict_needs_no_minimum_volume():
         nodes = {node['refId']: node['model'] for node in rule['data']}
         assert (
             nodes['A']['expr']
-            == 'sum(increase(omi_go_session_audio_chunks_total{cluster="__run__",outcome="conflict"}[30m])) or vector(0)'
+            == 'sum(increase(omi_go_session_audio_chunks_total{cluster="__run__",outcome="conflict"}[30m]) '
+            'or increase(omi_go_session_audio_chunks_total{namespace="prod-omi-backend",job="go-playback-saver",'
+            'outcome="conflict"}[30m])) or vector(0)'
         )
         assert nodes['C']['expression'] == '$A > 0'
+
+
+def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
+    for rules in _all_rule_exports().values():
+        age = rules['omi-go-session-audio-overdue']['data']
+        assert age[0]['model']['expr'] == (
+            'max(omi_go_batch_session_audio_oldest_owed_seconds{job="prod-omi-workerd"}) or vector(0)'
+        )
+        assert age[1]['model']['expression'] == '$A > 86400'
+        share = rules['omi-go-session-audio-unsaved-share']['data'][0]['model']['expr']
+        assert share.count('job="go-playback-saver"') == share.count('cluster="__run__"') == 3
+        assert '>= 100' in share

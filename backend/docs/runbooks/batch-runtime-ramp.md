@@ -147,8 +147,51 @@ line). The label says why an off stayed:
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
 
+### Pull playback saves on spare Batch CPU
+
+Release must verify the dedicated saver identity, key and bucket permissions before enabling this.
+Keep the existing Python purge dispatcher running. Deploy workerd with `intake.audioSaverSecret`
+pointing to the saver key and leave dispatch on. Deploy the Batch image containing
+`scripts/go_session_audio_worker.py`. Enable `audioSaver.enabled` with `audioSaver.replicas=1`,
+then set `intake.saveSessionAudio=pull`. Only pull leases sessions. Already queued Cloud Tasks
+can overlap. Check the running image digests and verify fresh samples from both jobs.
+
+For the two-hour cost and wait comparison, track the following in GMP.
+
+- Use `sum(rate(omi_go_audio_saver_saves_total[5m]))` for successful saves per second,
+  `max(omi_go_audio_saver_last_success_seconds)` for last success, and increases in
+  `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total` for failures.
+  Compare `omi_go_session_audio_chunks_total{outcome="erased"}`, unsaved share, backlog,
+  node count and vendor spend with the preceding comparable window. Expand to 10 only if healthy.
+- `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)`
+  above 86400 for 15 minutes in all three modes. It measures the oldest outstanding session
+  by its latest result (fallback last chunk), like the previous task alert. New results can
+  reset that age. Leases do not. Use max across replicas for this gauge and the unsaved count.
+- If `omi-batch-gpu-fresh-wait-rising` fires, **scale the saver to 0** and restore
+  `intake.saveSessionAudio=on`. This existing alert measures fresh first-lease p95 over 30 minutes
+  above 102 seconds for 15 minutes. Check `omi_batch_pipeline_ready_age_seconds` separately
+  for the oldest GPU-ready wait. Excess Pending saver pods are expected and carry no GPU requests.
+
+Each pod drains up to 64 leases serially. It stops starting saves at ten minutes. A short batch
+or request failure waits 60–70 seconds before another claim. At 270 saves/minute full batches
+cost about 4.22 claim scans/minute across ten pods, plus one backlog scan per workerd replica
+per minute. Ten idle pods average about 9.23 claims/minute. Revisit a concurrent partial index
+on sessions(audio_retry_at) if `sum(rate(omi_go_audio_saver_claims_total[15m])) * 60` stays
+above 10 (the idle polling ceiling, equivalent to 640 saves/minute with full batches).
+Claim attempts include transport failures. Check database scan time before proposing the index.
+
+Only unmerged Go-created recordings are listed locally. Other rows require the
+`record-projection-consume` CronJob from the projection jobs overlay. Verify it is active
+before switching. It runs every minute, with no completion SLA. Check repair backlog and v3
+pending age. Without task dispatch from the saver the v3 sweep picks up pending recordings
+after ten minutes, except size-quarantined work.
+
+Before any Python rollback, scale the saver to zero and confirm its pods have exited. Restore
+`on` for Cloud Tasks or `off` to leave saves owed. Abandoned leases expire after 15 minutes.
+Changing workerd alone does not recall leases or already queued tasks.
+
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
-(`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
+(`GO_BATCH_SAVE_SESSION_AUDIO`). No new dispatch starts, running saves finish, and
 recordings stay owed with their staged copies until it is on again. Keep the new
 Python services: an older dispatcher does not read `session_audio_purge_jobs`, so
 its rows wait, and audio that landed after a delete waits with them.

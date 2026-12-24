@@ -15,6 +15,7 @@ from prometheus_client import Counter, Gauge, start_http_server
 from utils.batch_pipeline import go_session, go_session_audio
 from utils.batch_pipeline.record_seal_cluster_repair import silent_dependencies
 
+CLAIMS = Counter('omi_go_audio_saver_claims', 'Claim attempts, including empty and failed requests.')
 SAVES = Counter('omi_go_audio_saver_saves', 'Completed save calls with saved playback.')
 SUCCESS = Gauge('omi_go_audio_saver_last_success_seconds', 'Unix time of the last successful save.')
 ERRORS = Counter('omi_go_audio_saver_claim_errors', 'Failed claim requests.')
@@ -23,6 +24,7 @@ FAILURES = Counter('omi_go_audio_saver_save_errors', 'Save calls that raised.')
 
 def run(stop: Event):
     while not stop.is_set():
+        CLAIMS.inc()
         started = monotonic()
         try:
             claims = go_session.claim_audio()

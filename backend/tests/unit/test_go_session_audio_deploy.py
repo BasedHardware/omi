@@ -80,3 +80,14 @@ def test_worker_selectors_exclude_saver():
         assert any(labels.get(k) != v for k, v in selector.get('matchLabels', selector).items())
         seen.add(kind)
     assert {'Service', 'PodDisruptionBudget', 'HorizontalPodAutoscaler', 'PodMonitoring'} <= seen
+
+
+def test_saver_metrics_have_their_own_scrape():
+    docs = documents(*ENABLE)
+    monitor = docs['PodMonitoring', NAME]['spec']
+    assert monitor['selector'] == docs['Deployment', NAME]['spec']['selector']
+    (endpoint,) = monitor['endpoints']
+    assert endpoint['port'] == 'metrics' and endpoint['path'] == '/metrics'
+    assert endpoint['metricRelabeling'] == [
+        {'action': 'keep', 'sourceLabels': ['__name__'], 'regex': 'omi_go_(audio_saver|session_audio)_.*'}
+    ]

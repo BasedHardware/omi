@@ -150,10 +150,10 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 }
 
 type audioTasks struct {
-	send    func(context.Context, docstore.Live, sessionstore.AudioTarget) error
-	offered *prometheus.CounterVec
-	owed    prometheus.Gauge
-	on      bool
+	send         func(context.Context, docstore.Live, sessionstore.AudioTarget) error
+	offered      *prometheus.CounterVec
+	owed, oldest prometheus.Gauge
+	on           bool
 }
 
 func newAudioTasks(registry *prometheus.Registry, send func(context.Context, docstore.Live, sessionstore.AudioTarget) error) *audioTasks {
@@ -163,8 +163,11 @@ func newAudioTasks(registry *prometheus.Registry, send func(context.Context, doc
 	}, []string{"outcome"}), owed: prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "omi_go_batch_session_audio_unsaved",
 		Help: "Sessions that still owe a save of their playable audio. Every replica counts all of them: use max.",
+	}), oldest: prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "omi_go_batch_session_audio_oldest_owed_seconds",
+		Help: "Age of the oldest owed session publication regardless of dispatch mode or lease. Use max.",
 	})}
-	registry.MustRegister(t.offered, t.owed)
+	registry.MustRegister(t.offered, t.owed, t.oldest)
 	for _, outcome := range []string{"first", "next", "retry", "overdue", "error"} {
 		t.offered.WithLabelValues(outcome)
 	}
@@ -201,11 +204,12 @@ func (t *audioTasks) OfferAudio(ctx context.Context, g queue.Admitting, target s
 
 // saveAudio repeats the requests Python never answered. Switched off, it only counts.
 func (s *sessionRuntime) saveAudio(ctx context.Context) error {
-	owed, err := s.store.OwedAudio(ctx)
+	owed, oldest, err := s.store.OwedAudio(ctx)
 	if err != nil {
 		return err
 	}
 	s.audio.owed.Set(float64(owed))
+	s.audio.oldest.Set(oldest)
 	if !s.audio.on {
 		return nil
 	}

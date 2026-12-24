@@ -92,4 +92,26 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {sizeLimit: 256Mi}
+{{- if .Values.podMonitoring.enabled }}
+---
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: go-playback-saver
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: go-playback-saver}
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+      - {from: omi_image_revision, to: revision}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      metricRelabeling:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: 'omi_go_(audio_saver|session_audio)_.*'
+{{- end }}
 {{- end }}

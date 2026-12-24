@@ -97,10 +97,13 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 	})
 }
 
-// OwedAudio counts the sessions that still owe a save.
-func (s *Store) OwedAudio(ctx context.Context) (n int64, err error) {
-	err = s.pool.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE audio_retry_at IS NOT NULL AND deleted_at IS NULL").Scan(&n)
-	return n, err
+// OwedAudio measures the age of the oldest owed publication in the same scan
+// as the count. Use the same publication clock as OverdueAudio, never the lease.
+func (s *Store) OwedAudio(ctx context.Context) (n int64, oldestSeconds float64, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*),
+		GREATEST(0,EXTRACT(EPOCH FROM now()-min(COALESCE(last_result_at,last_chunk_at))))::float8
+		FROM sessions WHERE audio_retry_at IS NOT NULL AND deleted_at IS NULL`).Scan(&n, &oldestSeconds)
+	return n, oldestSeconds, err
 }
 
 // UnsavedAudio returns a page of one session's published pieces without saved
