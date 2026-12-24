@@ -30,6 +30,15 @@ type lister struct {
 	refresh rules.Refresh
 	asked   int
 	kept    []bool
+	byTag   map[string]json.RawMessage
+}
+
+func (l *lister) ByTag(_ context.Context, tag string) (json.RawMessage, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.asked++
+	release, ok := l.byTag[tag]
+	return release, ok
 }
 
 func (l *lister) List(_ context.Context, _ interface{ Err() error }, keep func(string) bool) rules.Refresh {

@@ -34,6 +34,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deleteConversationTitle => 'Konuşma Silinsin mi?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Bulut kopyaları hesabınızdan ve senkronize edilen tüm cihazlardan silinir. Geri alma süresi dolduğunda silme işlemi kalıcı olur.';
+
+  @override
   String get deleteConversationMessage => 'Bu işlem ilişkili anıları, görevleri ve ses dosyalarını da silecektir.';
 
   @override

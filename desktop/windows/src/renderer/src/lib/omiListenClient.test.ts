@@ -294,6 +294,23 @@ describe('startOmiListen reconnect (WIN-AUDIO-002)', () => {
     handle.stop()
   })
 
+  it('does not reopen a stopped session when the reconnect token arrives late', async () => {
+    const cb = callbacks()
+    const handle = await startOmiListen('mic', cb)
+    const sessionId = startedSessionId()
+    emitMsg({ sessionId, kind: 'connected' })
+    emitEvent({ type: 'audio-source-ready', sessionId })
+    emitMsg({ sessionId, kind: 'closed', code: 1006, reason: 'offline' })
+
+    const reconnect = handle.reconnect()
+    handle.stop()
+    await reconnect
+
+    expect(bridge.listenStop).toHaveBeenCalledWith(sessionId)
+    expect(bridge.listenStart).toHaveBeenCalledOnce()
+    expect(cb.onError).not.toHaveBeenCalled()
+  })
+
   it('a failed reopen is a fatal onError', async () => {
     const cb = callbacks()
     const handle = await startOmiListen('mic', cb)
