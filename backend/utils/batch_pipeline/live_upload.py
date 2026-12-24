@@ -63,12 +63,13 @@ from database.sync_record_wait_cache import (
     remember_coverage_wait,
     remember_recovery_waits,
 )
+from utils.batch_pipeline import record_wal_device_shadow
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
-from utils.batch_pipeline.missing_job_retry import pending_job_route
+from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
@@ -904,6 +905,19 @@ async def _registered_record_response(
         or row.get('source') != source
         or row.get('client_device_id') != client_device_id
     ):
+        if expired and not row.get('deleted') and row.get('source') == source:
+            # Only the device differs. Count what the server holds; the answer never changes.
+            await record_wal_device_shadow.observe(
+                store=store,
+                uid=uid,
+                cid=conversation_id,
+                content_id=content_id,
+                paths=paths,
+                source=source,
+                device=client_device_id,
+                session_id=recording_session_id,
+                artifacts=lambda: artifacts_for(store),
+            )
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
@@ -1019,7 +1033,9 @@ async def _registered_record_response(
                 outcome = 'skip_missing_binding'
             elif not rollover_target or rollover_target != conversation_id:
                 outcome = rollover_skip or 'skip_target'
-            elif replay_pin is not None:
+            elif replay_pin is not None and not (
+                rollover_s1 and rollover_unsigned is not None and rollover_unsigned.matches_moved_owner(uid, replay_pin)
+            ):
                 outcome = 'skip_pin_or_checkpoint'
             elif prior:
                 outcome = 'skip_prior'
@@ -1169,6 +1185,7 @@ async def _registered_record_response(
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs
+            and job_route
             and before_coverage is not None
             and (replay_pin is None and retry_partial_selected(content))
         ):
@@ -1535,13 +1552,11 @@ async def _answer_registered_upload(
             if acked:
                 return covered_response()
         if expired:
-            if wait_for_jobs:
+            owner = (uid, conversation_id, source, client_device_id)
+            path = 'conversation' if wait_for_jobs else await unadmitted_wait(store, *owner)
+            if path:
                 return _pending(
-                    RecordUploadWait.RECORD_JOBS_MISSING,
-                    content,
-                    path='conversation',
-                    memo='off',
-                    waiting_for_jobs=True,
+                    RecordUploadWait.RECORD_JOBS_MISSING, content, path=path, memo='off', waiting_for_jobs=True
                 )
             return _custody_conflict(RecordUploadWait.RECORD_JOBS_MISSING)
         return await conversation_pending(RecordUploadWait.RECORD_JOBS_MISSING, uid, conversation_id)

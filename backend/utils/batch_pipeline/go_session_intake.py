@@ -34,6 +34,7 @@ from database.batch_engine_pin import (
     GoCustodyConflict,
     begin_go_handoff,
     finish_external_go_handback,
+    settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from utils.batch_pipeline import go_session
@@ -65,6 +66,7 @@ GO_HANDBACK = Counter(
     ['outcome'],
 )
 GO_HANDBACK.labels('complete')
+GO_HANDBACK.labels('returned_to_go')
 GO_HANDBACK.labels('pending')
 # Only these labels may reach logs. Never forward exception text or owner identifiers.
 _CUSTODY_CONFLICT_CAUSES = {
@@ -210,7 +212,7 @@ async def admission_pin(uid, store=None, *, record_owner=None):
 
 
 async def _finish_handback(uid, store, pin, record_owner):
-    """The Python pin, or for a ``batch_live_v1`` upload the parked pin when the handback cannot finish yet.
+    """The pin the owner moved on to, or for a ``batch_live_v1`` upload the parked pin when it cannot move yet.
 
     That recording settles in Python under its own per-recording Go fence, so it need not wait for the
     rest of the owner's Go work. The caller must pass a parked pin on as ``replay_pin``. Any other
@@ -302,8 +304,12 @@ def check_replay_target(store, uid, cid, receipt):
     (store or _default_pin_store()).run_read_only(read)
 
 
-async def prior_go_response(uid, previous, cid, *, store=None):
-    """Preserve the original Go handle after crossing the Python custody fence."""
+async def prior_go_response(uid, previous, cid, *, store=None, pin=None):
+    """Preserve the original Go handle after crossing the Python custody fence.
+
+    With the ``pin`` of an owner back in Go, None when Go would transcribe this failed file again: the ledger
+    row would repeat the old failure for good, so the retry goes to admission at the owner's current epoch.
+    """
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
     if cid:
@@ -319,6 +325,8 @@ async def prior_go_response(uid, previous, cid, *, store=None):
     status = await run_blocking(sync_executor, go_session.status, uid, handle)
     if not status or status.get('job_id') != handle:
         return sync_unavailable_response('go_status_missing')
+    if pin and pin.admits_go and status.get('reopenable') is True and pin.follows_receipt(previous):
+        return None
     response = start_response(status)
     receipt_replayed()
     return response
@@ -367,18 +375,25 @@ def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> s
 
 
 async def resume_external_handback(uid, store, pin) -> EnginePin:
-    """Finish a handback an operator already started. Serving never starts one: a percent change parks nobody."""
+    """Move on an owner an operator already parked. Serving never starts this: a percent change parks nobody.
+
+    While intake is open an owner Go would take now returns to Go at the next epoch, without waiting for
+    the old one to drain. Otherwise the owner is handed back to Python once Go has drained.
+    """
     if step0_session_cohort_contains(uid):
         raise GoAdmissionUnavailable('Protected Go Batch owner')
     if pin.engine != 'to_python':
         raise GoAdmissionUnavailable('Go Batch owner is not parked')
+    advance = partial(
+        settle_parked_go_owner if external_intake_open() else finish_external_go_handback, store, uid, pin.epoch
+    )
     try:
         # Allow a receipt page and its empty-page proof in one upload. Each
         # call independently checks the parked epoch and persisted cursor.
         for _ in range(2):
-            current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
-            if current.engine == 'python':
-                GO_HANDBACK.labels('complete').inc()
+            current = await run_blocking(sync_executor, advance)
+            if current.engine != 'to_python':
+                GO_HANDBACK.labels('complete' if current.engine == 'python' else 'returned_to_go').inc()
                 return current
     except go_session.GoEpochDraining:
         GO_HANDBACK.labels('pending').inc()

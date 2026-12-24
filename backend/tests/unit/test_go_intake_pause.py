@@ -55,6 +55,7 @@ def pinned(monkeypatch, read, finish=None):
     monkeypatch.setattr(go_session_intake, 'owner_pin', read if callable(read) else lambda uid, store=None: read)
     if finish is not None:
         monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+        monkeypatch.setattr(go_session_intake, 'settle_parked_go_owner', finish)  # the same step while intake is open
 
 
 def test_production_values_keep_go_closed_for_enrolled_and_new_owners(monkeypatch, clock):

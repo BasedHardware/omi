@@ -312,6 +312,8 @@ Only allowlisted fields survive: no audio paths, text, provider results, plans
 or encrypted metadata. The same tombstone retains publication fragment IDs and
 its existing lifetime (no TTL; owner account erasure removes it). A sibling
 collection would split that barrier/retention authority without adding value.
+Held-audio erasure deletes every stored generation of each exact path, because a delete
+without a generation only hides audio in a versioned bucket.
 Legacy non-v4 erasure is unchanged. Failed reconciliation still retains audio.
 A final summary checkpoint writes `seconds=0.0` whenever count becomes zero,
 in the same fenced transaction; positive-count summaries keep fractional seconds.

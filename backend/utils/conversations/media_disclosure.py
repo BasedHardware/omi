@@ -228,7 +228,13 @@ def _owner_text(row: dict[str, Any]) -> IntervalView:
 
 
 def project_card(
-    uid: str, cid: str, row: dict[str, Any], *, firestore_client: Any = None, owner: bool = False
+    uid: str,
+    cid: str,
+    row: dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    owner: bool = False,
+    resolved_merges: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Verify live reciprocal sources with masked reads, then check each card segment."""
     ids = row.get('v3_recording_ids')
@@ -244,6 +250,7 @@ def project_card(
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         removed: list[_Window] = []
+        redirects: dict[str, str] = {}
         withheld = uncertain = False
         for rid in dict.fromkeys(ids):
             source, blocked = _resolve_source(uid, rid, client, user, sources)
@@ -255,6 +262,8 @@ def project_card(
                 withheld = True
             elif not _windows(source, cid, others, allowed, removed):
                 uncertain = True
+            elif _valid_id(target := source.get('id')) and target != rid:
+                redirects[rid] = target
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -264,7 +273,10 @@ def project_card(
                     removed.extend(_interval(claim) for claim in others[ref.id])
         if uncertain:
             return _owner_text(row) if owner and not removed else None
-        return _project(row, allowed, removed, withheld)
+        view = _project(row, allowed, removed, withheld)
+        if view is row and resolved_merges is not None:
+            resolved_merges.update(redirects)
+        return view
     except (GoogleAPICallError, RetryError, TimeoutError, KeyError, ValueError, OverflowError):
         return None
 

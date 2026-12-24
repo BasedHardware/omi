@@ -251,7 +251,7 @@ def test_memories_action_items_and_dsar_export_exclude_quarantined_and_suppresse
     monkeypatch.setattr(
         data_export.conversations_db,
         'iter_all_conversations',
-        lambda uid, include_discarded=True, include_recordings=True: iter(
+        lambda uid, include_discarded=True, include_recordings=True, on_read=None: iter(
             [
                 {
                     'id': 'bss_pre',

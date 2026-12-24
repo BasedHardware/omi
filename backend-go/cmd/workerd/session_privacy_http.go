@@ -60,4 +60,20 @@ func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	})))
+	mux.HandleFunc("POST "+sessionPrivacyPath+"/conversation-close", auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyConversationWire) {
+		if !sessionprivacy.ValidID(body.UID) || !sessionprivacy.ValidID(body.ConversationID) {
+			batchComputeError(w, http.StatusBadRequest)
+			return
+		}
+		closed, err := store.CloseConversation(r.Context(), body.UID, body.ConversationID)
+		switch {
+		case err != nil:
+			batchComputeError(w, http.StatusServiceUnavailable)
+		case !closed:
+			batchComputeError(w, http.StatusConflict)
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})))
 }

@@ -94,6 +94,9 @@ func TestLateWordsLeaveAConversationThatTakesNoMore(t *testing.T) {
 				before = f.conversation(f.sid)
 			})
 			first := f.sid
+			if _, err := f.pool.Exec(t.Context(), "UPDATE session_chunks SET audio_state='saved'"); err != nil {
+				t.Fatal(err)
+			}
 			if err := f.publishExternal(f.runtime.writer); err != nil {
 				t.Fatal(err)
 			}
@@ -102,6 +105,12 @@ func TestLateWordsLeaveAConversationThatTakesNoMore(t *testing.T) {
 				t.Fatal("conversation gained words")
 			}
 			next := f.checkSuccessor(first, 1, 1)
+			// Audio follows the words: a moved piece is owed again under its new conversation.
+			var owed []string
+			if err := f.pool.QueryRow(t.Context(), `SELECT array_agg(c.session_id) FROM session_chunks c JOIN sessions s USING (uid,session_id)
+				WHERE c.audio_state IS NULL AND s.audio_retry_at IS NOT NULL`).Scan(&owed); err != nil || len(owed) != 1 || owed[0] != next {
+				t.Fatalf("owed = %v %v", owed, err)
+			}
 
 			// A third chunk binds past the closed session.
 			_, wire := f, recordAdmission(f.audio, sessionRecordWire{})

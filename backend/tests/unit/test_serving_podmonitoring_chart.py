@@ -209,6 +209,11 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()
+        # workerd exports these under its own PodMonitoring, which relabels nothing (checked below),
+        # so the listen and pusher fast lists need not keep them.
+        go_owned = ('omi_go_batch_',)
+        workerd = (ROOT / 'backend-go/deploy/workerd/templates/podmonitoring.yaml').read_text()
+        assert 'kind: PodMonitoring' in workerd and 'metricRelabeling' not in workerd
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
@@ -222,7 +227,11 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                     )
                     continue
                 for name in metric_names(node.get('model', {}).get('expr', '')) - recorded:
-                    if name.startswith(('omi_', 'privacy_')) and 'cluster="__run__"' not in node['model']['expr']:
+                    if (
+                        name.startswith(('omi_', 'privacy_'))
+                        and not name.startswith(go_owned)
+                        and 'cluster="__run__"' not in node['model']['expr']
+                    ):
                         assert retained(fast, name), (rule['uid'], name)
         # A missing partition expression must fail rather than drop all fast metrics.
         failed = subprocess.run(
