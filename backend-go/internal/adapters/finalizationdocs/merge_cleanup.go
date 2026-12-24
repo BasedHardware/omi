@@ -2,8 +2,8 @@ package finalizationdocs
 
 import (
 	"context"
+	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -53,7 +53,10 @@ func (s Store) checkedMergeSource(ctx context.Context, a queue.Admitting, claim 
 		if sourceErr != nil || !found || !remove {
 			return sourceErr
 		}
-		parts, err := transcriptPartRefs(tx, source)
+		parts, err := transcriptparts.Children(tx, source)
+		if errors.Is(err, transcriptparts.ErrTooMany) {
+			return ErrUnsupported
+		}
 		if err != nil {
 			return err
 		}
@@ -67,10 +70,8 @@ func (s Store) checkedMergeSource(ctx context.Context, a queue.Admitting, claim 
 			return err
 		}
 		// Transcript parts, live or retired, go with their parent in the same commit.
-		for _, part := range parts {
-			if err := tx.Delete(part); err != nil {
-				return err
-			}
+		if err := transcriptparts.Erase(tx, parts); err != nil {
+			return err
 		}
 		return tx.Delete(source)
 	})
@@ -167,31 +168,4 @@ func (s Store) CompleteMergeCleanup(ctx context.Context, a queue.Admitting, clai
 		delete(row, "reconcile_after_at")
 		return tx.Set(path, row)
 	})
-}
-
-// maxCleanupParts bounds the parts one cleanup erases with their parent: 128 live, 128
-// queued for retirement and the marker fit.
-const maxCleanupParts = 300
-
-// transcriptPartRefs lists the transcript parts under a conversation. A parent with more
-// than one commit can erase is refused rather than deleted without them.
-func transcriptPartRefs(tx *docstore.Tx, path docstore.Ref) ([]docstore.Ref, error) {
-	rows, err := tx.ScanChildren(path, docstore.GroupScan{Collection: transcriptparts.Collection, Fields: []string{"blob_absent"}, Limit: maxCleanupParts})
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) == maxCleanupParts {
-		return nil, ErrUnsupported
-	}
-	refs := make([]docstore.Ref, len(rows))
-	for i, r := range rows {
-		segments := strings.Split(r.Path, "/")
-		if len(segments) < 2 {
-			return nil, docstore.ErrPath
-		}
-		if refs[i], err = docstore.Doc(segments[0], segments[1], segments[2:]...); err != nil {
-			return nil, err
-		}
-	}
-	return refs, nil
 }
