@@ -292,7 +292,7 @@ func termsFor(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (admis
 	return terms, err
 }
 
-// stampAdmission only sees newly inserted rows. A replay cannot re-arm a grant.
+// stampAdmission only sees new rows and reopened holds. A replay cannot re-arm a grant.
 func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, plan *AudioPlan) error {
 	if len(keys) == 0 {
 		return nil
@@ -336,31 +336,6 @@ func releaseFitting(ctx context.Context, tx pgx.Tx, uid, period string, left flo
 		return err
 	}
 	return reserve(ctx, tx, uid, grantKey+period, period, "processing", seconds)
-}
-
-// releaseSettled gives the seconds a settled chunk did not use to the owner's held audio, while the latest
-// signed decision is current. It never undoes the settlement: the next one, or an upload, retries a miss.
-func (s *Store) releaseSettled(ctx context.Context, uid string) {
-	if s.Plans == nil || s.Plans.Clock == nil {
-		return
-	}
-	if err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := s.lockAdmission(ctx, tx, uid); err != nil {
-			return err
-		}
-		plan := AudioPlan{Now: s.Plans.Clock.Now()}
-		period := plan.period()
-		if _, err := tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period); err != nil {
-			return err
-		}
-		left, known, err := ownerLeft(ctx, tx, uid, plan)
-		if err != nil || !known || left > fundedSeconds/10 {
-			return err // a funded owner's held audio has its own release
-		}
-		return releaseFitting(ctx, tx, uid, period, left)
-	}); err != nil {
-		return // the audio stays held
-	}
 }
 
 // releaseHeldSQL paces released rows oldest first when $5>0: each becomes

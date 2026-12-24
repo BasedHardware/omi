@@ -17379,6 +17379,48 @@ abstract class AppLocalizations {
   /// **'Turning off…'**
   String get deviceOnboardingStatusTurningOff;
 
+  /// Manual recording summary. The physical button works after leaving the tutorial.
+  ///
+  /// In en, this message translates to:
+  /// **'After setup, double tap Omi to start recording.'**
+  String get deviceRecordingAfterSetup;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Always on'**
+  String get deviceRecordingAutomatic;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi records automatically.'**
+  String get deviceRecordingAutomaticHint;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t confirm the recording state. Check your connection and try again.'**
+  String get deviceRecordingChoiceFailed;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'When should Omi record?'**
+  String get deviceRecordingChoiceTitle;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand'**
+  String get deviceRecordingOnDemand;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'With your phone connected, double tap Omi to start or pause.'**
+  String get deviceRecordingOnDemandHint;
+
   /// Tutorial step 4 title — configure the device double-tap action
   ///
   /// In en, this message translates to:
@@ -30980,6 +31022,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore didn’t finish'**
   String get playRestoreUnavailableTitle;
+
+  /// Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead Agent'**
+  String get leadAgentTitle;
+
+  /// Under the Lead Agent switch: what turning it on does. {name} is the agent's product name, such as OpenClaw.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap your pendant and talk. {name} gets what you say and replies in its own chat.'**
+  String leadAgentDescription(String name);
+
+  /// In a connected agent's sheet, above the Copy Voice Setup Prompt button. {name} is the agent's product name, such as OpenClaw.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} hasn\'t set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.'**
+  String leadAgentNeedsSetup(String name);
+
+  /// Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Voice Setup Prompt'**
+  String get leadAgentCopySetupPrompt;
+
+  /// Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead · Listening'**
+  String get leadAgentStatusListening;
+
+  /// Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead · Webhook'**
+  String get leadAgentStatusWebhook;
+
+  /// Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead · Queuing offline'**
+  String get leadAgentStatusQueuing;
+
+  /// Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice ready'**
+  String get leadAgentStatusVoiceReady;
+
+  /// Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name}'**
+  String leadAgentSentTo(String name);
+
+  /// Small label under a voice message in chat: the AI agent has received it. {name} is the agent's product name. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name} · Delivered'**
+  String leadAgentSentDelivered(String name);
+
+  /// Small label under a voice message in chat: it is waiting until the AI agent comes online. {name} is the agent's product name. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name} · Queued'**
+  String leadAgentSentQueued(String name);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

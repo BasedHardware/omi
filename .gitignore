@@ -316,3 +316,6 @@ pnpm-workspace.yaml
 .agent-artifacts/*
 !.agent-artifacts/ui-evidence/
 .agent-artifacts/ui-evidence/*
+
+# Local worktree retention marker
+/.keep-worktree

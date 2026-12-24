@@ -9356,6 +9356,29 @@ class AppLocalizationsBn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'বন্ধ করা হচ্ছে…';
 
   @override
+  String get deviceRecordingAfterSetup => 'সেটআপ শেষে রেকর্ডিং শুরু করতে Omi বোতাম দুবার চাপুন।';
+
+  @override
+  String get deviceRecordingAutomatic => 'সব সময়';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi স্বয়ংক্রিয়ভাবে রেকর্ড করে।';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'রেকর্ডিংয়ের অবস্থা নিশ্চিত করা যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi কখন রেকর্ড করবে?';
+
+  @override
+  String get deviceRecordingOnDemand => 'প্রয়োজনমতো';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'ফোন সংযুক্ত থাকলে রেকর্ডিং শুরু করতে বা বিরতি দিতে Omi-এর বোতাম দুবার চাপুন।';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'ডাবল ট্যাপ কাস্টমাইজ করুন';
 
   @override
@@ -17736,4 +17759,47 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'পুনরুদ্ধার সম্পূর্ণ হয়নি';
+
+  @override
+  String get leadAgentTitle => 'প্রধান এজেন্ট';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'আপনার পেন্ডেন্টে ট্যাপ করুন এবং কথা বলুন। $name আপনি যা বলেন তা পেয়ে যায় এবং তার নিজের চ্যাটে উত্তর দেয়।';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name এখনও ভয়েস সেটআপ করেনি। এই প্রম্পটটি কপি করে $name-কে পেস্ট করুন। তার আগে আপনি যা বলবেন, তা অপেক্ষা করবে।';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'ভয়েস সেটআপ প্রম্পট কপি করুন';
+
+  @override
+  String get leadAgentStatusListening => 'প্রধান · শুনছে';
+
+  @override
+  String get leadAgentStatusWebhook => 'প্রধান · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'প্রধান · অফলাইনে অপেক্ষা করছে';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'ভয়েস প্রস্তুত';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '$name-কে পাঠানো হয়েছে';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '$name-কে পাঠানো হয়েছে · ডেলিভার হয়েছে';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '$name-কে পাঠানো হয়েছে · সারিবদ্ধ';
+  }
 }

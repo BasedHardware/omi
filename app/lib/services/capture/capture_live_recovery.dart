@@ -397,3 +397,25 @@ extension _CaptureLiveRecovery on CaptureController {
     await streamDeviceRecording(device: device);
   }
 }
+
+extension PendantControlRecovery on CaptureController {
+  // A failed mute write drops ownership and button notifications. A retry on
+  // that link must never take over from a call, phone session or explicit stop.
+  bool canRetryPendantControl(String deviceId) {
+    final model = _capture.stagedReadModel;
+    return !_captureControllerDisposed &&
+        !_liveRecovery.deviceStoppedByCaller &&
+        !_omiCallActive &&
+        !model.callActive &&
+        model.phase == CapturePhase.idle &&
+        model.pendantSuspension == null &&
+        model.connectedDevice?.id == deviceId &&
+        _recordingDevice?.id == deviceId;
+  }
+
+  Future<bool> restorePausedPendantButton(String deviceId) async {
+    if (!isPaused || !canRetryPendantControl(deviceId)) return false;
+    await streamButton(deviceId);
+    return _bleButtonStream != null && isPaused && canRetryPendantControl(deviceId);
+  }
+}

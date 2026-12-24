@@ -9398,6 +9398,30 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Se oprește…';
 
   @override
+  String get deviceRecordingAfterSetup =>
+      'După configurare, apasă de două ori butonul Omi pentru a începe înregistrarea.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Mereu activ';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi înregistrează automat.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Nu s-a putut confirma starea înregistrării. Verifică conexiunea și încearcă din nou.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Când să înregistreze Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'La cerere';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Cu telefonul conectat, apasă de două ori butonul Omi pentru a porni sau întrerupe temporar înregistrarea.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Personalizează dublul tap';
 
   @override
@@ -17828,4 +17852,47 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Restaurarea nu s-a finalizat';
+
+  @override
+  String get leadAgentTitle => 'Agent principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Atinge pandantivul și vorbește. $name primește ce spui și răspunde în chatul său.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name nu a configurat încă vocea. Copiază acest prompt și lipește-l în chatul cu $name. Orice spui până atunci așteaptă.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copiază promptul de configurare a vocii';
+
+  @override
+  String get leadAgentStatusListening => 'Agent principal · Ascultă';
+
+  @override
+  String get leadAgentStatusWebhook => 'Agent principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Agent principal · În coadă offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Pregătit pentru voce';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Trimis către $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Trimis către $name · Livrat';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Trimis către $name · În coadă';
+  }
 }

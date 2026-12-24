@@ -89,6 +89,7 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from utils.voice_inbox import resolve_lead_agent
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
@@ -428,10 +429,14 @@ def get_messages(
 def create_voice_message_stream(
     files: List[UploadFile] = File(...),
     language: Optional[str] = Form(None),
+    source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
+    # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
+    lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
+    if lead_agent is None:
+        enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
 
     resolved_language = resolve_voice_message_language(uid, language)
     stt_provider, _, _stt_model = get_prerecorded_service(resolved_language)
@@ -515,12 +520,13 @@ def create_voice_message_stream(
                     language=resolved_language,
                     platform=x_app_platform,
                     register_answer=delivery.register,
+                    lead_agent=lead_agent,
                 )
             ) as stream:
                 async for chunk in stream:
                     if chunk.startswith('message: '):
                         attempt.finish(TranscriptionOutcome.SUCCESS)
-                    if not quota_recorded and chunk.startswith('message: '):
+                    if lead_agent is None and not quota_recorded and chunk.startswith('message: '):
                         payload = chunk.removeprefix('message: ').strip()
                         try:
                             message_data = json.loads(base64.b64decode(payload).decode('utf-8'))

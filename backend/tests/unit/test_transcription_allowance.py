@@ -63,6 +63,9 @@ def _situate(
     deepgram_streaming: bool = True,
 ) -> None:
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     monkeypatch.setattr(sub, 'deepgram_cloud_serves_streaming', lambda: deepgram_streaming)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'uid' if reviewer else 'someone-else')
 
@@ -76,7 +79,7 @@ def _situate(
         lambda uid: None if plan is None else SimpleNamespace(plan=plan),
         raising=False,
     )
-    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(sub.credits, 'read_credit', lambda *a, **k: None)
     record = usage_record if usage_record is not None else {'transcription_seconds': used_seconds}
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: record)
@@ -346,7 +349,7 @@ def test_noncohort_owner_keeps_legacy_launch_parity(sub, monkeypatch):
 def test_decline_grace_reaches_adapter_and_stops_exactly_at_expiry(sub, monkeypatch):
     _situate(monkeypatch, sub, plan=PlanType.basic)
     grace = dict(invoice_id='invoice', started_at=10, expires_at=172810, consumed_at=None)
-    read = MagicMock(return_value=(grace, None))
+    read = MagicMock(return_value=(grace, None, None))
     monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: pytest.fail('read free usage'))
     monkeypatch.setattr(sub.time, 'time', lambda: 172809)
@@ -382,6 +385,9 @@ def test_deepgram_byok_falls_through_when_deepgram_cloud_does_not_serve_streamin
         monkeypatch, sub, plan=plan, used_seconds=used, byok_enrolled=True, byok_header=True, deepgram_streaming=False
     )
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     if gate == 'true' and plan == PlanType.basic:
         # The enabled gate retires free monthly admission: an unfunded basic plan stays on device.
         expected = ('on_device', 0, 'plan_allowance_exhausted')
@@ -414,3 +420,109 @@ def test_deepgram_streaming_guard_reads_the_provider_policy(sub, monkeypatch):
     assert sub.deepgram_cloud_serves_streaming() is False
     monkeypatch.delitem(policy.PROVIDER_SERVING_SURFACES, policy.DEEPGRAM_CLOUD_PROVIDER)
     assert sub.deepgram_cloud_serves_streaming() is False
+
+
+# --- the 7-day first-pairing window (R-20261223-01) ------------------------------------------
+
+PAIRED = 1_800_000_000
+WINDOW_END = PAIRED + 7 * 86400
+
+
+@pytest.fixture
+def pairing(sub, monkeypatch):
+    """A Free account first paired at PAIRED. Returns (resolve_at, the pairing-time read)."""
+    read = MagicMock(return_value=(None, None, PAIRED))
+
+    def resolve_at(now, used=BASIC_CAP, **kwargs):
+        monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': used})
+        monkeypatch.setattr(sub.time, 'time', lambda: now)
+        return sub.resolve_transcription_allowance('uid', **kwargs)
+
+    _situate(monkeypatch, sub, plan=PlanType.basic)
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    return resolve_at, read
+
+
+def _enroll(monkeypatch, scope):
+    from tests.unit.cloud_admission_enrollment import enroll_named, enroll_percent
+
+    enroll_named(monkeypatch, 'uid') if scope == 'named' else enroll_percent(monkeypatch, 100 if scope else 0)
+
+
+@pytest.mark.parametrize('enforce', [None, True, False])
+@pytest.mark.parametrize('scope', ['named', 'percent'])
+def test_window_funds_every_enrolled_free_user_and_ends_on_time(monkeypatch, pairing, scope, enforce):
+    resolve_at, _ = pairing
+    _enroll(monkeypatch, scope)
+    for now in (PAIRED, WINDOW_END - 1):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.mode, answer.remaining_seconds, answer.reason) == ('managed', None, 'first_pairing_window')
+    for now in (WINDOW_END, WINDOW_END + 365 * 86400):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.mode, answer.reason) == ('on_device', 'plan_allowance_exhausted')
+
+
+@pytest.mark.parametrize('off', ['env', 'no rule', 'denied', 'zero percent'])
+def test_window_changes_nothing_and_reads_nothing_while_the_policy_is_off(monkeypatch, pairing, off):
+    from tests.unit.cloud_admission_enrollment import KEY, set_rule
+    from utils.omi_flags import FlagRule
+
+    resolve_at, read = pairing
+    if off == 'env':
+        monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'false')
+    elif off == 'no rule':
+        set_rule(monkeypatch, None)
+    elif off == 'denied':
+        set_rule(monkeypatch, FlagRule(key=KEY, active=True, rollout_percentage=100, deny_uids=frozenset({'uid'})))
+    else:
+        _enroll(monkeypatch, None)
+    assert resolve_at(PAIRED).reason == 'plan_allowance_exhausted'
+    read.assert_not_called()
+
+
+def test_percentage_user_with_monthly_credits_left_costs_no_window_read(monkeypatch, pairing):
+    resolve_at, read = pairing
+    _enroll(monkeypatch, 'percent')
+    assert resolve_at(PAIRED, used=0).reason == 'plan_within_allowance'
+    read.assert_not_called()
+    resolve_at(PAIRED)
+    read.assert_called_once()
+
+
+@pytest.mark.parametrize('enforce', [None, False])
+def test_window_answers_before_support_credit_for_percentage_users(sub, monkeypatch, pairing, enforce):
+    resolve_at, read = pairing
+    credit = sub.TranscriptionAllowance('managed', 600, sub.credits.REASON, limit_seconds=BASIC_CAP)
+    monkeypatch.setattr(sub.credits, 'after_plan', lambda *a, **k: credit)
+    _enroll(monkeypatch, 'percent')
+    for now in (PAIRED, WINDOW_END - 1):
+        answer = resolve_at(now, enforce=enforce)
+        assert (answer.remaining_seconds, answer.reason) == (None, 'first_pairing_window')
+    answer = resolve_at(WINDOW_END, enforce=enforce)
+    assert (answer.remaining_seconds, answer.reason) == (600, sub.credits.REASON)
+    _enroll(monkeypatch, None)
+    read.reset_mock()
+    assert resolve_at(PAIRED, enforce=enforce).reason == sub.credits.REASON
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize('credit_left,reason', [(600, 'support_credit'), (0, 'allowance_unavailable')])
+def test_failed_window_read_keeps_credit_and_is_never_a_denial(sub, monkeypatch, pairing, credit_left, reason):
+    resolve_at, read = pairing
+    credit = sub.TranscriptionAllowance('managed', credit_left, sub.credits.REASON, limit_seconds=BASIC_CAP)
+    monkeypatch.setattr(sub.credits, 'after_plan', lambda *a, **k: credit if credit_left else None)
+    _enroll(monkeypatch, 'percent')
+    read.side_effect = RuntimeError('blip')
+    assert resolve_at(PAIRED).reason == reason
+
+
+def test_a_live_grace_never_hides_the_window_from_the_upload_gate(monkeypatch, pairing):
+    """The gate funds a percentage upload on the window's reason alone, even with monthly credits left."""
+    resolve_at, read = pairing
+    started = WINDOW_END - 86400  # live across the end of the window
+    grace = dict(invoice_id='invoice', started_at=started, expires_at=started + 172800, consumed_at=None)
+    read.return_value = (grace, None, PAIRED)
+    _enroll(monkeypatch, 'percent')
+    assert resolve_at(started, used=0, enforce=True).reason == 'first_pairing_window'
+    assert resolve_at(WINDOW_END, used=0, enforce=True).reason == 'trial_charge_declined'
+    assert resolve_at(WINDOW_END, used=0, enforce=False).reason == 'plan_within_allowance'

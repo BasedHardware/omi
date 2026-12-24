@@ -9380,6 +9380,29 @@ class AppLocalizationsEs extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Apagando…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Tras la configuración, pulsa dos veces el botón de Omi para grabar.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Siempre activo';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi graba automáticamente.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'No se pudo confirmar el estado de la grabación. Comprueba la conexión e inténtalo de nuevo.';
+
+  @override
+  String get deviceRecordingChoiceTitle => '¿Cuándo debe grabar Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Cuando quieras';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Con el teléfono conectado, pulsa dos veces el botón de Omi para iniciar o pausar la grabación.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Personaliza el doble toque';
 
   @override
@@ -17815,4 +17838,47 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'La restauración no se completó';
+
+  @override
+  String get leadAgentTitle => 'Agente principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Toca tu Pendant y habla. $name recibe lo que dices y responde en su propio chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name todavía no ha configurado la voz. Copia este prompt y pégaselo a $name. Todo lo que digas antes de eso quedará en espera.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copiar prompt de configuración de voz';
+
+  @override
+  String get leadAgentStatusListening => 'Principal · Escuchando';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principal · En cola sin conexión';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voz lista';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Enviado a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Enviado a $name · Entregado';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Enviado a $name · En cola';
+  }
 }

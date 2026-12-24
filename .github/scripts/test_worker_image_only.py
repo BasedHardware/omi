@@ -625,6 +625,15 @@ class PreservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "drift"):
             worker.verify(receipt, self.cluster)
 
+    def test_active_phrase_boost_canary_on_old_image_refuses(self):
+        # SCA-9157: the writer never moves <target>-pb, so an active one on another build refuses the roll.
+        canary = deployment(worker.PB_TARGET)
+        worker.require_t4_serves([canary], OLD)
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            worker.require_t4_serves([canary], NEW)
+        canary["spec"]["replicas"] = 0
+        worker.require_t4_serves([canary], NEW)  # a canary scaled to 0 never blocks
+
     def test_require_t4_serves_is_a_direct_guard(self):
         t4 = copy.deepcopy(self.cluster.siblings[-1])
         worker.require_t4_serves([t4], NEW)  # inactive T4 is ignored
@@ -772,6 +781,105 @@ class PreservationTests(unittest.TestCase):
         worker.verify(receipt, self.cluster)
         self.assertEqual(actual, {"target": receipt["after"], "consumers": receipt["consumers"]})
 
+    def sweeper_with_stale_history(self):
+        # Live shape behind run 51461695496 (SCA-10762): record-seal-sweeper is on c1e0e279 and keeps two
+        # failed runs; the older ones still run d01ab2c3, so they are bound consumers, not history.
+        sweeper = cronjob("record-seal-sweeper")
+        worker.pod_spec(sweeper)["containers"][0]["image"] = THIRD
+        stale = [job("record-seal-sweeper-" + n, sweeper) for n in ("29947260", "29958120")]
+        for obj in stale:
+            worker.pod_spec(obj)["containers"][0]["image"] = OLD
+        self.cluster.siblings += [sweeper, *stale]
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.assertEqual([b["name"] for b in self.baseline["consumers"] if b["kind"] == "Job"],
+                         ["record-seal-sweeper-29947260", "record-seal-sweeper-29958120"])
+        return sweeper
+
+    def gc_failed_run(self, sweeper, deleted, created):
+        # failedJobsHistoryLimit: 2. A new failed run on the current template evicts the oldest failed run.
+        self.cluster.siblings = [s for s in self.cluster.siblings if s["metadata"]["name"] != deleted]
+        self.cluster.siblings.append(job(created, sweeper))
+
+    def test_replay_2026_12_24_failed_sweeper_history_gc_now_verifies(self):
+        sweeper = self.sweeper_with_stale_history()
+        receipt = self.deploy()
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        worker.verify(receipt, self.cluster)
+        # Rollback over a second GC, and its verify over a third, use the same rule.
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29958120", "record-seal-sweeper-29968080")
+        baseline = worker.snapshot(self.cluster)[1]
+        self.assertFalse([b for b in baseline["consumers"] if b["kind"] == "Job"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            reverse = worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        worker.verify(reverse, self.cluster)
+        self.assertEqual(self.cluster.writes, 2)
+
+    def test_rollback_baseline_may_drop_only_jobs_the_live_read_proves_gone(self):
+        sweeper = self.sweeper_with_stale_history()
+        receipt = self.deploy()
+        baseline = worker.snapshot(self.cluster)[1]
+        baseline["consumers"] = [b for b in baseline["consumers"] if b["name"] != "record-seal-sweeper-29947260"]
+        with self.assertRaisesRegex(ValueError, "drift|rollback baseline"):  # the Job is still listed
+            with contextlib.redirect_stdout(io.StringIO()):
+                worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        trimmed = [b for b in baseline["consumers"] if b["kind"] != "Deployment" or b["name"] != "record-seal-worker"]
+        with self.assertRaisesRegex(ValueError, "rollback baseline"):  # only Jobs may be missing
+            worker.deploy({**baseline, "consumers": trimmed}, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(self.cluster.writes, 1)
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        with contextlib.redirect_stdout(io.StringIO()):
+            worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(self.cluster.writes, 2)
+
+    def test_history_gc_between_baseline_and_deploy_is_tolerated(self):
+        sweeper = self.sweeper_with_stale_history()
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        receipt = self.deploy()
+        self.assertNotIn("record-seal-sweeper-29947260", [b["name"] for b in receipt["consumers"]])
+        worker.verify(receipt, self.cluster)
+
+    def test_changed_or_added_bound_consumer_still_refuses_after_history_gc(self):
+        sweeper = self.sweeper_with_stale_history()
+        receipt = self.deploy()
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        survivor = next(s for s in self.cluster.siblings if s["metadata"]["name"] == "record-seal-sweeper-29958120")
+        worker.pod_spec(survivor)["containers"][0]["image"] = NEW  # a bound Job that changes still refuses
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        worker.pod_spec(survivor)["containers"][0]["image"] = OLD
+        worker.verify(receipt, self.cluster)
+        stale = job("record-seal-sweeper-29968080", sweeper)
+        worker.pod_spec(stale)["containers"][0]["image"] = OLD
+        self.cluster.siblings.append(stale)  # an added bound Job still refuses
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        self.cluster.siblings.pop()
+        survivor["metadata"]["uid"] = "recreated-uid"  # same name, new object: a change, not GC
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+
+    def test_only_cronjob_named_jobs_may_vanish(self):
+        sweeper = self.sweeper_with_stale_history()
+        manual = job("manual-repair")  # standalone Job: deletion is not CronJob history
+        self.cluster.siblings.append(manual)
+        self.baseline = worker.snapshot(self.cluster)[1]
+        receipt = self.deploy()
+        self.cluster.siblings.remove(manual)
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        self.cluster.siblings.append(manual)
+        self.cluster.siblings.remove(sweeper)  # the CronJob itself is bound; so are runs it no longer lists
+        self.cluster.siblings = [s for s in self.cluster.siblings if s["metadata"]["name"] != "record-seal-sweeper-29947260"]
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        sibling = self.cluster.siblings.pop(0)  # a vanished Deployment consumer refuses
+        self.cluster.siblings.append(sweeper)
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        self.cluster.siblings.insert(0, sibling)
+        self.assertFalse(worker.history_gc({"kind": "Deployment", "name": "record-seal-sweeper-1", "uid": "x"},
+                                           self.cluster.siblings))
+
 
 
 class Recorder:
@@ -808,6 +916,19 @@ class DryRunTests(unittest.TestCase):
             result = worker.dry_run(self.baseline, image, self.receipt_path, recorder)
         self.output = output.getvalue()
         return result, recorder
+
+    def test_dry_run_tolerates_cronjob_history_gc_since_baseline(self):
+        sweeper = cronjob("record-seal-sweeper")
+        worker.pod_spec(sweeper)["containers"][0]["image"] = THIRD
+        stale = job("record-seal-sweeper-29947260", sweeper)
+        worker.pod_spec(stale)["containers"][0]["image"] = OLD
+        self.cluster.siblings += [sweeper, stale]
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.cluster.siblings.remove(stale)
+        self.cluster.siblings.append(job("record-seal-sweeper-29967840", sweeper))
+        result, recorder = self.dry_run(NEW)
+        self.assert_nothing_written(recorder)
+        self.assertNotIn("record-seal-sweeper-29947260", [b["name"] for b in result["baseline"]["consumers"]])
 
     def assert_nothing_written(self, recorder):
         self.assertEqual(self.cluster.writes, 0)

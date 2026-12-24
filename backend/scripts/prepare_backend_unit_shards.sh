@@ -132,7 +132,17 @@ PY
     if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$base" HEAD; then
       ./scripts/changed-files "$base" HEAD > "$changed_files"
       echo "Main selection uses $(wc -l < "$changed_files" | tr -d ' ') paths since last green $base, plus rotation ${UNIT_ROTATION:-none}."
-      emit main true "$max_shards" "$(shards_json "$max_shards")" true
+      # The same selection run-unit-ci.sh makes in each shard. Main always type-checks.
+      selected_tests="$selection_dir/selected-tests.txt"
+      BACKEND_UNIT_GRAPH_SELECTION="${BACKEND_UNIT_GRAPH_SELECTION:-}" \
+        python3 backend/scripts/select_backend_unit_tests.py \
+          --changed-files "$changed_files" \
+          --rotation "${UNIT_ROTATION:?main selection requires a rotation slice}" \
+          --output "$selected_tests"
+      plan="$(plan_shards "$selected_tests" true)"
+      shard_count="$(plan_shard_count <<<"$plan")"
+      echo "Main shard plan: $(wc -l < "$selected_tests" | tr -d ' ') files, $plan"
+      emit main true "$shard_count" "$(shards_json "$shard_count")" true
     else
       echo "Last-green main base is no longer an ancestor; falling back to all tests."
       emit all false "$max_shards" "$(shards_json "$max_shards")" true
