@@ -1337,7 +1337,9 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
                 break
         if not rows:
             return
-        blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
+        blocked = set()
+        if uid is not None:
+            blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget, timeout_limit=4.0)
         for doc, row, candidate in rows:
             allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
             if allowed:

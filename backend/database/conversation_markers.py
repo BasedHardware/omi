@@ -52,7 +52,14 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
 
 
 def deleted_ids(
-    uid: str, ids: Iterable[object], *, client=None, budget=None, batch_get: bool = False, read_deadline=None
+    uid: str,
+    ids: Iterable[object],
+    *,
+    client=None,
+    budget=None,
+    batch_get: bool = False,
+    read_deadline=None,
+    timeout_limit: float = 2.0,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -96,7 +103,7 @@ def deleted_ids(
         refs = [markers.document(key) for key in batch]
         for attempt in range(2):
             # An expired transcript parent cannot authorize even a retry.
-            limit = min(2.0, read_deadline.remaining()) if read_deadline is not None else 4.0
+            limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
                 if probe:
                     timeout = min(limit, _marker_timeout(budget))

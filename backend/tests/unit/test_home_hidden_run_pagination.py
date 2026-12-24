@@ -1068,6 +1068,7 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit
     from fastapi import HTTPException
     from types import SimpleNamespace
 
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '20')
     data, _ = owner(before=limit, hidden=0, after=0)
     query = CountingQuery(data)
     collection = query.collection
@@ -1089,7 +1090,7 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit
         call_route(routes, limit=limit)
     assert error.value.status_code == 503
     assert error.value.__cause__.budget_or_timeout
-    assert len(probes) == 2
+    assert probes == [4.0, 4.0]
 
 
 @pytest.mark.parametrize('limit', [50, 51])
@@ -1309,7 +1310,7 @@ def test_marker_timeout_recomputed_after_probe_and_retry(monkeypatch, transcript
     markers.select = lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=probe))
     markers.where = lambda **kwargs: SimpleNamespace(select=lambda fields: SimpleNamespace(stream=check))
     deleted = db.conversation_markers.deleted_ids(
-        'u', map(str, range(10)), client=query, budget=page_budget, read_deadline=deadline
+        'u', map(str, range(10)), client=query, budget=page_budget, read_deadline=deadline, timeout_limit=4.0
     )
     assert deleted == {'4'}
     if deadline:
