@@ -164,8 +164,10 @@ def test_capability_requires_desktop_live_opt_in_and_switch(stream, monkeypatch)
     host.request.websocket.headers.clear()
     assert mode() == 'legacy'
     host.request.websocket.headers['x-listen-idle'] = 'v1'
-    monkeypatch.delenv('LISTEN_IDLE_HEARTBEAT_ENABLED')
+    monkeypatch.setenv('LISTEN_IDLE_HEARTBEAT_ENABLED', 'false')
     assert mode() == 'control'
+    monkeypatch.delenv('LISTEN_IDLE_HEARTBEAT_ENABLED')
+    assert ListenSessionRuntime._ready_event(host).to_json()['idle_heartbeat'] == 'v1'
 
 
 def test_upgrade_still_requires_auth():

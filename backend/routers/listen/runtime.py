@@ -17,6 +17,7 @@ from fastapi.websockets import WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
 from config.ladder_v1 import enabled as ladder_enabled
+from config.refactor_modes import default_on
 from database import conversation_tombstones
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
@@ -190,7 +191,7 @@ def _desktop_idle_heartbeat_mode(request: ListenRequest, *, batch_only: bool) ->
         return 'other'
     if request.websocket.headers.get('x-listen-idle') != 'v1':
         return 'legacy'
-    return 'text' if os.getenv('LISTEN_IDLE_HEARTBEAT_ENABLED', '').lower() == 'true' else 'control'
+    return 'text' if default_on('LISTEN_IDLE_HEARTBEAT_ENABLED') else 'control'
 
 
 class ListenSessionRuntime:

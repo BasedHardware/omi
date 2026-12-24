@@ -23,12 +23,17 @@ PCM. Genuine gaps and short captures still consume separate slots.
 
 ## Release check
 
-Keep the switch off pending pre-live approval through Release. Stage Listen
-and the compatible Electron build, establish a control baseline, then enable
-on a Listen canary. Old builds keep sending PCM. Check an idle period over
+Keep the explicit production `false` pending pre-live approval through Release.
+The code default enables the negotiated capability, so rollback must set
+`LISTEN_IDLE_HEARTBEAT_ENABLED=false` in the Listen chart and runtime overlay.
+Regenerate the manifest with `python3 backend/deploy/compose_runtime_env.py`.
+Stage Listen and the compatible Electron build, establish a control baseline,
+then enable on a Listen canary. Old builds keep sending PCM. Check an idle period over
 90 s followed by real capture on both direct and LEP1 sockets. Confirm rising
 `omi_listen_idle_heartbeats_total`, normal close, and complete replay and archive
 receipts after resuming. The Go direct batch path excludes desktop sources.
+Python batch-only sockets bypass the live hold writer and keep the old protocol.
+Use the live cohort, including cap-paused sessions, for the comparison.
 
 Compare equal 24-hour windows of new connections on the same build and similar
 capture mix. Use `heartbeat="control"` (offer, switch off) versus `text` (grant).

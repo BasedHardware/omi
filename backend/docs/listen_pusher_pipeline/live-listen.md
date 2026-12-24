@@ -6,7 +6,7 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 The Electron conversation socket (Windows and Linux, both reporting `windows`) offers
 `X-Listen-Idle: v1` on each authenticated `/v4/listen` upgrade. With
-`LISTEN_IDLE_HEARTBEAT_ENABLED=true` (default off), Listen echoes `idle_heartbeat: "v1"`
+`LISTEN_IDLE_HEARTBEAT_ENABLED=true` (code default on, production pinned off), Listen echoes `idle_heartbeat: "v1"`
 on `service_status` / `ready` for desktop mono 16 kHz PCM16 with server STT outside batch-only.
 Only that socket may then replace idle padding with text `{"type":"listen_idle_v1"}`.
 The 15 s timer starts sending after 30 s without a feed. Missing or unknown grants keep
