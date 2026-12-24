@@ -1049,9 +1049,9 @@ class SimpleActionItem(BaseModel):
     completed_at: Optional[datetime] = None
     conversation_id: Optional[str] = None
     source: Optional[str] = None
-    # Additive for the updated_since sync feed: the persisted revision
-    # watermark, and a soft tombstone flag present only on rows that actually
-    # carry deleted:true (hard deletes leave no row and are not reported).
+    owner: Optional[str] = None
+    # The updated_since feed includes the persisted revision and a tombstone
+    # only on rows with deleted:true. Hard deletes leave no row.
     updated_at: Optional[datetime] = None
     deleted: Optional[bool] = None
 

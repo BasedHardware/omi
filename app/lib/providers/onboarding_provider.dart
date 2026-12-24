@@ -433,6 +433,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       Logger.debug('Connected to device: ${device.name}');
       _logConnectStep(device.id, 'link_ready');
       deviceId = device.id;
+      SharedPreferencesUtil().recordPendantLink(device);
       await SharedPreferencesUtil().btDeviceSet(device);
       _syncSavedDevices();
       deviceName = device.name;
@@ -557,7 +558,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     }));
   }
 
-  void deviceAlreadyUnpaired() {
+  void _resetPairingPresentation() {
     batteryPercentage = -1;
     isConnected = false;
     deviceName = '';
@@ -578,9 +579,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {
     final epoch = ++_scanEpoch;
     _reportNativeScanBlocks = true;
-    if (SharedPreferencesUtil().btDevice.id.isEmpty) {
-      // it means the device has been unpaired
-      deviceAlreadyUnpaired();
+    // The provider outlives the picker. A previous success hides the device list.
+    if (!isSettlingConnection && (isConnected || SharedPreferencesUtil().btDevice.id.isEmpty)) {
+      _resetPairingPresentation();
     }
     if (_isDisposed || epoch != _scanEpoch) return;
     await _ensureOsFacts();
@@ -639,6 +640,13 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
 
     _armInstructionsTimer(epoch, scanStarted: true);
 
+    // The saved-device reconnect only looks for that device. A manual search
+    // must also find replacements without changing the saved pairing.
+    final service = ServiceManager.instance().device;
+    if (SharedPreferencesUtil().btDevice.id.isNotEmpty) {
+      if (!service.staleBondRecoveryRequired) await service.discover();
+      return;
+    }
     await deviceProvider?.initiateConnection("Onboarding");
   }
 

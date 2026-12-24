@@ -112,7 +112,8 @@ func (l ledger) applyFile(ctx context.Context, tx pgx.Tx, name, sql, checksum st
 	return err
 }
 
-// Accept only ordinary transactional indexes and nullable built-in columns.
+// Only nullable built-in columns qualify. Even an ordinary CREATE INDEX
+// blocks writes while it builds, so it requires a reviewed manual migration.
 // Reject unfamiliar quoting and comments instead of guessing where SQL ends.
 func additiveSQL(sql string) bool {
 	if strings.ContainsAny(sql, "$\\\"\x00") || strings.Contains(sql, "/*") {
@@ -129,7 +130,6 @@ func additiveSQL(sql string) bool {
 		return false
 	}
 	banned := regexp.MustCompile(`(?i)\b(drop|type|update|delete|truncate|rename|insert|merge|concurrently|commit|rollback|call|do|copy|execute|select)\b`)
-	index := regexp.MustCompile(`(?i)^create\s+index\s+(if\s+not\s+exists\s+)?\w+\s+on\s+\w+\s*(using\s+\w+\s*)?\(`)
 	column := regexp.MustCompile(`(?i)^alter\s+table\s+\w+\s+add\s+(column\s+)?(if\s+not\s+exists\s+)?\w+\s+(text|boolean|bigint|integer|int|uuid|jsonb|bytea|timestamptz|date|double\s+precision)$`)
 	found := false
 	for statement := range strings.SplitSeq(sql, ";") {
@@ -137,7 +137,7 @@ func additiveSQL(sql string) bool {
 		if statement == "" {
 			continue
 		}
-		if banned.MatchString(statement) || (!index.MatchString(statement) && !column.MatchString(statement)) {
+		if banned.MatchString(statement) || !column.MatchString(statement) {
 			return false
 		}
 		found = true
@@ -160,10 +160,17 @@ func manualOnly(name string) bool {
 		"004_upload_details.sql",
 		"005_publication_custody.sql",
 		"006_session_progress.sql",
+		"007_authorized_expiry.sql",
 		"008_engine_seal.sql",
 		"009_session_record_kind.sql",
+		"010_summary_retry.sql",
 		"011_audio_reservations.sql",
-		"014_soniox_staging.sql":
+		"012_claim_runnable_index.sql",
+		"013_session_poll_indexes.sql",
+		"014_soniox_staging.sql",
+		"015_summary_cohort.sql",
+		"018_record_retention.sql",
+		"020_summary_cohort_deletions.sql":
 		return true
 	}
 	return false

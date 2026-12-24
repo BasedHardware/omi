@@ -37,6 +37,7 @@ from scripts.diff_prod_adapter import (
     SCHEDULED_FLOOR_OFF_PEAK,
     SCHEDULED_FLOOR_PEAK,
     SCHEDULED_FLOOR_RULE,
+    SCHEDULED_FLOOR_RULE_STATIC,
     compare,
     expected_config,
     hpa_adapter_metric_names,
@@ -124,7 +125,7 @@ def test_queue_rules_live_under_adapter_rules_and_keep_both_lanes(environment):
 
 
 @pytest.mark.parametrize(
-    'service', ['parakeet', 'backend-listen', 'pusher', 'vad', 'diarizer', 'nllb-translation', 'batch-pipeline-worker']
+    'service', ['parakeet', 'backend-listen', 'pusher', 'vad', 'diarizer', 'batch-pipeline-worker']
 )
 def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
     helm = shutil.which('helm')
@@ -312,7 +313,6 @@ def _hpa_contract_sources():
         'pusher',
         'vad',
         'diarizer',
-        'nllb-translation',
         'monitoring',
         'batch-pipeline-worker',
     }
@@ -858,7 +858,7 @@ def test_scheduled_floor_rule_is_pinned_in_both_sources():
     for rules in (supplied['external'], _values_config()['externalRules']):
         assert [rule for rule in rules if rule['name']['as'] == name] == [SCHEDULED_FLOOR_RULE]
     query = SCHEDULED_FLOOR_RULE['metricsQuery']
-    assert 'vector(' not in query and ' or ' not in query
+    assert query.startswith('max by (namespace, worker_release) (') and 'vector(' not in query
     assert (SCHEDULED_FLOOR_OFF_PEAK, SCHEDULED_FLOOR_PEAK) == (6, 10)
 
 
@@ -897,6 +897,19 @@ def test_scheduled_floor_promql_follows_the_weekday_window(tmp_path):
             'input_series': [{'series': anchor, 'values': '1 1 1'}],
             'promql_expr_test': [{'expr': expr, 'eval_time': '8h', 'exp_samples': []}],  # stale: unavailable
         },
+        {
+            # The recorded floor wins over the static 10 between its 5 m evaluations; once its
+            # last sample (Thu 10:00Z) is 15 m old, the static floor answers again.
+            'interval': '1m',
+            'input_series': [
+                {'series': anchor, 'values': '1x720'},
+                {'series': 'omi:batch_gpu_auto_floor_replicas', 'values': '_x480 ' + '13 _ _ _ _ ' * 24 + '13'},
+            ],
+            'promql_expr_test': [
+                {'expr': expr, 'eval_time': at, 'exp_samples': [{'labels': '{' + scope + '}', 'value': floor}]}
+                for at, floor in {'9h4m59s': 13, '10h14m': 13, '10h16m': SCHEDULED_FLOOR_PEAK}.items()
+            ],
+        },
     ]
     fixture = tmp_path / 'scheduled_floor.yaml'
     fixture.write_text(yaml.safe_dump({'tests': tests}))
@@ -917,3 +930,24 @@ def test_scheduled_floor_upgrade_rejects_drift_and_rollback_keeps_consumed_rule(
     live['data']['config.yaml'] = yaml.safe_dump(config)
     hpas = {'items': [_live_hpa('prod', 'batch', _external_hpa_metric(name))]}
     assert any('live HPAs consume' in error for error in rollback_errors(target, live, deployment, apiservices, hpas))
+
+
+def test_auto_floor_upgrade_accepts_both_live_forms_and_rolls_back_to_the_static_rule():
+    """The live rule is #29349's static form until the upgrade; both pass the gate, and the
+    prior revision stays a valid rollback while the HPA reads the metric."""
+    name = SCHEDULED_FLOOR_RULE['name']['as']
+    assert SCHEDULED_FLOOR_RULE != SCHEDULED_FLOOR_RULE_STATIC
+    for live_rule in (SCHEDULED_FLOOR_RULE_STATIC, SCHEDULED_FLOOR_RULE):
+        live = _live_config()
+        live['externalRules'].append(copy.deepcopy(live_rule))
+        assert normalized_config(_values_config()) == expected_config(live)
+    target, live, deployment, apiservices = _rollback_target_without(name)
+    for config_map, rule in (
+        (target[0], SCHEDULED_FLOOR_RULE_STATIC),
+        (live, SCHEDULED_FLOOR_RULE),
+    ):
+        config = yaml.safe_load(config_map['data']['config.yaml'])
+        config['externalRules'].append(copy.deepcopy(rule))
+        config_map['data']['config.yaml'] = yaml.safe_dump(config)
+    hpas = {'items': [_live_hpa('prod-omi-backend', 'batch', _external_hpa_metric(name))]}
+    assert rollback_errors(target, live, deployment, apiservices, hpas) == []

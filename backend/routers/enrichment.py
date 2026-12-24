@@ -2,7 +2,8 @@
 
 A Cloud Tasks wake for one ``sync_reprocess_outbox`` row. The row is the state: the task carries only
 ``{"kind", "key", "task_token"}``, the same payload the legacy ``/v2/sync-jobs/run`` binding delivers, so
-rows bound to either handler drain (contract (b) invariant 7). Responses follow contract (d) only:
+rows bound to either handler drain (contract (b) invariant 7). ``v3_wake`` is the exception: it names a v3
+recording Go Batch published to, whose stored ``v3_pending`` is the state. Responses follow contract (d) only:
 200 for consumed deliveries, 409 ``retry`` for expected retries, 400 for a malformed task, and 500 only for
 an unexpected exception.
 """
@@ -30,7 +31,7 @@ from database.outbox_firestore import provider_stt_outbox
 from utils.enrichment import fresh_demotion
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, postprocess_executor, run_blocking
-from utils.observability import recovery
+from utils.observability import enrichment_route, recovery
 from utils.observability.reasons import RetryReason
 from utils.workers.consumer import http_response
 from utils.workers.retry import firestore_retry_reason, retry_response
@@ -117,7 +118,7 @@ def consume(key: str, token: str, accepted: float | None = None, abandoned: thre
     outcome, reason = 'error', 'unexpected'
     try:
         outbox = outbox_firestore.ENRICHMENT_OUTBOX
-        result = EnrichmentConsumer(outbox).run_push(key, token, now=time.time())
+        result = enrichment_route.run_consumer(EnrichmentConsumer(outbox).run_push, key, token, now=time.time())
         outcome, reason = result.outcome.value, result.reason.value
         if abandoned is not None and abandoned.is_set() and result.outcome is Outcome.RETRY:
             outbox.rearm_released(key, token, now=time.time())
@@ -134,15 +135,51 @@ def consume(key: str, token: str, accepted: float | None = None, abandoned: thre
             )
 
 
+def _go_session_audio(payload: object) -> tuple[str, str] | None:
+    """workerd asks for one published session's playable audio. It owns the obligation, so there is no row."""
+    if not isinstance(payload, dict) or set(payload) != {'kind', 'uid', 'session'}:
+        return None
+    uid, session = payload['uid'], payload['session']
+    if payload['kind'] != 'go_session_audio' or not isinstance(uid, str) or not isinstance(session, str):
+        return None
+    if not 0 < len(uid) <= 128 or '/' in uid or not re.fullmatch('bss_[0-9a-f]{64}', session):
+        return None
+    return uid, session
+
+
+async def _save_go_session_audio(uid: str, session: str) -> JSONResponse:
+    from utils.batch_pipeline import go_session_audio
+
+    try:
+        await run_blocking(postprocess_executor, go_session_audio.save, uid, session)
+    except Exception as error:
+        if not go_session_audio.transient(error):
+            raise
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
+    return JSONResponse(status_code=200, content={'status': 'consumed'})
+
+
 @router.post('/v2/enrichment/run', include_in_schema=False)
 async def run_enrichment_task(request: Request, _retry_count: int = Depends(verify_enrichment_task)):
+    with enrichment_route.attempt() as observation:
+        return await _run_enrichment(request, observation)
+
+
+async def _run_enrichment(request, observation):
     try:
         payload = await request.json()
     except ValueError:
         payload = None
+    if (owned := _go_session_audio(payload)) is not None:
+        observation.path = 'go_session_audio'
+        return await _save_go_session_audio(*owned)
+    if isinstance(payload, dict) and payload.get('kind') == 'v3_wake':
+        return await _wake_v3(payload)
     task = _task(payload)
     if payload is None or task is None:
         return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
+    if payload['kind'] == 'batch_final_pass':
+        observation.path = 'final_pass'
     budget = _delivery_budget()
     try:
         if budget > 0:
@@ -156,12 +193,39 @@ async def run_enrichment_task(request: Request, _retry_count: int = Depends(veri
         return retry_response(reason)
 
 
+async def _wake_v3(payload: dict) -> JSONResponse:
+    """Go Batch published to a v3 recording: wake its builder, as Python's projection does after a commit.
+
+    The recording is already stored ``v3_pending``, so a wake that fails here waits for the v3 sweep.
+    """
+    from utils.batch_pipeline import go_usage
+    from utils.conversations.v3 import triggers
+
+    uid, conversation_id = payload.get('uid'), payload.get('conversation_id')
+    if (
+        not isinstance(uid, str)
+        or not isinstance(conversation_id, str)
+        or not all(re.fullmatch('[^/]{1,128}', value) for value in (uid, conversation_id))
+    ):
+        return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
+    if not reprocess.owns_runtime():
+        return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})
+    recording = {'id': conversation_id, 'recording': True}
+    await run_blocking(db_executor, triggers.committed_sync_assignment, uid, recording)
+    # A v3 upload gets no summary delivery, where every other Go upload settles its owner's usage.
+    await run_blocking(postprocess_executor, go_usage.publish_quietly, uid)
+    return JSONResponse(status_code=200, content={'status': 'woken'})
+
+
 async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budget: float) -> JSONResponse:
     if kind == 'batch_final_pass':
         from utils.conversations.final_pass_retry import consume as consume_speaker_pass
 
         return JSONResponse(
-            status_code=200, content=await run_blocking(postprocess_executor, consume_speaker_pass, *task)
+            status_code=200,
+            content=await run_blocking(
+                postprocess_executor, enrichment_route.run_consumer, consume_speaker_pass, *task
+            ),
         )
     from utils.enrichment import outbox
 
@@ -185,6 +249,7 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
         if not transient_dependency(error):
             raise
         return retry_response(RetryReason.DEPENDENCY_WARMING)
+    enrichment_route.consumer_pending()
     if budget <= 0:  # Kill switch: 0 restores the middleware-only cut.
         return http_response(await run_blocking(postprocess_executor, consume, *task, time.monotonic()))
     abandoned = threading.Event()

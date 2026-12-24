@@ -2,6 +2,26 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Go batch session admission
+
+`LISTEND_DIRECT_PERCENT` is a per-owner percentage in [0, 100] with default
+zero. Its independent salt is `listend_direct_v1`. At zero, no direct clients
+open. At a positive setting, listend can open or resume a verified owner's
+English mono Opus batch recording without a Python listen socket. The
+[receipt adapter](changes/2026-12-21-listend-batch-receipts.md) requires
+mobile shared-receipt enrollment, matching device and an indexed quiet
+check. [Fresh recordings](changes/2026-12-21-listend-fresh-batch.md) must
+also pass the separate mobile and pipeline cohorts. Their initial claim
+creates the indexed check. Unsupported requests retain the existing proxy or LEP1 selection.
+[Passive socket measurements](changes/2026-12-21-listend-direct-readiness.md)
+separate local handshake candidates from actual direct upgrades.
+
+[Offline Soniox replay](changes/2026-12-21-listend-soniox-replay.md)
+accepts only an explicit zero replay percentage. Its [native persistence differential](changes/2026-12-21-listend-live-segments.md)
+runs against local emulators only. The [shared producer fence and Home receipts](changes/2026-12-21-listend-live-fence.md)
+cover explicitly marked replay rows. The [loopback session harness](changes/2026-12-21-listend-live-orchestration.md)
+exercises the mobile handler through disconnect and drain. No serving route enrolls these rows.
+
 ## Windowed live transcription deadlines
 
 Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`
@@ -505,25 +525,6 @@ access; no independent buffer may guess conversation boundaries or retain a
 discarded recording for the next conversation. Architecture, unprovisioned
 runtime bindings and release checklist: [`plugin-transport.md`](../plugin-transport.md).
 
-After a finalization lease is acquired, `finalizer.py` may admit a Parakeet
-**shadow** pass before canonical processing. Admission schedules a tracked task
-on the finalizer host: the pusher GKE pod for live WebSocket handoff, or
-backend-sync Cloud Run for a Cloud Tasks retry. The listen backend dispatches
-finalization and does not run this pass. Shutdown cancels the tracked coroutine;
-an active worker thread can run until process exit, then be lost with no shadow
-retry. Keep the Cloud Run
-shadow flag off until a separate durable task exists. Admission does not await
-STT. The pass waits for the 60-second pusher upload flush,
-reads only registered private-cloud chunks, separates each blob at long runs of
-digital silence, and transcribes up to 90-second Parakeet `/v2` windows on each
-blob's own timestamp. A forced cut keeps 10 seconds of context so an utterance
-crossing it can be recovered. The pass runs Omi speaker matching and
-conversation-wide clustering, then compares the result with the streaming
-record. It never edits the conversation or any user-visible transcript,
-speaker, summary, memory, or translation. See
-[`transcription-shadow.md`](../transcription-shadow.md) for gates, metrics, storage,
-and the known best-effort background-task limit.
-
 The optional cached-evidence alternatives, encrypted shadow receipts, cohort,
 metrics and promotion criteria are documented in the
 [speaker grouping shadow runbook](../speaker_grouping_shadow.mdx).
@@ -696,7 +697,10 @@ After supervisor exit, remaining tasks drain with `BG_DRAIN_TIMEOUT` (30s) befor
 
 ### Rolling-update socket drain
 
-A Listen or Pusher pod no longer closes every socket at SIGTERM. Its preStop hook calls the loopback-only `POST /__internal/drain?wait=true` (`utils/ws_drain.py`). Readiness flips to 503 at once (Listen `/v1/ready`, Pusher `/ready`; liveness and the LB health check stay on `/v1/health` and `/health`). After 20 s for NEG deregistration, each tracked socket closes with `1012` at a uniform random offset inside the window: `LISTEN_DRAIN_JITTER_SECONDS` (default 240) or `PUSHER_DRAIN_JITTER_SECONDS` (default 180). `0` is the legacy path: readiness flips, nothing closes early, and uvicorn closes the rest with `1012` at SIGTERM. Listen closes the client socket and lets the session run its ordinary teardown. `listen_rollout` counts those `1012` ends as planned. The SIGTERM-only `pod_drain` marker stays unset, so sessions still open during the window keep local BYOK finalization and STT recovery. Pusher closes between frames, as uvicorn did, and acknowledges each close. The drain holds SIGTERM until every close is acknowledged, or for at most 25 s (one listen heartbeat). backend-listen replays its buffered runs on `1012`. Each socket closes once, so each client reconnects once. The LB must hold a removed endpoint's connections for the whole window: Listen's backend service needs `connectionDraining.drainingTimeoutSec >= 300`, and Pusher's BackendConfig sets 240. Grace is 360 s on both charts.
+The loopback-only preStop request `POST /__internal/drain?wait=true` fails readiness immediately (Listen `/v1/ready`, Pusher `/ready`). Liveness stays healthy. Both allow 20 s for endpoint removal and have 360 s pod grace.
+Listen schedules independent `1012 server restart` closes on a monotonic clock. `LISTEN_DRAIN_JITTER_SECONDS` defaults to 180 s and is capped there. Each handshake gets up to 10 s in parallel. The hook allows 220 s. Zero jitter defers closes to SIGTERM. A single writer serializes the close with session sends and ordinary teardown. The session still drains its received audio. `listen_rollout` counts these as planned. The STT and local BYOK marker changes only on TERM.
+If preStop fails or is skipped, TERM starts or joins the same drain. It allows up to 20 s for removal, compresses pending jitter to at most 5 s and allows up to 10 s for closes before handing off to Uvicorn. Keep Listen LB connection draining at least 300 s. The Go relay echoes Python's 1012 and waits up to 2 s for the client close before releasing TCP. Clients reconnect to a ready endpoint. A close echo acknowledges framing only.
+Pusher closes between frames with `PUSHER_DRAIN_JITTER_SECONDS` (default 180, zero defers to Uvicorn), waits up to 25 s for acknowledgments and retains its 240 s BackendConfig drain. Listen replays buffered runs on a Pusher 1012. See the [Listen restart change note](changes/2026-12-22-listen-restart.md).
 
 ### Translation admission and output truthfulness
 
@@ -1058,12 +1062,12 @@ or duplicate receipt; timeout/unknown outcomes have no Go fallback or retry.
 Python remains the owner of app lookup, signed webhook delivery, health, usage,
 proactive processing and user-visible sinks.
 
-The adapter defaults off in both pushd and backend-sync. Enabling either side
-does not route traffic: the chart remains at zero replicas until separately
-approved. Authorization approval and backend-sync capacity readbacks are both
-required; the rolling 7-day p99.9 peak concurrency must be no more than 50% of
-measured free backend-sync capacity before headroom approval. See the
-[implementation note](changes/2026-12-11-pushd-app-integration-adapter.md).
+The [adapter](changes/2026-12-11-pushd-app-integration-adapter.md) defaults off in pushd
+and backend-sync. The chart stays at zero replicas until separately approved.
+Authorization and a backend-sync capacity check are required. Rolling seven-day
+p99.9 peak concurrency must be at most 50% of measured free backend-sync capacity.
+[Writer routing](changes/2026-12-21-pushd-writer-route.md) defaults to Python.
+Only `serve:N` selects a Go cohort for new sessions. Reconnects keep the original writer.
 
 Audio-bytes apps use the sibling route `POST /internal/pushd/realtime-audio-bytes`
 behind the same gate, flag and caller identity. The body is the batched raw PCM

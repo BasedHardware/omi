@@ -22,6 +22,7 @@ class AccessoryCatalogEntry {
     this.serviceUuid,
     this.companyId,
     this.bluetoothName,
+    this.keySuffix,
   });
 
   final DeviceType deviceType;
@@ -35,6 +36,11 @@ class AccessoryCatalogEntry {
   /// them together.
   final String? bluetoothName;
 
+  /// Disambiguates two descriptors of one device type and kind so each keeps a unique telemetry key.
+  /// The Bee has two `service` descriptors (its 16-bit advertised service and its full 128-bit GATT
+  /// service), so the short one carries `keySuffix: 'short'` (native `Entry.keySuffix`).
+  final String? keySuffix;
+
   /// How the descriptor finds the device: `service`, `name` (with a company id) or `company`.
   String get kind => bluetoothName != null
       ? 'name'
@@ -43,7 +49,7 @@ class AccessoryCatalogEntry {
           : 'company';
 
   /// The entry in pick telemetry, e.g. `limitless_name` (native `Entry.key`).
-  String get key => '${deviceType.name}_$kind';
+  String get key => '${deviceType.name}_$kind${keySuffix == null ? '' : '_$keySuffix'}';
 }
 
 /// Every BLE device type the app pairs, as AccessorySetupKit descriptors.
@@ -72,6 +78,11 @@ abstract final class AccessoryCatalog {
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD', serviceUuid: plaudServiceUuid),
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD NotePin', companyId: plaudCompanyId),
     AccessoryCatalogEntry(deviceType: DeviceType.bee, name: 'Bee', serviceUuid: beeServiceUuid),
+    // A factory-reset Bee advertises its 16-bit short service, not the full one above, so the picker
+    // needs a descriptor for each (on iOS 18+ there is no scan behind the sheet). Mirrors the second
+    // Bee entry in OmiAccessoryCatalog (native).
+    AccessoryCatalogEntry(
+        deviceType: DeviceType.bee, name: 'Bee', serviceUuid: beeAdvertisedServiceUuid, keySuffix: 'short'),
     AccessoryCatalogEntry(deviceType: DeviceType.fieldy, name: 'Fieldy', serviceUuid: fieldyServiceUuid),
     AccessoryCatalogEntry(deviceType: DeviceType.friendPendant, name: 'Friend', serviceUuid: friendPendantServiceUuid),
   ];

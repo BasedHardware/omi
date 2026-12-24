@@ -62,6 +62,9 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
+        CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
+        CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
         # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
         # live captures before background STT retirement. Rollback: close new admission with the batch
         # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -371,6 +374,9 @@ overlay:
           category: rollout
     pusher:
       env:
+        # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
+        CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
+        CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
         # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
         # live captures before background STT retirement. Rollback: close new admission with the batch
         # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -476,21 +482,6 @@ overlay:
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
           value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'true'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '1200'
           category: rollout
         TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
           value: '150'
@@ -783,6 +774,11 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
+          CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
+          CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          # SCA-3655: 'off' stops new deferrals. Existing outlines still promote on open (any non-iOS/Android read opens).
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -809,7 +805,7 @@ overlay:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
           GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
           # SCA-9435 / #29267 (David authorized live recovery 2026-12-20): enable verified external Record replay & sync WAL route (#29009).
-          # Rollback: set GO_BATCH_RECORD_WAL_ROUTE='off' first and drain Go-owned WALs before setting this 'false'; recompose runtime_env.yaml and re-render feature-flag-registry.md.
+          # Rollback: drain Go-owned WALs before setting this 'false'. Leave GO_BATCH_RECORD_WAL_ROUTE as is: the coalescing and drain pin checks no longer depend on it (SCA-10339). Recompose runtime_env.yaml and re-render feature-flag-registry.md.
           GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: &go_batch_external_record_settlement_enabled {value: 'true', category: rollout}
           GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
@@ -841,10 +837,6 @@ overlay:
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
-          # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
-          # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
-          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: 'shadow', category: rollout}
-          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
@@ -918,7 +910,7 @@ overlay:
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
           # Activated by David 2026-11-22 on every role (SCA-3544); rollback is 'false'.
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
-          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
+          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
@@ -1048,18 +1040,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -1225,13 +1205,18 @@ overlay:
           # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
           # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
-          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
-          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # SCA-9589 Shopify free-month grants: pilot from 2026-12-22 (David's 80/20 Commerce & Trial cut
+          # ruling: GO to exit shadow). Pilot grants 30 days of cardless Omi Pro for the three
+          # omi-q4-free-month SKUs only, by verified-email auto-claim on GET /v1/users/me/subscription or the
+          # 1-tap claim link/code. Shadow (2026-12-18..22) verified the HMAC webhooks and recorded 0 grants
+          # because no free-month order arrived; the internal test order was not placed. 'on' covers every
+          # mapped SKU; keep pilot until the win gate (>=25 delivered pilot orders + 7d: >=50% claimed, 0
+          # unintended charges and 0 double grants).
           # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
           # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
           # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
-          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
-          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
+          # the lookup. Rollback: 'shadow' (records grants only) or 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: pilot, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout
@@ -1357,6 +1342,13 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # #29267. One QA owner for signed retries only. Version 1 selects nobody.
+          RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
+          RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1387,10 +1379,10 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
-          # SCA-6050 Phase 1 stage 2 (David overnight GO 2026-12-20, ANX event:ev-a9130a8e60ebaa5090ac): 'passes' turns on
-          # only C2/C3 (one ordinary wake per committed pass, named continuations) on the reconcile runtime; C1/C4 stay
-          # off. Read per call. Rollback: remove this line (unset), or 'off' by hand and fold it back.
+          # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
+          CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -1423,7 +1415,23 @@ overlay:
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
-          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          # SCA-9435: general handoff stays dark; phase-2 settle is on so the 5%
+          # SYNC_RECORD_COVERAGE_RECOVERY cohort below releases its reserved quota once the
+          # record covers it. Without this flip every accepted recovery receipt would hold
+          # its reservation forever and fill the 4 GiB / 10,000-file global cap. Rollback:
+          # 'false' here (originals stay held phase-1, no audio loss).
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'true', category: rollout}
+          # SCA-9435 / #29267: read-only cryptographic SHA-256 packet-hash diff on fresh
+          # strict-path WAL uploads. ``enforce`` lets a ``matched`` verdict answer like
+          # proven coverage without decoding; every other verdict still falls through to
+          # the PCM check (the state ``check_failed`` is retryable), so blast radius is
+          # bounded to 10% of uids. Rollback: ``shadow`` (observe only) or ``off``.
+          RECORD_WAL_PACKET_DIFF_MODE: {value: 'enforce', category: rollout}
+          RECORD_WAL_PACKET_DIFF_PERCENT: {value: '10', category: rollout}
+          # SCA-9435: bounded-quota exact-original handoff after the coverage wait. The
+          # phone's copy is only released once the server has stored the original, so a
+          # 5% cohort carries zero audio-loss risk. Rollback: ``0``.
+          SYNC_RECORD_COVERAGE_RECOVERY_PERCENT: {value: '5', category: rollout}
           BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
@@ -1647,18 +1655,6 @@ overlay:
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
             category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
-            category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
             category: rollout
@@ -1875,7 +1871,7 @@ overlay:
             value: '5184000'
             category: rollout
           # SCA-9923: backfill-lane jobs go to sync-jobs-fresh on backend-sync so backend-sync-backfill can scale
-          # to zero. Rollback: 'true' in one config train, after backend-sync-backfill is scaled back up.
+          # to zero. Restore deployment, fence checks, image roster, invoker and capacity before re-enabling.
           SYNC_BACKFILL_ROUTING_ENABLED:
             value: 'false'
             category: rollout
@@ -1990,6 +1986,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
+          CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
+          CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -2184,7 +2184,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2218,18 +2218,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -2394,8 +2382,9 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
+          # SCA-9923: retries from the retiring worker must also use sync-jobs-fresh.
           SYNC_BACKFILL_ROUTING_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           SYNC_BACKFILL_TASKS_HANDLER_URL:
             env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -2494,6 +2483,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
+          CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
+          CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -2943,11 +2936,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 + #28809 (#28410) Stage 3 (50 -> 200/hr) after clean 24h Stage 2 soak (#28915: 1,135 unparked, 99.4% settled, 0 re-parks, $0.28 Modulate STT, 58.4k reads, 0 push/dupe spike): bounded all-owners scan on backend-integration only (300-min monthly cap and OWNERS='*' untouched); rollback: set MAX_PER_HOUR='50' or '0' / ENABLED='false'.
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
+          # Stage 3 safety reduction. See backend/docs/listen_pusher_pipeline/changes/2026-12-23-parked-empty-asr-stage3.md
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '150', category: rollout}
           # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
           # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
           BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
@@ -3002,13 +2995,13 @@ overlay:
           # nobody is enrolled and nothing is sent (product/experiments/first-week-daily-silence-push.md).
           # Rollback: set the rule inactive (next pass), or 'dry_run' / 'off' here and redeploy the job.
           FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
-          # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
-          # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
-          # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the
-          # first-pendant cache (first:), day-long refusals (refused:) and its de-dup (dry_run:). 'on'
-          # needs Nik's go and the flag store rule (product/experiments/skip-day-silence-push.md).
-          # Rollback: 'off' stops the pass before any read.
-          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Experiment skip-day-silence-push (Nik, 2026-12-13; on since 2026-12-21 for the wear goal,
+          # dry_run from 2026-12-13): on sends only to accounts the flag store rule
+          # skip-day-silence-push enrolls; with the rule absent or inactive nobody is enrolled and
+          # nothing is sent (product/experiments/skip-day-silence-push.md). Dry run 2026-12-18..20:
+          # 598, 740 and 967 due accounts a UTC day, under the 2000 cap.
+          # Rollback: set the rule inactive (next pass), or 'dry_run' / 'off' here and redeploy the job.
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
           # The experiments' arm enrollment. Their two rules (first-week-daily-silence-push,
           # skip-day-silence-push) are the only flag store keys this job reads (2026-12-12 audit).
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}

@@ -71,6 +71,7 @@ from routers import (
     yearly_switch,
     monthly_switch,
     paywall_tests,
+    flag_experiments,
     play_billing,
     superwall,
     redeem_code,
@@ -86,6 +87,7 @@ from routers import (
     memories,
     api_key_management,
     mcp,
+    voice_inbox,
     mcp_sse,
     oauth,
     auth,
@@ -271,6 +273,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(new_owner_offer, attr='sweep_router', roles=API_WORKERS),  # Scheduler: new-owner last call
     Mount(yearly_switch),
     Mount(paywall_tests),
+    Mount(flag_experiments),
     Mount(monthly_switch),
     Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile
     Mount(superwall),  # the app's transaction id and the Cloud Task of a held first report
@@ -279,6 +282,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),
     Mount(mcp),
+    Mount(voice_inbox),
     Mount(mcp_sse),
     Mount(api_key_management, attr='developer_router'),
     Mount(developer),

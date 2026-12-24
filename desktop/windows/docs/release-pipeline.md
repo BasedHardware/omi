@@ -32,8 +32,10 @@ On a manual `workflow_dispatch`:
      the .NET OCR/automation helpers).
    - Builds the NSIS installer. **Signed** if the Azure Trusted Signing secrets
      are present, **unsigned** otherwise (the release notes say which).
-   - Publishes the installer `.exe`, its `.exe.blockmap` (differential updates),
-     and `latest.yml` (the electron-updater feed) to a **prerelease** GitHub
+   - Checks the installer and app versions against the tag, verifies Authenticode
+     on signed builds, and checks both installer names against the SHA-512 in
+     `latest.yml`. Stages the two installers, versioned blockmap, and manifest
+     together before publishing a **prerelease** GitHub
      Release named `Omi for Windows <version> (beta)`, using `gh`.
 
 The release workflow is the Windows Beta path: it copies
@@ -100,20 +102,19 @@ tag with no `latest.yml`. Before every check, the app asks
 `/v2/desktop/update-feed/windows` for the selected Windows channel and points the
 generic provider at that immutable release directory.
 
-**Deploy before ship.** That backend route must be live on `api.omi.me` before
-any Windows build that contains the client change is published. The client fails
-closed when the route is missing (intentional — it must not fall back to the
-broken repository-wide provider). `desktop_windows_release.yml` runs
-`.github/scripts/probe_windows_update_feed.py` against production **before**
-tagging so a missing deploy cannot mint another broken cohort. The probe covers
-both channels that real clients can request (`beta` and `stable`), because the
-backend deliberately does not fall stable through to beta. If the probe
-fails with "missing /v2/desktop/update-feed/windows", deploy backend `main` via
-`gcp_backend.yml` (`environment=prod`, `deploy_targets=cloud-run-only`, and a
-release-eligible main SHA) and re-run the release.
+**Deploy before ship.** The stable profile resolves updates on `api.omi.me`.
+The Beta build uses `api.omiapi.com` even when the user leaves beta updates
+off. Before tagging and again from the release tag before publication,
+`desktop_windows_release.yml` runs
+`.github/scripts/probe_windows_update_feed.py --release-profiles`. It checks
+both tracked profiles against the approved origins and probes both channels
+on each. A missing route blocks the release because the client fails closed.
+Repair the affected backend before retrying. For a missing production route,
+deploy a release-eligible main SHA via `gcp_backend.yml` with
+`environment=prod` and `deploy_targets=cloud-run-only`.
 
 **Break-glass.** If the probe itself is broken or the GitHub runner cannot reach
-`api.omi.me`, supply a `bypass_update_feed_probe_reason` that contains a
+one of the two origins, supply a `bypass_update_feed_probe_reason` with a
 tracking-issue URL or short rationale **and** the literal phrase
 `I ACKNOWLEDGE THE ROUTE IS REQUIRED` when dispatching the workflow. The
 sentinel must be present or the probe runs regardless. That skips the probe for
@@ -192,7 +193,8 @@ Once the secrets exist, the next release is signed automatically — no workflow
   its `.blockmap`, and `latest.yml`).
 - **If the build job fails after the tag was created:** re-run the **failed jobs
   only** (Actions → the run → "Re-run failed jobs") — that reuses the plan job's
-  tag/version outputs and re-publishes to the existing tag. Do *not* "Re-run all
+  tag/version outputs. The workflow never overwrites a published release.
+  Check for a leftover draft after an interrupted upload. Do *not* "Re-run all
   jobs": the plan job would see no new change since the just-created tag and skip,
   stranding the tag with no assets. Alternatively, `workflow_dispatch` with
   `release_mode: force_release` cuts a fresh version.
@@ -232,6 +234,19 @@ host issuing 301 `urlRedirect`s (`pathRedirect` **can** carry a query string):
 - `windows.omi.me/` → `api.omi.me/v2/desktop/download/windows`
 - `windows.omi.me/beta` → `api.omi.me/v2/desktop/download/windows?channel=beta`
 - (`macos.omi.me` mirrors this shape onto `/v2/desktop/download/latest`)
+
+Check the live redirects before relying on this mapping. On 2026-12-21, both
+`/beta` and `/beta/*` still had the [July emergency pin](https://github.com/BasedHardware/omi/issues/10240#issuecomment-5051146235)
+to the owner-tested 1.0.0 installer under `v1.0.1-windows`. The original versioned
+1.0.1 installer referenced by its manifest crashes on launch. Keep that alias
+intact. Clients using the repository-wide updater need a direct reinstall.
+
+Before a stable release, qualify a signed **production-profile** build on Windows
+with both a clean install and a reinstall over the pinned build. Test restart
+and update discovery. Clearing a prerelease flag does not change Beta endpoints.
+To check a downloaded release directory containing all four assets, run
+`python .github/scripts/verify_windows_release.py <directory> <version>` from
+the repository root with Python 3.11+ and PyYAML installed.
 
 Emergency pin: to serve a known-good installer while the backend or a release
 is broken, edit the matcher to redirect to the immutable GitHub asset

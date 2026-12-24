@@ -34,6 +34,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deleteConversationTitle => '会話を削除しますか？';
 
   @override
+  String get conversationDeleteCloudWarning => 'クラウド上のコピーはアカウントと同期済みのすべての端末から削除されます。「元に戻す」の期限を過ぎると復元できません。';
+
+  @override
   String get deleteConversationMessage => '関連する記憶、タスク、音声ファイルも削除されます。';
 
   @override
@@ -9212,6 +9215,27 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '電源を切っています…';
 
   @override
+  String get deviceRecordingAfterSetup => '設定完了後、Omiのボタンを2回押すと録音が始まります。';
+
+  @override
+  String get deviceRecordingAutomatic => '常時オン';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi が自動で録音します。';
+
+  @override
+  String get deviceRecordingChoiceFailed => '録音状態を確認できませんでした。接続を確認してもう一度お試しください。';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi が録音するタイミングは？';
+
+  @override
+  String get deviceRecordingOnDemand => '必要なときだけ';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'スマホに接続した状態で Omi のボタンを2回押すと、録音を開始または一時停止できます。';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'ダブルタップをカスタマイズ';
 
   @override
@@ -15360,6 +15384,18 @@ class AppLocalizationsJa extends AppLocalizations {
   String get playPurchasePending => 'お支払いは保留中です。Google Play で確認され次第 Omi Pro が始まります。';
 
   @override
+  String get playRestoreOtherSignIn => 'Omi Pro は別のアカウントに紐づいています。購入時のアカウントでログインするか、サポートにお問い合わせください。';
+
+  @override
+  String get playRestoreUnavailable => '購入を確認できませんでした。もう一度試すか、サポートにお問い合わせください。';
+
+  @override
+  String get playRestoreSwitch => 'アカウントを切り替える';
+
+  @override
+  String get playRestoreSupport => 'サポートに問い合わせる';
+
+  @override
   String get playPurchaseOtherAccount => 'この Google Play の購入は別の Omi アカウントのものです。';
 
   @override
@@ -17262,6 +17298,171 @@ class AppLocalizationsJa extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => '接続履歴は利用できません';
 
   @override
+  String get beeAudioKeyTitle => 'Bee オーディオキー';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee ファームウェア 0.6.1 以降は音声を暗号化します。Omi はブレスレットのキーを使ってこのスマートフォン上で復号します。すでにキーを持つブレスレットは新しいキーを受け付けないため、Omi には現在使用中のキーが必要です。Bee のログイン情報で取得するか、お持ちの場合は貼り付けてください。キーの取得は一度だけで、その後は再利用されます。';
+
+  @override
+  String get beeAudioKeyStoredNone => 'このブレスレットのキーは保存されていません';
+
+  @override
+  String get beeAudioKeyStoredToken => '保存済み: 完全な Bee キートークン';
+
+  @override
+  String get beeAudioKeyStoredBareKey => '保存済み: 16 バイトのオーディオキー';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return '前回の接続: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Bee のログインでキーを取得';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi は Bee アプリと同じリクエストを送信します。セッショントークン (Bee アプリのリクエストの x-bee-token ヘッダー) と復元パスフレーズ、または同じリクエストの x-bee-proof と x-bee-secret の値を貼り付けてください。これらは Bee のサーバーにのみ送信され、保存されません。保存されるのは取得したキーのみで、このスマートフォンの安全なストレージに保管されます。';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi がデバイス ID を読み取れるよう、先にブレスレットを接続してください。';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'セッショントークン (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => '復元パスフレーズ';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'または、パスフレーズの代わりに:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'プルーフ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'シークレット (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'キーを取得';
+
+  @override
+  String get beeAudioKeyFetching => '取得中...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'お持ちのキーを貼り付け';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16 バイトのオーディオキー、または 108 バイトの完全な Bee キートークンを hex または base64 で貼り付けてください。キーインストールフレーム全体でも構いません。先頭の 18 C0 は自動で削除されます。';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'キーまたはキートークン';
+
+  @override
+  String get beeAudioKeyInvalid => '16 バイトのキー、または 108 バイトの Bee キートークンを hex または base64 で入力してください。';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'このキートークンは別のブレスレット用に発行されたものです。';
+
+  @override
+  String get beeAudioKeySave => 'キーを保存';
+
+  @override
+  String get beeAudioKeyReplace => 'キーを置き換え';
+
+  @override
+  String get beeAudioKeyCopy => 'キーをコピー';
+
+  @override
+  String get beeAudioKeyRemove => 'キーを削除';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee オーディオキーを削除しますか？';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'キーを再度追加するまで、Omi はこのブレスレットの音声を復号できません。ブレスレット側のキーは変わりません。キーを残しておきたい場合は、先にコピーしてください。';
+
+  @override
+  String get beeAudioKeySaved => 'キーを保存しました。使用するには、ブレスレットを切断してから再接続してください。';
+
+  @override
+  String get beeAudioKeyCopied => 'キーをコピーしました。他人に見られない場所に保管してください。';
+
+  @override
+  String get beeAudioKeySaveFailed => 'キーを保存できませんでした。';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'キーを取得できませんでした。もう一度お試しください。';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee がセッショントークンを受け付けませんでした。新しいトークンをコピーして、もう一度お試しください。';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee からこのアカウントの復元キーが返されませんでした。';
+
+  @override
+  String get beeFetchWrongPassphrase => '復元パスフレーズが一致しませんでした。単語を確認して、もう一度お試しください。';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee がプルーフとシークレットを受け付けませんでした。';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee の応答に、このブレスレットのキートークンが含まれていませんでした。';
+
+  @override
+  String get beeFetchNetwork => 'Bee のサーバーに接続できませんでした。接続を確認して、もう一度お試しください。';
+
+  @override
+  String get beeFetchServerError => 'Bee のサーバーがエラーを返しました。しばらくしてからもう一度お試しください。';
+
+  @override
+  String get beeEncryptionReady => '暗号化された音声は正常に動作しています。';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'キーを設定しました。確認のため、ブレスレットからの音声を待っています。';
+
+  @override
+  String get beeEncryptionOpus => 'ブレスレットは Opus 音声を送信していますが、Omi は Bee からの Opus のデコードにまだ対応していません。';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'ブレスレットがセキュア ID リクエストに応答しませんでした。';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'ブレスレットにはすでにキーがあります。ここでキーを取得または貼り付けてから、再接続してください。';
+
+  @override
+  String get beeEncryptionNeedsFullToken => 'ブレスレットにはまだキーがなく、108 バイトの完全な Bee キートークンが必要です。Bee のログインで取得してください。';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'ブレスレットがキーのインストールに応答しませんでした。';
+
+  @override
+  String get beeEncryptionInstallRejected => 'ブレスレットがキートークンを拒否しました。';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'ブレスレットからセッション nonce が送信されませんでした。';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt => '音声は届いていますが復号できません。保存されているキーはこのブレスレットのものではない可能性があります。';
+
+  @override
+  String get beeEncryptionSetupFailed => '暗号化音声のセットアップに失敗しました。再接続してもう一度お試しください。';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'お使いの $name はファームウェア v$version で動作しており、音声が暗号化されます。\n\nブレスレットのオーディオキーがあれば Omi で音声をデコードできます。デバイス設定を開き、Bee オーディオキーをタップして、Bee のログインでキーを取得するかお持ちのキーを貼り付けてから、再接続してください。\n\nキーを追加するまで、このファームウェアでは音声を録音できません。';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'キーをコピーしますか？';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'このキーを持っている人は誰でもブレスレットの音声を復号でき、他のアプリはクリップボードを読み取れます。すぐに他人に見られない場所に貼り付けてください。Omi は 1 分後にクリップボードを消去します。';
+
+  @override
   String get restoreNoPlanHint => 'アクティブなプランが見つかりませんでした。ご購入にProは含まれていますか？注文メールでリンクまたはコードをご確認ください。';
 
   @override
@@ -17285,5 +17486,54 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String shopifyClaimSuccess(String date) {
     return 'Omi Proは$dateまで有効です。';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Omi Proが見つかりました';
+
+  @override
+  String get playRestoreUnavailableTitle => '復元が完了しませんでした';
+
+  @override
+  String get leadAgentTitle => 'リードエージェント';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'ペンダントをタップして話しかけてください。$nameがあなたの言葉を受け取り、専用のチャットで返信します。';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$nameはまだ音声をセットアップしていません。このプロンプトをコピーして$nameに貼り付けてください。それまでにお話しした内容は順番待ちになります。';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => '音声セットアッププロンプトをコピー';
+
+  @override
+  String get leadAgentStatusListening => 'リード · リスニング中';
+
+  @override
+  String get leadAgentStatusWebhook => 'リード · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'リード · オフラインで待機中';
+
+  @override
+  String get leadAgentStatusVoiceReady => '音声の準備ができました';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '送信先: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '送信先: $name · 配信済み';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '送信先: $name · 送信待ち';
   }
 }

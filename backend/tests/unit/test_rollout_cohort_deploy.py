@@ -55,9 +55,6 @@ def test_helm_retains_legacy_fallbacks(component, stage):
             assert env['STT_LIVE_DEMAND_UID_ALLOWLIST']
             # Widened to every uid (SCA-10037, DEC-SYN-003): declared and empty.
             assert env['SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST'] == ''
-    if stage == 'dev':
-        if component == 'pusher':
-            assert env['TRANSCRIPTION_SHADOW_UID_ALLOWLIST'] == 'omi-release-probe'
 
 
 def test_no_secret_manager_cohort_provisioning_remains():

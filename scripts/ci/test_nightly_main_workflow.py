@@ -133,10 +133,22 @@ MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priori
 # label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
 
+# SCA-9202: a merge group's plan runs on ubuntu-latest so a one-shard group can
+# finish its guardrails and shard in the same job. 90 minutes is the sum of the
+# shard's 55-minute and guardrails' 35-minute hang bounds it stands in for; the
+# nightly call stays on slim.
+UNIT_TIER_RUNNER = (
+    "${{ (vars.OMI_CI_SLIM_DISABLED == 'true' || (github.event_name == 'merge_group' "
+    "&& vars.BACKEND_UNIT_MERGE_GROUP_INLINE != 'off')) && 'ubuntu-latest' || 'ubuntu-slim' }}"
+)
+
 INTENTIONAL_BUDGET_CHANGES = {
     ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
-    ("backend-unit-tests.yml", "ci-tier", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "ci-tier", "runs-on"): UNIT_TIER_RUNNER,
+    # SCA-10761: the shard hang bound rises 35 -> 55 for its bounded checkout
+    # and hydration recovery; ci-tier stands in for shard + guardrails (55+35).
+    ("backend-unit-tests.yml", "ci-tier", "timeout-minutes"): "90",
     ("backend-unit-tests.yml", "backend-unit-suite", "runs-on"): SLIM_RUNNER,
     ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "changes", "runs-on"): SLIM_RUNNER,
@@ -146,7 +158,17 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
-    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
+    # SCA-10315 (FC-blobless-checkout-truncated-hydration): priority
+    # admission's sparse blobless checkout now keeps the job alive through a
+    # bounded recovery, and its candidate fetch retries inside the step
+    # ceiling, so 20 minutes admits checkout, recovery, fetch and diff instead
+    # of failing a clean commit during a brief github.com outage.
+    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "20",
+    # SCA-10317 (FC-checkout-retry-window-shorter-than-outage): the OpenAPI
+    # Contract full-history checkout now carries a 10-minute ceiling and a
+    # 10-minute recovery step, so the job ceiling must admit both plus the
+    # contract checks instead of cancelling a recovering job at 15 minutes.
+    ("openapi-contract.yml", "openapi-contract", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
@@ -163,6 +185,18 @@ INTENTIONAL_BUDGET_CHANGES = {
     # job at 15 minutes.
     ("web-checks.yml", "frontend-lint", "timeout-minutes"): "30",
     ("web-checks.yml", "build", "timeout-minutes"): "30",
+    # SCA-10766 (FC-shallow-checkout-fetch-outage-terminal): Desktop Backend
+    # Contracts' shallow checkouts now carry a 10-minute ceiling and a
+    # 10-minute fetch recovery under the same wall-clock retry window, so the
+    # job ceilings must admit both plus the existing work.
+    ("desktop-backend-contracts.yml", "desktop-core-e2e-t0", "timeout-minutes"): "30",
+    ("desktop-backend-contracts.yml", "contracts", "timeout-minutes"): "30",
+    # SCA-10772 (FC-shallow-checkout-fetch-outage-terminal): Role Images' two
+    # shallow checkouts now carry a 10-minute ceiling and a 10-minute fetch
+    # recovery under the same wall-clock retry window, so the job ceilings must
+    # admit both plus the existing image builds.
+    ("role_images.yml", "roles", "timeout-minutes"): "80",
+    ("role_images.yml", "edge", "timeout-minutes"): "65",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
@@ -178,7 +212,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     # work; 30 keeps a recovering checkout inside the line.
     ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "30",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
-    ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-9202: its checkout is blobless with a 10-minute hydration recovery, as
+    # in port-task-tests; 45 keeps a recovering checkout plus make check inside.
+    ("backend-go-checks.yml", "check", "timeout-minutes"): "45",
     # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
     # of shell on pull requests and merge groups, skipped on the pinned nightly.
     ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,
@@ -237,8 +273,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     # minute and measured 505-909s, and shard 4's identical re-run passed at
     # 623s (see the workflow's env comment). The ceiling rises with it: 35m
     # holds 1200s tests + 72s checkout + 90s toolchain + 420s apt, leaving the
-    # same 318s for cache save and post-actions.
-    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "35",
+    # same 318s for cache save and post-actions. SCA-10761 (FC-blobless-checkout-
+    # truncated-hydration): the sparse shard checkout now carries a 10-minute
+    # ceiling and a 10-minute hydration recovery, and 55m admits both plus the
+    # existing work budget so a recovering shard is not cancelled at 35m.
+    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "55",
     # SCA-10073: the guardrails 15m ceiling sat inside the wall distribution. Run
     # 50464042139 attempt 1 (PR #29035) was cancelled at 15m with 52% done on a
     # ~4.6x slower runner; the same commit passed attempt 2 in 324s (372s job),
@@ -517,6 +556,139 @@ class WorkflowTests(unittest.TestCase):
         # The sweep keys on actions/checkout@, not the step's display name.
         renamed = text.replace("name: Checkout code", "name: Fetch source")
         self.assertEqual(shallow_checkout_recovery_gaps(renamed), [])
+
+    def test_desktop_backend_contracts_shallow_checkouts_retry_through_a_github_outage(self):
+        """SCA-10766: a brief github.com outage must not red Desktop Backend Contracts.
+
+        Run 50375987632 attempt 1 (contracts job 155414942884, PR 29187) died
+        inside its shallow checkout with `RPC failed; curl 92 HTTP/2 stream 3
+        was not closed cleanly: CANCEL (err 8)` / `fatal: protocol error: bad
+        pack header`, then two failed retries including `Failed to connect to
+        github.com port 443`; attempt 2 of the same commit passed. Run
+        50375330933 attempt 1 (contracts job 155412647779) hit the same
+        signature in the same outage window. Neither shallow checkout had a
+        recovery step, and actions/checkout's own retries span only about 40 s.
+        """
+        text = (WORKFLOWS / "desktop-backend-contracts.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        shallow_jobs = [
+            name for name, job_text in jobs(text).items()
+            if any(
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
+                for step in steps(job_text)
+            )
+        ]
+        self.assertEqual(shallow_jobs, ["desktop-core-e2e-t0", "contracts"])
+
+    def test_adversarial_desktop_backend_contracts_checkout_recovery_removal_detected(self):
+        text = (WORKFLOWS / "desktop-backend-contracts.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout"),
+            ("--depth=1", "--depth=2"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
+            ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            mutated = text.replace(tamper, replacement)
+            self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+
+    def test_role_images_shallow_checkouts_retry_through_a_github_outage(self):
+        """SCA-10772: a brief github.com outage must not red Role Images.
+
+        Role Images run 50374238409 attempt 1 (listen-edge image job
+        155408840933, push on main 014c3c56) died inside its shallow
+        fetch-depth: 1 checkout with `RPC failed; curl 92 HTTP/2 stream 3 was
+        not closed cleanly: CANCEL (err 8)` / `fatal: early EOF`, then two
+        failed retries including `fatal: protocol error: bad pack header`;
+        attempt 2 of the same commit passed. Neither shallow checkout had a
+        recovery step, and actions/checkout's own retries span only about 40 s.
+        """
+        text = (WORKFLOWS / "role_images.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        shallow_jobs = [
+            name for name, job_text in jobs(text).items()
+            if any(
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
+                for step in steps(job_text)
+            )
+        ]
+        self.assertEqual(shallow_jobs, ["roles", "edge"])
+
+    def test_adversarial_role_images_checkout_recovery_removal_detected(self):
+        text = (WORKFLOWS / "role_images.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout"),
+            ("--depth=1", "--depth=2"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
+            ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            mutated = text.replace(tamper, replacement)
+            self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+
+    def test_mobile_admit_checkout_and_candidate_fetch_retry_through_a_github_outage(self):
+        """SCA-10315: priority admission must ride out a brief github.com outage.
+
+        Mobile PR Checks run 50377052731 attempt 1 (job 155421790304, PR
+        29189) and run 50377325162 attempt 1 (job 155423616275) failed the
+        Priority / Verify priority runner admission checkout with
+        `Failed to connect to github.com port 443` and `could not fetch
+        a599ea2... from promisor remote`; both commits passed on attempt 2.
+        The sparse blobless checkout needs a bounded hydration recovery, and
+        the verify step's candidate fetch needs its own retry.
+        """
+        admit = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())["admit"]
+        admit_steps = steps(admit)
+        checkout = next(step for step in admit_steps if "uses: actions/checkout@" in step)
+        self.assertIn("id: checkout\n", checkout)
+        self.assertIn("continue-on-error: true", checkout)
+        self.assertIn("timeout-minutes: 5", checkout)
+        self.assertIn("ref: ${{ job.workflow_sha }}", checkout)
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout: .github/workflows", checkout)
+        recovery = admit_steps[admit_steps.index(checkout) + 1]
+        self.assertTrue(recovery.startswith("name: Recover checkout after a truncated fetch\n"))
+        self.assertIn("if: steps.checkout.outcome == 'failure'", recovery)
+        self.assertIn("timeout-minutes: 5", recovery)
+        self.assertIn("TARGET_SHA: ${{ job.workflow_sha }}", recovery)
+        self.assertIn("SPARSE_PATTERNS: .github/workflows", recovery)
+        for needed in (
+            "retry_deadline=$(( SECONDS + 240 ))",
+            "while :; do",
+            "remaining=$(( retry_deadline - SECONDS ))",
+            "sleep_for=$(( remaining / 2 ))",
+            "--filter=blob:none --depth=1",
+            "git sparse-checkout init --cone",
+            "git sparse-checkout set",
+            'git checkout --progress --force "$TARGET_SHA"',
+            "git diff --quiet HEAD --",
+        ):
+            self.assertIn(needed, recovery)
+        self.assertTrue(recovery.rstrip().endswith("exit 1"))
+
+        verify = next(step for step in admit_steps if "id: verify\n" in step)
+        self.assertIn("timeout-minutes: 5", verify)
+        for needed in (
+            "retry_deadline=$(( SECONDS + 240 ))",
+            "while :; do",
+            "remaining=$(( retry_deadline - SECONDS ))",
+            "sleep_for=$(( remaining / 2 ))",
+            'git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"',
+        ):
+            self.assertIn(needed, verify)
+        self.assertIn("exit 1", verify)
 
 
 if __name__ == "__main__":

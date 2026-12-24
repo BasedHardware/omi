@@ -114,6 +114,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "payments:prepaid_code": (10, 3600),
     "payments:shopify_grant_claim": (10, 3600),
     "payments:play_verify": (30, 3600),
+    "payments:play_restore_count": (30, 3600),
     "payments:superwall_transaction": (20, 3600),
     "proactivity:api": (120, 60),
     # Conversations — each triggers ~22 OpenAI calls
@@ -327,6 +328,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # quota gate, unlike its sibling generate_prompts. Same bound as that
     # sibling until a quota-gate policy decision is made (see #12781).
     "apps:twitter_initial_message": (30, 3600),
+    # Each change of what a persona may use rebuilds it with LLM calls.
+    "apps:persona_sources": (20, 3600),
     # TTS read-aloud proxy. Coarse outer ring; fine-grained burst + daily
     # char caps are enforced in database.redis_db.check_tts_rate_limit.
     "tts:synthesize": (300, 3600),

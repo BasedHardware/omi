@@ -440,6 +440,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "(2) deleted patch (:88) only applies to merge sources fenced status=='merging' (review_overlay_merge.py:73); without a merge job, expected={} (:44); donors fenced deleted (:80)",
     ),
+    'backend/database/mobile_late_marker.py::mark_pending': _writer(
+        NOT_LIVE,
+        'Updates only recording_sessions/{sid}.mobile_late_upload after an expired lease. No conversation write.',
+    ),
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,
         'Deletes an empty in_progress row (fenced status in_progress/processing :313; transaction.delete :375)',
@@ -508,6 +512,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/action_items.py::_batch_mutation_response': _writer(
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
+    ),
+    'backend/routers/apps.py::create_app': _writer(
+        NOT_LIVE,
+        'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
     ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
@@ -582,10 +590,17 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
     ),
-    'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
+    'backend/database/record_retry_partial.py::prepare': _writer(
         BUMP,
-        "A transaction helper that sets an in_progress row to status=completed (lifecycle.py:420-447). It requires status=='in_progress' (:421).",
-        'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+        'Claims a stale active producer before staging the first WAL bundle.',
+    ),
+    'backend/utils/conversations/lifecycle.py::_finish_registered_capture': _writer(
+        BUMP,
+        'Both guarded registration transactions retire an in_progress capture and publish its Home state.',
+        (
+            'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+            'backend/utils/batch_pipeline/record_retry_partial.py::commit',
+        ),
     ),
     'backend/utils/conversations/paid_lock_recovery.py::PaidLockRecovery.heal': _writer(
         NOT_LIVE,
@@ -664,10 +679,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/memory/legacy_backfill.py::_upgrade_pending_admission_candidate': _writer(
         NOT_LIVE,
         'The memory-item promotion status (legacy_backfill.py:928).',
-    ),
-    'backend/utils/memory_ingestion/export_runner.py::run_export': _writer(
-        NOT_LIVE,
-        'Writes local JSON manifest and shard files (export_runner.py:90).',
     ),
     'backend/utils/observability/owner_recognition_diagnostics.py::observe_resolver': _writer(
         NOT_LIVE,
@@ -843,7 +854,7 @@ def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
 
 def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
     lines = source.splitlines()
-    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    helpers: dict[str, ast.AST] = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     found = {}
     for name, unit in _units(tree):
         start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])

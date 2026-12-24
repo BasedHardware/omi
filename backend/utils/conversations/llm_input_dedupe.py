@@ -6,7 +6,12 @@ objects fail closed instead of silently stringifying two distinct inputs alike.
 
 from __future__ import annotations
 
-from config.llm_input_versions import NOTES_UNSCALED_PREVIOUS_VERSION, NOTES_REUSABLE_PREVIOUS_VERSIONS, prompt_version
+from config.llm_input_versions import (
+    L1_REUSABLE_PREVIOUS_VERSIONS,
+    NOTES_REUSABLE_PREVIOUS_VERSIONS,
+    NOTES_UNSCALED_PREVIOUS_VERSION,
+    prompt_version,
+)
 from config.memory_l1_admission import noise_skip_enabled
 from config.llm_input_legacy import (
     LEGACY_DEPENDENCY_VERSIONS,
@@ -33,7 +38,6 @@ import openai
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
-from utils.other.request_deadline import call_from_segments_enrichment
 from utils.conversations.processing_steps import blocking_step, run_inline
 from utils.summary_quality import clean_structured, capture_availability
 
@@ -189,7 +193,9 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     # still apply. A dependency bump deliberately recomputes once per input.
     implementations = {stable_implementation(feature), _legacy_implementation_digest(feature)}
     unscaled_notes = feature == 'notes' and isinstance(inputs, dict) and 'scaled_detail' not in inputs
-    compatibility_version = NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)
+    compatible_versions = {NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)}
+    if feature == 'l1':
+        compatible_versions.update(L1_REUSABLE_PREVIOUS_VERSIONS)
     if unscaled_notes:
         # Exact unchanged short/flag-off packets reuse notes-3 output, then are
         # restamped with the current digest. This never schedules any work.
@@ -198,7 +204,7 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     if (
         INSTALLED_DEPENDENCY_VERSIONS == LEGACY_DEPENDENCY_VERSIONS
         and routing_digest() == LEGACY_ROUTING
-        and compatibility_version in LEGACY_PROMPT_VERSIONS[feature]
+        and compatible_versions.intersection(LEGACY_PROMPT_VERSIONS[feature])
     ):
         implementations.update(LEGACY_IMPLEMENTATIONS[feature])
         implementations.update(f'{version}:{routing_digest()}' for version in LEGACY_PROMPT_VERSIONS[feature])
@@ -206,6 +212,9 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
         implementations.update(
             f'{version}:{routing_digest()}:{dependencies}' for version in LEGACY_PROMPT_VERSIONS[feature]
         )
+    if feature == 'l1':
+        suffix = stable_implementation(feature).split(':', 1)[1]
+        implementations.update(f'{version}:{suffix}' for version in L1_REUSABLE_PREVIOUS_VERSIONS)
     if saved and feature == 'notes':
         for version in NOTES_REUSABLE_PREVIOUS_VERSIONS:
             old_inputs = deepcopy(inputs)
@@ -234,12 +243,9 @@ def _stored(uid: str, conversation: Any, *, db_client: Any = None) -> dict[str, 
     return row
 
 
-def _notes_packet_identity(uid: str) -> dict[str, Any]:
-    from config.refactor_modes import serving_for
-    from utils.llm.notes_packet import PACKET_VERSION
-
-    serving = serving_for('NOTES_PACKET_V2_MODE', uid)
-    return {'mode': 'serve' if serving else 'legacy', 'version': PACKET_VERSION if serving else 1}
+# The retired notes-packet-v2 serve arm keyed reuse on this pair. Every account
+# now takes the legacy packet; the literal keeps existing fingerprints valid.
+_NOTES_PACKET_IDENTITY: dict[str, Any] = {'mode': 'legacy', 'version': 1}
 
 
 def _scaled_notes_identity(prefix: Any) -> dict[str, Any] | None:
@@ -263,7 +269,7 @@ def _notes_inputs(uid: str, prefix: Any, arguments: dict[str, Any]) -> dict[str,
     inputs = {
         'prefix': prefix,
         'arguments': arguments,
-        'notes_packet': _notes_packet_identity(uid),
+        'notes_packet': dict(_NOTES_PACKET_IDENTITY),
         # The retired action-items-v2 serve arm keyed reuse on this flag; no account ever served it.
         # The literal keeps existing fingerprints valid.
         'action_items_v2': False,
@@ -324,7 +330,7 @@ def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dic
             return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
     inputs = _notes_inputs(uid, prefix, kwargs)
     digest = fingerprint('notes', inputs)
-    row = call_from_segments_enrichment(_stored, uid, conversation) if getattr(conversation, 'id', None) else {}
+    row = _stored(uid, conversation) if getattr(conversation, 'id', None) else {}
     saved = None
     repair_inputs = deepcopy(inputs)
     scaled_repair = repair_inputs.get('scaled_detail')

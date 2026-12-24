@@ -167,6 +167,11 @@ CASES = [
 ]
 
 
+# GET /v1/announcements/changelogs is graduated (deploy/apid/README.md, Graduated routes): Python
+# has no handler left to record, so these cases keep the rows recorded before it was deleted.
+FROZEN = ("changelogs limit zero", "changelogs limit not a number")
+
+
 def strip(detail):
     """Keep what the oracle compares for a validation list: type and loc (and msg for reading)."""
     if isinstance(detail, list):
@@ -176,7 +181,11 @@ def strip(detail):
 
 def run() -> dict:
     out = []
+    frozen = {c["name"]: c for c in json.loads(OUT.read_text())["cases"] if c["name"] in FROZEN}
     for item in CASES:
+        if item["name"] in FROZEN:
+            out.append(frozen[item["name"]])
+            continue
         kwargs = {"params": item["query"], "headers": dict(item["headers"])}
         if item["raw"] is not None:
             kwargs["content"] = item["raw"]

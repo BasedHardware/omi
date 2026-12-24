@@ -15,7 +15,7 @@ import time
 from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
 from config.plan_catalog import PlanType
-from database.batch_privacy_attempt import PrivacyAttempt, token_version
+from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
 from database.firestore_tier_context import current_tier
 from utils.async_tasks import create_named_task, drain_tasks, wait_for_event
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
@@ -133,6 +133,33 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
     'omi_batch_pipeline_privacy_post_window_census_observed_at_seconds',
     'Unix time of the last successful late-sweep census by this replica',
 )
+
+
+SESSION_AUDIO_PURGE_PASSES = Counter(
+    'omi_go_session_audio_purge_passes_total',
+    'Dispatcher passes over the audio erasures owed by deletes and Go playable-audio saves, by whether one was overdue',
+    ['result'],
+)
+for _result in ('clear', 'overdue', 'error'):
+    SESSION_AUDIO_PURGE_PASSES.labels(_result)
+
+
+def observe_session_audio_overdue(collection, now) -> None:
+    # Imported here: this module loads with routers that never run the check.
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    result = 'error'
+    try:
+        late = collection.where(filter=FieldFilter('overdue_at', '<=', now)).limit(1)
+        result = 'overdue' if list(late.stream(timeout=5, retry=None)) else 'clear'
+    except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
+        logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
+    SESSION_AUDIO_PURGE_PASSES.labels(result).inc()
+
+
+def observe_session_audio_scan_failure() -> None:
+    """Count a due-job scan that failed before the overdue check could run."""
+    SESSION_AUDIO_PURGE_PASSES.labels('error').inc()
 
 
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
@@ -685,6 +712,14 @@ def negative_lookup(collection, mode, result):
 
 def read_snapshot(family, reference, *, read_budget=None, uid=None, **kwargs):
     """Count issued reads, including failures, without inspecting paths or payloads."""
+    if family == 'batch' and kwargs.get('transaction') is not None and 'field_paths' not in kwargs:
+        return transaction_snapshot(
+            reference, kwargs['transaction'], lambda: _issue_snapshot_read(family, reference, read_budget, uid, kwargs)
+        )
+    return _issue_snapshot_read(family, reference, read_budget, uid, kwargs)
+
+
+def _issue_snapshot_read(family, reference, read_budget, uid, kwargs):
     _count(family, 'reads')
     caller = _READ_CALLERS[_family(family)]
     caller_token = _READ_CALLER.set(caller)

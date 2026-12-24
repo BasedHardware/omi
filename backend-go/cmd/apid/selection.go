@@ -37,8 +37,9 @@ type RouteKey struct{ Method, Pattern string }
 
 // Binding is the only part of a route supplied by a constructor.
 type Binding struct {
-	Handle apix.HandlerFunc
-	Verify apix.SignedVerifier
+	Handle  apix.HandlerFunc
+	Verify  apix.SignedVerifier
+	Refused func(apix.Refusal) (header map[string]string, body any)
 }
 
 // UnitDescriptor declares routes without constructing dependencies. Mode covers
@@ -72,12 +73,14 @@ func registeredUnits() registry {
 		mixed((*batch).conversations),
 		readUnit(desktop.Declaration(), (*batch).desktop),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
+		full((*batch).developerCards),
 		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
 		reads((*batch).entitlements),
 		mixed((*batch).folders),
 		mixed((*batch).goals),
 		mixed((*batch).insights),
 		full((*batch).integrations),
+		readUnit(mcpoauth.HostedReads(nil, nil, "", false), (*batch).mcpHosted, mcpoauth.WaitPath),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
 		full((*batch).phone),
@@ -86,6 +89,7 @@ func registeredUnits() registry {
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
+		reads((*batch).heldManifest),
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),
@@ -323,6 +327,7 @@ func (d UnitDescriptor) bind(deps *batch) (apix.Unit, error) {
 		}
 		u.Routes[i].Handle = b.Handle
 		u.Routes[i].Verify = b.Verify
+		u.Routes[i].Refused = b.Refused
 	}
 	return u, nil
 }

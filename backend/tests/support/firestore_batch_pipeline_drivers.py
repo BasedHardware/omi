@@ -20,6 +20,12 @@ def _repair_age_orders(client):
     return patch.object(refactor_modes, 'record_seal_repair_age_order', side_effect=cycle((False, True)))
 
 
+def _fixed_random_row(client):
+    from database import batch_pipeline_projection_followup_clock
+
+    return patch.object(batch_pipeline_projection_followup_clock.secrets, 'token_hex', lambda size: '8' * (2 * size))
+
+
 def entries():
     namespaces = ['batch_pipeline_prod', 'batch_pipeline_dev']
     return (
@@ -56,7 +62,12 @@ def entries():
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
         ),
         DriverEntry(
-            'database.record_wal_handoff.pending_sample',
+            'utils.batch_pipeline.record_wal_cleanup._due',
+            domains={'namespace': namespaces},
+            neutrals={'now': (2000000000.0, 'single-field cleanup deadline only')},
+        ),
+        DriverEntry(
+            'database.record_wal_capacity.pending_sample',
             domains={'namespace': namespaces},
         ),
         DriverEntry(
@@ -334,21 +345,21 @@ def entries():
             covered_by=('database.batch_pipeline_store.service_frontier',),
             reason='post-commit re-seed: the frontier query unchanged (no transaction) plus one direct control doc get',
             expect_observed=False,
-            body_digest='b962f088769367e4902876ef9dd91de299238b945f13610829e5f1f1acd8d449',
+            body_digest='291e5da2d4c6e71efd0228df175a5d33f4be713de834027c0aaa74d309678532',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.run',
             covered_by=('database.batch_pipeline_store.service_frontier',),
-            reason='post-commit audit adds bounded point reads; the only query is the existing frontier re-seed',
+            reason='sync snapshot reuse and post-commit audit only touch point reads; frontier re-seed query unchanged',
             expect_observed=False,
-            body_digest='d484f03ba80272761744eed17c240e6d9bfaf8681a125a162a6eb21593826f5e',
+            body_digest='12dc65dee72347d7c9343e193af6545451f98aec16478c8d8ebe6095c70892d8',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.service_frontier',
             covered_by=('database.batch_pipeline_store.service_frontier',),
             reason='thin adapter forwards the frontier query unchanged; lever admission_frontier_hint (default on) drops only the transaction binding',
             expect_observed=False,
-            body_digest='56b1e013fd6925c981be2186d76458211b724187b771ddc5ebb0eaa47820c44b',
+            body_digest='7d17aaf2cfd2ce50e440465819226c1ada909b330a7d3842aab311bb59072b65',
         ),
         CoveredByEntry(
             'database.batch_pipeline_staging.reap',
@@ -467,6 +478,11 @@ def entries():
                 'include_outbox': (False, 'reports a subset of the existing page without changing query shape'),
                 'snapshots': ({}, 'collects already returned snapshots without changing query shape'),
             },
+        ),
+        DriverEntry(
+            'database.batch_pipeline_projection_followup_clock.random_open_commit',
+            domains={'namespace': namespaces},
+            patchers=(_fixed_random_row,),
         ),
         DriverEntry(
             'database.batch_pipeline_store.projection_outbox_page',
@@ -701,7 +717,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.fresh_first_pending',
             base={'owner_key': 'owner-hash'},
-            domains={'namespace': namespaces, 'ready': [False, True]},
+            domains={'namespace': namespaces, 'ready': [False, True], 'after': [None, (0.0, 'synthetic-cursor')]},
             neutrals={'transaction': (None, 'transaction binding only, no shape change')},
         ),
         CoveredByEntry(
@@ -709,7 +725,7 @@ def entries():
             covered_by=('database.batch_pipeline_store.fresh_first_pending',),
             reason='thin transactional adapter selects the ready equality without changing query ordering',
             expect_observed=False,
-            body_digest='3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
+            body_digest='4f39ccf9ae86a51ead9d6d4c43ce46f2455c10ce999918cf293fd142b0c3756c',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.fresh_first_ready_pending',

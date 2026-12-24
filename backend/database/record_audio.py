@@ -7,8 +7,9 @@ from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+from config.capture_retention import RETAINED_AT
 from config import record_seal_rules
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 from database.record_wal_merge import RetainedMergeDeferred
 from database import pipeline_ledger, record_pause_custody as custody
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
@@ -34,7 +35,7 @@ def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_clie
         row = current.to_dict() or {}
         if row.get(SETTLED_FIELD) is True and row.get(MERGE_TARGET_FIELD) and row.get('deleted') is True:
             return True
-        if row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD):
+        if row.get(ORIGINAL_FIELD) or row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD):
             raise RetainedMergeDeferred('retained merge is not published')
         if row.get('record_audio_removal_pending') is not True:
             tx.update(ref, {'record_audio_removal_pending': True})
@@ -84,6 +85,8 @@ def seal_record_audio(uid: str, conversation_id: str, *, firestore_client=None) 
             return 'deleted'
         if row.get('record_lane_owner') not in {'batch_live_v1', 'batch_sync_v1'}:
             return 'not_batch_owner'
+        if RETAINED_AT in row:
+            return None  # No seal wake or admission ledger event.
         if row.get('record_upload_failed'):
             stage_queue_rows(tx, 'record_seal', 'noop')
             return 'upload_failed'
@@ -223,7 +226,7 @@ def set_record_upload_pending(
                 bool(row.get('record_audio_closed') or row.get('record_audio_partial'))
                 or any(record_seal_rules.token_lease_lapsed(token, time.time(), row=row) for token in sessions.values())
             )
-            if row.get('record_audio_closed') or 'record_upload_revision' not in row:
+            if RETAINED_AT not in row and (row.get('record_audio_closed') or 'record_upload_revision' not in row):
                 stage_queue_rows(tx, 'record_seal', 'in')
             sessions[session] = value
             patch = {
@@ -232,6 +235,8 @@ def set_record_upload_pending(
                 'record_audio_closed': False,
                 'record_upload_revision': int(row.get('record_upload_revision') or 0) + 1,
             }
+            if RETAINED_AT in row:
+                patch.pop('record_audio_closed')
             observed['late'] = late
             if record_seal_rules.token_lease_serving(uid):
                 from database.batch_pipeline_record_lease_recovery import prepare_recovery
@@ -300,19 +305,19 @@ def mark_record_upload_failed(uid: str, conversation_id: str, *, firestore_clien
             return False  # Never recreate a deleted conversation.
         if row.get('record_lane_owner') not in {None, 'batch_live_v1', 'batch_sync_v1'}:
             return False  # Immutable legacy owners never enter this protocol.
-        if row.get('record_audio_closed') or 'record_upload_revision' not in row:
+        if RETAINED_AT not in row and (row.get('record_audio_closed') or 'record_upload_revision' not in row):
             stage_queue_rows(tx, 'record_seal', 'in')
         # Always write, including repeated failures: a repair plan must observe
         # a new failure even while the sticky flag was already true.
-        tx.update(
-            ref,
-            {
-                'record_upload_failed': True,
-                'record_upload_failed_at': time.time(),
-                'record_audio_closed': False,
-                'record_upload_revision': int(row.get('record_upload_revision') or 0) + 1,
-            },
-        )
+        patch = {
+            'record_upload_failed': True,
+            'record_upload_failed_at': time.time(),
+            'record_audio_closed': False,
+            'record_upload_revision': int(row.get('record_upload_revision') or 0) + 1,
+        }
+        if RETAINED_AT in row:
+            patch.pop('record_audio_closed')
+        tx.update(ref, patch)
         return True
 
     return run_transactional(client, commit, transient=True)
@@ -434,7 +439,7 @@ def renew_record_token_lease(
             if reactivated:
                 revision = int(row.get('record_upload_revision') or 0) + 1
                 patch['record_upload_revision'] = revision
-                if source == 'frames' and serving and changed:
+                if source == 'frames' and serving and changed and RETAINED_AT not in row:
                     from database.batch_pipeline_record_lease_recovery import prepare_recovery
 
                     recovered, recovery = prepare_recovery(client, tx, uid, conversation_id, row, revision, now)

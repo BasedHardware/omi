@@ -39,6 +39,7 @@ from utils.mcp_server.cursors import (
     resolve_offset_cursor,
 )
 from utils.mcp_server.errors import ToolExecutionError, raise_screen_activity_index_error
+from utils.mcp_server.helpers import list_fields
 from utils.mcp_server.payloads import admitted_row_count
 from utils.retrieval.token_overlap import rank_by_overlap
 
@@ -530,6 +531,15 @@ def screen_activity_core(
     return build(admitted_row_count(len(rows), build, max_response_chars))
 
 
+DAILY_FIELDS = tuple(
+    (
+        "id date status timezone covered_by_date headline overview day_emoji created_at window_start window_end generated_at "
+        "covers_until coverage_basis read_contract_version action_items_coverage stats highlights action_items unresolved_questions "
+        "decisions_made knowledge_nuggets locations conversation_refs memories_learned memories_learned_count memories_learned_coverage"
+    ).split()
+)
+
+
 def get_daily_summaries(
     uid: str,
     arguments: Dict[str, Any],
@@ -546,6 +556,9 @@ def get_daily_summaries(
     end_date = arguments.get('end_date')
     _start, _end, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
     filters = {'start': start_date, 'end': end_date, **({'timezone': str(zone)} if arguments.get('timezone') else {})}
+    fields = list_fields(arguments.get('fields'), DAILY_FIELDS)
+    if fields is not None:
+        filters['fields'] = fields
     offset = resolve_offset_cursor(arguments, kind='get_daily_summaries', uid=uid, filters=filters, offset=offset)
     if start_date and end_date:
         # Offsets count calendar days when a bounded window is requested, so a
@@ -625,6 +638,9 @@ def get_daily_summaries(
         raw_page, consumed, has_more = offset_page(fetched, limit)
         include_memories = _mcp_can_read_memories(auth_context) if raw_page else False
         page = [_mcp_daily_summary_payload(uid, row, str(zone), include_memories=include_memories) for row in raw_page]
+    if fields is not None:
+        keep = {"date", *(fields or ["id", "status"])}
+        page = [{key: value for key, value in row.items() if key in keep} for row in page]
     localized = localize_timestamps(page, zone)
 
     def build(count: int) -> Dict[str, Any]:

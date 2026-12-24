@@ -89,6 +89,8 @@ import database.skip_day_silence_push_claims as claims
 import utils.other.first_week_silence_push as first_week
 from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
+import utils.other.retention_push_config as push_config
+import utils.other.retention_push_rule as push_rule
 from utils import omi_flags
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
@@ -159,13 +161,17 @@ HEARTBEAT_FRESH = timedelta(minutes=20)
 
 # Hard ceiling on due moments per UTC day, both arms together (see the PR's replay); it only binds
 # when something is wrong, such as a capture outage that makes every wearer look silent.
-MAX_DUE_PER_DAY = 2000
+# The built-in values: what the push says unless the payload of ``FLAG_KEY`` says otherwise
+# (title, body, tap target, this cap, text in other languages; utils/other/retention_push_config.py).
+BUILT_IN = push_config.BUILT_IN_SKIP_DAY
+PUSH_NAME = 'skip_day_silence_push'
+MAX_DUE_PER_DAY = BUILT_IN.daily_cap
 
 SEND_LOCAL_HOUR = first_week.SEND_LOCAL_HOUR
 # The first-week push's copy and tap target, word for word.
-PUSH_TITLE = first_week.PUSH_TITLE
-PUSH_BODY = first_week.PUSH_BODY
-PUSH_DATA = first_week.PUSH_DATA
+PUSH_TITLE = BUILT_IN.title
+PUSH_BODY = BUILT_IN.body
+PUSH_DATA = {'type': 'silent_device', 'navigate_to': BUILT_IN.route}
 
 # Same budget discipline as the other passes: the job's task timeout is shared with the daily recap.
 PASS_BUDGET_SECONDS = 60.0
@@ -383,7 +389,7 @@ def handles(uid: str, now: datetime) -> bool:
     # The time zone the pass itself goes by (cached each day for every indexed account).
     if first_week.hour_refusal({'time_zone': claims.cached_time_zones([uid]).get(uid)}, now) is not None:
         return False
-    if claims.daily_count(_utc_day(now)) >= MAX_DUE_PER_DAY:
+    if claims.daily_count(_utc_day(now)) >= push_rule.plan(FLAG_KEY, PUSH_NAME).daily_cap:
         return False
     user = notification_db.get_silent_device_user(uid)
     if user is None:
@@ -396,6 +402,8 @@ class _PassClock:
     """The pass's own clock: ``now`` at its start plus the time since, and its cutoff for taking a push."""
 
     def __init__(self, now: datetime, started: float) -> None:
+        # What the push says, as its rule read at the start of the pass.
+        self.plan = BUILT_IN
         self._now = now
         self._started = started
         self._claim_until = started + PASS_BUDGET_SECONDS + _CLAIM_GRACE_SECONDS
@@ -664,7 +672,7 @@ def _consider(uid: str, now: datetime, dry_run: bool, clock: _PassClock) -> str:
     # Both arms take the same claims in the same order. The day's slot comes first: an account the
     # cap leaves out keeps its own claims free.
     utc_day = _utc_day(at)
-    if not claims.reserve_daily_slot(utc_day, MAX_DUE_PER_DAY):
+    if not claims.reserve_daily_slot(utc_day, clock.plan.daily_cap):
         return DAILY_CAP
     if not claims.claim_today(uid):
         return 'already_today'
@@ -726,14 +734,15 @@ def _consider(uid: str, now: datetime, dry_run: bool, clock: _PassClock) -> str:
             declined.append(True)
         return admitted
 
+    title, body = clock.plan.text(fresh.get('language'))
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
-            title=PUSH_TITLE,
-            body=PUSH_BODY,
+            title=title,
+            body=body,
             source='skip_day_silence_push',
             kind=NotificationKind.SILENT_DEVICE,
-            data=PUSH_DATA,
+            data={'type': 'silent_device', 'navigate_to': clock.plan.route},
             before_send=before_send,
         )
     )
@@ -774,7 +783,15 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
     members: Dict[str, int] = {}
     in_hour: List[str] = []
     day = _utc_day(now)
-    room = MAX_DUE_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+    plan = clock.plan = await run_blocking(db_executor, push_rule.plan, FLAG_KEY, PUSH_NAME, logger)
+    # What this pass says, and whether the rule's payload or the built-in values said so.
+    logger.info(
+        'skip_day_silence_push config %s daily_cap=%d languages=%d',
+        push_rule.config_line(FLAG_KEY, plan),
+        plan.daily_cap,
+        len(plan.texts),
+    )
+    room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
     # Whether this pass reads every indexed account in its 10:00 hour; only then may the next
     # tick's 24 to 72 h pass defer to this rule (``handles``).
     complete = caught_up and room > 0
@@ -806,7 +823,7 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
         today = _utc_day(now + timedelta(seconds=at - started))
         if today != day:
             day = today
-            room = MAX_DUE_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+            room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
         if room <= 0:
             outcomes[DAILY_CAP] += len(in_hour) - start
             break

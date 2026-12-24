@@ -3,7 +3,7 @@ import time
 from collections.abc import Awaitable
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from database.frame_requests import list_recoverable_frame_requests
@@ -115,7 +115,7 @@ def _parity_screen_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 @router.post("/v1/screen-activity/sync", response_model=ScreenActivitySyncResponse, response_model_exclude_none=True)
 async def sync_screen_activity(
-    request: ScreenActivitySyncRequest, uid: str = Depends(_authorized_desktop_user)
+    request: ScreenActivitySyncRequest, http_request: Request, uid: str = Depends(_authorized_desktop_user)
 ) -> ScreenActivitySyncResponse:
     if len(request.rows) > 100:
         raise HTTPException(status_code=400, detail="Maximum 100 rows per batch")
@@ -183,13 +183,14 @@ async def sync_screen_activity(
         device_id = request.rows[0].client_device_id
         same_device_batch = bool(device_id) and all(row.client_device_id == device_id for row in request.rows)
         routed_device_id = device_id if isinstance(device_id, str) else ""
-        # Cached ingress read: this sync fires every ~60s from every desktop in
-        # the fleet, so an uncached (force_refresh) resolve here would bypass
-        # the per-uid coalescer and hammer the control plane once per device
-        # per minute. Frame-request delivery is metadata-only; the paid
-        # boundaries downstream re-resolve with force_refresh themselves.
-        decision = await resolve_frame_request_authority(uid)
-        if decision.enabled and decision.account_generation == request.account_generation and same_device_batch:
+        delivery_enabled = getattr(http_request.app.state, "frame_request_delivery_enabled", True)
+        decision = await resolve_frame_request_authority(uid) if delivery_enabled else None
+        if (
+            decision
+            and decision.enabled
+            and decision.account_generation == request.account_generation
+            and same_device_batch
+        ):
             try:
                 await _timed_phase(
                     phase_ms,
@@ -239,7 +240,7 @@ async def sync_screen_activity(
                     outcome="degraded",
                     log=logger,
                 )
-        elif decision.enabled and not same_device_batch:
+        elif decision and decision.enabled and not same_device_batch:
             record_fallback(
                 component="other",
                 from_mode="frame-request-queue",

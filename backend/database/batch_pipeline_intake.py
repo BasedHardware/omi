@@ -14,6 +14,7 @@ import time
 
 from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline import require_record_protocol_ready
+from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity, require_record_audio_barrier, restore_pending
 from config.record_seal_rules import token_lease_mode
 from config.record_drain import record_intake_extended_fresh_enabled
@@ -86,6 +87,7 @@ def admit(
     fresh_unit_priority: int | None = None,
     tail_capture_received_at: float | None = None,
     wal_overlap_commit: Callable | None = None,
+    mobile_wal_ids: tuple[str, ...] = (),
 ) -> dict:
     """Admit one content upload atomically.
 
@@ -215,6 +217,8 @@ def admit(
             # Never take a legacy content owner, including ambiguous/expired
             # Redis ownership. Its existing recovery path remains authoritative.
             return {'outcome': 'busy', 'job_id': existing.get('job_id')}
+        if RETAINED_AT in row:
+            raise ValueError('registered record target unavailable')
         if wal_overlap_commit is not None:
             wal_overlap_commit(tx)
         pending = tx.get('jobs', binding.segment_ids[0])
@@ -324,6 +328,10 @@ def admit(
             and allowance_hold.intake_enabled()
             and intake_refusal.current(tx.get(allowance_hold.OWNERS, owner_key(binding.owner_id)), time.time())
         )
+        if mobile_wal_ids:
+            from database.mobile_late_identity import reserve_standard
+
+            reserve_standard(tx, binding, mobile_wal_ids)
         if live_receipt_proof is not None:
             live_receipt_proof.commit(tx, record_row=row)
         parked = 0

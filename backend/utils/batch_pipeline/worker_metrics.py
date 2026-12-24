@@ -105,7 +105,11 @@ RETAINED_OPUS_DIGEST_ACCEPTED = Counter(
 )
 for _source_kind in RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES:
     RETAINED_OPUS_DIGEST_ACCEPTED.labels(_source_kind)
+VOCABULARY_REQUESTS = Counter(
+    'omi_batch_pipeline_phrase_boost_requests_total', 'Authorization calls requesting a vocabulary'
+)
 COLLECTORS = (
+    VOCABULARY_REQUESTS,
     MAINTENANCE_READS,
     ADMISSION,
     STRICT_VAD,

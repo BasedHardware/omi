@@ -21,7 +21,7 @@ from database.batch_pipeline_indexes import (
     BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
-from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS
+from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS, RETAINED_AT
 from .firestore_query_types import (
     FieldIndexRequirement,
     FirestoreIndexField,
@@ -58,6 +58,23 @@ INDEX_ONLY_REQUIREMENTS = (
         'conversations',
         'COLLECTION',
         (_asc('recording'), _asc('client_device_id'), _desc('started_at'), _asc('__name__')),
+    ),
+    # Status-only Home count. The status/discarded prefix and any subset of
+    # hidden flags merge over the same duplicate-link range and document ID.
+    FirestoreIndexRequirement(
+        'conversations_count_status_duplicates',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('status'), _asc('dream_duplicate_of'), _asc('__name__')),
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'conversations_count_{field}_duplicates',
+            'conversations',
+            'COLLECTION',
+            (_asc(field), _asc('dream_duplicate_of'), _asc('__name__')),
+        )
+        for field in ('recording', 'deleted', 'pre_pairing_quarantined')
     ),
     # Per-folder counts in database.conversations and database.folders.
     FirestoreIndexRequirement(
@@ -1363,6 +1380,16 @@ SYNC_RECORDING_LINEAGE_QUERY = FirestoreQuerySpec(
     ),
 )
 
+# Donors waiting on one live capture. The single equality rides the automatic
+# single-field index on the nested marker field.
+SYNC_BRIDGE_PENDING_WAITERS_QUERY = FirestoreQuerySpec(
+    identifier='conversations_sync_bridge_pending_target',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('sync_bridge_pending.target_id', '==', 'target_id'),),
+    index_fields=(_asc('sync_bridge_pending.target_id'),),
+)
+
 SCREEN_ACTIVITY_KEYWORD_RANGE_QUERY = FirestoreQuerySpec(
     identifier='screen_activity_keyword_timestamp_range',
     collection_group='screen_activity',
@@ -1938,6 +1965,7 @@ QUERY_SPECS = (
     *MCP_CONVERSATION_CARD_QUERY_SPECS.values(),
     MCP_CONVERSATION_INGEST_QUERY,
     SYNC_RECORDING_LINEAGE_QUERY,
+    SYNC_BRIDGE_PENDING_WAITERS_QUERY,
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
     FINALIZATION_DEAD_LETTER_STOCK_QUERY,
     FINALIZATION_OLDEST_DEAD_LETTER_QUERY,
@@ -2188,6 +2216,10 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement('conversations_id_group_ascending', 'conversations', 'id', ('ASCENDING',)),
     FieldIndexRequirement('conversations_source_group_ascending', 'conversations', 'source', ('ASCENDING',)),
     FieldIndexRequirement('conversations_status_group_ascending', 'conversations', 'status', ('ASCENDING',)),
+    # Guard rollback counts every marker, including conversations with no status.
+    FieldIndexRequirement(
+        'conversations_retention_marker_group_ascending', 'conversations', RETAINED_AT, ('ASCENDING',)
+    ),
     FieldIndexRequirement(
         'fair_use_events_case_ref_group_both', 'fair_use_events', 'case_ref', ('ASCENDING', 'DESCENDING')
     ),

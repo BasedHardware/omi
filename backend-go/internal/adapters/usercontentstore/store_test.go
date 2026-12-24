@@ -2,6 +2,7 @@ package usercontentstore_test
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -117,6 +118,39 @@ func TestSharedProjection(t *testing.T) {
 	}
 }
 
+// backend/database/daily_summaries.py:49-50 and :155-158.
+func TestSharedAppliesTheRecapVisibilityRule(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	ctx := t.Context()
+	public := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	store := usercontentstore.New(docs.Store, cache, clock.Fixed{}, nil)
+	for name, tc := range map[string]struct {
+		extra map[string]any
+		want  error
+	}{
+		"visible":     {nil, nil},
+		"suppressed":  {map[string]any{"suppressed": true}, nil}, // Python's recap rule does not read this field.
+		"quarantined": {map[string]any{"pre_pairing_quarantined": true}, usercontent.ErrMissing},
+		"reason":      {map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"}, usercontent.ErrMissing},
+		"hidden":      {map[string]any{"hidden": true}, usercontent.ErrMissing},
+	} {
+		row := map[string]any{"headline": "synthetic", "date": "2026-01-02", "visibility": "shared"}
+		maps.Copy(row, tc.extra)
+		id := name + "-" + public.Operation("test")
+		if _, err := docs.Raw.Collection("users").Doc("owner").Collection("daily_summaries").Doc(id).Set(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cache.Do(ctx, "SET", "daily-summary:"+id, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Shared(ctx, public, id); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
 func TestSummaryRatingUsesLegacyDocumentID(t *testing.T) {
 	t.Parallel()
 	docs := docstoretest.Open(t)
@@ -212,9 +246,13 @@ func TestPatchProfileInvalidatesAfterCommit(t *testing.T) {
 		t.Fatal("absent owner accepted patch")
 	}
 	b.assertRedis(t, key, "stale", true)
-	b.setDoc(t, "users/"+owner, map[string]any{"keep": true})
-	if _, err := store.PatchProfile(t.Context(), call, patch); err != nil {
+	b.setDoc(t, "users/"+owner, map[string]any{"ai_user_profile": map[string]any{"source_memory_ids": []string{"old"}}})
+	profile, err := store.PatchProfile(t.Context(), call, patch)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, stale := profile["source_memory_ids"]; stale {
+		t.Fatal("profile edit retained previous synthesis inputs")
 	}
 	b.assertRedis(t, key, "", false)
 }

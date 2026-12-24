@@ -34,6 +34,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deleteConversationTitle => 'Ta bort konversation?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopior i molnet tas bort från ditt konto och alla synkroniserade enheter. Raderingen är permanent när tiden för att ångra har gått ut.';
+
+  @override
   String get deleteConversationMessage => 'Detta kommer också att radera tillhörande minnen, uppgifter och ljudfiler.';
 
   @override
@@ -9355,6 +9359,29 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Stänger av…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Tryck två gånger på Omi efter inställningen för att börja spela in.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Alltid på';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi spelar in automatiskt.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Det gick inte att bekräfta inspelningsstatusen. Kontrollera anslutningen och försök igen.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'När ska Omi spela in?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Vid behov';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'När telefonen är ansluten trycker du två gånger på Omi-knappen för att starta eller pausa inspelningen.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Anpassa dubbeltryck';
 
   @override
@@ -15604,6 +15631,19 @@ class AppLocalizationsSv extends AppLocalizations {
   String get playPurchasePending => 'Betalningen väntar. Omi Pro startar så fort Google Play bekräftar den.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Ditt Omi Pro är kopplat till ett annat konto. Logga in med kontot du använde vid köpet eller kontakta supporten.';
+
+  @override
+  String get playRestoreUnavailable => 'Vi kunde inte verifiera ditt köp. Försök igen eller kontakta supporten.';
+
+  @override
+  String get playRestoreSwitch => 'Byt konto';
+
+  @override
+  String get playRestoreSupport => 'Kontakta support';
+
+  @override
   String get playPurchaseOtherAccount => 'Det här Google Play-köpet tillhör ett annat Omi-konto.';
 
   @override
@@ -17550,6 +17590,176 @@ class AppLocalizationsSv extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Anslutningshistorik är inte tillgänglig';
 
   @override
+  String get beeAudioKeyTitle => 'Bee-ljudnyckel';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-firmware 0.6.1 och senare krypterar ljud. Omi dekrypterar det på den här telefonen med armbandets nyckel. Ett armband som redan har en nyckel tar inte emot en ny, så Omi behöver nyckeln som armbandet redan använder. Hämta den med din Bee-inloggning eller klistra in den om du har den. En nyckel behöver bara hämtas en gång och återanvänds sedan.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Ingen nyckel sparad för det här armbandet';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Sparad: fullständig Bee-nyckeltoken';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Sparad: 16-byte ljudnyckel';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Senaste anslutning: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Hämta nyckeln med din Bee-inloggning';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi gör samma förfrågningar som Bee-appen. Klistra in din sessionstoken (x-bee-token-huvudet från en förfrågan i Bee-appen) och din återställningsfras, eller värdena x-bee-proof och x-bee-secret från samma förfrågan. De skickas bara till Bees servrar och sparas inte. Bara den hämtade nyckeln behålls, i telefonens säkra lagring.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Anslut armbandet först så att Omi kan läsa dess enhets-ID.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Sessionstoken (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Återställningsfras';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Eller i stället för återställningsfrasen:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bevis (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Hemlighet (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Hämta nyckel';
+
+  @override
+  String get beeAudioKeyFetching => 'Hämtar...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Klistra in en nyckel du redan har';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Klistra in den 16-byte ljudnyckeln eller hela 108-byte Bee-nyckeltoken som hex eller base64. En hel nyckelinstallationsram fungerar också, inledande 18 C0 tas bort automatiskt.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Nyckel eller nyckeltoken';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Förväntade en 16-byte nyckel eller en 108-byte Bee-nyckeltoken som hex eller base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Den här nyckeltoken utfärdades för ett annat armband.';
+
+  @override
+  String get beeAudioKeySave => 'Spara nyckel';
+
+  @override
+  String get beeAudioKeyReplace => 'Ersätt nyckel';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopiera nyckel';
+
+  @override
+  String get beeAudioKeyRemove => 'Ta bort nyckel';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Ta bort Bee-ljudnyckeln?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi kan inte dekryptera ljud från det här armbandet förrän du lägger till nyckeln igen. Nyckeln på armbandet ändras inte. Kopiera nyckeln först om du vill behålla den.';
+
+  @override
+  String get beeAudioKeySaved => 'Nyckeln har sparats. Koppla från och anslut armbandet igen för att använda den.';
+
+  @override
+  String get beeAudioKeyCopied => 'Nyckeln har kopierats. Förvara den på ett privat ställe.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Det gick inte att spara nyckeln.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Det gick inte att hämta nyckeln. Försök igen.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee godtog inte sessionstoken. Kopiera en ny och försök igen.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee returnerade ingen återställningsnyckel för det här kontot.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Återställningsfrasen stämde inte. Kontrollera orden och försök igen.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee godtog inte beviset och hemligheten.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Svaret från Bee innehöll ingen nyckeltoken för det här armbandet.';
+
+  @override
+  String get beeFetchNetwork => 'Det gick inte att nå Bees servrar. Kontrollera anslutningen och försök igen.';
+
+  @override
+  String get beeFetchServerError => 'Bees server returnerade ett fel. Försök igen senare.';
+
+  @override
+  String get beeEncryptionReady => 'Krypterat ljud fungerar.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Nyckeln är inställd. Väntar på ljud från armbandet för att bekräfta den.';
+
+  @override
+  String get beeEncryptionOpus => 'Armbandet skickar Opus-ljud, som Omi ännu inte avkodar från Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Armbandet svarade inte på begäran om säkert ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Armbandet har redan en nyckel. Hämta eller klistra in den här och anslut sedan igen.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Armbandet har ingen nyckel än och behöver hela 108-byte Bee-nyckeltoken. Hämta den med din Bee-inloggning.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Armbandet svarade inte på nyckelinstallationen.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Armbandet avvisade nyckeltoken.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Armbandet skickade ingen sessions-nonce.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Ljud kommer fram men går inte att dekryptera. Den sparade nyckeln tillhör troligen inte det här armbandet.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Det gick inte att konfigurera krypterat ljud. Anslut igen för att försöka på nytt.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Din $name kör firmware v$version, som krypterar ljudet.\n\nOmi kan avkoda det när appen har armbandets ljudnyckel: öppna Enhetsinställningar, tryck på Bee-ljudnyckel, hämta nyckeln med din Bee-inloggning eller klistra in en du redan har, och anslut sedan igen.\n\nTills en nyckel har lagts till fungerar inte ljudinspelning med den här firmwaren.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopiera nyckeln?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Alla som har den här nyckeln kan dekryptera ljudet från ditt armband, och andra appar kan läsa urklipp. Klistra in den på ett privat ställe direkt. Omi rensar urklipp efter 1 minut.';
+
+  @override
   String get restoreNoPlanHint =>
       'Ingen aktiv plan hittades. Ingår Pro i ditt köp? Du hittar en länk eller en kod i e-posten med din order.';
 
@@ -17575,5 +17785,54 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro är aktivt till $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Vi hittade ditt Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Återställningen slutfördes inte';
+
+  @override
+  String get leadAgentTitle => 'Huvudagent';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tryck på ditt hängsmycke och prata. $name får det du säger och svarar i sin egen chatt.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name har inte konfigurerat rösten än. Kopiera den här prompten och klistra in den till $name. Allt du säger innan dess väntar.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopiera prompt för röstkonfiguration';
+
+  @override
+  String get leadAgentStatusListening => 'Huvudagent · Lyssnar';
+
+  @override
+  String get leadAgentStatusWebhook => 'Huvudagent · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Huvudagent · Köar offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Redo att ta emot röst';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Skickat till $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Skickat till $name · Levererat';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Skickat till $name · I kö';
   }
 }

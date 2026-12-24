@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -47,6 +48,7 @@ class TrialPaywallPage extends StatefulWidget {
     this.declineOffer,
     this.confirmDeclineOfferShown,
     this.newOwnerCheckout,
+    this.hold,
   });
 
   /// Days before the first charge; the backend only honors it for a first-time subscriber.
@@ -58,6 +60,11 @@ class TrialPaywallPage extends StatefulWidget {
   /// sells on this build (Stripe's catalog, or Google Play's offers). Never for a page that only
   /// loaded, or failed to load, its prices.
   final VoidCallback? onOfferPresented;
+
+  /// Onboarding's hard arms (`PaywallHold`): while it is true and the page shows an offer the reader
+  /// can buy, there is no close control and system back does nothing. Buying, a restore and a code
+  /// still leave the page. A page that has no offer to show keeps its close control.
+  final ValueListenable<bool>? hold;
 
   /// Test seam: a fixed offer instead of the provider's catalog.
   final PaywallOffer? offer;
@@ -162,6 +169,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.hold?.addListener(_holdChanged);
     _scheduleDayChange();
     PaywallPacing.markShown();
     PaywallDeclineExperiment.takeArmOfferShown();
@@ -189,6 +197,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   void dispose() {
     _dayTimer?.cancel();
     _firstYearExpiryTimer?.cancel();
+    widget.hold?.removeListener(_holdChanged);
     WidgetsBinding.instance.removeObserver(this);
     _slides.dispose();
     super.dispose();
@@ -198,8 +207,15 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   /// nothing that settles after a dismissal may navigate again.
   bool get _locked => _busy || _dismissed;
 
+  /// The page as last built holds the reader: it showed an offer while [TrialPaywallPage.hold] was true.
+  bool _held = false;
+
+  void _holdChanged() {
+    if (mounted) setState(() {});
+  }
+
   void _dismiss() {
-    if (_locked) return;
+    if (_locked || _held) return;
     _dismissed = true;
     PlatformManager.instance.analytics.upgradeModalDismissed();
     Navigator.of(context).pop(false);
@@ -682,6 +698,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                   usage.playBilledPurchaser &&
                   usage.playOffers != null &&
                   (usage.subscription?.trialEligible != true || !_everyPlayPlanHasTrial(usage))) {
+                _held = false;
                 _reportOffer();
                 return SafeArea(
                   child: Column(
@@ -709,6 +726,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                 );
               }
               final offer = widget.offer ?? PaywallOffer.forUsage(usage);
+              // Held only with something to buy on screen: a page that could not load its prices is
+              // never a dead end.
+              _held = widget.hold?.value == true && offer != null;
               if (offer != null) {
                 _reportOffer();
                 if (!usage.playBilledPurchaser) _exposeTerms();
@@ -740,7 +760,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                 children: [
                   Padding(
                     padding: EdgeInsets.only(top: top + OmiSpacing.xs),
-                    child: _Header(onClose: _dismiss, onRestore: _restore, brand: l10n.paywallTrialBrand),
+                    child:
+                        _Header(onClose: _held ? null : _dismiss, onRestore: _restore, brand: l10n.paywallTrialBrand),
                   ),
                   Expanded(
                     child: ListView(
@@ -1111,7 +1132,8 @@ abstract final class _Paper {
 class _Header extends StatelessWidget {
   const _Header({required this.onClose, required this.onRestore, required this.brand});
 
-  final VoidCallback onClose;
+  /// Null on a held paywall: the slot stays, empty, so the brand keeps its place.
+  final VoidCallback? onClose;
   final VoidCallback onRestore;
   final String brand;
 
@@ -1174,19 +1196,21 @@ class _Header extends StatelessWidget {
               padding: const EdgeInsets.only(right: 16),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: Material(
-                  color: _Paper.card,
-                  shape: const CircleBorder(),
-                  elevation: 0.5,
-                  child: IconButton(
-                    key: const Key('trial_paywall_close'),
-                    tooltip: l10n.useFreePlan,
-                    onPressed: onClose,
-                    constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-                    style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                    icon: const Icon(Icons.close, color: _Paper.text, size: 20),
-                  ),
-                ),
+                child: onClose == null
+                    ? const SizedBox(width: 44, height: 44)
+                    : Material(
+                        color: _Paper.card,
+                        shape: const CircleBorder(),
+                        elevation: 0.5,
+                        child: IconButton(
+                          key: const Key('trial_paywall_close'),
+                          tooltip: l10n.useFreePlan,
+                          onPressed: onClose,
+                          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+                          style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                          icon: const Icon(Icons.close, color: _Paper.text, size: 20),
+                        ),
+                      ),
               ),
             ),
           ),

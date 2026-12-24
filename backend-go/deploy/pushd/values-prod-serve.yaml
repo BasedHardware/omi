@@ -1,10 +1,11 @@
 # Serve step of the pushd cutover (margin-50 row 22E), layered on values-prod.yaml:
 #   -f values-prod.yaml -f values-prod-serve.yaml --set-string image.digest=sha256:...
 # Dark by construction: it renders nothing until the approvals below are true, and Listen
-# sends pushd no traffic while LISTEN_PUSHD_ROUTE_MODE=off. Rollback: route mode off, then
-# replicas to zero through the pushd-rollback mode.
+# stays on Python until the protected route is opened. Roll back with pushd-python.
+# Never scale the writer to zero while latched sessions can reconnect.
 enabled: true
 mode: serve
+sharedSecretName: prod-omi-backend-secrets
 settings: live
 custody: live
 devWebhooks: live
@@ -12,13 +13,16 @@ fcm: live
 redisSecret: prod-omi-backend-secrets
 privateCloudBucket: omi-private-cloud-sync
 encryptionSecret: prod-omi-backend-secrets
-# Set to "pusher,pushd" only after record seal repair lists pushd pods (C0 SERVING, its 24 h
+# Set to "pusher,pushd" only after record seal repair lists pushd pods (C0 SERVING, its approved C0
 # readback and the permanent floor); live custody refuses to render before then.
 recordProducerProofCoverage: "pusher"
-# Python's pusher runs regional raw-live (prod_omi_pusher_values.yaml), which pushd does not
-# port yet (row 22A), so live custody refuses to start. Set false only once pushd preserves it
-# or Python's pusher turns it off.
+# Serve-only parity with backend/charts/pusher/prod_omi_pusher_values.yaml.
+# A zero percent stops new reservations but must still read earlier routes.
 regionalRawLive: true
+regionalRawLiveOptIn: true
+regionalBucket: omi-audio-canonical-uc1
+derivedBucket: omi-audio-derived-uc1
+regionalRawLivePercent: 25
 service:
   enabled: true
 appIntegrations:

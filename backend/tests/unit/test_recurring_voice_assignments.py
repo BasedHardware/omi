@@ -168,7 +168,7 @@ def test_conversation_and_person_delete_remove_sealed_evidence(db):
     db.rows[('users', 'u', store.COLLECTION, 'v')]['sealed'] = blob
     db.rows[('users', 'u')][store.INDEX]['v'] = store.pools.pool_token(blob)
     speaker_auto_enroll.revoke_person('u', 'p', firestore_client=db)
-    assert db.rows[('users', 'u')][store.INDEX] == {}
+    assert db.rows[('users', 'u')][store.INDEX] is None
     assert ('users', 'u', store.COLLECTION, 'v') not in db.rows
 
 

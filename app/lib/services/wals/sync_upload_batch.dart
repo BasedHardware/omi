@@ -6,6 +6,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
+import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
@@ -535,17 +536,26 @@ int _compareSyncPriority(
   return byStart != 0 ? byStart : aIndex.compareTo(bIndex);
 }
 
+const _refusedLastChanceSeconds = 3 * Duration.secondsPerDay;
+
 typedef _BatchKey = (String?, String?, bool);
 
 _BatchKey _batchKey(Wal wal) => (wal.conversationId, wal.recordingSessionId, wal.recoveredMobileBatchHold);
 
 class _DrainRow {
-  _DrainRow(this.wal, this.index, int now)
+  _DrainRow(this.wal, this.index, int now, bool Function(Wal)? refusedBefore)
       : key = _batchKey(wal),
         start = wal.timerStart,
         device = wal.device,
         seconds = wal.seconds,
-        clock = walCaptureTimeClass(wal, now);
+        clock = walCaptureTimeClass(wal, now) {
+    refused = clock != WalCaptureTimeClass.live && (refusedBefore?.call(wal) ?? false);
+    final age = now - start;
+    final lastChance = clock == WalCaptureTimeClass.historical &&
+        age >= serverSyncLookbackSeconds - _refusedLastChanceSeconds &&
+        age <= serverSyncLookbackSeconds;
+    waitsBehind = refused && !lastChance;
+  }
 
   final Wal wal;
   final int index;
@@ -555,9 +565,20 @@ class _DrainRow {
   final int seconds;
   final WalCaptureTimeClass clock;
 
+  /// The server has refused this file before, so it never shares a request with audio it has not.
+  late final bool refused;
+
+  /// Asking again about a refused file waits for all audio the server has not refused. Refused
+  /// files come due every day and are often the oldest, so an interrupted pass would otherwise
+  /// spend itself on them and never send the rest. One with a trusted capture time that is close
+  /// to the server's age limit, and not past it, does not wait: this may be its last chance.
+  late final bool waitsBehind;
+
   bool retired = false;
 
-  int compareTo(_DrainRow other) => _compareSyncPriority(start, clock, index, other.start, other.clock, other.index);
+  int compareTo(_DrainRow other) => waitsBehind != other.waitsBehind
+      ? (waitsBehind ? 1 : -1)
+      : _compareSyncPriority(start, clock, index, other.start, other.clock, other.index);
 }
 
 /// The sorted scan and the small set of arrivals since it are merged lazily.
@@ -605,6 +626,9 @@ class _DrainQueue {
 /// A drain owns these listeners only until it returns. A WAL's id can collide
 /// or change, so both membership and progress belong to object identities.
 class SyncUploadDrain {
+  SyncUploadDrain({bool Function(Wal)? refusedBefore}) : _refusedBefore = refusedBefore;
+
+  final bool Function(Wal)? _refusedBefore;
   final initial = Set<Wal>.identity();
   final _done = Set<Wal>.identity();
   int get doneCount => _done.length;
@@ -726,7 +750,7 @@ class SyncUploadDrain {
         wal.addChangeListener(_observe);
         _updateProgress(wal);
       }
-      final row = _rows[wal] = _DrainRow(wal, i, now);
+      final row = _rows[wal] = _DrainRow(wal, i, now, _refusedBefore);
       final conversation = wal.conversationId;
       if (conversation != null) (_byConversation[conversation] ??= []).add(wal);
       _trackClock(row);
@@ -764,6 +788,8 @@ class SyncUploadDrain {
     (_byBatchKey[row.key] ??= _DrainQueue()).add(row, arrival);
   }
 
+  bool refused(Wal wal) => _rows[wal]!.refused;
+
   void retire(Wal wal) => _rows[wal]!.retired = true;
 
   void _exclude(Wal wal) {
@@ -798,7 +824,7 @@ class SyncUploadDrain {
       _admitted.add(wal);
       // The old position may still be in either queue behind a ready WAL.
       // Leave that entry retired and enqueue exactly one fresh position.
-      final row = _rows[wal] = _DrainRow(wal, _rows[wal]!.index, now);
+      final row = _rows[wal] = _DrainRow(wal, _rows[wal]!.index, now, _refusedBefore);
       _enqueue(row, true);
       return true;
     });
@@ -853,7 +879,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   final group = <_DrainRow>[];
   for (var i = 0; i < pending.length; i++) {
     final wal = pending[i];
-    if (_batchKey(wal) == key) group.add(_DrainRow(wal, i, nowSeconds));
+    if (_batchKey(wal) == key) group.add(_DrainRow(wal, i, nowSeconds, null));
   }
   group.sort((a, b) => a.compareTo(b));
   return _takeBatch(first, group.map((row) => row.wal), holdLabel, nowSeconds);

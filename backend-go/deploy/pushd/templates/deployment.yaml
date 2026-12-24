@@ -21,8 +21,13 @@ spec:
       labels:
         {{- include "pushd.labels" . | nindent 8 }}
         service_name: pushd
+        {{- if eq .Values.mode "mirror" }}
+        pushd-mirror: "true"
+        {{- else if eq .Values.mode "serve" }}
+        pushd-serve: "true"
+        {{- end }}
     spec:
-      serviceAccountName: {{ .Release.Name }}
+      serviceAccountName: {{ include "pushd.serviceAccountName" . }}
       automountServiceAccountToken: false
       # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT, live custody drain,
       # the binary's 15 s margin and the preStop hook.
@@ -61,6 +66,7 @@ spec:
             - {name: PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED, value: {{ .Values.appIntegrations.headroomApproved | toString | quote }}}
             {{- end }}
             {{- if eq .Values.mode "serve" }}
+            - {name: PUSHER_SHARED_SECRET_REQUIRED, value: "true"}
             {{- $learning := default dict .Values.speakerLearning }}
             - {name: PUSHD_DEV_WEBHOOKS, value: {{ .Values.devWebhooks | quote }}}
             - {name: PUSHD_FCM, value: {{ .Values.fcm | quote }}}
@@ -78,8 +84,13 @@ spec:
             - name: ENCRYPTION_SECRET
               valueFrom:
                 secretKeyRef: {name: {{ .Values.encryptionSecret | quote }}, key: ENCRYPTION_SECRET}
-            # Python's regional raw-live route, which pushd does not port: while true, live custody refuses to start.
             - {name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: {{ .Values.regionalRawLive | toString | quote }}}
+            {{- if .Values.regionalRawLiveOptIn }}
+            - {name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}
+            - {name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: {{ .Values.regionalBucket | trim | quote }}}
+            - {name: BUCKET_AUDIO_DERIVED, value: {{ .Values.derivedBucket | trim | quote }}}
+            - {name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: {{ .Values.regionalRawLivePercent | quote }}}
+            {{- end }}
             # The C2 token lease, from the ConfigMap the Python pusher reads.
             {{- range $key := list "RECORD_TOKEN_LEASE_MODE" "RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT" "RECORD_TOKEN_LEASE_SECONDS" "RECORD_TOKEN_LEASE_DEPLOYED_AT" }}
             - name: {{ $key }}

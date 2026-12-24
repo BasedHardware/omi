@@ -27,6 +27,7 @@ vi.mock('./pageCache', () => ({ invalidateConversationsCache: h.invalidateConver
 import { maybeStartRetentionSweep, runRetentionSweep } from './retentionSweep'
 
 const listLocalConversations = vi.fn()
+const deleteLocalConversation = vi.fn(async () => {})
 
 /** Every backend call the sweep can make, from either of its two fetch paths. */
 const backendCalls = (): number => h.get.mock.calls.length + h.fetchAllMemories.mock.calls.length
@@ -38,7 +39,7 @@ beforeEach(() => {
   listLocalConversations.mockResolvedValue([])
   ;(globalThis as unknown as { window: Record<string, unknown> }).window.omi = {
     listLocalConversations,
-    deleteLocalConversation: vi.fn(async () => {})
+    deleteLocalConversation
   }
   h.get.mockResolvedValue({ data: [] })
   h.fetchAllMemories.mockResolvedValue([])
@@ -46,6 +47,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -73,25 +75,55 @@ describe('scheduled passes', () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'live' })
     await runRetentionSweep('scheduled')
     expect(h.fetchAllMemories).toHaveBeenCalledTimes(1)
-    expect(h.get).toHaveBeenCalledWith('/v1/conversations', expect.anything())
+    expect(h.get).not.toHaveBeenCalled()
   })
 })
 
-describe('cloud deletes', () => {
-  it('asks the server to remove memories extracted from the recording', async () => {
+describe('automatic cleanup boundaries', () => {
+  beforeEach(() => {
     vi.useFakeTimers()
-    h.getPreferences.mockReturnValue({ retentionMode: 'live' })
+    listLocalConversations.mockResolvedValue([
+      { id: 'short', kind: 'recording', transcript: 'hello' },
+      { id: 'long', kind: 'recording', transcript: 'This recording has five words' },
+      { id: 'chat', kind: 'chat', transcript: '' }
+    ])
+    h.fetchAllMemories.mockResolvedValue([{ id: 'junk', content: 'Uses Warp' }])
     h.get.mockResolvedValue({
-      data: [{ id: 'conv-1', status: 'completed', transcript_segments: [] }]
+      headers: { 'x-omi-list-truncated': 'true' },
+      data: [
+        { id: 'locked', status: 'completed', is_locked: true, transcript_segments: [] },
+        { id: 'missing', status: 'completed' },
+        { id: 'empty', status: 'completed', transcript_segments: [] },
+        { id: 'pending', status: 'completed', audio_pending: true, transcript_segments: [] },
+        { id: 'processing', status: 'processing', transcript_segments: [] }
+      ]
     })
-    h.del.mockResolvedValue({})
+  })
 
-    const pending = runRetentionSweep('manual')
-    await vi.runAllTimersAsync()
-    await pending
+  it.each(['scheduled', 'manual'] as const)(
+    'keeps %s live cleanup local for recordings',
+    async (trigger) => {
+      h.getPreferences.mockReturnValue({ retentionMode: 'live' })
+      const pending = runRetentionSweep(trigger)
+      await vi.runAllTimersAsync()
+      await pending
+      expect(h.get).not.toHaveBeenCalled()
+      expect(h.del).not.toHaveBeenCalled()
+      expect(deleteLocalConversation).toHaveBeenCalledExactlyOnceWith('short')
+      expect(h.deleteMemoriesPaced).toHaveBeenCalledExactlyOnceWith(['junk'], expect.any(Function))
+    }
+  )
 
-    expect(h.del).toHaveBeenCalledWith('/v1/conversations/conv-1?cascade=true')
-    vi.useRealTimers()
+  it('previews the same candidates without reading cloud conversations or deleting anything', async () => {
+    h.getPreferences.mockReturnValue({ retentionMode: 'dry-run' })
+    await runRetentionSweep('manual')
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining('1 local recordings, 1 memories')
+    )
+    expect(h.get).not.toHaveBeenCalled()
+    expect(h.del).not.toHaveBeenCalled()
+    expect(deleteLocalConversation).not.toHaveBeenCalled()
+    expect(h.deleteMemoriesPaced).not.toHaveBeenCalled()
   })
 })
 
@@ -102,7 +134,7 @@ describe('manual passes', () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'dry-run' })
     await runRetentionSweep('manual')
     expect(h.fetchAllMemories).toHaveBeenCalledTimes(1)
-    expect(h.get).toHaveBeenCalledWith('/v1/conversations', expect.anything())
+    expect(h.get).not.toHaveBeenCalled()
   })
 
   it('still respects off — the one mode that means do nothing', async () => {

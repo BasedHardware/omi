@@ -377,6 +377,7 @@ class Evidence(BaseModel):
     capture_confidence: float = 0.5
     independence_group: str
     redaction_status: str = "active"
+    source_usable: bool = Field(default=True, exclude=True)  # Internal canonical projection, never stored or exposed.
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     client_device_id: Optional[str] = None
     source_version: Optional[str] = None

@@ -19,6 +19,7 @@ from utils.conversations.owner_attribution import (
     speaker_role_projection,
 )
 from config.conversations_v3 import quality_guards_enabled
+from config.memory_l1_admission import memory_biography_guard_enabled
 from utils.prompts import (
     extract_memories_prompt,
     extract_memories_prompt_guarded,
@@ -197,7 +198,7 @@ def extract_canonical_l1_memory_candidates(
     # Imported here rather than at module load: the renderer pulls in ``database.auth``,
     # and ``utils.llm.memories`` must stay importable under the stubbed ``database`` package
     # the memory-validation unit tests install.
-    from utils.conversations.transcript_for_llm import memory_transcript_from_segments
+    from utils.conversations.transcript_for_llm import memory_transcript_from_segments, owner_voice_unlabelled
 
     content = memory_transcript_from_segments(segments, user_name=user_name, people=people)
     if not content or not content.strip():
@@ -223,7 +224,12 @@ def extract_canonical_l1_memory_candidates(
         prompt_cache_enabled=shared_conversation_cache_supported(),
         rejected_memory_examples=tuple(rejected_memory_examples),
         before_model_call=before_model_call,
+        infer_owner=owner_voice_unlabelled(segments),
     )
+    # Deferred for the same reason as the transcript renderer above.
+    from utils.llm.known_spellings import canonicalize_known_terms
+
+    fix_names = memory_biography_guard_enabled()
     candidates: List[CanonicalL1MemoryCandidate] = []
     for item in items:
         quotes = list(getattr(item, "evidence_quotes", None) or [])
@@ -234,7 +240,8 @@ def extract_canonical_l1_memory_candidates(
         )
         candidates.append(
             CanonicalL1MemoryCandidate(
-                content=item.text,
+                # Quotes stay verbatim: they bind the claim to its segments.
+                content=canonicalize_known_terms(uid, item.text) if fix_names else item.text,
                 archive_class=item.archive_class,
                 source_refs=list(getattr(item, "source_refs", None) or []),
                 source_id=source_id,

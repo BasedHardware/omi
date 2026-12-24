@@ -2,7 +2,7 @@
 // move to monthly) and recordings at risk on this phone come the plan choice of a free account out
 // of cloud minutes, voice setup, the device guide, the new-owner offer, free minutes, a locked row in
 // Today and Review. Connect an Agent and the quiet-payer row fill an empty slot, after the
-// switch-to-yearly row on its days.
+// switch-to-yearly row on its days. The pendant reconnect reminder takes only an unused slot.
 
 import 'dart:async';
 
@@ -29,6 +29,7 @@ import 'package:omi/pages/home/widgets/home_discovery_prompts.dart';
 import 'package:omi/pages/home/widgets/monthly_move_row.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
+import 'package:omi/pages/home/widgets/pendant_reconnect_nudge_row.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
@@ -39,6 +40,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/retention_tuning.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
 /// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
@@ -55,7 +57,20 @@ enum HomePrompt {
   review,
 }
 
+/// The prompts a tuning payload may reorder (`home_prompt_order`), by payload id, in shipped order.
+/// The ones before them in [homePrompt] are about money or audio that can be lost and stay fixed.
+const homePromptIds = {
+  'voice_profile': HomePrompt.voiceProfile,
+  'device_guide': HomePrompt.deviceGuide,
+  'new_owner_offer': HomePrompt.newOwnerOffer,
+  'free_minutes': HomePrompt.freeMinutes,
+  'locked_row': HomePrompt.lockedRow,
+  'review': HomePrompt.review,
+};
+
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
+/// [order] names reorderable prompts ([homePromptIds]) to try first, in that order; the ones it
+/// leaves out follow in shipped order, so no prompt is ever dropped.
 HomePrompt? homePrompt({
   required bool paymentIssue,
   bool monthlyMove = false,
@@ -68,6 +83,7 @@ HomePrompt? homePrompt({
   bool newOwnerReminder = false,
   bool lockedToday = false,
   required bool reviewWaiting,
+  List<String> order = const [],
 }) {
   // A trial whose first charge was declined never started a plan: how to continue (Omi Pro, where
   // Upgrade leads to the card, or this phone) is asked before the card row, which follows the answer.
@@ -80,15 +96,24 @@ HomePrompt? homePrompt({
   if (phoneOnlyAlert) return HomePrompt.phoneOnly;
   // Out of cloud minutes with nothing chosen: it decides whether recordings become conversations.
   if (planChoice) return HomePrompt.planChoice;
-  if (voiceProfileMissing) return HomePrompt.voiceProfile;
-  if (deviceGuideDue) return HomePrompt.deviceGuide;
-  // A dated, one-time price at the moment it matters (minutes used up, or its last day).
-  if (newOwnerReminder) return HomePrompt.newOwnerOffer;
-  // Dated and answered with one tap, so it goes before Review's standing queue.
-  if (freeMinutesWarning) return HomePrompt.freeMinutes;
-  // Recordings over the limit today: their Unlock row comes first under Today, nothing above it.
-  if (lockedToday) return HomePrompt.lockedRow;
-  if (reviewWaiting) return HomePrompt.review;
+  final waiting = {
+    HomePrompt.voiceProfile: voiceProfileMissing,
+    HomePrompt.deviceGuide: deviceGuideDue,
+    // A dated, one-time price at the moment it matters (minutes used up, or its last day).
+    HomePrompt.newOwnerOffer: newOwnerReminder,
+    // Dated and answered with one tap, so it goes before Review's standing queue.
+    HomePrompt.freeMinutes: freeMinutesWarning,
+    // Recordings over the limit today: their Unlock row comes first under Today, nothing above it.
+    HomePrompt.lockedRow: lockedToday,
+    HomePrompt.review: reviewWaiting,
+  };
+  for (final id in order) {
+    final prompt = homePromptIds[id];
+    if (prompt != null && waiting[prompt] == true) return prompt;
+  }
+  for (final prompt in homePromptIds.values) {
+    if (waiting[prompt] == true) return prompt;
+  }
   return null;
 }
 
@@ -119,6 +144,10 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   /// arrive: coming back to the app looks again, at most this often.
   static const _resumeRefreshInterval = Duration(minutes: 5);
   DateTime _lastLoad = DateTime.now();
+
+  // Discovery moves its fallback when the Home tab goes offstage. Keep the
+  // same presentation across that move without spending a second impression.
+  final _reconnectKey = GlobalKey();
 
   /// Fires when the usage month of the free-minutes row ends: its numbers are last month's then.
   HomeSetupReminder? _setup;
@@ -250,6 +279,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       newOwnerReminder: newOwner != null,
       lockedToday: widget.lockedToday,
       reviewWaiting: review,
+      order: RetentionList.homePromptOrder.value,
     );
     void answerVoice() {
       if (!mounted || setup == null || SharedPreferencesUtil().uid != setup.uid) return;
@@ -309,7 +339,11 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ),
       HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const YearlySwitchHomeRow(fallback: HomeDiscoveryPrompts(fallback: QuietPayerRow())),
+      null => YearlySwitchHomeRow(
+          fallback: HomeDiscoveryPrompts(
+            fallback: QuietPayerRow(fallback: HomePendantReconnectNudge(key: _reconnectKey, homeSelected: homeActive)),
+          ),
+        ),
     };
   }
 }

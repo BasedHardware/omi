@@ -34,6 +34,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get deleteConversationTitle => '¿Borrar conversación?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Las copias en la nube se eliminan de tu cuenta y de todos los dispositivos sincronizados. La eliminación es permanente cuando vence el plazo para deshacerla.';
+
+  @override
   String get deleteConversationMessage => 'Esto también eliminará los recuerdos, tareas y archivos de audio asociados.';
 
   @override
@@ -9376,6 +9380,29 @@ class AppLocalizationsEs extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Apagando…';
 
   @override
+  String get deviceRecordingAfterSetup => 'Tras la configuración, pulsa dos veces el botón de Omi para grabar.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Siempre activo';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi graba automáticamente.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'No se pudo confirmar el estado de la grabación. Comprueba la conexión e inténtalo de nuevo.';
+
+  @override
+  String get deviceRecordingChoiceTitle => '¿Cuándo debe grabar Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Cuando quieras';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Con el teléfono conectado, pulsa dos veces el botón de Omi para iniciar o pausar la grabación.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'Personaliza el doble toque';
 
   @override
@@ -15636,6 +15663,19 @@ class AppLocalizationsEs extends AppLocalizations {
   String get playPurchasePending => 'Tu pago está pendiente. Omi Pro empezará cuando Google Play lo confirme.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Tu Omi Pro está en otra cuenta. Inicia sesión con la cuenta que usaste para comprarlo o contacta con soporte.';
+
+  @override
+  String get playRestoreUnavailable => 'No pudimos verificar tu compra. Inténtalo de nuevo o contacta con soporte.';
+
+  @override
+  String get playRestoreSwitch => 'Cambiar de cuenta';
+
+  @override
+  String get playRestoreSupport => 'Contactar con soporte';
+
+  @override
   String get playPurchaseOtherAccount => 'Esta compra de Google Play pertenece a otra cuenta de Omi.';
 
   @override
@@ -17595,6 +17635,177 @@ class AppLocalizationsEs extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Historial de conexión no disponible';
 
   @override
+  String get beeAudioKeyTitle => 'Clave de audio de Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'El firmware de Bee 0.6.1 y posteriores cifra el audio. Omi lo descifra en este teléfono con la clave de tu pulsera. Una pulsera que ya tiene una clave no acepta una nueva, así que Omi necesita la clave que ya usa. Obtenla con tu inicio de sesión de Bee o pégala si la tienes. La clave solo se obtiene una vez y después se reutiliza.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'No hay ninguna clave guardada para esta pulsera';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Guardado: token de clave de Bee completo';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Guardado: clave de audio de 16 bytes';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Última conexión: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Obtener la clave con tu inicio de sesión de Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi hace las mismas solicitudes que la app de Bee. Pega tu token de sesión (el encabezado x-bee-token de una solicitud de la app de Bee) y tu frase de recuperación, o los valores x-bee-proof y x-bee-secret de la misma solicitud. Solo se envían a los servidores de Bee y no se guardan. Solo se conserva la clave obtenida, en el almacenamiento seguro de este teléfono.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Conecta primero la pulsera para que Omi pueda leer su ID de dispositivo.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token de sesión (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Frase de recuperación';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'O, en lugar de la frase de recuperación:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Prueba (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Secreto (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Obtener clave';
+
+  @override
+  String get beeAudioKeyFetching => 'Obteniendo...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Pega una clave que ya tengas';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Pega la clave de audio de 16 bytes o el token de clave de Bee completo de 108 bytes, en hex o base64. También sirve un marco de instalación de clave completo: el 18 C0 inicial se quita automáticamente.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Clave o token de clave';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Se esperaba una clave de 16 bytes o un token de clave de Bee de 108 bytes, en hex o base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Este token de clave se emitió para otra pulsera.';
+
+  @override
+  String get beeAudioKeySave => 'Guardar clave';
+
+  @override
+  String get beeAudioKeyReplace => 'Reemplazar clave';
+
+  @override
+  String get beeAudioKeyCopy => 'Copiar clave';
+
+  @override
+  String get beeAudioKeyRemove => 'Quitar clave';
+
+  @override
+  String get beeAudioKeyRemoveTitle => '¿Quitar la clave de audio de Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi no podrá descifrar el audio de esta pulsera hasta que vuelvas a añadir la clave. La clave de la pulsera no cambia. Copia la clave antes si quieres conservarla.';
+
+  @override
+  String get beeAudioKeySaved => 'Clave guardada. Desconecta y vuelve a conectar la pulsera para usarla.';
+
+  @override
+  String get beeAudioKeyCopied => 'Clave copiada. Guárdala en un lugar privado.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'No se pudo guardar la clave.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'No se pudo obtener la clave. Inténtalo de nuevo.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee no aceptó el token de sesión. Copia uno nuevo e inténtalo de nuevo.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee no devolvió una clave de recuperación para esta cuenta.';
+
+  @override
+  String get beeFetchWrongPassphrase =>
+      'La frase de recuperación no coincide. Revisa las palabras e inténtalo de nuevo.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee no aceptó la prueba y el secreto.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'La respuesta de Bee no contenía un token de clave para esta pulsera.';
+
+  @override
+  String get beeFetchNetwork =>
+      'No se pudo conectar con los servidores de Bee. Revisa tu conexión e inténtalo de nuevo.';
+
+  @override
+  String get beeFetchServerError => 'El servidor de Bee devolvió un error. Inténtalo más tarde.';
+
+  @override
+  String get beeEncryptionReady => 'El audio cifrado funciona.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Clave configurada. Esperando audio de la pulsera para confirmarla.';
+
+  @override
+  String get beeEncryptionOpus => 'La pulsera envía audio Opus, que Omi todavía no decodifica desde Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'La pulsera no respondió a la solicitud de ID seguro.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'La pulsera ya tiene una clave. Obtenla o pégala aquí y vuelve a conectar.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'La pulsera aún no tiene clave y necesita el token de clave de Bee completo de 108 bytes. Obtenlo con tu inicio de sesión de Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'La pulsera no respondió a la instalación de la clave.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'La pulsera rechazó el token de clave.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'La pulsera no envió un nonce de sesión.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'El audio llega pero no se descifra. Probablemente la clave guardada no es de esta pulsera.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Falló la configuración del audio cifrado. Vuelve a conectar para intentarlo de nuevo.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Tu $name usa el firmware v$version, que cifra el audio.\n\nOmi puede decodificarlo cuando tenga la clave de audio de la pulsera: abre Ajustes del dispositivo, toca Clave de audio de Bee, obtén la clave con tu inicio de sesión de Bee o pega una que ya tengas y vuelve a conectar.\n\nHasta que se añada una clave, la captura de audio no funcionará con este firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => '¿Copiar la clave?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Cualquiera con esta clave puede descifrar el audio de tu pulsera, y otras apps pueden leer el portapapeles. Pégala enseguida en un lugar privado. Omi borra el portapapeles después de 1 minuto.';
+
+  @override
   String get restoreNoPlanHint =>
       'No se encontró ningún plan activo. ¿Tu compra incluía Pro? Revisa el correo de tu pedido para encontrar un enlace o código.';
 
@@ -17620,5 +17831,54 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro está activo hasta el $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Encontramos tu Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'La restauración no se completó';
+
+  @override
+  String get leadAgentTitle => 'Agente principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Toca tu Pendant y habla. $name recibe lo que dices y responde en su propio chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name todavía no ha configurado la voz. Copia este prompt y pégaselo a $name. Todo lo que digas antes de eso quedará en espera.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copiar prompt de configuración de voz';
+
+  @override
+  String get leadAgentStatusListening => 'Principal · Escuchando';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principal · En cola sin conexión';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voz lista';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Enviado a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Enviado a $name · Entregado';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Enviado a $name · En cola';
   }
 }

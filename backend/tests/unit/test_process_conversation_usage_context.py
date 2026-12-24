@@ -572,6 +572,7 @@ def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(mo
 
 def _explicit_selection_flow_conversation():
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = "conversation-explicit-selection"
     completed.dict.return_value = {"id": "conversation-explicit-selection", "status": "completed"}
     completed.structured = None  # skip analytics counting

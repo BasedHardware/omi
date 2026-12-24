@@ -5,10 +5,11 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from config.capture_retention import RETAINED_AT
 from config import record_partial as config
 from config import record_seal_repair as repair_config
 from config.record_audio import record_identity, require_record_audio_barrier
-from database import record_pause_custody as custody
+from database import mobile_late_metrics, record_pause_custody as custody
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
@@ -27,6 +28,8 @@ def continuation_refusal(store, pending):
     def read(tx):
         row = tx.get('conversations', f"{pending['owner_id']}/{pending['conversation_id']}")
         job = tx.get('jobs', pending['segment_id'])
+        if RETAINED_AT in row:
+            return 'state_changed'
         if row.get('discarded'):
             return 'discarded_refused'
         if (job.get('policy') or {}).get('provider_reason') == 'byok':
@@ -70,6 +73,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         observation.clear()
         tx = FirestoreTransaction(store.client, store.namespace, raw)
         row = tx.get('conversations', f'{uid}/{cid}')
+        if RETAINED_AT in row:
+            return 'state_changed'
         selected_segment = segment
         job = tx.get('jobs', segment)
         if row.get('record_audio_partial') and not job.get('partial_coordinator'):
@@ -181,18 +186,23 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         return 'privacy_refused'
 
 
-def update_run(store, pending, barrier, expected_run, run, *, now, applied=False):
+def update_run(store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None):
     """CAS the coordinator and marker in one transaction; never overwrite text."""
     uid, cid, segment = pending['owner_id'], pending['conversation_id'], pending['segment_id']
     row_ref = store.client.collection('users').document(uid).collection('conversations').document(cid)
 
+    committed_row = None
+
     @firestore.transactional
     def commit(raw):
+        nonlocal committed_row
+        committed_row = None
         tx = FirestoreTransaction(store.client, store.namespace, raw)
         row = tx.get('conversations', f'{uid}/{cid}')
         job = tx.get('jobs', segment)
         if (
-            not config.enabled()
+            RETAINED_AT in row
+            or not config.enabled()
             or job.get('state') != 'record_pending'
             or not job.get('partial_coordinator')
             or job.get('partial_run') != expected_run
@@ -216,6 +226,11 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
         tx.put('jobs', segment, job)
         tx.flush()
         raw.update(row_ref, {'record_audio_closed': False, 'record_audio_partial': mark})
+        if completed_page and row.get('record_retry_partial'):
+            committed_row = row
         return True
 
-    return run_transactional(store.client, commit, transient=True)
+    changed = run_transactional(store.client, commit, transient=True)
+    if changed and committed_row is not None and completed_page:
+        mobile_late_metrics.observe_page(store.client, pending, committed_row, *completed_page)
+    return changed

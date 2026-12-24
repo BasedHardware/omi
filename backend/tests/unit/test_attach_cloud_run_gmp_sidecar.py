@@ -1311,7 +1311,7 @@ def test_detach_cli_propagates_gcloud_failures(monkeypatch, phase):
     'service_name',
     ['backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend', 'desktop-backend', 'other-service'],
 )
-@pytest.mark.parametrize('backend_collector_cpu', ['0.25', '1'])
+@pytest.mark.parametrize('backend_collector_cpu', ['0.08', '1'])
 @pytest.mark.parametrize('desktop_collector_cpu', ['0.25', '1'])
 def test_collector_resource_profile_survives_render_without_changing_app(
     service_name, backend_collector_cpu, desktop_collector_cpu

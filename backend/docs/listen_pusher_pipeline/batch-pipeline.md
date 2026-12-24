@@ -71,7 +71,7 @@ public provenance uses `speaker_label_provenance.project_source`.
 
 A sufficiently covered AHC result containing exactly one evidenced voice skips
 pyannote and uses the same assignment/naming stage. Missing/partial evidence never
-qualifies for this shortcut. V1 comparisons remain in `transcription_shadow_results/v1`;
+qualifies for this shortcut. Old shadow V1 comparisons remain in `transcription_shadow_results/v1`;
 v2 scalar outcomes/comparisons are separate. No private text or vectors enter metrics.
 
 `TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` independently gates sync/WAL cutover.
@@ -149,6 +149,10 @@ Before external cohort checks the caller waits up to 1.25 seconds for a shared c
 With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
 The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
 Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
+Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing token transactions. Native publication and summary recheck the conversation. Finish, GPU grants and summary dispatch share the Postgres retention fence. Storage may still accept audio between checks.
+
+Late uploads keep receipts. Python rechecks retention through dispatch and projection.
+[Drain before tagging](../runbooks/retain-closed-captures.md#python-dispatch-drain).
 
 ### Batch projection summary custody
 
@@ -229,12 +233,9 @@ conversation identity.
 Stored-audio shadow ASR transcribes each bounded audio window and the shared
 pyannote final pass diarizes the complete original PCM; word, turn, overlap and
 legacy/single-speaker resolution clocks stay on the original timeline.
-`TRANSCRIPTION_FINAL_PASS_VAD_COMPACTION_ENABLED`, the optional local VAD
-compaction read, served off on every surface and was retired 2026-11-22. The
-sync final-pass adapter receives existing words and does not add an STT
-request. No Nemotron cascade is routed. WAL pre-STT proof matching is
-unchanged; bounded coverage outcome/reason diagnostics now explain
-conservative abstention.
+The sync final-pass adapter receives existing words and does not add an STT
+request. No Nemotron cascade is routed. See
+[retired VAD compaction](changes/2026-12-23-final-pass-vad-compaction-retired.md).
 
 ### Batch pull shard ownership
 
@@ -615,7 +616,8 @@ owner claim to ordered multipart assignment. Persisted receipts then drive
 bounded tracked async bridge/playback/enrichment follow-ups, including a
 post-playback redirect check for late bridge audio. Each coordinator has a
 120-second deadline and at most two seconds for advisory-claim cleanup; timeout
-frees the slot and retries the durable receipt on a later sweep. All siblings still need
+frees the slot and retries the durable receipt on a later sweep. If the output conversation
+was deleted, it settles through `settle_deleted_output`. All siblings still need
 ready receipts before atomic usage/content/client completion. Both controls
 are independent of new admission; rollback reuses the same queues and receipts.
 See [projection tail controls](../batch-pipeline-serving.md#dark-projection-tail-controls)
@@ -635,9 +637,9 @@ and ordered merge controls per-owner result order.
 
 A quarantined unit with recovery state `held`, `prepared`, or `running` polls
 as `processing` with `poll_after_ms: 3000`, including during admission rollback.
-Terminal quarantine states such as `failed_held` still report `failed`.
-Privacy-blocked polling returns HTTP 409 with `sync_batch_privacy_blocked`,
-using the same response as upload.
+Terminal quarantine states such as `failed_held` report `failed`.
+Privacy-blocked polls, uploads and re-uploads of purged units
+(`erased_receipt.py`) get 409 `sync_batch_privacy_blocked`.
 
 `BATCH_PIPELINE_RECOVERY_TASKS_ENABLED` defaults to `true`. The 20-second
 serving reconciliation loop prepares the existing fenced recovery intent and

@@ -29,6 +29,7 @@ import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/experiments/reliability_flags.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -188,7 +189,6 @@ class AnalyticsManager {
     if (hadSession && _trackingEnabled) {
       final sessionId = const Uuid().v4();
       setSessionContext(sessionId, foreground: _eventContext['app_state'] != 'background');
-      track('App Session Started', properties: {'start_kind': 'identity_change'});
     }
   }
 
@@ -282,7 +282,7 @@ class AnalyticsManager {
           // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
           ApiFailure() => null,
         },
-        exposedFlags: ReliabilityFlags.keys.values.toSet(),
+        exposedFlags: {...ReliabilityFlags.keys.values, RetentionTuning.flag},
       );
     }
     final adapter = _adapter;
@@ -973,6 +973,10 @@ class AnalyticsManager {
 
   void signInFailed(String provider, {Object? error, bool cancelled = false}) =>
       signInFailureEvents(provider, error: error, cancelled: cancelled).forEach(const TypedEvents().emit);
+
+  /// Whether the web fallback after Apple's error 1000 was used and how it ended.
+  void appleWebFallback(SignInFailureDetailErrorCode step) =>
+      const TypedEvents().emit(SignInFailureDetail(provider: SignInFailureDetailProvider.apple, errorCode: step));
 
   void onboardingPermissionResult({
     required OnboardingPermissionResultPermission permission,

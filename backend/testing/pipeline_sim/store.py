@@ -194,13 +194,13 @@ class SimTransaction:
     def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
         return self.store.pending_page(owner_key, limit, after=after)
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key: str, *, ready: bool) -> dict | None:
+    def _fresh_first(self, owner_key: str, *, ready: bool, after=None) -> dict | None:
         # Filter borrowed rows before copying: a held owner can retain hundreds of
         # backlog jobs, and neither fresh query needs to materialize their payloads.
         rows = (
@@ -212,6 +212,7 @@ class SimTransaction:
             for row in rows
             if row.get('merge_pending')
             and row.get('fresh_capture') is True
+            and (after is None or (row['capture_at'], row['segment_id']) > after)
             and (not ready or row.get('state') == 'result_ready')
         ]
         return deepcopy(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None

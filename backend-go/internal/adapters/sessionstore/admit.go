@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -66,7 +65,8 @@ func validateChunk(a queue.Admitting, c session.Chunk) error {
 		return nil
 	case session.Pending, session.Reserved, session.Complete, session.Failed:
 		hasObject := c.Object.Generation > 0 && c.Object.URI != ""
-		purgedReceipt := c.State == session.Failed && c.Object == (session.ObjectRef{})
+		// A privacy purge clears the object of a settled chunk but keeps its receipt.
+		purgedReceipt := (c.State == session.Failed || c.State == session.Complete) && c.Object == (session.ObjectRef{})
 		if !(c.CaptureEnd > c.CaptureStart && (hasObject || purgedReceipt) &&
 			(c.Route == session.GPU || c.Route == session.Modulate || c.Route == session.Soniox)) {
 			return session.ErrChunkObject
@@ -119,9 +119,7 @@ func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, de
 	return kind, nil
 }
 
-// admissionPlan is the owner's plan for a billed admission, or nil when none
-// applies. The edge may pass the plan from its last fenced read before
-// admission instead of a second read.
+// Reuse the edge's fenced plan when provided.
 func (s *Store) admissionPlan(ctx context.Context, a queue.Admitting, chunks []session.Chunk, details session.UploadDetails) (plan *AudioPlan, err error) {
 	switch p := details.Plan; {
 	case s.Plans == nil:
@@ -135,6 +133,7 @@ func (s *Store) admissionPlan(ctx context.Context, a queue.Admitting, chunks []s
 	if err != nil {
 		return nil, err
 	}
+	bindClaim(plan, details.Allowance)
 	return plan, nil
 }
 
@@ -148,27 +147,19 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		return nil, false, validationErr
 	}
 	details.Kind = kind
-	var out admittedUpload
 	plan, planErr := s.admissionPlan(ctx, a, chunks, details)
 	if planErr != nil {
 		return nil, false, planErr
 	}
 	uid := a.Tenant()
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
-		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details, plan)
-		if err == nil {
-			err = s.fence(ctx, tx, handle, details.AcceptBy)
-		}
-		return err
-	})
+	out, err := s.commitUpload(ctx, a, handle, chunks, details, plan)
 	if err == nil && out.silent > 0 && kind == session.ExternalUpload && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, []string{handle})
 	}
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
-	s.observeAdmissions(out.routes, err)
+	s.observeAdmissions(out, err)
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -201,9 +192,7 @@ func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
 	return nil
 }
 
-// validateRecord checks the record evidence of an admission. An external upload
-// carries none. A record kind's chunks must each lie inside one sealed range,
-// and a Finish must name the seal of one of them.
+// Record chunks must be covered by a seal. Finish must name such a seal.
 func validateRecord(kind session.Kind, details session.UploadDetails, chunks []session.Chunk) error {
 	if kind == session.ExternalUpload {
 		if len(details.RecordRanges) != 0 || details.Finish != nil {
@@ -231,6 +220,7 @@ type admittedUpload struct {
 	inserted bool
 	silent   int
 	routes   []session.Route
+	audioSeconds
 }
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
@@ -256,26 +246,35 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
-	return insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+	return s.insertUpload(ctx, tx, uid, handle, chunks, details, plan)
 }
 
-func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		if err == nil && !fresh {
+			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
+		}
 		if err != nil {
 			return out, err
 		}
 		out.chunks = append(out.chunks, row)
-		out.inserted = out.inserted || fresh
+		out.inserted = out.add(row, fresh) || out.inserted
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
 			out.routes = append(out.routes, row.Route)
 		}
 		if fresh && row.State == session.Silent {
 			out.silent++
+		}
+	}
+	// Before the allowance decision, which gives back what failed chunks reserved.
+	if s.SecondTranscriber && details.Kind == session.ExternalUpload {
+		if err := s.reopenFailed(ctx, tx, chunks, &out); err != nil {
+			return out, err
 		}
 	}
 	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
@@ -369,34 +368,23 @@ func nullable(raw []byte) *string {
 	return &value
 }
 
-func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {
-	// The transaction also holds the erasure barrier on its own connection.
-	// Losing the outer scope's connection cannot resurrect an erased owner.
-	var held bool
-	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,447119))",
-		uid).Scan(&held); err != nil {
-		return err
+func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (out admittedUpload, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return out, err
 	}
-	if !held {
-		return queue.ErrState
+	defer rollbackSession(ctx, tx, &err)
+	out, err = s.recordUpload(ctx, tx, a.Tenant(), handle, chunks, details, plan)
+	if err == nil && details.Kind == session.NativeRecord {
+		err = s.seedRetention(ctx, tx, a, out.chunks)
 	}
-	if err := s.queue.EnqueueBatchTx(ctx, tx, uid, nil); err != nil {
-		return err
+	if err == nil {
+		err = s.fence(ctx, tx, handle, details.AcceptBy)
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
-		return err
+	if err == nil {
+		err = tx.Commit(ctx)
 	}
-	if _, err := tx.Exec(ctx, "SELECT uid FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", uid); err != nil {
-		return err
-	}
-	var refused bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)`, uid).Scan(&refused); err != nil {
-		return err
-	}
-	if refused {
-		return queue.ErrErased
-	}
-	return nil
+	return out, err
 }
 
 func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
@@ -453,7 +441,7 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	}
 	gap := session.CaptureGap.Seconds()
 	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
+		WHERE uid=$1 AND empty_at IS NULL AND closed_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
         (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
          OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
         ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
@@ -480,7 +468,7 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 		id = found[0].ID
 	}
 	if id == "" {
-		id = "bss_" + string(c.Key)
+		id = c.Key.SessionID()
 	}
 	c.SessionID = id
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
@@ -491,8 +479,11 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 		ON CONFLICT (uid,session_id) DO UPDATE SET
 		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
-		  last_chunk_at=clock_timestamp()
-		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration).Scan(&deleted)
+		  last_chunk_at=clock_timestamp(),
+		  `+reopenEmptySQL+`
+		RETURNING deleted_at IS NOT NULL OR ($6='external_upload' AND EXISTS (
+            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`,
+		c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

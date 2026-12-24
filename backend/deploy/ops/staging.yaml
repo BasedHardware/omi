@@ -10,7 +10,7 @@ region: us-central1
 
 cloud_run:
   backend-staging:
-    memory: 4Gi
+    memory: 3Gi
     env:
       # live-only on prod, 2026-10-20 inventory (see prod.yaml)
       AUDIO_MERGE_DISPATCH_MODE: cloud_tasks

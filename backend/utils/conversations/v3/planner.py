@@ -11,6 +11,7 @@ from config.conversations_v3 import (
     transcript_size_cap_enabled,
     uncertain_background_min_words,
 )
+from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import (
@@ -1000,6 +1001,9 @@ def build(
         own_words=own_words,
         uncertain_background_min_words=uncertain_background_min_words(),
         list_short=home_lists_short(),
+        clip_seconds=(
+            None if user_curated(prior) else visibility.unowned_clip_seconds(segments, (end - start).total_seconds())
+        ),
     )
     quality_hide = (
         None
@@ -1011,6 +1015,11 @@ def build(
             seconds=(end - start).total_seconds(),
             manual_end=manual_end or keeps_native_visibility,  # a valid native-Finish receipt counts as manual
             outline_kind=outline_kind,
+        )
+        or (
+            None
+            if manual_end or keeps_native_visibility
+            else visibility.unowned_junk(segments, prior.get('language') or first.get('language'))
         )
     )
     if quality_hide and not user_curated(prior):
@@ -1065,7 +1074,7 @@ def build(
             (existing or {}).get('uses_custom_stt')
             or any(recordings[l['conversation_id']].get('uses_custom_stt') for l in lines)
         ),
-        'private_cloud_sync_enabled': bool(first.get('private_cloud_sync_enabled')),
+        **stored_cloud_sync(first),
         'is_locked': (
             existing['is_locked']
             if existing and 'is_locked' in existing

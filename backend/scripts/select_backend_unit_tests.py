@@ -139,7 +139,6 @@ MONITORING_CONTRACT_SOURCES = (
     'backend/charts/pusher/',
     'backend/charts/vad/',
     'backend/charts/diarizer/',
-    'backend/charts/nllb-translation/',
     'backend/charts/batch-pipeline-worker/',
     'backend/scripts/alert_backtest.py',
     'backend/charts/monitoring/metric-inventory.prod.json',
@@ -969,6 +968,8 @@ def tests_for_changed_paths(
         selected.update(test for test in CENSUS_EXPORT_TESTS if test in all_tests)
     if any(path.startswith(BATCH_STAGE_ENV_RATCHET_PREFIXES) for path in changed_paths):
         selected.update(test for test in BATCH_STAGE_ENV_RATCHET_TESTS if test in all_tests)
+    if 'backend/database/batch_pipeline_quarantine_recovery.py' in changed_paths:
+        selected.update(test for test in all_tests if test == 'tests/unit/test_hot_path_cost_budget.py')
     if any(path.startswith(FLAG_BUDGET_PREFIXES) for path in changed_paths):
         selected.update(test for test in FLAG_BUDGET_TESTS if test in all_tests)
     if any(path.startswith(GO_RUNTIME_CONTRACT_PREFIXES) for path in changed_paths):

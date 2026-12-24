@@ -74,7 +74,6 @@ DIRECT_PROVIDER_ALLOWLIST = {
     DirectUse('utils/llm/clients.py', 'GEMINI_API_KEY'),
     DirectUse('utils/llm/clients.py', 'OpenAIEmbeddings'),
     DirectUse('utils/tts.py', 'GEMINI_API_KEY'),
-    DirectUse('utils/memory_ingestion/export_runner.py', 'OPENAI_API_KEY'),
     DirectUse('utils/other/chat_file.py', 'AsyncOpenAI'),
     DirectUse('utils/other/chat_file.py', 'openai.chat.completions'),
     DirectUse('utils/other/chat_file.py', 'openai.files'),
@@ -805,7 +804,7 @@ def _duplicate_inventory_call_sites() -> list[str]:
 
 def _scan_managed_call_sites() -> set[tuple[str, str]]:
     sites: set[tuple[str, str]] = set()
-    extra_skip = {'charts', 'deploy', 'parakeet', 'diarizer', 'nllb_translation', 'modal'}
+    extra_skip = {'charts', 'deploy', 'parakeet', 'diarizer', 'modal'}
     for path in _iter_backend_py_files():
         rel = path.relative_to(BACKEND_DIR).as_posix()
         if _is_skipped_path(rel) or rel.split('/', 1)[0] in extra_skip:
