@@ -77,6 +77,10 @@ _GAPS = Counter(
     'Deleted conversations found without the deleted flag, by their erasure job. A replay counts them again',
     ['erasure_job'],
 )
+_MERGED = Counter(
+    'omi_conversation_deletion_audit_merged_total',
+    'Deleted conversations without the deleted flag that were merged into another one, so they are not gaps',
+)
 for _erasure_job in ('missing', 'unfinished'):
     _GAPS.labels(_erasure_job)
 for _result in ('saved', 'read_failed', 'position_refused', 'redis_unavailable'):
@@ -131,7 +135,7 @@ def _read(client: Any, refs: dict[str, Any]) -> dict[str, Any]:
     if not refs:
         return {}
     rows = {}
-    for doc in client.get_all(list(refs.values()), field_paths=['deleted'], **_READ):
+    for doc in client.get_all(list(refs.values()), field_paths=['deleted', 'sync_merged_into'], **_READ):
         path = doc.reference.path
         if path not in refs or path in rows or type(doc.exists) is not bool:
             raise ValueError('Unexpected audit response')
@@ -155,11 +159,16 @@ def _check_page(client: Any, now: datetime, since: datetime, after_path: str) ->
             times[parent.path] = row.get('deleted_at')
     snapshots = _read(client, parents)
     # BatchGet is unordered. ``parents`` keeps marker order, so the first gap is the oldest.
-    gaps = [
-        path
-        for path in parents
-        if snapshots[path].exists and (snapshots[path].to_dict() or {}).get('deleted') is not True
-    ]
+    gaps, merged = [], 0
+    for path in parents:
+        state = snapshots[path].to_dict() or {}
+        if not snapshots[path].exists or state.get('deleted') is True:
+            continue
+        if state.get('sync_merged_into'):
+            merged += 1  # A redirect to the conversation that owns its audio. The delete route leaves it too.
+        else:
+            gaps.append(path)
+    _MERGED.inc(merged)
     if gaps:
         jobs = {}
         for path in gaps:
@@ -173,11 +182,12 @@ def _check_page(client: Any, now: datetime, since: datetime, after_path: str) ->
         _GAPS.labels('unfinished').inc(unfinished)
         logger.warning(
             'event=conversation_deletion_gap checked=%d missing_jobs=%d unfinished_jobs=%d '
-            'unknown_mode=%d oldest_age_seconds=%d',
+            'unknown_mode=%d merged=%d oldest_age_seconds=%d',
             len(page),
             missing,
             unfinished,
             len(jobs),
+            merged,
             int((now - times[gaps[0]]).total_seconds()),
         )
     if len(rows) > PAGE:

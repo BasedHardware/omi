@@ -3,7 +3,9 @@
 A deletion marker should end with the conversation row erased or flagged `deleted: true`. Every five
 minutes the purge leader reads one page of markers older than one hour and warns when the row is still
 there without the flag. The warning has counts only: rows without an erasure job, rows with an unfinished
-job, the unknown original mode (markers do not store it, so it overlaps both) and the oldest age. The
+job, the unknown original mode (markers do not store it, so it overlaps both), merged rows and the oldest
+age. A row merged into another conversation is a redirect that the delete route leaves in place, so it is
+counted apart and never causes the warning. The
 audit never erases, queues or writes to Firestore. Code: `database/conversation_deletion_audit.py`.
 
 Out of scope: a row that is flagged but whose erasure job is stuck. It is hidden from the owner's lists,
@@ -33,6 +35,7 @@ All names start with `omi_conversation_deletion_audit_`.
 
 - `gaps_total{erasure_job}`: what the warning counts, `missing` or `unfinished`. It has no alert yet: choose
   a threshold from the first full day.
+- `merged_total`: rows without the flag that were merged into another conversation. Not gaps.
 - `oldest_unprocessed_seconds`: age of the oldest eligible marker left after the last saved pass, zero when
   caught up. Above two hours each pass logs `event=conversation_deletion_audit_lag`.
 - `observed_at_seconds`: when that pass ran. A former leader keeps exporting its last value, so a reader must
