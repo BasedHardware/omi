@@ -35,6 +35,7 @@ from config.request_clock import context_fields, parse_upload_age_ms, silence_fi
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import BaseModel
 
 from config.policy import resolve_batch_policy
@@ -42,6 +43,7 @@ from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
@@ -1951,6 +1953,7 @@ def get_sync_job_status(
     x_omi_custody_repair_protocol: Optional[str] = Header(None, alias='X-Omi-Custody-Repair-Protocol'),
 ):
     """Poll for the status of an async sync job."""
+    start = time.monotonic()
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL.inc()
     if not admit_sync_job_poll(uid):
         OMI_SYNC_JOB_POLL_THROTTLED_TOTAL.inc()
@@ -1959,18 +1962,42 @@ def get_sync_job_status(
             detail='Sync job polling too frequent; retry later',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol)
+    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, start=start)
 
 
-def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str]):
+def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
+    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
+    try:
+        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
+    except ValueError:
+        seconds = 8
+    if seconds == 0:
+        return None
+    if not 0 < seconds < 30:
+        seconds = 8
+    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
+
+
+def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, start=None):
     try:
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
-        durable = (
-            get_durable_job_status(job_id, uid, artifact_retry=True)
-            if x_omi_custody_repair_protocol == '1'
-            else get_durable_job_status(job_id, uid)
-        )
+        budget = _status_read_budget(start) if job_id.startswith('bp_') else None
+        try:
+            with status_read_scope(budget):
+                durable = (
+                    get_durable_job_status(job_id, uid, artifact_retry=True)
+                    if x_omi_custody_repair_protocol == '1'
+                    else get_durable_job_status(job_id, uid)
+                )
+        except (DeadlineExceeded, ArtifactReadDeadline):
+            if budget is None:
+                raise
+            # No authority to ACK custody or expose a result until a poll succeeds.
+            record_fallback(
+                component='sync_dispatch', from_mode='none', to_mode='none', reason='timeout', outcome='degraded'
+            )
+            return {'job_id': job_id, 'status': 'processing', 'poll_after_ms': 3000}
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:

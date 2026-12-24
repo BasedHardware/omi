@@ -115,7 +115,7 @@ LIVE_MANAGED_ENV_ALLOWLIST: dict[str, frozenset[str]] = {
             'BATCH_PIPELINE_UID_ALLOWLIST',
         }
     ),
-    'backend': frozenset({'OMI_BACKEND_RELEASE_SHA'}),
+    'backend': frozenset({'OMI_BACKEND_RELEASE_SHA', 'SYNC_STATUS_READ_DEADLINE_SECONDS'}),
     'backend-sync': frozenset(
         {
             'OMI_BACKEND_RELEASE_SHA',
