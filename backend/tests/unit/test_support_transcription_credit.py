@@ -321,9 +321,13 @@ def test_a_caller_may_pass_the_credit_it_already_read(monkeypatch, sub):
 class FakeTx:
     def __init__(self):
         self.updates = []
+        self.sets = []
 
     def update(self, ref, data):
         self.updates.append((ref, data))
+
+    def set(self, ref, data):
+        self.sets.append((ref, data))
 
 
 @pytest.fixture

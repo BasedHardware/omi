@@ -25,12 +25,20 @@ var migrations embed.FS
 // MigrationFiles returns the same immutable SQL used by Ready and Migrate.
 func MigrationFiles() embed.FS { return migrations }
 
+// CopyLookup reports, for each chunk, whether its staged audio still exists at
+// exactly the generation its row names.
+type CopyLookup interface {
+	Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
+}
+
 // Store persists session and chunk state in Postgres.
 type Store struct {
 	NativeDocs *docstore.Store
 	pool       *pgxpool.Pool
 	queue      *queue.Store
 	Plans      *PlanReader
+	// Copies answers ReleasePaid whether expired chunks still have their audio.
+	Copies CopyLookup
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and

@@ -72,7 +72,6 @@ from utils.billing_flags import (
 from utils.stripe_webhook_ledger import dispatch_with_ledger, RetryableBillingSkip
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.fair_use import clear_fair_use_on_upgrade
-from utils.batch_pipeline import go_paid_release
 from utils.notifications import send_subscription_paid_personalized_notification
 from utils.notification_dispatch import (
     NotificationIntent,
@@ -621,15 +620,12 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
                     new_subscription = _build_subscription_from_stripe_object(stripe_sub.to_dict())
                     if new_subscription is None:
                         return False
-                    # workerd reads the stored plan, never a promotion.
-                    stored = go_paid_release.stored_plan(uid)
                     users_db.update_user_subscription(
                         uid,
                         _subscription_write_data(new_subscription, stripe_sub.to_dict()),
                         checkout_token=token,
                         checkout_customer=customer_id,
                     )
-                    go_paid_release.after_paid_save(uid, f'checkout:{session.get("id")}', stored, new_subscription)
                     logger.info(f"Subscription for user {uid} updated from session {session.id}.")
         except FirestoreNotFound:
             logger.warning(
@@ -1298,12 +1294,6 @@ def _store_modified_subscription(
     new_subscription = _build_subscription_from_stripe_object(updated_sub_dict)
     if new_subscription:
         users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, updated_sub_dict))
-        go_paid_release.after_paid_save(
-            uid,
-            f'plan-change:{new_subscription.stripe_subscription_id}:{price_id}:{new_subscription.current_period_end}',
-            current_subscription,
-            new_subscription,
-        )
         set_credits_invalidation_signal(uid)
         if is_paid_plan(new_subscription.plan):
             conversations_db.unlock_all_conversations(uid)
@@ -2740,14 +2730,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             subscription_obj,
                             event.get('data', {}).get('previous_attributes'),
                         ),
-                    )
-                    await run_blocking(
-                        db_executor,
-                        go_paid_release.after_paid_save,
-                        uid,
-                        f'subscription:{event.get("id")}',
-                        previous_subscription,
-                        new_subscription,
                     )
                     event_subscription_id = subscription_obj.get('id')
                     if subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES and isinstance(

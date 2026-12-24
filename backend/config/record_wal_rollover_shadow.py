@@ -3,7 +3,7 @@
 import os
 
 
-def selected(content_id: str) -> bool:
+def selected(content_id: object) -> bool:
     """Sample 1 or 10 per thousand by the server's keyed content digest. Default off."""
     rate = os.getenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE')
     if rate not in ('1', '10') or os.getenv('K_SERVICE') != 'backend-sync':

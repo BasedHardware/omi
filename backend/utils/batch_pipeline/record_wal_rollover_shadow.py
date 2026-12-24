@@ -68,7 +68,7 @@ def _compare(store, uid, cid, source, device, content_id, origin, first, paths, 
             return 'unsupported'
 
         def snapshot(view):
-            return rollover._snapshot(view, uid, cid, source, device, content_id, origin, first, files)
+            return rollover.read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, first, files)
 
         before = store.run_read_only(snapshot, deadline=deadline)
         if not before:
