@@ -589,6 +589,7 @@ async def admit_session_upload(
                         'vendor_spans': spans,
                         'vendor_skip': not spans or seconds < min_speech_seconds(),
                     }
+                recovery_id = getattr(unit, 'recovery_id', None)
                 await run_blocking(
                     sync_executor,
                     upload.add,
@@ -604,7 +605,8 @@ async def admit_session_upload(
                         'conversation_id': seed.conversation_id or '',
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
-                        'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
+                        'untrusted_capture': bool(recovery_id),
+                        **({'recovery_id': recovery_id} if recovery_id else {}),
                         **evidence_fields,
                         **(backfill.metadata() if backfill else {}),
                     },
