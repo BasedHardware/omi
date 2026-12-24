@@ -272,7 +272,7 @@ class SimStore:
     def __init__(self, customer: CustomerData, *, namespace: str = 'batch_pipeline_dev'):
         self.customer = customer
         self.namespace = namespace
-        self.dispatch_client = customer.client
+        self.customer_client = customer.client
         self.client = None  # QuarantineRecovery.sweep passes this to the patched recovery_candidates model.
         self.rows: dict[tuple[str, str], dict] = {}
         self._by_state: dict[str, set[str]] = {}

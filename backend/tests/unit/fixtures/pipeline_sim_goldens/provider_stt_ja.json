@@ -26,7 +26,6 @@
      },
      "measured_vad_speech_seconds": 117.77,
      "privacy_generation": 0,
-     "sent": true,
      "service": "modulate"
     },
     "record_origin": false,
@@ -109,7 +108,6 @@
      },
      "measured_vad_speech_seconds": 217.61,
      "privacy_generation": 0,
-     "sent": true,
      "service": "modulate"
     },
     "record_origin": false,
@@ -192,7 +190,6 @@
      },
      "measured_vad_speech_seconds": 329.81,
      "privacy_generation": 0,
-     "sent": true,
      "service": "modulate"
     },
     "record_origin": false,
@@ -275,7 +272,6 @@
      },
      "measured_vad_speech_seconds": 559.77,
      "privacy_generation": 0,
-     "sent": true,
      "service": "modulate"
     },
     "record_origin": false,
@@ -358,7 +354,6 @@
      },
      "measured_vad_speech_seconds": 552.98,
      "privacy_generation": 0,
-     "sent": true,
      "service": "modulate"
     },
     "record_origin": false,
@@ -441,7 +436,6 @@
      },
      "measured_vad_speech_seconds": 447.66,
      "privacy_generation": 0,
-     "sent": true,
      "service": "modulate"
     },
     "record_origin": false,
@@ -524,7 +518,6 @@
      },
      "measured_vad_speech_seconds": 525.29,
      "privacy_generation": 0,
-     "sent": true,
      "service": "modulate"
     },
     "record_origin": false,

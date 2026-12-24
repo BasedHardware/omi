@@ -234,6 +234,12 @@ def _awaits_cut(job: dict) -> bool:
     return job.get('state') == 'provider_pending' and bool(job.get(CUT_FIELD))
 
 
+def _passed_by_siblings(job: dict) -> bool:
+    """Later pieces of its recording go on without it: it is held, waits on deleted time, or was deleted."""
+    retired = job.get('state') == 'privacy_blocked' and job.get('merge_pending') is False
+    return retired or _awaits_cut(job) or held_without_recovery(job)
+
+
 def _gone(job: dict, now: float, wait: float) -> str | None:
     """Why an unready pending row cannot get its result within the head wait, or None.
 
@@ -391,7 +397,7 @@ def _native_predecessor(tx, job: dict, *, force_order: bool = False) -> dict | N
         if sibling == job['segment_id']:
             return None
         previous = tx.get('jobs', sibling)
-        if previous.get('state') != 'committed' and not (held_without_recovery(previous) or _awaits_cut(previous)):
+        if previous.get('state') != 'committed' and not _passed_by_siblings(previous):
             return previous if previous.get('segment_id') == sibling else {}
     return {}
 

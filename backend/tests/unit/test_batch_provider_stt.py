@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from database import batch_pipeline_intake, batch_privacy_cert, batch_provider_dispatch
 from database.batch_pipeline_policy import unit_privacy_ids
+from database.jobstore.postgres_store import PostgresStore
 from database import sync_ledger  # noqa: F401  # warm legacy_dark's lazy ledger import outside the call budget
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from routers import batch_provider_stt
@@ -38,7 +39,7 @@ from utils.batch_pipeline.provider_stt_admission import PENDING, SttRoute, resol
 from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
 from utils.batch_pipeline.recovery_disposition import RecoveryFailure
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
-from utils.observability.reasons import VendorAttemptOutcome
+from utils.observability.reasons import DispatchRefusalReason, VendorAttemptOutcome
 
 OWNER = 'synthetic-owner'
 # Traces of the C8 simulation configs (testing/pipeline_sim/trace.py GOLDEN_CONFIGS).
@@ -2592,7 +2593,7 @@ def test_an_attempt_that_never_left_is_given_back_and_never_billed(world, monkey
 
     deliver()
     (attempt,) = job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
-    assert attempt['outcome'] == 'running' and job(store, 'p1')['provider_intent']['sent'] is False
+    assert attempt['outcome'] == 'running' and job(store, 'p1')['provider_intent']['sent_at'] is None
     clock[0] += ABANDON_SECONDS + 1
     if lift[0:] and lift[0]:
         # Still failing long after a sent attempt would have been settled as billed.
@@ -2626,6 +2627,45 @@ def test_an_attempt_replaced_while_it_waited_sends_nothing(world, monkeypatch):
     assert [a['outcome'] for a in job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]] == ['ok']
 
 
+def test_an_attempt_sent_while_a_redelivery_reads_it_stays_with_its_worker(world, monkeypatch):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    with pytest.raises(SystemExit):
+        stage(store, Artifacts(), Vendor(before=Mock(side_effect=SystemExit))).run('p1')
+    token, expired = job(store, 'p1')['provider_intent']['token'], 200.0 + ABANDON_SECONDS + 1
+    artifacts, second = Artifacts(), Vendor()
+    mark = provider_stt.ProviderSttStore(store).mark_sent
+    artifacts.recover_result = lambda *_: mark('p1', token, expired) and None
+    assert stage(store, artifacts, second, now=expired).run('p1').defer_cause == 'dispatch_unavailable_1'
+    # It has the whole window from its request on, and then ends as sent and billed.
+    waiting = stage(store, Artifacts(), second, now=expired + 60).run('p1')
+    assert (waiting.reason, waiting.available_at) == ('lease_held', expired + ABANDON_SECONDS)
+    stage(store, Artifacts(), second, now=expired + ABANDON_SECONDS + 1).run('p1')
+    (attempt,) = job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
+    assert (attempt['outcome'], attempt['audio_seconds'], second.calls) == ('abandoned', 5.0, 0)
+
+
+@pytest.mark.parametrize('sent,seconds', [(False, 0.0), (True, 5.0)])
+def test_a_failed_attempt_is_billed_only_when_its_paid_request_left(world, monkeypatch, sent, seconds):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    failure = provider_stt.VendorCallFailure('provider', 'provider_failed', VendorAttemptOutcome.ERROR_5XX)
+    vendor = Vendor(failure) if sent else Vendor(before=Mock(side_effect=failure))
+    stage(store, Artifacts(), vendor).run('p1')
+    (attempt,) = job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
+    assert (attempt['outcome'], attempt['audio_seconds']) == ('error_5xx', seconds)
+
+
+def test_the_check_reads_the_recording_whichever_store_holds_the_queue(world, monkeypatch):
+    customer, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    postgres = PostgresStore('batch_pipeline_dev', pool=Mock(), customer_client=customer.client)
+    check = lambda: dispatch_hold.refusal(postgres, item('p1', 10), job(store, 'p1'))
+    assert check() is None
+    customer.client.rows[CARDS + ('conv-1',)].update(deleted_spans=[cut(12, 60)])
+    assert check().outcome == 'span_overlap'
+
+
 def test_only_the_billable_request_marks_the_attempt_and_an_unwritten_mark_sends_nothing(world, monkeypatch):
     _, store = world
     admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
@@ -2633,7 +2673,7 @@ def test_only_the_billable_request_marks_the_attempt_and_an_unwritten_mark_sends
 
     def upload():
         next(vendor_admission.AudioDispatch(billable=False).sync_auth_flow(None))
-        seen.append(job(store, 'p1')['provider_intent']['sent'])
+        seen.append(job(store, 'p1')['provider_intent']['sent_at'])
 
     sent.before = upload
     with monkeypatch.context() as down:
@@ -2641,7 +2681,7 @@ def test_only_the_billable_request_marks_the_attempt_and_an_unwritten_mark_sends
         assert stage(store, Artifacts(), sent).run('p1').defer_cause == 'dispatch_unavailable_1'
     assert sent.calls == 0 and not job(store, 'p1')[provider_stt.ATTEMPTS_FIELD]
     assert stage(store, Artifacts(), sent).run('p1').reason == 'processed'
-    assert seen == [False, False] and sent.calls == 1
+    assert seen == [None, None] and sent.calls == 1
 
 
 def test_an_attempt_that_may_have_left_is_never_given_back(world, monkeypatch):
@@ -2650,11 +2690,11 @@ def test_an_attempt_that_may_have_left_is_never_given_back(world, monkeypatch):
     artifacts, vendor = Artifacts(), Vendor()
     artifacts.fail_persist = True
     stage(store, artifacts, vendor).run('p1')
-    assert job(store, 'p1')['provider_intent']['sent'] is True
+    assert job(store, 'p1')['provider_intent']['sent_at'] == 200.0
     assert stage(store, artifacts, vendor, now=201.0).run('p1').reason == 'lease_held'
     row = job(store, 'p1')
     # An intent minted before this mark existed proves nothing, so it is treated as sent.
-    del row['provider_intent']['sent']
+    del row['provider_intent']['sent_at']
     store.apply(('jobs', 'p1'), row)
     assert stage(store, artifacts, vendor, now=202.0).run('p1').reason == 'lease_held'
     stage(store, artifacts, vendor, now=200.0 + ABANDON_SECONDS + 1).run('p1')
@@ -2691,8 +2731,9 @@ def test_live_audio_after_a_cut_is_not_answered_as_silence(world, monkeypatch, d
         assert row['result']['outcome'] == 'silence'
 
 
+@pytest.mark.parametrize('deleted', ['part', 'chunk'])
 @pytest.mark.parametrize('skip,now', [(True, 202.0), (False, 100.0 + 3600)])
-def test_later_pieces_of_a_native_recording_pass_a_cut_one(world, monkeypatch, skip, now):
+def test_later_pieces_of_a_native_recording_pass_a_cut_one(world, monkeypatch, skip, now, deleted):
     customer, store = world
     monkeypatch.setattr(merge.merge_wait, 'skip_on', lambda _: skip)
     admit(monkeypatch, store, [item('p1', 10), item('p2', 15), item('p3', 100)], 'content-p', JA)
@@ -2700,8 +2741,13 @@ def test_later_pieces_of_a_native_recording_pass_a_cut_one(world, monkeypatch, s
         row = job(store, sid)
         row['projection_binding'].update(native_record=True, record_origin=True, target_conversation_id='conv-1')
         store.apply(('jobs', sid), row)
-    customer.client.rows[CARDS + ('conv-1',)].update(deleted_spans=[cut(12, 14)])
-    assert stage(store, Artifacts(), Vendor()).run('p1').defer_cause == 'dispatch_span_overlap_1'
+    if deleted == 'part':
+        customer.client.rows[CARDS + ('conv-1',)].update(deleted_spans=[cut(12, 14)])
+        assert stage(store, Artifacts(), Vendor()).run('p1').defer_cause == 'dispatch_span_overlap_1'
+    else:
+        (chunk,) = unit_privacy_ids(job(store, 'p1')) - {'conv-1'}
+        customer.client.rows[CARDS + (chunk,)] = {'v3_audio_erased': True}
+        assert stage(store, Artifacts(), Vendor()).run('p1').reason == 'privacy_blocked'
     assert stage(store, Artifacts(), Vendor()).run('p3').reason == 'processed'
     ordered = OrderedMerge(store)
     assert ordered.commit_next(OWNER, 201.0) is None  # p2 is still on its way
@@ -2753,6 +2799,25 @@ def test_decoded_audio_that_runs_into_a_cut_is_refused_at_the_request(world, mon
     card.update(deleted_spans=None)
     assert stage(store, Artifacts(), sent, inspect=longer).run('p1').reason == 'processed'
     assert CUT_FIELD not in job(store, 'p1')
+
+
+@pytest.mark.parametrize(
+    'second,result',
+    [
+        (TimeoutError(), ('deferred', 'dispatch_unavailable_1')),
+        (dispatch_hold.DispatchBlocked(DispatchRefusalReason.DELETED), ('discarded', None)),
+    ],
+)
+def test_the_second_look_at_a_deleted_piece_decides_before_the_download(world, monkeypatch, second, result):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    covered = dispatch_hold.DispatchBlocked(DispatchRefusalReason.DELETED, inside_live=True)
+    monkeypatch.setattr(batch_provider_dispatch, 'check_dispatch', Mock(side_effect=[covered, second]))
+    artifacts = Artifacts()
+    outcome = stage(store, artifacts, Vendor()).run('p1')
+    assert (outcome.outcome, outcome.defer_cause) == result
+    assert artifacts.fetches == 0 and 'result' not in job(store, 'p1')
+    assert (job(store, 'p1')['state'] == PENDING) is (result[0] == 'deferred')
 
 
 def test_a_read_failure_at_the_request_is_retried_without_a_spent_attempt(world, monkeypatch):

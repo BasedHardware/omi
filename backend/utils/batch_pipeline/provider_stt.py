@@ -55,9 +55,9 @@ from database.batch_pipeline_staging import (
     retire_attached_result,
     run_result_attach,
 )
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
+from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
-from database.batch_pipeline_recovery import BROKEN_LINKS, deleted_head_update
+from database.batch_pipeline_recovery import deleted_head_update
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.firestore_transaction_retry import is_transaction_retry_failure
 from database.outbox import Claim, OutboxKind, Outcome
@@ -129,7 +129,7 @@ STAGE_STATES = frozenset({PENDING, RUNNING, VENDOR_HELD})
 # lost result-write race is not privacy: keep the unit and its wake. Every other fence releases the unit
 # terminally through the store's fence-bypass revoke (quarantine_fenced), because no purge is guaranteed to
 # follow (a deleted merge survivor tombstones only the survivor, never the donor this job may name).
-_TRANSIENT_FENCES = BROKEN_LINKS | {BatchPrivacyReason.RESULT_LEASE_LOST}
+_TRANSIENT_FENCES = STRUCTURAL_REASONS | {BatchPrivacyReason.RESULT_LEASE_LOST}
 # A running intent older than this without a persisted result is settled as
 # failed (abandoned), never re-dispatched under the same token (same bound as
 # quarantine recovery). Longer than any one vendor call (Velma 300s, Soniox 120s).
@@ -369,7 +369,7 @@ class ProviderSttStore:
                 'service': service,
                 'privacy_generation': binding.privacy_generation,
                 'started_at': now,
-                'sent': False,
+                'sent_at': None,
             }
             if eligible_at is not None:
                 job['provider_intent']['eligible_at'] = eligible_at
@@ -412,6 +412,7 @@ class ProviderSttStore:
         audio_seconds: float = 0.0,
         failover_to: tuple[str, ...] = (),
         admission_refused: bool = False,
+        unsent_only: bool = False,
         measured_held_vad_speech_seconds: float | None = None,
     ) -> Literal['settled', 'failover', False]:
         """Settle the running attempt ``token``: a result, a failover back to pending, or terminal.
@@ -447,6 +448,8 @@ class ProviderSttStore:
             ):
                 return False
             if admission_refused:
+                if unsent_only and job['provider_intent'].get('sent_at') is not None:
+                    return False  # Its own worker sent it after the caller's read.
                 # No paid POST. Remove only this mint so it neither spends a vendor nor
                 # steers redelivery away from it. Keep prior charges and intent VAD evidence.
                 records = job[ATTEMPTS_FIELD]
@@ -630,7 +633,7 @@ class ProviderSttStore:
 
         self.store.run(commit)
 
-    def mark_sent(self, segment_id: str, token: str) -> bool:
+    def mark_sent(self, segment_id: str, token: str, now: float) -> bool:
         """Record that the billable request of attempt ``token`` leaves now. False: the attempt is not current.
 
         An intent that never got here sent nothing, whatever ended it, so it is given back and never billed.
@@ -641,8 +644,8 @@ class ProviderSttStore:
             intent = job.get('provider_intent') or {}
             if job.get('state') != RUNNING or intent.get('token') != token:
                 return False
-            if not intent.get('sent'):
-                intent['sent'] = True
+            if intent.get('sent_at') is None:
+                intent['sent_at'] = now
                 tx.put('jobs', segment_id, job)
             return True
 
@@ -913,6 +916,7 @@ class _Call:
     dispatch_job: dict | None = None
     # The dispatch checks that refused a request of this call; the last one decides.
     dispatch_refusals: list[dispatch_hold.DispatchBlocked] = field(default_factory=list)
+    billable_requests: list[str] = field(default_factory=list)  # the attempt's token, once per one that left
 
 
 async def _drain_slot_task(task: asyncio.Future) -> Any:
@@ -1089,7 +1093,7 @@ class ProviderSttStage:
         try:
             return fn(*args)
         except BatchPrivacyBlocked as error:
-            if error.reason in BROKEN_LINKS:
+            if error.reason in STRUCTURAL_REASONS:
                 vendor_metrics.dispatch_blocked(DispatchRefusalReason.UNAVAILABLE)
                 return self._dispatch_wait(DispatchRefusalReason.UNAVAILABLE)
             if error.reason in _TRANSIENT_FENCES:
@@ -1128,19 +1132,15 @@ class ProviderSttStage:
         refusal = dispatch_hold.refusal(self.protocol.store, plan.item, plan.dispatch_job or {}, seconds=measured)
         if refusal is None and billable:
             try:
-                sent = self.protocol.mark_sent(plan.segment_id, plan.token)
+                sent = self.protocol.mark_sent(plan.segment_id, plan.token, self.clock())
             except Exception:
                 sent = False
             refusal = None if sent else dispatch_hold.DispatchBlocked(DispatchRefusalReason.UNAVAILABLE)
         if refusal is not None:
             plan.dispatch_refusals.append(refusal)
             raise refusal
-
-    def _wholly_deleted(self, item: WorkItem, job: dict) -> bool:
-        """Deleted even at the longest length the decoder accepts for this piece."""
-        longest = item.duration_seconds + AUDIO_DURATION_TOLERANCE_SECONDS
-        refusal = dispatch_hold.refusal(self.protocol.store, item, job, seconds=longest)
-        return refusal is not None and refusal.inside_live
+        if billable:
+            plan.billable_requests.append(plan.token)
 
     def _refused_dispatch(self, segment_id: str, refusal: DispatchRefusalReason, job: dict) -> UnitOutcome:
         """Settle a pending unit's refused send: deleted audio leaves the queue, anything undecided waits."""
@@ -1162,10 +1162,13 @@ class ProviderSttStage:
             defer_cause=dispatch_hold.cause(refusal, self.dispatch_streak),
         )
 
-    def _give_back(self, segment_id: str, token: str, refusal: DispatchRefusalReason) -> UnitOutcome | None:
+    def _give_back(
+        self, segment_id: str, token: str, refusal: DispatchRefusalReason, *, unsent_only: bool = False
+    ) -> UnitOutcome | None:
         """Remove an attempt whose request never left, so the unit is pending and unbilled. None when done.
 
-        When the write fails the intent stays unsent, so the next delivery tries again (``_reconcile``).
+        When the write fails the intent stays unsent, so a later delivery tries again (``_reconcile``).
+        ``unsent_only``: the caller is not the attempt's own worker, which may still send it.
         """
         try:
             settled = self.protocol.settle(
@@ -1174,6 +1177,7 @@ class ProviderSttStage:
                 self.clock(),
                 failure={'stage': 'provider', 'reason': 'operation_failed'},
                 admission_refused=True,
+                unsent_only=unsent_only,
             )
         except ProjectionBlocked:
             raise
@@ -1346,8 +1350,15 @@ class ProviderSttStage:
         elif job.get(CUT_FIELD):
             # It may answer again, so the owner's later audio stops passing it before the download.
             self.protocol.mark_cut(segment_id, False)
+        edge = refusal
+        if refusal is not None:
+            # Still deleted at the longest length the decoder accepts? If not, live audio may follow the cut.
+            longest = item.duration_seconds + AUDIO_DURATION_TOLERANCE_SECONDS
+            edge = dispatch_hold.refusal(self.protocol.store, item, job, seconds=longest)
+            if edge is not None and not edge.inside_live and edge.outcome != DispatchRefusalReason.SPAN_OVERLAP:
+                return self._refused_dispatch(segment_id, edge.outcome, job)
         inspected, failure = None, None
-        if refusal is None or not self._wholly_deleted(item, job):
+        if edge is None or not edge.inside_live:
             try:
                 inspected = self.inspect(item, self.artifacts.fetch_audio(item))
             except RecoveryFailure as error:
@@ -1473,7 +1484,7 @@ class ProviderSttStage:
             failure = {'stage': response.stage, 'reason': response.reason}
             # A failed inspection never reached a vendor: ours, terminal, unbilled audio.
             outcome = attempt_outcome_for(response) if plan.failure is None else VendorAttemptOutcome.LOCAL_FAILURE
-            audio = 0.0 if plan.failure is not None else duration
+            audio = duration if plan.billable_requests else 0.0
             failover_to = plan.failover_to if failover_enabled() and self._armed() else ()
             settled = self.protocol.settle(
                 segment_id,
@@ -1758,12 +1769,16 @@ class ProviderSttStage:
                         # count the unbilled audio once, as the direct and abandoned-intent paths do.
                         vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
                 return UnitOutcome('done', 'processed' if settled else 'superseded')
-        age = self.clock() - intent['started_at']
+        owned_since = intent.get('sent_at') or intent['started_at']
+        age = self.clock() - owned_since
         if age > ABANDON_SECONDS and _vendor_skipped(intent):
             return self._settle_skipped_silence(segment_id, intent, item, route)
-        if age > ABANDON_SECONDS and intent.get('sent') is False:
+        if age > ABANDON_SECONDS and 'sent_at' in intent and intent['sent_at'] is None:
             # Refused, failed or lost before its billable request. An older intent has no such mark.
-            waiting = self._give_back(segment_id, intent['token'], DispatchRefusalReason.UNAVAILABLE)
+            unavailable = DispatchRefusalReason.UNAVAILABLE
+            waiting = self._give_back(segment_id, intent['token'], unavailable, unsent_only=True)
+            if waiting is not None and waiting.reason == 'superseded':
+                return self._dispatch_wait(unavailable)  # Read it again: it may have been sent just now.
             return waiting or UnitOutcome('deferred', 'not_due', self.clock())
         if age > ABANDON_SECONDS:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
@@ -1796,7 +1811,7 @@ class ProviderSttStage:
                 return UnitOutcome('deferred', 'not_due', self.clock())
             self._log('failed_held', 'abandoned_running')
             return UnitOutcome('done', 'processed', provider_reason='provider_failed')
-        return UnitOutcome('deferred', 'lease_held', intent['started_at'] + ABANDON_SECONDS)
+        return UnitOutcome('deferred', 'lease_held', owned_since + ABANDON_SECONDS)
 
     def _settle_skipped_silence(self, segment_id: str, intent: dict, item: WorkItem, route: SttRoute) -> UnitOutcome:
         """An abandoned intent whose strict VAD found no speech never reached the vendor.

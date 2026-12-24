@@ -24,19 +24,26 @@ audio and again inside each `POST` that carries audio or starts a paid job, retr
   after the cut makes it `span_overlap`. The Go sender uses the same outcome names.
 - A broken merge chain never ends a vendor unit, also when it breaks between the check and the revoke.
 
-An attempt starts with `sent: false`, and the last step before the billable request sets it to true in the
+An attempt starts with `sent_at: null`, and the last step before the billable request writes the time in the
 same transaction that proves the attempt is still current. An attempt that never got there is given back,
 whatever stopped it: a refusal, a privacy fence, a store outage, an expired permit or a lost process. It is
 never settled as sent and never billed. A refusal gives it back at once. If that write fails or the process is
-lost, the first delivery after the 15 minutes that belong to the attempt's own worker does it. Attempts from before this change have no mark and count as sent.
+lost, the first delivery after the 15 minutes that belong to the attempt's own worker does it, and only if that
+transaction still finds it unsent. The 15 minutes start again when the request leaves. An attempt that fails
+before its billable request (a refused upload) is recorded with zero billed seconds. Attempts from before this
+change have no mark and count as sent.
 
 A waiting unit returns after one minute, then after twice as long each time, up to 15 minutes, with jitter.
 The number of refusals in a row travels in the outbox row (`dispatch_<outcome>_<n>` in `deferred_reason`). A
 unit that waits on deleted time carries `dispatch_cut`: the ordered merge lets the owner's later audio pass it
-at once, also later pieces of the same recording, until a check allows the unit again.
+at once, also later pieces of the same recording, until a check allows the unit again. "At once" is the
+gone-head skip of rule `commit_wake`, on for every account today. Without that rule later audio waits for the
+normal head wait of 60 seconds. Later pieces of a recording also pass a piece that left the queue as deleted.
 
 `omi_batch_pipeline_vendor_dispatch_blocked_total{outcome}` counts every refusal.
 
 Not covered: a deletion written after the last read and before the first byte. Closing that gap needs one
-ordering point shared with every deletion writer. A vendor budget ticket or fleet spend reservation already
+ordering point shared with every deletion writer. While a deploy rolls out, workers of the old revision still
+send without this check, so it holds fully once the last old revision has drained. A request that failed before
+it reached the vendor (no connection) still counts as sent, as before. A vendor budget ticket or fleet spend reservation already
 taken for a refused request is not returned. Both expire on their own, and neither touches the owner's allowance.

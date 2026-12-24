@@ -23,7 +23,8 @@ _CAUSE = re.compile(r'dispatch_[a-z_]+_(\d{1,4})')
 def refusal(store: Any, item: Any, job: dict, *, seconds: float = 0.0) -> DispatchBlocked | None:
     """Why no byte of this unit may be sent now, or None. Any failure to decide refuses."""
     try:
-        client = getattr(store, 'dispatch_client', None) or store.client
+        # The recording belongs to Firestore whichever store holds the queue (PostgresStore.customer_client).
+        client = getattr(store, 'customer_client', None) or store.client
         batch_provider_dispatch.check_dispatch(client, item, job, seconds=seconds)
     except DispatchBlocked as error:
         return error

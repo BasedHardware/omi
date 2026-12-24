@@ -6,7 +6,12 @@ from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_policy import unit_privacy_ids
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
+from database.batch_pipeline_privacy import (
+    STRUCTURAL_REASONS,
+    BatchPrivacyBlocked,
+    BatchPrivacyReason,
+    assert_batch_write_allowed,
+)
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 
@@ -15,19 +20,10 @@ from database.batch_privacy_write_authority import job_privacy_conversation_ids
 # follows every fence).
 PROVIDER_STATES = frozenset({'provider_pending', 'provider_running', 'vendor_held'})
 
-# A merge chain that cannot be read to its end now. It is no deletion: the link may still be repaired.
-BROKEN_LINKS = frozenset(
-    {
-        BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
-        BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
-        BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
-    }
-)
-
 
 def awaits_link(job: dict, error: BatchPrivacyBlocked) -> bool:
-    """A vendor unit waits for a broken link. Every other fence ends it."""
-    return job.get('state') in PROVIDER_STATES and error.reason in BROKEN_LINKS
+    """A vendor unit waits for a broken merge link, which may be repaired. Every other fence ends it."""
+    return job.get('state') in PROVIDER_STATES and error.reason in STRUCTURAL_REASONS
 
 
 def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) -> bool:
