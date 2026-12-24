@@ -48,7 +48,7 @@ def env(monkeypatch):
             assert timeout == 2 and retry is None
             doc = StrictFirestoreSnapshot(db.rows[FIRST])
             doc.id = 'first'
-            return [doc]
+            return [*ctx.unreadable, doc]
 
     def where(collection, *, filter):
         assert collection._path == FIRST[:-1]
@@ -70,7 +70,7 @@ def env(monkeypatch):
     monkeypatch.setattr(route.firebase_admin.auth, 'get_user', lambda uid: account)
     app = FastAPI()
     app.include_router(route.router)
-    ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events, queries=queries)
+    ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events, queries=queries, unreadable=[])
     app.dependency_overrides[route.auth.get_current_user_uid] = lambda: ctx.uid
     with TestClient(app) as client:
         ctx.client = client
@@ -347,3 +347,31 @@ def test_speech_change_before_commit_and_deleting_friend_are_fenced(env, monkeyp
     env.db.rows['account_deletions', 'bob'] = {'wipe_status': 'pending'}
     referrals.apply('alice')
     assert 'referral_rewards' not in env.db.rows['users', 'alice']
+
+
+def test_unreadable_transcript_skipped_before_valid_speech(env, caplog):
+    assert referrals.apply('bob', inviter='alice')
+    broken = StrictFirestoreSnapshot(
+        {**speech(), 'transcript_segments': b'private-unreadable', 'transcript_segments_compressed': True}
+    )
+    broken.id = 'broken'
+    env.unreadable.append(broken)
+    assert referrals.apply('alice')
+    assert env.db.rows['users', 'bob']['referral']['outcome'] == 'earned'
+    assert 'private-unreadable' not in caplog.text
+
+
+@pytest.mark.parametrize('capped', [False, True])
+def test_pair_rotation_preserves_other_pending_award(env, monkeypatch, capped):
+    assert referrals.apply('bob', inviter='alice')
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', 'alice,carol')
+    env.db.rows['users', 'carol'] = {}
+    assert referrals.apply('carol', inviter='alice')
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', 'alice,bob')
+    assert store.has_pending('alice', 'bob') and store.has_pending('alice', 'carol')
+    if capped:
+        env.db.rows['users', 'alice']['referral_rewards'] = [int(time.time())] * 3
+    referrals.apply('alice')
+    assert env.db.rows['users', 'bob']['referral']['outcome'] == ('capped' if capped else 'earned')
+    assert not store.has_pending('alice', 'bob') and store.has_pending('alice', 'carol')
+    assert 'outcome' not in env.db.rows['users', 'carol']['referral']

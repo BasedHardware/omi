@@ -18,6 +18,7 @@ from database.conversation_effect_fence import (
 )
 from database.fsr_read_cache import writing
 from database.transcript_pointer import decode_stored_transcript
+from utils.observability.fallback import record_fallback
 
 _FIELDS = ['referral', 'referral_pending', 'referral_rewards', 'subscription', PROMO_FIELD, program.CREDIT]
 
@@ -25,7 +26,7 @@ _FIELDS = ['referral', 'referral_pending', 'referral_rewards', 'subscription', P
 def has_pending(uid: str, friend: str) -> bool:
     owner = get_customer_firestore_client().collection('users').document(uid)
     data = owner.get(field_paths=['referral_pending'], timeout=2, retry=None).to_dict() or {}
-    return data.get('referral_pending') == program.binding(friend, uid)
+    return program.binding(friend, uid) in data.get('referral_pending', [])
 
 
 def qualifying_speech(uid: str, row: dict[str, Any]) -> bool:
@@ -50,10 +51,17 @@ def qualifying_speech(uid: str, row: dict[str, Any]) -> bool:
         or not row.get('transcript_segments')
     ):
         return False
-    segments = decode_stored_transcript(
-        uid, row['transcript_segments'], bool(row.get('transcript_segments_compressed')), require_decryption=True
-    )
-    return any(seg.get('end', 0) > seg.get('start', 0) and (seg.get('text') or '').strip() for seg in segments)
+    try:
+        segments = decode_stored_transcript(
+            uid, row['transcript_segments'], bool(row.get('transcript_segments_compressed')), require_decryption=True
+        )
+        return any(seg.get('end', 0) > seg.get('start', 0) and (seg.get('text') or '').strip() for seg in segments)
+    except Exception:
+        # Neither the transcript nor its decoder error is safe to log. Try the next row.
+        record_fallback(
+            component='other', from_mode='referral_transcript', to_mode='none', reason='unavailable', outcome='degraded'
+        )
+        return False
 
 
 def recent_speech(friend: str, *, firestore_client: Any | None = None) -> ProfileConversationInput | None:
@@ -112,17 +120,17 @@ def apply_referral(
                     return []
                 key = program.binding(uid, partner)
                 patch['referral'] = {'program': program.PROGRAM, 'binding': key, 'claimed_at': now}
-                peer_patch['referral_pending'] = key
+                peer_patch['referral_pending'] = firestore.ArrayUnion([key])
                 role = 'friend'
             elif (
                 speech
-                and data.get('referral_pending') == binding
+                and binding in data.get('referral_pending', [])
                 and prior.get('binding') == binding
                 and not prior.get('outcome')
             ):
                 speech.validate(tx, client, partner)
                 rewards = [ts for ts in data.get('referral_rewards', []) if ts > now - program.MONTH]
-                patch['referral_pending'] = None
+                patch['referral_pending'] = firestore.ArrayRemove([binding])
                 if len(rewards) >= 3:
                     peer_patch['referral.outcome'] = 'capped'
                 else:

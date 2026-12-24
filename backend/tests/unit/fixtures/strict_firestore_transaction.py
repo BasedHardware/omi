@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
-from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
+from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, ArrayRemove, ArrayUnion, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
 
@@ -722,6 +722,12 @@ class StrictFirestoreTransaction:
                 if not isinstance(parent.get(part), dict):
                     parent[part] = {}
                 parent = parent[part]
+            if key == 'referral_pending' and isinstance(value, (ArrayUnion, ArrayRemove)):
+                bindings = parent.get(key, [])
+                if isinstance(value, ArrayUnion):
+                    value = list(dict.fromkeys([*bindings, *value.values]))
+                else:
+                    value = [binding for binding in bindings if binding not in value.values]
             parent[parts[-1]] = value
 
     def delete(self, ref: StrictFirestoreDocument) -> None:
