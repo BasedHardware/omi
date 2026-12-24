@@ -160,8 +160,7 @@ off/shadow; accepted bytes still schedule recovery after a mode rollback.
 The active repair CronJob exports the sampled oldest-unsealed age and child probe counters on `/metrics`, scraped every 15s, without
 enabling the idle worker. Memoized waits do no token IO; observed append heartbeats coalesce to lease/2. Serve-only frames after complete
 seal re-open the row and use the partial continuation for interior gaps. Late WAL holes are retained create-only for that same worker; raw
-audio stays retained.
-raw audio stays retained. See the [review fixes](changes/2026-11-09-token-lease-review-fixes.md).
+audio stays retained. See the [review fixes](changes/2026-11-09-token-lease-review-fixes.md).
 See [rollout and rollback](changes/2026-11-09-record-token-lease.md).
 
 Only the independent repair job opts into retrying `record_upload_failed` rows. `RECORD_SEAL_UPLOAD_FAILED_REPAIR_ENABLED=false` disables

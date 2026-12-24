@@ -144,7 +144,6 @@ conversation-keyed outbox and its lease fences. See [the custody change note](ch
 
 `BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` (restart-only, default true) runs only Go GPU flights: [activation and rollback](changes/2026-12-17-go-only-gpu-worker.md).
 
-[Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off
 [Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off pull queue with 64 owner-hash scheduler shards and
 per-owner ordered result log. Its [stage profiler](../batch-pipeline-worker.md#stage-profiling-metrics-only) exposes content-free wall times
 only. The sync route selects the queue only with `BATCH_PIPELINE_ENABLED` plus owner allowlist/percentage; an atomic content-ledger protocol

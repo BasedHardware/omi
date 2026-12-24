@@ -304,12 +304,12 @@ string/integer IDs; only invalid Firestore document shapes fail before storage.
 cards. Their negative answers write `rejection: {kind, person_id}` on the receipt decision —
 `not_person` earns `AUTO_CORRECTED` once per conversation, `not_a_person`
 stores an ignored-voice marker (`ignored_voices`, newest 200) — and the voice is
-filtered from live matching, resolution, and prompt selection until a newer
-The live capture sheet's media exclusion (`PATCH /v1/conversations/{id}/segments/assign-bulk` with `assign_type: "not_a_person"`) writes the
-same receipt decision and ignored-voice marker, never queues a voice sample, and stays reversible: a later person/user assignment replaces
-it. Every writer records and retires markers through `utils/ignored_voice_markers.py`; retirement is fenced by the assignment generation (a
-delayed older clear cannot remove a newer decision's marker), and a post-commit marker persistence failure fails open with shared fallback
-telemetry (`omi_fallback_total{component="speaker_assignments"}`). A segment's `speaker_label_source` projects provenance:
+filtered from live matching, resolution, and prompt selection until a newer positive decision wins. The live capture sheet's media exclusion
+(`PATCH /v1/conversations/{id}/segments/assign-bulk` with `assign_type: "not_a_person"`) writes the same receipt decision and ignored-voice
+marker, never queues a voice sample, and stays reversible: a later person/user assignment replaces it. Every writer records and retires
+markers through `utils/ignored_voice_markers.py`; retirement is fenced by the assignment generation (a delayed older clear cannot remove a
+newer decision's marker), and a post-commit marker persistence failure fails open with shared fallback telemetry
+(`omi_fallback_total{component="speaker_assignments"}`). A segment's `speaker_label_source` projects provenance:
 `manual`/`carried` under a winning decision, `auto` for match-only evidence.
 
 The `Conversation` payload carries `excluded_speakers`: the receipt's still-winning whole-voice `not_a_person` voices
@@ -938,7 +938,6 @@ concurrent replicas and finalization. Qualify with real audio before rollout. Do
 voice cache without those fences.
 
 Unplaced segments still bypass matching; this change never invents offsets to obtain evidence.
-and a Flutter build are required to deliver the corresponding safe changes.
 
 Per-session ordinal churn is exported where the deferral is enforced:
 `omi_live_speaker_ordinals_per_session` (histogram, observed once per listen

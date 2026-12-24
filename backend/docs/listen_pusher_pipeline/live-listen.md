@@ -725,7 +725,6 @@ idle episode the re-arm floor or hourly cap kept on keepalives), the
 `omi_soniox_idle_silence_gap_seconds` histogram (active-VAD silence from the
 first silent frame to the next speech, the clock the close threshold reads,
 whether the gap stayed open or was idle-closed; it prices any threshold before a
-cohort runs), reopen latency
 cohort runs), reopen latency histogram and estimated connected-seconds avoided counter register only for flag-on Soniox transports.
 
 `omi_soniox_connected_seconds_total{provider,demand_cohort,origin,visibility,fallback_reason}` counts the wall time every Soniox websocket

@@ -890,6 +890,7 @@ These optional headers label latency and never control admission, processing pri
 | `X-Omi-Upload-Hold-Age-Ms` | Oldest included file's age at send, ASCII decimal in `0..86400000` ms, leading zeroes accepted. Absent or malformed gives no sample. The phone-age histogram uses the trace's bounded `gate`, else `other`. |
 | `X-Omi-Upload-Hold-Duration-Ms`, `X-Omi-Upload-Post-Release-Wait-Ms` | Seal to release, and release to send, for the WAL selected for the hold label, same range. Sent only when released in this process; an auth replay resamples the wait. |
 | `X-Omi-Upload-Recovered: 1` | Held file recovered from the phone journal. Both latency histograms expose `recovered="true"` for this exact value, else `recovered="false"`; `hold_state` is unchanged. |
+
 [Change note](changes/2026-11-25-mobile-upload-hold-metric.md).
 
 For Standard mobile files the optional `X-Omi-Batch-Silence-Arm` header carries
