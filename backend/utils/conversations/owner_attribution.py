@@ -2,15 +2,34 @@
 
 from dataclasses import dataclass, field
 from collections.abc import Mapping
+from enum import StrEnum
 import re
 from typing import Any, Literal, Optional, Sequence
 
 from config.refactor_modes import default_on
-from utils.observability.reasons import OwnerSubjectReason
 
 OwnerTrust = Literal["unique_owner", "no_owner", "multi_owner", "no_speaker_ids"]
 ClusterKey = tuple[Optional[str], Any]
 OWNER_MATCH_SOURCES = frozenset(('conversation_voice', 'speaker_evidence_v2'))
+
+
+class OwnerSubjectReason(StrEnum):
+    """``omi_memory_owner_subject_total{reason}``: the first guard that decided a candidate owner fact (SCA-10895)."""
+
+    ATTRIBUTED = 'attributed'
+    THIRD_PARTY = 'third_party'
+    # The quote is not usable as a self-reference.
+    UNGROUNDED_QUOTE = 'ungrounded_quote'
+    PARTIAL_SEGMENT_QUOTE = 'partial_segment_quote'
+    UNLISTED_FIRST_PERSON_FORM = 'unlisted_first_person_form'
+    NO_FIRST_PERSON_OPENING = 'no_first_person_opening'
+    # The quote is a self-reference, but not proven to be the owner's.
+    NO_SPEAKER_IDS = 'no_speaker_ids'
+    NO_OWNER = 'no_owner'
+    MULTI_OWNER = 'multi_owner'
+    OWNER_UNCONFIRMED = 'owner_unconfirmed'
+    QUOTE_NOT_OWNER_SPEECH = 'quote_not_owner_speech'
+    UNKNOWN = 'unknown'
 
 
 def _field(row: Any, key: str, default: Any = None) -> Any:

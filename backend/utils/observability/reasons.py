@@ -81,25 +81,6 @@ class MemoryGateReason(StrEnum):
     UNKNOWN = 'unknown'
 
 
-class OwnerSubjectReason(StrEnum):
-    """``omi_memory_owner_subject_total{reason}``: the first guard that decided a candidate owner fact (SCA-10895)."""
-
-    ATTRIBUTED = 'attributed'
-    THIRD_PARTY = 'third_party'
-    # The quote is not usable as a self-reference.
-    UNGROUNDED_QUOTE = 'ungrounded_quote'
-    PARTIAL_SEGMENT_QUOTE = 'partial_segment_quote'
-    UNLISTED_FIRST_PERSON_FORM = 'unlisted_first_person_form'
-    NO_FIRST_PERSON_OPENING = 'no_first_person_opening'
-    # The quote is a self-reference, but not proven to be the owner's.
-    NO_SPEAKER_IDS = 'no_speaker_ids'
-    NO_OWNER = 'no_owner'
-    MULTI_OWNER = 'multi_owner'
-    OWNER_UNCONFIRMED = 'owner_unconfirmed'
-    QUOTE_NOT_OWNER_SPEECH = 'quote_not_owner_speech'
-    UNKNOWN = 'unknown'
-
-
 class CalendarLinkReason(StrEnum):
     """Why an overlapping calendar event was not linked to a conversation automatically."""
 

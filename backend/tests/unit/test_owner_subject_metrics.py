@@ -9,8 +9,11 @@ import yaml
 from models.memories import SubjectAttribution
 from models.transcript_segment import TranscriptSegment
 from tests.support.memory_process_conversation import pc  # noqa: F401  # pyright: ignore[reportUnusedImport]
-from utils.conversations.owner_attribution import explicitly_self_referential, owner_subject_reason
-from utils.observability.reasons import OwnerSubjectReason
+from utils.conversations.owner_attribution import (
+    OwnerSubjectReason,
+    explicitly_self_referential,
+    owner_subject_reason,
+)
 
 BACKEND = Path(__file__).resolve().parents[2]
 UNKNOWN = (None, SubjectAttribution.unknown, 'unknown')

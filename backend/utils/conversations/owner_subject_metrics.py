@@ -5,8 +5,8 @@ from typing import Any, Sequence
 from prometheus_client import Counter
 
 from models.memories import SubjectAttribution
-from utils.conversations.owner_attribution import owner_subject_reason
-from utils.observability.reasons import OwnerSubjectReason, ReasonFamily, reason_label
+from utils.conversations.owner_attribution import OwnerSubjectReason, owner_subject_reason
+from utils.observability.reasons import ReasonFamily, reason_label
 
 OWNER_SUBJECT = Counter(
     'omi_memory_owner_subject_total',
