@@ -1,14 +1,16 @@
 """Run only with a loopback Firestore emulator and synthetic held units."""
 
+from datetime import datetime, timedelta, timezone
 import os
 from uuid import uuid4
 
 import pytest
 
-from database import conversations
+from database import conversations, home_feed, review_store
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
+from utils.conversations.recorded_time import conversation_span
 from utils.sync import held_local_replay as replay
 
 pytestmark = pytest.mark.skipif(
@@ -49,13 +51,13 @@ def held():
     hold.set({'held_count': 1, 'active': True, 'owner_id': uid})
     invalidations = []
 
-    def commit(*, explicit=True):
+    def commit(*, explicit=True, end=1):
         return replay.commit_held_local_transcript(
             uid,
             segment_ids=['one'],
             client_session_id='session',
             target_conversation_id=cid if explicit else None,
-            segments=[{'text': 'synthetic', 'start': 0, 'end': 1}],
+            segments=[{'text': 'synthetic', 'start': 0, 'end': end}],
             store=store,
             invalidate_cache=invalidations.append,
         )
@@ -170,3 +172,94 @@ def test_privacy_refusal_at_flush_rolls_back_rejoin_and_receipts(held):
         commit()
     assert [ref.get().update_time for ref in (target, job, hold)] == before
     assert not invalidations
+
+
+def test_corrected_overlap_preserves_original_and_held_job(held):
+    commit, target, _, job, hold, invalidations = held
+    uid = target.parent.parent.id
+    original = {'id': 'old', 'start': 0, 'end': 1, 'text': 'synthetic'}
+    entry = {
+        'segment_index': 0,
+        'segment_id': 'old',
+        'start': 0,
+        'kind': 'transcript',
+        'before': 'synthetic',
+        'after': 'corrected',
+        'undone': False,
+    }
+    target.update(
+        {
+            **conversations.encode_conversation_for_write(uid, {'transcript_segments': [original]}),
+            'has_transcript_corrections': True,
+            'transcript_correction_overlay': review_store.encode_doc(uid, {'source': [entry]}),
+        }
+    )
+    projected = conversations.get_conversation(uid, target.id)
+    assert projected['transcript_segments'][0]['text'] == 'corrected'
+    before = [ref.get().update_time for ref in (target, job, hold)]
+    with pytest.raises(replay.HeldUnitConflict):
+        commit()
+    assert [ref.get().update_time for ref in (target, job, hold)] == before
+    assert job.get().get('state') == 'allowance_held'
+    assert 'local_replay_conversation_id' not in job.get().to_dict()
+    assert 'local_replay_unit_ids' not in target.get().to_dict()
+    assert not invalidations
+
+
+def _compact_card(uid):
+    client = get_firestore_client()
+    for _ in range(5):
+        if home_feed.prepare(uid, firestore_client=client)['ready']:
+            break
+    (card,) = home_feed.feed(uid, firestore_client=client)['items']
+    return card
+
+
+def test_compact_home_keeps_existing_summary_after_rejoin(held):
+    commit, target, *_ = held
+    uid = target.parent.parent.id
+    structured = {'title': 'Project notes', 'overview': 'The team agreed on dates.', 'custom': 'keep'}
+    target.update(
+        {
+            'started_at': datetime(2026, 12, 22, tzinfo=timezone.utc),
+            'structured': structured,
+            'record_projection_revision': 'ready',
+        }
+    )
+    assert commit().outcome == 'committed'
+    saved = target.get().to_dict()
+    assert saved['structured'] == structured
+    card = _compact_card(uid)
+    assert card['title'] == structured['title']
+    assert card['preview'] == structured['overview']
+    assert card['summary_available']
+    assert saved['home_content_invalidated'] is False
+
+
+def test_extended_recording_reaches_home_in_same_commit_as_receipts(held):
+    commit, target, _, job, hold, _ = held
+    uid = target.parent.parent.id
+    start = datetime(2026, 12, 22, tzinfo=timezone.utc)
+    arrival = start + timedelta(hours=2)
+    target.update(
+        {
+            'started_at': start,
+            'recorded_start': start,
+            'recorded_end': start + timedelta(seconds=2),
+            'arrival_at': arrival,
+            'clock': 'live_capture',
+            'record_projection_revision': 'ready',
+            **conversations.encode_conversation_for_write(
+                uid, {'transcript_segments': [{'id': 'first', 'text': 'earlier', 'start': 0, 'end': 2}]}
+            ),
+        }
+    )
+    job.update({'capture_at': start.timestamp(), 'duration_seconds': 80})
+    assert commit(end=75).outcome == 'committed'
+    saved = target.get()
+    assert saved.update_time == job.get().update_time == hold.get().update_time
+    span = conversation_span(saved.to_dict())
+    assert span.recorded_start == start
+    assert span.recorded_end == start + timedelta(seconds=75)
+    assert span.arrival_at == arrival and span.clock == 'live_capture'
+    assert _compact_card(uid)['finished_at'] == span.recorded_end

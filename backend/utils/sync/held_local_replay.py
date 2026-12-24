@@ -44,6 +44,7 @@ from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations import lifecycle as conversation_lifecycle
+from utils.conversations.recorded_time import write_span
 from utils.observability.fallback import record_fallback
 from utils.other.owned_paths import is_sync_path_segment
 
@@ -273,7 +274,7 @@ def deterministic_conversation_id(uid: str, client_session_id: str) -> str:
 class _ReplayWrite:
     conversation_id: str
     segment_count: int
-    revision: datetime | None = None
+    source: dict[str, Any] | None = None
     patch: dict[str, Any] | None = None
 
 
@@ -329,7 +330,13 @@ def _prepare_rejoin(
         raise HeldUnitNotFound('target_conversation_not_found')
 
     _require_target(uid, target_conversation_id, conv)
-    if conv.get('updated_at') is None or not conv.get('_recovery_transcript_decoded'):
+    # Corrections anchor to original segment positions. A projected transcript
+    # cannot be sorted or deduplicated back into the captured speech.
+    if (
+        conv.get('has_transcript_corrections')
+        or conv.get('updated_at') is None
+        or not conv.get('_recovery_transcript_decoded')
+    ):
         raise HeldUnitConflict('replay_not_persisted')
     existing_units = set(conv.get('local_replay_unit_ids') or [])
     merged = dedupe_and_merge_segments(conv.get('transcript_segments') or [], incoming_segments)
@@ -343,29 +350,41 @@ def _prepare_rejoin(
         'has_content': True,
         'summary_output_present': True,
     }
-    structured: dict[str, Any] = conv.get('structured') or {}
-    if not str(structured.get('title') or '').strip():
-        patch['structured.title'] = _fallback_title(merged)
-    if not str(structured.get('overview') or '').strip():
-        patch['structured.overview'] = ' '.join(s['text'] for s in merged[:3])[:300]
     if not conv.get('language'):
         patch['language'] = language
     if started_at and not conv.get('started_at'):
         patch['started_at'] = started_at
     if finished_at:
         patch['finished_at'] = finished_at
-    return _ReplayWrite(target_conversation_id, len(merged), conv['updated_at'], patch)
+    return _ReplayWrite(target_conversation_id, len(merged), conv, patch)
 
 
 def _stage_rejoin(tx: Any, uid: str, plan: _ReplayWrite) -> None:
     cid = plan.conversation_id
     current, revision = _current_target(tx, uid, cid)
-    if revision is None or revision != plan.revision or plan.patch is None:
+    if (
+        plan.source is None
+        or revision != plan.source['updated_at']
+        or plan.patch is None
+        or current.get('has_transcript_corrections')
+    ):
         raise HeldUnitConflict('replay_not_persisted')
+
+    patch = dict(plan.patch)
+    merged = patch['transcript_segments']
+    patch.update(write_span({**plan.source, **patch}, arrival_at=datetime.now(timezone.utc)))
+
+    # The Home commit hook invalidates transcript-only updates. Carry the two
+    # stored leaves, never a projected user title or the entire structured map.
+    structured = current.get('structured') or {}
+    title, overview = structured.get('title'), structured.get('overview')
+    patch['structured.title'] = title if str(title or '').strip() else _fallback_title(merged)
+    patch['structured.overview'] = (
+        overview if str(overview or '').strip() else ' '.join(s['text'] for s in merged[:3])[:300]
+    )
 
     # Never write the hydrated document back. Preserve the storage codec and
     # recheck revoked speaker links on each attempt without offloading blobs.
-    patch = dict(plan.patch)
     user = tx.client.collection('users').document(uid)
     level = current.get('data_protection_level')
     if level is None:
@@ -375,7 +394,7 @@ def _stage_rejoin(tx: Any, uid: str, plan: _ReplayWrite) -> None:
     if level not in ('standard', 'enhanced'):
         raise HeldUnitConflict('replay_not_persisted')
     encoded = conversations_db.encode_conversation_for_write(
-        uid, {'transcript_segments': patch['transcript_segments']}, level, allow_offload=False
+        uid, {'transcript_segments': merged}, level, allow_offload=False
     )
     encoded['data_protection_level'] = level
     recurring_voice_privacy.filter_processing_write(tx.transaction, user, encoded)

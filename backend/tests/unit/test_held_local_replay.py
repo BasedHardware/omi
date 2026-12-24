@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import Mock
 
@@ -471,6 +471,10 @@ def test_live_lane_59_to_17_rejoin_deduplicates_renders_home_and_rejects_mixed_t
     )
     assert r2.status_code == 200
     assert r2.json()['segment_count'] == 3
+    saved = conv_store.rows[('owner-a', 'conv-17')]
+    assert saved['recorded_end'] == saved['started_at'] + timedelta(seconds=9)
+    assert saved['arrival_at'] == conv17['arrival_at']
+    assert saved['structured'] == conv17['structured']
     assert [s['text'] for s in conv_store.rows[('owner-a', 'conv-17')]['transcript_segments']] == [
         'Earlier live fragment.',
         'Recovered afternoon point one.',
@@ -769,6 +773,13 @@ def test_unknown_explicit_target_for_sync_units_keeps_them_held(monkeypatch):
         ({'retained_without_transcription_at': False}, 409),
         ({'retained_without_transcription_at': datetime.now(timezone.utc)}, 409),
         ({'status': 'in_progress'}, 409),
+        (
+            {
+                'has_transcript_corrections': True,
+                'transcript_segments': [{'text': 'corrected', 'original_text': 'test', 'start': 0, 'end': 1}],
+            },
+            409,
+        ),
         ({'id': 'other'}, 404),
         ({'owner_uid': 'other'}, 404),
         ({'owner_id': 'other'}, 404),

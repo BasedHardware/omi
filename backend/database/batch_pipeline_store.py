@@ -75,6 +75,7 @@ from utils.batch_pipeline.input_retention import (
     staged_enqueue,
     sync_input_age_deleted,
 )
+from utils.conversations.recorded_time import SPAN_FIELDS
 from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
@@ -266,6 +267,9 @@ class FirestoreTransaction:
                 'deleted',
                 'sync_merged_into',
                 RETAINED_AT,
+                'has_transcript_corrections',
+                'structured.title',
+                'structured.overview',
                 'data_protection_level',
                 'local_replay_unit_ids',
             ],
@@ -287,6 +291,7 @@ class FirestoreTransaction:
             'home_list_visible',
             'has_content',
             'summary_output_present',
+            *SPAN_FIELDS,
             'started_at',
             'finished_at',
             'language',
