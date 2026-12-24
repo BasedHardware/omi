@@ -89,8 +89,8 @@ func (s *Store) UndoAcceptShare(ctx context.Context, call apix.Call, token strin
 
 // ReadGranted rechecks the token so the metadata used for attribution and
 // the rows read under the owner's deletion fence refer to the same grant.
-func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, share Share) ([]rules.Fields, error) {
-	rows, err := s.docs.ReadGrantedActionItems(ctx, token, func(ctx context.Context, token string) (docstore.ActionItemGrant, error) {
+func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, share Share) (fields []rules.Fields, dropped bool, err error) {
+	rows, dropped, err := s.docs.ReadGrantedActionItems(ctx, token, func(ctx context.Context, token string) (docstore.ActionItemGrant, error) {
 		stored, ok := s.loadShare(ctx, token)
 		if !ok || stored.UID != share.UID || stored.DisplayName != share.DisplayName || !slices.Equal(stored.TaskIDs, share.TaskIDs) {
 			return docstore.ActionItemGrant{}, ErrGrantReadUnavailable
@@ -98,13 +98,13 @@ func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, shar
 		return docstore.ActionItemGrant{Owner: stored.UID, TaskIDs: stored.TaskIDs}, nil
 	})
 	if err != nil {
-		return nil, errors.Join(ErrGrantReadUnavailable, err)
+		return nil, false, errors.Join(ErrGrantReadUnavailable, err)
 	}
-	out := make([]rules.Fields, len(rows))
+	fields = make([]rules.Fields, len(rows))
 	for i, row := range rows {
 		if row.Exists {
-			out[i] = rules.Fields(row.Fields)
+			fields[i] = rules.Fields(row.Fields)
 		}
 	}
-	return out, nil
+	return fields, dropped, nil
 }

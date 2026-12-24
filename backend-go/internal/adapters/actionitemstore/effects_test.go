@@ -345,17 +345,17 @@ func TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce(t *testing.T) {
 		t.Errorf("after an undone accept the caller must be first again: %v %v", first, err)
 	}
 	b.seed(t, "t2", map[string]any{"description": "second"})
-	rows, readErr := b.store.ReadGranted(t.Context(), b.call, token, share)
+	rows, _, readErr := b.store.ReadGranted(t.Context(), b.call, token, share)
 	if readErr != nil || len(rows) != 2 || rows[0] != nil || rows[1]["description"] != "second" {
 		t.Fatalf("grant rows %v, err %v", rows, readErr)
 	}
 	forged := share
 	forged.TaskIDs = []string{"other"}
-	if _, err := b.store.ReadGranted(t.Context(), b.call, token, forged); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) {
+	if _, _, err := b.store.ReadGranted(t.Context(), b.call, token, forged); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) {
 		t.Errorf("changed grant: %v", err)
 	}
 	b.docs.Mark(t, b.uid, map[string]any{"wipe_status": "wipe_in_progress"})
-	if _, err := b.store.ReadGranted(t.Context(), b.call, token, share); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) {
+	if _, _, err := b.store.ReadGranted(t.Context(), b.call, token, share); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) {
 		t.Errorf("deleting owner: %v", err)
 	}
 }

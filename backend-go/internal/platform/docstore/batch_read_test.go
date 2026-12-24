@@ -101,7 +101,7 @@ func TestReadGrantedActionItems(t *testing.T) {
 		}
 		return grant, nil
 	}
-	if rows, err := store.ReadGrantedActionItems(ctx, "expired", verify); !errors.Is(err, expired) || rows != nil {
+	if rows, _, err := store.ReadGrantedActionItems(ctx, "expired", verify); !errors.Is(err, expired) || rows != nil {
 		t.Fatalf("expired: %v %v", rows, err)
 	}
 	for _, bad := range []string{"", " ", ".", "..", "x/y", "../other"} {
@@ -116,7 +116,7 @@ func TestReadGrantedActionItems(t *testing.T) {
 			case "task":
 				grant.TaskIDs[1] = bad
 			}
-			if rows, err := store.ReadGrantedActionItems(ctx, token, verify); !errors.Is(err, docstore.ErrPath) || rows != nil {
+			if rows, _, err := store.ReadGrantedActionItems(ctx, token, verify); !errors.Is(err, docstore.ErrPath) || rows != nil {
 				t.Errorf("%s %q: %v %v", field, bad, rows, err)
 			}
 		}
@@ -124,7 +124,7 @@ func TestReadGrantedActionItems(t *testing.T) {
 	grant.Owner = "sender"
 	for _, ids := range [][]string{nil, strings.Split(strings.Repeat("a", 21), "")} {
 		grant.TaskIDs = ids
-		if _, err := store.ReadGrantedActionItems(ctx, "share", verify); !errors.Is(err, docstore.ErrPath) {
+		if _, _, err := store.ReadGrantedActionItems(ctx, "share", verify); !errors.Is(err, docstore.ErrPath) {
 			t.Errorf("size %d: %v", len(ids), err)
 		}
 	}
@@ -132,16 +132,42 @@ func TestReadGrantedActionItems(t *testing.T) {
 		t.Fatalf("invalid grants read %v", reads)
 	}
 	grant.TaskIDs = []string{"a", "b", "a"}
-	rows, err := store.ReadGrantedActionItems(ctx, "share", verify)
+	rows, _, err := store.ReadGrantedActionItems(ctx, "share", verify)
 	if err != nil || len(rows) != 3 || rows[0].Fields["path"] != "sender/action_items/a" || rows[1].Exists || !rows[2].Exists {
 		t.Fatalf("rows %v err %v", rows, err)
 	}
 	b.Mark(t, "sender", map[string]any{"wipe_status": "pending"})
-	if rows, err = store.ReadGrantedActionItems(ctx, "share", verify); !errors.Is(err, docstore.ErrOwnerDeleting) || rows != nil {
+	if rows, _, err = store.ReadGrantedActionItems(ctx, "share", verify); !errors.Is(err, docstore.ErrOwnerDeleting) || rows != nil {
 		t.Fatalf("deleting: %v %v", rows, err)
 	}
 	want := map[string]int{"account_deletions:not_found": 1, "account_deletions:lookup": 1, "users/action_items:lookup": 1, "users/action_items:not_found": 1}
 	if !maps.Equal(reads, want) {
 		t.Fatalf("reads %v", reads)
+	}
+}
+
+func TestReadGrantedActionItemsReadsOneMarkerPerSource(t *testing.T) {
+	b := open(t)
+	store, reads := meteredStore(t, b)
+	for path, row := range map[string]map[string]any{
+		"action_items/a":             {"conversation_id": "gone"},
+		"action_items/b":             {"conversation_id": "gone"},
+		"action_items/c":             {"conversation_id": "live"},
+		"action_items/d":             {},
+		"deleted_conversations/gone": {},
+	} {
+		if _, err := b.Raw.Doc("users/sender/"+path).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, dropped, err := store.ReadGrantedActionItems(t.Context(), "share", func(context.Context, string) (docstore.ActionItemGrant, error) {
+		return docstore.ActionItemGrant{Owner: "sender", TaskIDs: []string{"a", "b", "c", "d"}}, nil
+	})
+	if err != nil || !dropped || rows[0].Exists || rows[1].Fields != nil || !rows[2].Exists || !rows[3].Exists {
+		t.Fatalf("rows %v dropped %v err %v", rows, dropped, err)
+	}
+	want := map[string]int{"account_deletions:not_found": 1, "users/action_items:lookup": 4, "users/deleted_conversations:lookup": 1, "users/deleted_conversations:not_found": 1}
+	if !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v", reads, want)
 	}
 }

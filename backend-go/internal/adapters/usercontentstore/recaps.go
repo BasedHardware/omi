@@ -148,7 +148,7 @@ type publicOwner struct {
 func (p publicOwner) Tenant() string { return p.owner }
 func (p publicOwner) Err() error     { return p.canceled() }
 
-// Shared rechecks visibility and the deletion marker against the share index candidate.
+// Shared rechecks visibility and the deletion markers against the share index candidate.
 func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent.Record, error) {
 	if err := c.Err(); err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent
 	if !found {
 		return nil, usercontent.ErrMissing
 	}
-	row, err := s.readChild(ctx, publicOwner{owner: owner, canceled: ctx.Err}, recaps, id)
+	row, err := s.sharedRecap(ctx, publicOwner{owner: owner, canceled: ctx.Err}, id)
 	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, usercontent.ErrMissing) {
 		return nil, usercontent.ErrMissing
 	}
