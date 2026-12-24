@@ -1014,12 +1014,25 @@ def config_map_projection_fingerprints(config_map: dict[str, Any], *, rendered_k
     }
 
 
+def workflow_rendered_config_map_keys_for_manifests(
+    manifest_paths: tuple[Path, ...] | list[Path], environment: str = "prod"
+) -> tuple[str, ...]:
+    keys: set[str] = set()
+    for path in manifest_paths:
+        keys.update(workflow_rendered_config_map_keys(path, environment))
+    return tuple(sorted(keys))
+
+
 def workflow_config_map_projection_fingerprints(
-    config_map: dict[str, Any], *, environment: str = "prod", manifest_path: Path | None = None
+    config_map: dict[str, Any],
+    *,
+    environment: str = "prod",
+    manifest_path: Path | None = None,
+    manifest_paths: tuple[Path, ...] | list[Path] | None = None,
 ) -> dict[str, str]:
-    path = manifest_path or (ROOT / "backend/deploy/runtime_env.yaml")
+    paths = list(manifest_paths) if manifest_paths else [manifest_path or (ROOT / "backend/deploy/runtime_env.yaml")]
     return config_map_projection_fingerprints(
-        config_map, rendered_keys=workflow_rendered_config_map_keys(path, environment)
+        config_map, rendered_keys=workflow_rendered_config_map_keys_for_manifests(paths, environment)
     )
 
 

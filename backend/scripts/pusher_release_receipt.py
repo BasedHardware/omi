@@ -457,6 +457,7 @@ def record_live_receipt(
     live_release_name: str | None = None,
     live_config_map_name: str | None = None,
     manifest_path: Path | None = None,
+    manifest_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     if not SHA_RE.fullmatch(source_sha):
         raise ReceiptError("Pusher receipt requires a full lowercase source SHA")
@@ -525,10 +526,13 @@ def record_live_receipt(
             + ")"
         )
     try:
+        manifests = list(manifest_paths or [])
+        if not manifests:
+            manifests = [manifest_path or (ROOT / "backend/deploy/runtime_env.yaml")]
         config_projections = workflow_config_map_projection_fingerprints(
             config_map,
             environment="prod" if environment == "prod" else "dev",
-            manifest_path=manifest_path or (ROOT / "backend/deploy/runtime_env.yaml"),
+            manifest_paths=manifests,
         )
     except (OSError, ValueError) as exc:
         raise ReceiptError(f"could not project the live ConfigMap onto workflow-rendered keys: {exc}") from exc
@@ -610,7 +614,7 @@ def main() -> int:
     )
     live.add_argument("--live-release-name")
     live.add_argument("--live-config-map-name")
-    live.add_argument("--manifest", type=Path)
+    live.add_argument("--manifest", type=Path, action="append")
     live.add_argument("--output", type=Path, required=True)
     qualification = subparsers.add_parser("record-qualification")
     qualification.add_argument("--deployment-receipt", type=Path, required=True)
@@ -633,7 +637,7 @@ def main() -> int:
                 derived_from_live=args.derived_from_live,
                 live_release_name=args.live_release_name,
                 live_config_map_name=args.live_config_map_name,
-                manifest_path=args.manifest,
+                manifest_paths=args.manifest,
             )
         else:
             raw = json.loads(args.deployment_receipt.read_text(encoding="utf-8"))
