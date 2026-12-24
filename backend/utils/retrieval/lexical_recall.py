@@ -201,15 +201,17 @@ class QueryPlan:
 
 
 def plan_query(query: str, *, ignore: Iterable[str] = ()) -> QueryPlan:
-    text = ' '.join(words((query or '')[:MAX_QUERY_CHARS]))
-    opening = text.split(' ', 1)[0]
-    folded = f' {fold(text)} '
+    typed = words((query or '')[:MAX_QUERY_CHARS])
+    opening = typed[0] if typed else ''
+    folded = f" {fold(' '.join(typed))} "
     for phrase, replacement in PHRASES.items():
-        if f' {phrase} ' in folded:
-            folded = folded.replace(f' {phrase} ', f' {replacement} ')
-            text = folded.strip()
+        if f' {phrase} ' in folded:  # Replaced word by word, so names elsewhere keep their capitals.
+            parts = phrase.split()
+            for at in reversed(range(len(typed) - len(parts) + 1)):
+                if [fold(word) for word in typed[at : at + len(parts)]] == parts:
+                    typed[at : at + len(parts)] = [replacement]
     skip = {fold(word) for word in ignore}
-    candidates = [(word, fold(word)) for word in text.split()]
+    candidates = [(word, fold(word)) for word in typed]
     meaningful = [
         (w, f)
         for w, f in candidates

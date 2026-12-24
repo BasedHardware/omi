@@ -146,6 +146,14 @@ def test_a_missing_name_outweighs_a_shared_ordinary_word():
     assert [concept.name for concept in plan_query('Hotel in Reykjavik').concepts] == [False, True]
 
 
+def test_a_known_phrase_does_not_hide_the_names_around_it():
+    plan = plan_query('Anna sent the real estate contract for Reykjavik')
+    assert [c.word for c in plan.concepts if c.name] == ['Reykjavik']
+    assert 'property' in [c.word for c in plan.concepts]
+    rows = [{'structured': {'title': 'Property contract', 'overview': 'Anna sent it.'}}]
+    assert conversation_missing_words('Anna sent the real estate contract for Reykjavik', rows) == ['Reykjavik']
+
+
 def test_a_missing_verb_does_not_hide_the_thing_asked_about():
     rows = [Document('d', '', 'The user drives a 2019 Honda Civic.')]
     assert [hit.id for hit in rank_documents(plan_query('what vehicle do they own'), rows)] == ['d']
