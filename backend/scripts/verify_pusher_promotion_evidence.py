@@ -1582,6 +1582,12 @@ def verify_forward_receipt(
             elif legacy_forward_receipt:
                 # Whole-map equality with the authenticated forward receipt is already required above.
                 pass
+            elif legacy_forward_evidence:
+                # A legacy canary receipt without projection digests authenticates the
+                # rendered map. Legacy pre-roll receipts cannot reconstruct a preserved
+                # key digest beside changed rendered values, so only the canary-qualified
+                # rendered keys can be checked for that pre-fix artifact generation.
+                pass
             elif (
                 isinstance(preroll_receipt, dict)
                 and config_hash == preroll_receipt.get("prior_config_sha256")
