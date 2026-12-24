@@ -198,12 +198,13 @@ def repair_in_transaction(
         and card.get('v3_process_failed')
         and card.get('v3_process_failure_reason') == 'transcription'
     }
+    unfailed = sum(bool(_data(c).get('v3_derived')) for cid, c in snapshots.items() if cid not in failed)
     others = {r for card in failed.values() for r in card.get('v3_recording_ids') or []} - {rid}
     sources = {r: _data(rows.document(r).get(transaction=tx)) for r in sorted(others)}
     tombstones = client.collection('users').document(uid).collection('deleted_conversations')
     deleted = {cid for cid in failed if tombstones.document(cid).get(transaction=tx).exists}
 
-    totals, patches, waiting = Counter(cards=len(failed)), {}, {}
+    totals, patches, waiting = Counter(cards=len(failed), cards_left_not_failed=unfailed), {}, {}
     for cid, card in failed.items():
         still_failed = [
             sources[r]
@@ -226,13 +227,15 @@ def repair_in_transaction(
         return 'skipped_no_cards', totals, {}
     if max_cards is not None:
         if len(patches) > max_cards:
-            return 'skipped_over_card_limit', Counter(cards=len(failed)), {}
+            return 'skipped_over_card_limit', Counter(cards=len(failed), cards_left_over_card_limit=len(failed)), {}
         if released + len(patches) > max_cards:
             return 'over_cards', Counter(), {}
-    # A previous Retry may already have produced tasks. Never create another set over them.
-    pending = [cid for cid, patch in patches.items() if patch.get('v3_process_pending')]
-    if pending and merge_donors_have_tasks(uid, pending, firestore_client=client, transaction=tx):
-        return 'skipped_existing_tasks', Counter(cards=len(failed)), {}
+    # An earlier retry may have produced tasks. The receipt keeps them: new notes, and no second set of tasks.
+    has_tasks = lambda cids: merge_donors_have_tasks(uid, cids, firestore_client=client, transaction=tx)
+    tasked = [cid for cid in patches if has_tasks([cid])] if has_tasks(patches) else []
+    for cid in tasked:
+        patches[cid]['tasks_due_date_held'] = 0
+    totals['cards_keeping_their_tasks'] = len(tasked)
     user = f'users/{uid}'
     item_path = f'{user}/processing_attention_items/{processing_attention.item_id(rid, row)}'
     item = _data(client.document(item_path).get(transaction=tx))
@@ -247,10 +250,16 @@ def repair_in_transaction(
     totals['cards_to_finish'] = len(patches)
     micro_usd = totals['estimated_micro_usd']
     # Recheck every card on each transaction attempt, including cards waiting on another source.
-    if reasons := outside({**{cid: failed[cid] for cid in patches}, **waiting}, datetime.now(timezone.utc)):
+    checked = datetime.now(timezone.utc)
+    why = {cid: outside({cid: failed[cid]}, checked) for cid in {**patches, **waiting}}
+    if reasons := set().union(*why.values()):
         left = Counter({'left_' + reason: 1 for reason in reasons})
         left['left_only_too_recent'] = reasons == {'too_recent'}
         left['cards'] = len(failed)
+        left.update({key: value for key, value in totals.items() if key.startswith('cards_left_')})
+        # One reason per card, so the counts add up.
+        for found in why.values():
+            left['cards_left_' + next((r for r in OUTSIDE if r in found), 'with_another_card')] += 1
         return 'skipped_outside_message', left, {}
     if budget is not None and micro_usd > budget:
         return 'over_budget', Counter(), {}

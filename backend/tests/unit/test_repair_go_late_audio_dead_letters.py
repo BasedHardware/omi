@@ -708,11 +708,43 @@ def test_card_cap_skips_oversized_and_stops_before_crossing(settings):
     assert go(client, max_cards=2)['cards_to_finish'] == 2
 
 
-def test_retry_that_already_wrote_tasks_is_never_duplicated():
+def test_a_card_that_already_has_tasks_gets_notes_and_keeps_them():
+    from database.action_items import FirestoreActionItems
+
     client = store()
-    client.rows[(*USER, 'action_items', 'task')] = {'conversation_id': 'card'}
-    assert go(client)['recordings'] == {'skipped_existing_tasks': 1}
-    assert client.rows[CARD]['v3_process_failed']
+    task = (*USER, 'action_items', 'task')
+    client.rows[task] = {'conversation_id': 'card', 'description': 'Edited by the person'}
+    report = go(client)
+    assert report['recordings'] == {'repaired': 1} and report['cards_keeping_their_tasks'] == 1
+    assert client.rows[CARD]['v3_process_pending'] and client.rows[CARD]['tasks_due_date_held'] == 0
+    new = [{'description': 'Again', 'conversation_id': 'card'}]
+    tasks = FirestoreActionItems('u', firestore_client=client)
+    assert tasks.create_documents(new, document_ids=['again'], quiet_card='card') == []
+    assert [path for path in client.rows if path[2:3] == ('action_items',)] == [task]
+
+
+def test_every_card_left_alone_is_counted_once_by_its_reason():
+    ids = ('card', 'new', 'desktop', 'dateless', 'done', 'hidden')
+    client = store(row=recording(claims=[{'conversation_id': cid, 'start': 0, 'end': 9} for cid in ids]))
+    for cid, change in {
+        'new': RECENT,
+        'desktop': {'source': 'desktop'},
+        'dateless': {'started_at': None, 'finished_at': None},
+        'done': {'v3_process_failed': False, 'v3_process_failure_reason': None},
+        'hidden': {'discarded': True},
+    }.items():
+        client.rows[('users', 'u', 'conversations', cid)] = card(id=cid, **change)
+    report = go(client, apply=False)
+    counted = {key: value for key, value in report.items() if key.startswith('cards_left_') and value}
+    assert counted == {
+        'cards_left_with_another_card': 1,
+        'cards_left_too_recent': 1,
+        'cards_left_desktop_suggestion': 1,
+        'cards_left_unknown_time': 1,
+        'cards_left_not_failed': 1,
+        'cards_left_discarded': 1,
+    }
+    assert report['cards'] == 5  # The failed ones: every count but ``not_failed``.
 
 
 def test_dry_run_counts_sdk_reads_and_defers_task_count(monkeypatch):
