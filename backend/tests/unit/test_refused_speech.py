@@ -15,8 +15,8 @@ import numpy as np
 import pytest
 
 from config import batch_pipeline_refused_speech as config
-from routers import sync as router
 from database import sync_record_wait_cache
+from routers import sync as router
 from tests.unit.test_record_wal_handoff import ROW_PATH, UID, world  # noqa: F401
 from tests.unit.test_record_wal_rollover import (
     CID,
@@ -56,9 +56,16 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
     rollover.start = int(time()) - 7200
     rollover.rows[UNIT].update(capture_at=float(rollover.start), duration_seconds=4.0)
     rollover.seen, rollover.dirs, rollover.markers = [], [], set()
-    rollover.generations = lambda: [dict(rollover.rows[ROW_PATH], id=CID)]
+    rollover.bounds = []
+    rollover.generation_ids = [CID]
+    rollover.speech = [{'start': 0.0, 'end': 1.5, 'duration': 1.5}]
+
+    def generations(uid, sid, *, started_before, finished_after, **kwargs):
+        rollover.bounds.append((finished_after.timestamp(), started_before.timestamp()))
+        return [dict(rollover.rows[(*ROW_PATH[:-1], key)], id=key) for key in rollover.generation_ids]
+
     monkeypatch.setattr(config, 'SAMPLE_PERCENT', 100)
-    monkeypatch.setattr(measure, 'get_recording_generations', lambda *a, **kw: rollover.generations())
+    monkeypatch.setattr(measure, 'get_recording_generations', generations)
     monkeypatch.setattr(measure, '_plan_class', lambda uid, now: 'paid')
 
     def claim(content_id):
@@ -68,7 +75,7 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
 
     def detector(pcm):
         rollover.seen.append(len(pcm) / 2 / RATE)
-        return [{'start': 0.0, 'end': 1.5, 'duration': 1.5}]
+        return rollover.speech
 
     def inline(executor, fn, *args):
         rollover.dirs.append(Path(args[-1][0]).parent)
@@ -138,28 +145,20 @@ def test_audio_held_by_a_neighbor_conversation_is_covered(refused):
     refused.rows[namespace + '_jobs', segment] = dict(
         state='committed', capture_at=refused.start + 4.0, duration_seconds=26.0
     )
-    own = dict(refused.rows[ROW_PATH], id=CID)
-    refused.rows[(*ROW_PATH[:-1], neighbor)] = dict(own, id=neighbor)
-    refused.generations = lambda: [own, dict(own, id=neighbor)]
+    refused.rows[(*ROW_PATH[:-1], neighbor)] = dict(refused.rows[ROW_PATH], id=neighbor)
+    refused.generation_ids.append(neighbor)
     before = totals()
     refused.send()
     assert not refused.seen and added(before) == {('paid', 'new', 'covered'): 30.0, ('measured',): 1.0}
 
 
 @pytest.mark.parametrize('skew', [171, 349, -171])
-def test_late_phone_clock_is_corrected_for_lookup_and_coverage(refused, monkeypatch, skew):
+def test_late_phone_clock_is_corrected_for_lookup_and_coverage(refused, skew):
     server_start = refused.start - skew
     refused.rows[UNIT].update(capture_at=server_start, duration_seconds=30.0)
-    bounds = []
-
-    def generations(uid, sid, *, started_before, finished_after, **kwargs):
-        bounds.append((finished_after.timestamp(), started_before.timestamp()))
-        return refused.generations()
-
-    monkeypatch.setattr(measure, 'get_recording_generations', generations)
     before = totals()
     refused.send(skew=skew)
-    assert bounds == [(server_start, server_start + 30)]
+    assert refused.bounds == [(server_start, server_start + 30)]
     assert not refused.seen
     assert added(before) == {('paid', 'new', 'covered'): 30.0, ('measured',): 1.0}
 
@@ -168,7 +167,7 @@ def test_late_phone_clock_is_corrected_for_lookup_and_coverage(refused, monkeypa
 def test_unknown_clock_skips_before_claim_or_reads(refused, skew):
     before = totals()
     refused.send(skew=skew)
-    assert not refused.markers and not refused.dirs and not refused.seen
+    assert not refused.markers and not refused.dirs and not refused.bounds and not refused.seen
     assert added(before) == {('unclear',): 1.0}
 
 
@@ -253,16 +252,15 @@ def test_off_busy_or_failing_never_changes_the_answer(refused, monkeypatch, case
     assert added(before) == ({outcome: 1.0} if outcome else {})
 
 
-def test_speech_beyond_the_clock_edge_is_certain(refused, monkeypatch):
+def test_speech_beyond_the_clock_edge_is_certain(refused):
     # Speech 8 to 12 s after covered audio straddles the ten second edge.
-    monkeypatch.setattr(
-        measure, 'offline_pcm_speech_segments', lambda pcm: [{'start': 8.0, 'end': 12.0, 'duration': 4.0}]
-    )
+    refused.speech = [{'start': 8.0, 'end': 12.0, 'duration': 4.0}]
     before = totals()
     refused.send()
     counted = added(before)
     assert counted['paid', 'new', 'speech'] == 2.0 and counted['paid', 'new', 'edge_speech'] == 2.0
     assert counted['paid', 'new', 'non_speech'] == 14.0 and counted['paid', 'new', 'edge_non_speech'] == 8.0
+    assert refused.seen == [26.0]
 
 
 def test_length_is_refused_before_decoding(refused, monkeypatch):
@@ -277,7 +275,7 @@ def test_length_is_refused_before_decoding(refused, monkeypatch):
 def test_links_and_slot_are_released_exactly_once(tmp_path, monkeypatch, end):
     assert not inspect.iscoroutinefunction(measure.launch)  # no await, so no cancellation inside it
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(config, 'SAMPLE_PERCENT', 100)
+    content_id = next(key for key in map(str, range(10000)) if config.refused_speech_selected(key))
     job = Path('syncing', UID, 'job')
     job.mkdir(parents=True)
     staged = job / f'audio_omi_pcm16_16000_1_fs160_{int(time())}.bin'
@@ -295,7 +293,15 @@ def test_links_and_slot_are_released_exactly_once(tmp_path, monkeypatch, end):
     paths = [str(staged)] * (2 if end == 'unlinkable' else 1)
     before = totals()
     measure.launch(
-        store=None, uid=UID, sid=ORIGIN, cid=CID, source='omi', device='d', content_id='c', paths=paths, clock=('1', 1)
+        store=None,
+        uid=UID,
+        sid=ORIGIN,
+        cid=CID,
+        source='omi',
+        device='d',
+        content_id=content_id,
+        paths=paths,
+        clock=('1', 1),
     )
     links = config.refused_speech_dir(os.getpid())
     if end in ('dropped', 'raised'):
