@@ -11,7 +11,7 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
-from utils.action_item_visibility import removed_action_item_sources, visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, removed_action_item_sources, visible_action_items
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
@@ -48,8 +48,6 @@ from utils.other import endpoints as auth
 from utils.product_metrics import record_product_event
 from utils.other.list_budget import (
     ListReadBudget,
-    OMI_LIST_TRUNCATED_HEADER,
-    OMI_LIST_TRUNCATED_VALUE,
     list_read_budget_for_request,
     finish_list_budget,
 )
@@ -556,6 +554,14 @@ def _serve_action_items_list_from_cache(
     body = entry['body']
     rows = body['action_items']
     visible = visible_action_items(uid, rows, budget=budget)
+    if budget is not None and budget.truncated:
+        # A partial recheck cannot validate the cached ETag, even for If-None-Match: *.
+        partial = JSONResponse(
+            content={**body, 'action_items': visible, 'truncated': True, 'has_more': True},
+            headers={'Cache-Control': 'private, no-store'},
+        )
+        finish_list_budget(partial, budget)
+        return partial
     etag = entry['etag']
     if len(visible) != len(rows):
         # A deletion marker can precede the task write that bumps the cache version.
@@ -667,29 +673,29 @@ def get_action_items(
     # Pin fills before the Firestore read so an intervening write cannot
     # address an old result with the newer version it just created.
     cache_version = get_action_items_list_version(uid) if lever_enabled('action_items_page', uid) else None
-    action_items = action_items_db.get_action_items(
-        uid=uid,
-        conversation_id=conversation_id,
-        completed=completed,
-        start_date=start_date,
-        end_date=end_date,
-        due_start_date=due_start_date,
-        due_end_date=due_end_date,
-        limit=limit + 1,
-        offset=offset,
-        budget=budget,
-    )
+    with budget.reserve_time(MARKER_RESERVE_SECONDS):
+        action_items = action_items_db.get_action_items(
+            uid=uid,
+            conversation_id=conversation_id,
+            completed=completed,
+            start_date=start_date,
+            end_date=end_date,
+            due_start_date=due_start_date,
+            due_end_date=due_end_date,
+            limit=limit + 1,
+            offset=offset,
+            budget=budget,
+        )
 
+    has_lookahead = len(action_items) > limit
+    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
     truncated = budget.truncated
     # A lookahead-derived has_more cannot report complete when the budget ended
     # the aggregate scan before the lookahead resolved.
-    has_more = truncated or len(action_items) > limit
-    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
+    has_more = truncated or has_lookahead
 
     response_items = _safe_action_item_responses(action_items, uid=uid)
-    if truncated and response is not None:
-        response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
-    budget.observe('truncated' if truncated else 'complete')
+    finish_list_budget(response, budget)
 
     result = {"action_items": response_items, "has_more": has_more, "truncated": truncated}
 
