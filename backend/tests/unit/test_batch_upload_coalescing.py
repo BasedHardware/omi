@@ -315,8 +315,10 @@ async def test_a_group_go_holds_closes_on_its_receipt_without_python_work(monkey
     # Closing never schedules a deletion of the held audio.
     assert {key: s.rows[key] for key in custody} == custody
     assert not await upload_coalescing.drain_group(s, artifacts, group_id, admit_upload=admit_upload, now=1000)
+    assert {key for table, key in s.rows if table == 'intakes'} == {'bp_first'}
 
     intake = s.rows['intakes', 'bp_first']
+    assert intake['coalesce_target'] == GO_HANDLE
     assert intake['expires_at'] == datetime.fromtimestamp(70, timezone.utc) + timedelta(days=45)
     monkeypatch.setattr(upload_coalescing.go_session, 'status', lambda *_: {'job_id': GO_HANDLE, 'status': 'completed'})
     read_status = Mock()
@@ -391,6 +393,20 @@ async def test_only_a_committed_go_receipt_closes_a_group(monkeypatch, content):
         rows.finish(s, group(s), [GO_HANDLE], 71)
     assert group(s)['state'] == 'sealed'
     assert s.rows['coalesce_quota', 'global']['groups'] == 1
+
+
+@pytest.mark.parametrize('address', ['other/first', 'owner/second'])
+def test_an_unrelated_go_receipt_leaves_the_sealed_group_untouched(address):
+    s = store()
+    rows.enqueue(s, member('first'), 'key', 10)
+    s.rows['content', address] = {'engine': 'go', 'job_id': GO_HANDLE, 'status': 'go_session_receipt'}
+    claimed = rows.claim(s, group(s)['id'], 70, producer_enabled=False)
+    before = deepcopy(s.rows)
+
+    assert rows.go_receipts(s, claimed) == {}
+    with pytest.raises(ValueError, match='target intake missing'):
+        rows.finish(s, claimed, [GO_HANDLE], 71)
+    assert s.rows == before
 
 
 def test_a_merged_group_never_closes_on_a_go_receipt():
