@@ -6654,8 +6654,11 @@ export interface TranscriptSegment {
 
 export interface TranscriptionAllowanceSnapshot {
   mode: string;
+  monthly_cloud_minutes?: boolean;
+  pairing_cloud_window_ends_at?: number | null;
   reason?: string;
   remaining_seconds?: number | null;
+  uploads_use_cloud_minutes?: boolean;
 }
 
 export interface TranscriptionErrorDetail {

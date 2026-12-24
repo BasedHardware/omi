@@ -47,7 +47,7 @@ const Map<String, int> _ceiling = {
   'lib/pages/onboarding/interactive_device_onboarding/steps/power_cycle_step.dart': 8,
   'lib/pages/onboarding/interactive_device_onboarding/steps/single_press_step.dart': 5,
   'lib/pages/onboarding/interactive_device_onboarding/widgets/double_tap_demo_animation.dart': 7,
-  'lib/pages/paywall/outline_paywall_page.dart': 10,
+  'lib/pages/paywall/graphite.dart': 10,
   'lib/pages/paywall/trial_paywall_page.dart': 23,
   'lib/pages/settings/apple_health_detail_page.dart': 1,
   'lib/pages/settings/chat_apps/imessage_connect_sheet.dart': 4,
