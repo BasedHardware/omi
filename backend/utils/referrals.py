@@ -1,6 +1,5 @@
 """Shared app and web referral service. Keep the original ref1 signature domain."""
 
-import asyncio
 import base64
 import hashlib
 import hmac
@@ -10,12 +9,11 @@ import re
 
 import firebase_admin.auth
 
-from config import pro_referral as program
-from database import referrals
-from database.firestore_read_scope import request_read_budget
+from config import pro_referral as program, shopify_prepaid_grant
+from database import referrals, users
+from utils import shopify_prepaid_grants
 from utils.billing_reads import read_billing_db
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget
 from utils.product_telemetry import emit_product_event
 
 logger = logging.getLogger(__name__)
@@ -83,15 +81,15 @@ def apply(uid: str, *, inviter: str | None = None, settled_stripe_id: str | None
     return bool(events)
 
 
-async def reconcile(uid: str, settled_stripe_id: str | None = None) -> None:
-    # Workers inherit the context. A failed or late RPC must never exhaust the caller's budget.
-    budget = ListReadBudget.for_request(None, route='referral_reconciliation', seconds=2, strict_documents=True)
-    token = request_read_budget.set(budget)
+async def reconcile(uid: str, settled_stripe_id: str | None = None, *, check_shopify: bool = False) -> None:
     try:
-        async with asyncio.timeout(budget.remaining_seconds):
-            await read_billing_db(apply, uid, settled_stripe_id=settled_stripe_id)
+        await read_billing_db(apply, uid, settled_stripe_id=settled_stripe_id)
+        # A referral can mask Basic, which normally triggers the purchased grant lookup.
+        if check_shopify and shopify_prepaid_grant.is_live(shopify_prepaid_grant.mode()):
+            promo = await read_billing_db(users.get_user_subscription_promo, uid) or {}
+            if promo.get('source') == program.PROGRAM and promo.get('status') == 'active':
+                await shopify_prepaid_grants.auto_claim_for_user(uid)
     except Exception:
-        # A referral outage must not block subscription reads.
         record_fallback(
             component='other',
             from_mode='referral_reconciliation',
@@ -100,5 +98,3 @@ async def reconcile(uid: str, settled_stripe_id: str | None = None) -> None:
             outcome='degraded',
             log=logger,
         )
-    finally:
-        request_read_budget.reset(token)

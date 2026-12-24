@@ -171,7 +171,7 @@ from database import (
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
-from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking, start_background_task
 from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
@@ -1353,8 +1353,6 @@ async def get_user_subscription_endpoint(
         fallback_mode='unknown',
     )
     await attach_subscription_batch_held_audio(response, uid, already_read, budget)
-    if response.subscription.plan != PlanType.basic or not response.available_plans:
-        return response
 
     async def localized():
         result = response.model_copy(deep=True)
@@ -1363,7 +1361,18 @@ async def get_user_subscription_endpoint(
         )
         return result
 
-    return await run_billing_read(budget, localized, on_exhaustion=lambda: response)
+    if response.subscription.plan == PlanType.basic and response.available_plans:
+        response = await run_billing_read(budget, localized, on_exhaustion=lambda: response)
+
+    # Schedule once, after all billing reads. Any award appears on the next refresh.
+    if 'referral_settled_id' in already_read:
+        sub = response.subscription
+        check_shopify = sub.plan != PlanType.basic and not sub.stripe_subscription_id and not sub.provider
+        start_background_task(
+            referrals.reconcile(uid, already_read['referral_settled_id'], check_shopify=check_shopify),
+            name='referral_reconciliation',
+        )
+    return response
 
 
 async def _get_user_subscription(
@@ -1397,18 +1406,12 @@ async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse
     if mode == 'off':
         return False
     try:
-        if response.subscription.plan != PlanType.basic:
-            if not shopify_grant_config.is_live(mode):
-                return False
-            if getattr(response.subscription, 'stripe_subscription_id', None):
-                if not await read_billing_db(subscription_mutation.trial_overlap_enabled, uid):
-                    return False
-            elif not pro_referral.enabled(uid) or getattr(response.subscription, 'provider', None):
-                return False
-            else:
-                promo = await read_billing_db(get_user_subscription_promo, uid) or {}
-                if promo.get('source') != pro_referral.PROGRAM or promo.get('status') != 'active':
-                    return False
+        if response.subscription.plan != PlanType.basic and not (
+            shopify_grant_config.is_live(mode)
+            and getattr(response.subscription, 'stripe_subscription_id', None)
+            and await read_billing_db(subscription_mutation.trial_overlap_enabled, uid)
+        ):
+            return False
         return await shopify_prepaid_grants.auto_claim_for_user(uid)
     except Exception as error:  # noqa: BLE001 - never break the subscription route
         logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
@@ -1642,8 +1645,9 @@ async def _user_subscription_response(
 
     if pro_referral.enabled(uid):
         snapshot = stripe_snapshot or {}
-        settled = snapshot.get('id') if snapshot.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES else None
-        await referrals.reconcile(uid, settled)
+        already_read['referral_settled_id'] = (
+            snapshot.get('id') if snapshot.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES else None
+        )
 
     # Then re-evaluate using our normal "valid subscription" semantics.
     subscription = await read_billing_db(get_user_valid_subscription, uid)

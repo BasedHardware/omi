@@ -1,11 +1,6 @@
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from google.api_core.exceptions import DeadlineExceeded
-from database.firestore_read_scope import budget_firestore_rpc, request_read_budget
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
-from tests.unit.test_referrals import env  # noqa: F401
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 from pydantic import ValidationError
@@ -230,44 +225,3 @@ def test_optional_screen_capability_outage_preserves_subscription_http(monkeypat
         outcome='degraded',
         log=route.logger,
     )
-
-
-def test_pending_read_deadline_preserves_subscription_refresh_budget(env, monkeypatch, subscription_http_route):
-    user_routes = subscription_http_route
-    env.client.app.include_router(user_routes.router)
-    env.client.app.dependency_overrides[user_routes.auth.get_current_user_uid_no_byok_validation] = lambda: env.uid
-    budget = user_routes.billing_read_budget(None, 'user_subscription')
-    monkeypatch.setattr(user_routes, 'billing_read_budget', lambda *args: budget)
-    monkeypatch.setattr(user_routes.users_db, 'is_byok_active', lambda uid: False)
-    monkeypatch.delenv('MARKETPLACE_APP_REVIEWERS', raising=False)
-    monkeypatch.setattr(user_routes, 'get_user_subscription', lambda uid: Subscription())
-    monkeypatch.setattr(user_routes, 'reconcile_basic_plan_with_stripe', AsyncMock())
-    monkeypatch.setattr(user_routes, 'get_user_valid_subscription', lambda uid: Subscription())
-    monkeypatch.setattr(user_routes, '_read_subscription_usage', lambda *args: {'words_transcribed': 42})
-    monkeypatch.setattr(user_routes, 'get_paid_plan_definitions', lambda: [])
-    monkeypatch.setattr(user_routes, 'should_hide_subscription_ui', lambda *args: False)
-    monkeypatch.setattr(user_routes, '_never_subscribed', lambda uid: True)
-    phone = SimpleNamespace(to_client_dict=lambda: {'has_access': False, 'is_paid': False})
-    monkeypatch.setattr(user_routes, 'get_phone_call_quota_snapshot', lambda uid: phone)
-    chat = dict(limit=10, used=1, unit='questions', allowed=True, reset_at=None)
-    monkeypatch.setattr(user_routes, 'get_chat_quota_snapshot', lambda uid, platform: chat)
-    monkeypatch.setenv(user_routes.shopify_grant_config.ENV, 'off')
-    monkeypatch.setattr(user_routes, '_attach_subscription_allowance', lambda *args: None)
-    monkeypatch.setattr(user_routes, '_subscription_screen_vectors', AsyncMock(return_value=False))
-    monkeypatch.setattr(user_routes, 'attach_subscription_batch_held_audio', AsyncMock())
-    seen = []
-
-    @budget_firestore_rpc
-    def deadline(ref, *, field_paths, timeout, retry):
-        seen.append((field_paths, request_read_budget.get(), timeout))
-        raise DeadlineExceeded('pending read')
-
-    monkeypatch.setattr(StrictFirestoreDocument, 'get', deadline)
-    response = env.client.get('/v1/users/me/subscription')
-    assert response.status_code == 200
-    assert response.json()['subscription']['plan'] == 'basic' and response.json()['words_transcribed_used'] == 42
-    assert len(seen) == 1
-    fields, isolated, timeout = seen[0]
-    assert fields == ['referral_pending'] and 0 < timeout <= 2
-    assert isolated is not budget and isolated.exhaustion_reason == 'deadline'
-    assert not budget.truncated and budget.docs_scanned == 0
