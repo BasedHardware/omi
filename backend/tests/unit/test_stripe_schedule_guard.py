@@ -105,3 +105,29 @@ def test_live_play_plan_blocks_even_its_previous_stripe_schedule(scheduled, monk
     assert _post_webhook().status_code == 200
     assert scheduled.current.provider == 'play'
     assert scheduled.calls == []
+
+
+@pytest.mark.parametrize('case', ['kept_active_schedule', 'schedule_mismatch', 'legitimate', 'off'])
+def test_schedule_counter_only_records_a_guard_refusal(scheduled, case):
+    from utils.observability.billing_ledger import SCHEDULE_DECISIONS
+
+    def counts():
+        return {
+            sample.labels['result']: sample.value
+            for metric in SCHEDULE_DECISIONS.collect()
+            for sample in metric.samples
+            if sample.name == 'omi_stripe_schedule_guard_total'
+        }
+
+    if case == 'schedule_mismatch':
+        scheduled.stripe_obj['metadata']['uid'] = 'different'
+    elif case != 'legitimate':
+        scheduled.current = scheduled.current.model_copy(update={'stripe_subscription_id': 'sub-paid'})
+    if case == 'off':
+        scheduled.checkout_store.rows['ops_kill_switches', 'stripe_binding_guard']['disabled'] = True
+
+    before = counts()
+    assert set(before) == {'kept_active_schedule', 'schedule_mismatch'}
+    assert _post_webhook().status_code == 200
+    assert counts() == {key: value + int(case == key) for key, value in before.items()}
+    assert bool(scheduled.calls) == (case in ('legitimate', 'off'))
