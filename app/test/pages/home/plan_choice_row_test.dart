@@ -18,7 +18,8 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import '../../support/surface_render.dart';
+
+import '../../helpers/real_fonts.dart';
 
 // A free account that ran out of cloud minutes used to learn it from a sheet shown once a month.
 // Dismissed, nothing on Home said why recordings stopped turning into conversations. Home now
@@ -107,7 +108,8 @@ Future<List<BuildContext>> _pump(WidgetTester tester, UserSubscriptionResponse r
 }
 
 void main() {
-  setUpAll(loadSurfaceRenderFonts);
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadFonts);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'free-owner'});
@@ -214,6 +216,11 @@ void main() {
         expect(paragraph.didExceedMaxLines, isFalse, reason: text);
         expect(paragraph.maxLines, isNull);
       }
+      const title = 'Choose how to keep transcribing';
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+      final word = TextSelection(baseOffset: title.indexOf('transcribing'), extentOffset: title.length);
+      expect(paragraph.getBoxesForSelection(word), hasLength(1));
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

@@ -133,13 +133,15 @@ class _PlanChoiceRowState extends State<PlanChoiceRow> {
     final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
     return HomeRowShell(
       key: const ValueKey('plan_choice_row'),
-      tile: HomeRowTile(
-        child: Icon(
-          onPhone ? Icons.phone_iphone_rounded : Icons.timelapse_rounded,
-          size: 20,
-          color: OmiColors.textPrimary,
-        ),
-      ),
+      tile: largeText && !onPhone
+          ? const SizedBox.shrink()
+          : HomeRowTile(
+              child: Icon(
+                onPhone ? Icons.phone_iphone_rounded : Icons.timelapse_rounded,
+                size: 20,
+                color: OmiColors.textPrimary,
+              ),
+            ),
       title: title,
       titleMaxLines: largeText ? null : 2,
       subtitle: subtitle,
