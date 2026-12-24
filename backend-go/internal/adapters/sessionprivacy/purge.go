@@ -53,14 +53,27 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 			return err
 		}
 		if blocked {
-			owner, final, err := pg.SessionCaptureRefusal(ctx, tx, uid, spans, gap)
-			if err != nil {
-				return err
+			if refuseErr := s.refusal(ctx, tx, uid, spans, gap); refuseErr != nil {
+				return refuseErr
 			}
-			return session.PrivacyRefusal(owner, final)
 		}
 		return upload()
 	})
+}
+
+func (s Store) refusal(ctx context.Context, tx pgx.Tx, uid string, spans []Capture, gap float64) error {
+	owner, final, err := pg.SessionCaptureRefusal(ctx, tx, uid, spans, gap)
+	if err != nil {
+		return err
+	}
+	allow, wait, err := s.CaptureFence.Refine(ctx, tx, uid, spans, "ingress", owner)
+	if err != nil || allow {
+		return err
+	}
+	if wait {
+		return session.ErrCapturePending
+	}
+	return session.PrivacyRefusal(owner, final)
 }
 
 const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
@@ -292,7 +305,10 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 			SELECT LEAST(COALESCE(max(c.lease_until),clock_timestamp()),clock_timestamp()+interval '15 minutes')
 			FROM session_chunks c JOIN sessions s USING (uid,session_id)
 			WHERE s.`+matchesPurge+`),clock_timestamp())),
-		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s+`+closedEdge+`) FROM sessions WHERE `+matchesPurge+`) END,
+		capture_trimmed=CASE WHEN $2<>'' THEN (SELECT CASE
+ WHEN bool_and(closed_at IS NULL) THEN false WHEN bool_and(closed_at IS NOT NULL) THEN true END
+ FROM sessions WHERE `+matchesPurge+`) END,
+ capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s+`+closedEdge+`) FROM sessions WHERE `+matchesPurge+`) END,
 		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s-`+closedEdge+`) FROM sessions WHERE `+matchesPurge+`) END
 		WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 	if err != nil || conversation == "" {

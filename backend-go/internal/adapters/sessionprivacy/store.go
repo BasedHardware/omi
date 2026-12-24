@@ -35,9 +35,13 @@ var publicationParkedSchema string
 //go:embed migrations/008_purge_wait.sql
 var purgeWaitSchema string
 
+//go:embed migrations/009_capture_bounds.sql
+var captureBoundsSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
-	pool *pgxpool.Pool
+	CaptureFence pg.CaptureFence
+	pool         *pgxpool.Pool
 	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
 	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
 }
@@ -52,13 +56,13 @@ func (s Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		// Every run replays all of this. Give up on a busy table instead of queueing uploads behind the lock.
-		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema)
+		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema+captureBoundsSchema)
 	})
 }
 
 // Ready checks that the session privacy schema is available.
 func (s Store) Ready(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
+	_, err := s.pool.Exec(ctx, `SELECT capture_trimmed,purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
 		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks,
 		session_publication_targets(clock_timestamp(), 0) LIMIT 0`)
 	return err

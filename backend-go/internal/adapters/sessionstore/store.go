@@ -27,10 +27,12 @@ func MigrationFiles() embed.FS { return migrations }
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	NativeDocs *docstore.Store
-	pool       *pgxpool.Pool
-	queue      *queue.Store
-	Plans      *PlanReader
+	CaptureFence pg.CaptureFence
+	captureDocs  *docstore.Store
+	NativeDocs   *docstore.Store
+	pool         *pgxpool.Pool
+	queue        *queue.Store
+	Plans        *PlanReader
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and

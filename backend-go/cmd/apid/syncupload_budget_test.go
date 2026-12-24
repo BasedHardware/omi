@@ -66,15 +66,16 @@ func (b *firestoreBill) measure(fn func()) (int, map[string]int, int) {
 func TestSyncUploadFirestoreBudget(t *testing.T) {
 	item := recordedUploads(t)[0]
 	// Record discovery (marker and target, #28882) precedes Submit when a target is named.
-	const record = 2
+	// The capture fence control is cold on the first admission and cached for 30s.
+	const record, control = 2, 1
 	for _, c := range []struct {
 		name, query string
 		new, replay int
 	}{
 		// origin/main a18285fb measured 26 and 18 here.
-		{name: "no-target", new: 12, replay: 6},
+		{name: "no-target", new: 12 + control, replay: 6},
 		// origin/main a18285fb measured record+34 and record+24 here.
-		{name: "one-target", query: "?conversation_id=a", new: record + 16, replay: record + 8},
+		{name: "one-target", query: "?conversation_id=a", new: record + 16 + control, replay: record + 8},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var bill firestoreBill

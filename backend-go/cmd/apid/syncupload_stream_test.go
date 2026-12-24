@@ -258,7 +258,8 @@ func TestUploadWaveColdGateBudget(t *testing.T) {
 		return incumbentReply(500, ""), nil
 	})
 	item := recordedUploads(t)[0]
-	for _, want := range []int{13, 7} {
+	// The first admission also reads the cached capture deletion control.
+	for _, want := range []int{14, 7} {
 		var code int
 		reads, _, writes := bill.measure(func() { code = f.post(t, item, "").Code })
 		t.Logf("cold gate HTTP %d: %d reads, %d writes", code, reads, writes)

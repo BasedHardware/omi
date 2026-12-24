@@ -194,6 +194,8 @@ func globalReadable(path string) bool {
 	// Only the product document contains public CSAT configuration.
 	root, id, _ := strings.Cut(path, "/")
 	switch root {
+	case "rollout_cohorts":
+		return id == "_ramp_capture_deletion_fence"
 	case "csat_config":
 		return id == "product"
 	case "client_telemetry_channel_roster":

@@ -25,7 +25,7 @@ type stagedChunk struct {
 	ObjectGeneration int64                  `json:"object_generation"`
 }
 
-func completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, error) {
+func (s *Store) completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, error) {
 	details.Keys = slices.Compact(slices.Sorted(slices.Values(details.Keys)))
 	if err := registerReceipt(ctx, tx, uid, handle, details); err != nil {
 		return nil, err
@@ -61,7 +61,7 @@ func completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string
 	if err != nil || len(all) < len(details.Keys) {
 		return nil, err // durable staging, still no session custody
 	}
-	if err := validateManifestFences(ctx, tx, uid, all); err != nil {
+	if err := s.validateManifestFences(ctx, tx, uid, all); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET committed=true
@@ -93,7 +93,7 @@ func stagedManifest(ctx context.Context, tx pgx.Tx, uid, contentID string, epoch
 	})
 }
 
-func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []session.Chunk) error {
+func (s *Store) validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []session.Chunk) error {
 	var locked bool
 	if lockErr := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&locked); lockErr != nil {
 		return lockErr
@@ -107,7 +107,7 @@ func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []se
 		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 			return session.ErrStagedMetadata
 		}
-		span := pg.SessionCapture{Start: c.CaptureStart, End: c.CaptureEnd}
+		span := pg.SessionCapture{Start: c.CaptureStart, End: c.CaptureEnd, ChunkKey: string(c.Key)}
 		if !meta.UntrustedCapture {
 			span.Target = meta.ConversationID
 		}
@@ -120,6 +120,13 @@ func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []se
 	owner, final, err := pg.SessionCaptureRefusal(ctx, tx, uid, spans, session.CaptureGap.Seconds())
 	if err != nil {
 		return err
+	}
+	allow, wait, err := s.CaptureFence.Refine(ctx, tx, uid, spans, "manifest", owner)
+	if err != nil || allow {
+		return err
+	}
+	if wait {
+		return session.ErrCapturePending
 	}
 	return session.PrivacyRefusal(owner, final)
 }

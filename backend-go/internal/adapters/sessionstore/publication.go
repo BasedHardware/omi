@@ -125,7 +125,7 @@ func nonzero(value time.Time) *time.Time {
 
 // Publish must run inside the session's subject scope. It pins a SQL revision
 // while writing Firestore and acknowledges precisely that revision afterward.
-func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now time.Time, writer session.ConversationWriter) error {
+func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now time.Time, writer session.ConversationWriter) (result error) {
 	if err := a.Err(); err != nil {
 		return err
 	}
@@ -133,6 +133,7 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	if err != nil || !row.DeletedAt.IsZero() || row.Empty {
 		return err
 	}
+	defer s.noteCaptureWait(ctx, row, &result)
 	// An unacknowledged placeholder still needs recovery before empty cleanup.
 	recoverEmpty := row.Kind == session.ExternalUpload && attempted && row.ConversationID == ""
 	if row.DrainedEmpty && !recoverEmpty {
@@ -219,8 +220,15 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		}
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
+		err = s.checkCapture(ctx, tx, a, &row, "initialize")
+		if errors.Is(err, session.ErrCapturePending) {
+			// No Firestore write was attempted. A first attempt can be retried.
+			err = errors.Join(err, session.ErrInitializeRefused)
+		}
 	}
-	err = initializeTarget(ctx, tx, a, row, attempted, writer)
+	if err == nil {
+		err = initializeTarget(ctx, tx, a, row, attempted, writer)
+	}
 	if err == nil {
 		return tx.Commit(ctx)
 	}
@@ -293,24 +301,6 @@ func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row ses
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4,protection_level=NULLIF($5,''),conversation_version=$6
         WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live, target.Protection, nonzero(target.Version))
-	return err
-}
-
-// A device match can outlive the native purge. A witnessed target plus
-// an explicit notice is conclusive even if the document is gone.
-func deviceNotice(ctx context.Context, tx pgx.Tx, row session.Session, target session.Conversation, err error) error {
-	if row.Kind != session.ExternalUpload || row.Metadata.ConversationID != "" || !target.Live ||
-		target.ID == "" || (err != nil && !errors.Is(err, session.ErrMissingBinding)) {
-		return err
-	}
-	var noticed bool
-	if readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_privacy_purges
-		WHERE uid=$1 AND conversation_id=$2 AND NOT inferred)`, row.UID, target.ID).Scan(&noticed); readErr != nil {
-		return readErr
-	}
-	if noticed {
-		return session.InitializationDeletionError{ID: row.ID}
-	}
 	return err
 }
 
@@ -390,6 +380,9 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	}
 	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
+		return err
+	}
+	if err = s.checkCapture(ctx, tx, a, &row, "flush"); err != nil {
 		return err
 	}
 	chunks, handles, err := publishable(ctx, tx, &row)

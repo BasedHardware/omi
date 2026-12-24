@@ -223,8 +223,9 @@ type admittedUpload struct {
 	audioSeconds
 }
 
-func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
+	uid := a.Tenant()
 	if err := s.lockAdmission(ctx, tx, uid); err != nil {
 		return out, err
 	}
@@ -238,7 +239,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	}
 	if details.ContentID != "" {
 		var err error
-		chunks, err = completeExternalManifest(ctx, tx, uid, handle, chunks, details)
+		chunks, err = s.completeExternalManifest(ctx, tx, uid, handle, chunks, details)
 		if err != nil || len(chunks) == 0 {
 			return out, err
 		}
@@ -246,15 +247,16 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
-	return s.insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+	return s.insertUpload(ctx, tx, a, handle, chunks, details, plan)
 }
 
-func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
+	uid := a.Tenant()
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
-		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		row, fresh, err := s.admitChunk(ctx, tx, a, handle, c, details)
 		if err == nil && !fresh {
 			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
 		}
@@ -374,7 +376,7 @@ func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle stri
 		return out, err
 	}
 	defer rollbackSession(ctx, tx, &err)
-	out, err = s.recordUpload(ctx, tx, a.Tenant(), handle, chunks, details, plan)
+	out, err = s.recordUpload(ctx, tx, a, handle, chunks, details, plan)
 	if err == nil && details.Kind == session.NativeRecord {
 		err = s.seedRetention(ctx, tx, a, out.chunks)
 	}
@@ -387,8 +389,11 @@ func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle stri
 	return out, err
 }
 
-func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
+func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, a queue.Admitting, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
 	out, err := lookup(ctx, tx, c.UID, c.Key)
+	if guardErr := s.checkReplay(ctx, tx, a, c, details.Kind, err == nil); guardErr != nil {
+		return session.Chunk{}, false, guardErr
+	}
 	switch {
 	case err == nil && out.Kind != details.Kind:
 		return session.Chunk{}, false, session.ErrChunkKind
@@ -405,7 +410,7 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
-		if bindErr := bindSession(ctx, tx, &c, details.Kind); bindErr != nil {
+		if bindErr := s.bindSession(ctx, tx, a, &c, details.Kind); bindErr != nil {
 			return session.Chunk{}, false, bindErr
 		}
 	}
@@ -427,7 +432,7 @@ type sessionCandidate struct {
 // bindSession picks the chunk's session. Capture-gap binding joins only
 // sessions of the chunk's kind. A native recording must name its recording
 // conversation, and a conversation is owned by sessions of one kind.
-func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.Kind) error {
+func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, a queue.Admitting, c *session.Chunk, kind session.Kind) error {
 	var meta session.Metadata
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return session.ErrBindMetadata
@@ -439,13 +444,17 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	if kind == session.NativeRecord && target == "" {
 		return session.ErrBindTarget
 	}
+	row := session.Session{UID: c.UID, Kind: kind, CaptureStart: c.CaptureStart, CaptureEnd: c.CaptureEnd, Metadata: meta}
+	if err := s.checkCapture(ctx, tx, a, &row, "admit"); err != nil {
+		return err
+	}
 	gap := session.CaptureGap.Seconds()
 	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
 		WHERE uid=$1 AND empty_at IS NULL AND closed_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
         (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
-         OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
+         OR ($4='' AND kind=$5 AND target_conversation_id='' AND (NOT $7 OR deleted_at IS NULL) AND capture_start_s<=$2 AND capture_end_s>=$3))
         ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration)
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration, s.CaptureFence.Current(ctx) == "on")
 	if err != nil {
 		return err
 	}

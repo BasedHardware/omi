@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,5 +84,23 @@ func (s *Store) ReopenHidden(ctx context.Context) error {
 			ORDER BY dirty_since LIMIT 32 FOR NO KEY UPDATE SKIP LOCKED
 		) UPDATE sessions SET `+reopenEmptySQL+` FROM hidden h
 		WHERE sessions.uid=h.uid AND sessions.session_id=h.session_id`)
+	return err
+}
+
+// A device match can outlive the native purge. A witnessed target plus
+// an explicit notice is conclusive even if the document is gone.
+func deviceNotice(ctx context.Context, tx pgx.Tx, row session.Session, target session.Conversation, err error) error {
+	if row.Kind != session.ExternalUpload || row.Metadata.ConversationID != "" || !target.Live ||
+		target.ID == "" || (err != nil && !errors.Is(err, session.ErrMissingBinding)) {
+		return err
+	}
+	var noticed bool
+	if readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_privacy_purges
+		WHERE uid=$1 AND conversation_id=$2 AND NOT inferred)`, row.UID, target.ID).Scan(&noticed); readErr != nil {
+		return readErr
+	}
+	if noticed {
+		return session.InitializationDeletionError{ID: row.ID}
+	}
 	return err
 }

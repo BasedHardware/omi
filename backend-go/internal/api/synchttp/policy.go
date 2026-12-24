@@ -33,6 +33,7 @@ type PortError string
 // Port failures have closed meanings and never expose upstream error strings.
 const (
 	ErrIncumbent      PortError = "incumbent upload"
+	ErrCapturePending PortError = "capture deletion pending"
 	ErrPrivacyBlocked PortError = "privacy blocked"
 	ErrDecodeFailed   PortError = "audio decode failed"
 	ErrUnavailable    PortError = "batch unavailable"
@@ -46,6 +47,8 @@ func (f PortError) Error() string { return string(f) }
 
 func workerError(err error) output {
 	switch {
+	case errors.Is(err, ErrCapturePending):
+		return retryAfter(coded(503, "sync_capture_deletion_pending", "Keep local audio while recording ownership is checked"), 60)
 	case errors.Is(err, ErrPrivacyBlocked):
 		return coded(409, "sync_batch_privacy_blocked", "Capture is unavailable for server processing")
 	case errors.Is(err, ErrWrongOwner):
