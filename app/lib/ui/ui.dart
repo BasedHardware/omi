@@ -57,6 +57,7 @@ export 'feedback/omi_setting_write.dart';
 export 'format/omi_date_format.dart';
 export 'format/omi_duration.dart';
 export 'format/speaker_names.dart';
+export 'navigation/omi_panes.dart';
 export 'omi_routes.dart';
 export 'prompts/prompt_queue.dart';
 export 'omi_theme.dart';

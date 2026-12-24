@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/components/omi_nav_buttons.dart';
 import 'package:omi/ui/feedback/omi_dialogs.dart';
 import 'package:omi/ui/omi_tokens.dart';
@@ -230,10 +231,10 @@ class OmiUnsavedChangesGuard extends StatelessWidget {
       canPop: !isDirty,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        final navigator = Navigator.of(context);
-        if (await confirmDiscardChanges(context)) navigator.pop(result);
+        if (await confirmDiscardChanges(context) && context.mounted) omiPop(context, result);
       },
-      child: child,
+      // Opening another page in this one's pane asks the same question.
+      child: OmiPaneLeaveGuard(confirm: isDirty ? () => confirmDiscardChanges(context) : null, child: child),
     );
   }
 }

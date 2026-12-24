@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 import 'package:omi/utils/l10n_extensions.dart';
@@ -48,7 +49,7 @@ Color get _infoIconColor => OmiColors.textSecondary;
 abstract final class OmiFeedback {
   /// Extra space the root screen needs above the safe area while it is the visible route: the home
   /// shell's tab bar and chat bar, the sign-in screen's buttons. Set through [claimBottomClearance];
-  /// ignored whenever another route is on top.
+  /// ignored whenever another route covers it.
   static double Function(BuildContext context)? bottomClearance;
 
   /// Sets [bottomClearance] for a root screen, from `initState`; call the release from `dispose`.
@@ -217,7 +218,10 @@ abstract final class OmiFeedback {
     final clearance = bottomClearance;
     if (clearance == null) return 0;
     final navigator = Navigator.maybeOf(context, rootNavigator: true);
-    if (navigator == null || navigator.canPop()) return 0;
+    if (navigator == null) return 0;
+    // Home keeps its bar while another page stands beside it.
+    final onRoot = (ModalRoute.isFirstOf(context) ?? false) && OmiPanes.isVisible(context);
+    if (navigator.canPop() && !onRoot) return 0;
     return clearance(navigator.context);
   }
 
