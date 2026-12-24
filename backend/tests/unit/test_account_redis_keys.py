@@ -7,6 +7,7 @@ import pytest
 
 from database import account_redis_keys, redis_db
 from models.users import WebhookType
+from utils import stripe as stripe_utils
 
 UID, OTHER = 'gone', 'stays'
 
@@ -38,7 +39,6 @@ def redis(monkeypatch):
     client = fakeredis.FakeRedis()
     monkeypatch.setattr(redis_db, 'r', client)
     monkeypatch.setattr(redis_db, '_cache_set_fail_open', lambda key, value, ttl: client.set(key, value, ex=ttl))
-    monkeypatch.setattr(account_redis_keys, 'get_public_approved_apps_cached_db', lambda: [{'id': 'listed'}])
     return client
 
 
@@ -47,7 +47,7 @@ def _write_everything(client, uid):
         redis_db.set_user_webhook_db(uid, kind, 'https://example.com/hook')
         redis_db.enable_user_webhook_db(uid, kind)
         redis_db.set_user_webhook_url_only_db(uid, kind.value, 'https://example.com/hook')
-    for app_id in ('installed', 'receipt', 'listed'):
+    for app_id in ('installed', 'receipt', 'removed-app'):
         redis_db.set_user_app_subscription_customer_id(app_id, uid, 'cus_1')
     redis_db.enable_app(uid, 'installed')
     redis_db.set_user_preferred_app(uid, 'installed')
@@ -63,7 +63,11 @@ def test_every_key_without_an_expiry_goes_and_another_account_keeps_all_of_its_o
     kept = set(redis.keys())
     _write_everything(redis, UID)
 
-    account_redis_keys.delete_account_keys(UID, firestore_client=_Firestore({'receipt': ['sub_1']}, [f'recap-{UID}']))
+    account_redis_keys.delete_account_keys(
+        UID,
+        bought_app_ids={'removed-app'},
+        firestore_client=_Firestore({'receipt': ['sub_1']}, [f'recap-{UID}']),
+    )
 
     assert set(redis.keys()) == kept
     assert account_redis_keys.remaining_account_keys(UID) == []
@@ -89,3 +93,27 @@ def test_the_recheck_names_what_is_left_without_the_account_id(redis):
     redis_db.enable_app(OTHER, 'installed')
 
     assert account_redis_keys.remaining_account_keys(UID) == ['users:{uid}:developer:webhook:WebhookType.day_summary']
+
+
+def test_the_recheck_finds_a_customer_id_for_an_app_that_no_longer_exists(redis):
+    redis_db.set_user_app_subscription_customer_id('removed-app', UID, 'cus_1')
+
+    assert account_redis_keys.remaining_account_keys(UID, bought_app_ids={'removed-app'}) == [
+        'users:{uid}:app_subs:removed-app:customer_id'
+    ]
+
+
+def test_bought_apps_come_from_every_subscription_whatever_its_status(monkeypatch):
+    subscriptions = [
+        {'status': 'canceled', 'metadata': {'uid': UID, 'app_id': 'removed-app'}},
+        {'status': 'active', 'metadata': {'uid': UID, 'app_id': 'installed'}},
+        {'status': 'active', 'metadata': {'uid': UID}},
+    ]
+    monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'test')
+    monkeypatch.setattr(
+        stripe_utils.stripe.Subscription,
+        'search',
+        lambda **_kwargs: SimpleNamespace(auto_paging_iter=lambda: iter(subscriptions)),
+    )
+
+    assert stripe_utils.find_bought_app_ids(UID) == {'removed-app', 'installed'}

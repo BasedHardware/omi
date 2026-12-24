@@ -251,7 +251,7 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         logger.error(f'delete_account purge speech profile duration failed for {uid}: {sanitize(str(e))}')
 
     try:
-        account_redis_keys.delete_account_keys(uid)
+        account_redis_keys.delete_account_keys(uid, bought_app_ids=stripe_utils.find_bought_app_ids(uid))
     except Exception as e:
         record_failure('required_failures', 'account_redis_keys', e)
         logger.error(f'delete_account purge account Redis keys failed for {uid}: {sanitize(str(e))}')

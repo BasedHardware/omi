@@ -23,6 +23,7 @@ from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.owner_data_registry import remaining_owner_records
 from database.pinecone_partition_state import PartitionKey
+from utils import stripe as stripe_utils
 from utils.other import storage as storage_util
 from utils.retrieval.frame_request_storage import frame_request_owner_targets
 
@@ -138,7 +139,9 @@ def _check_vectors(uid: str, *, sleep: Callable[[float], None] = time.sleep) -> 
 
 
 def _check_redis(uid: str) -> list[str]:
-    return [] if _offline() else account_redis_keys.remaining_account_keys(uid)
+    if _offline():
+        return []
+    return account_redis_keys.remaining_account_keys(uid, bought_app_ids=stripe_utils.find_bought_app_ids(uid))
 
 
 def verify_account_deletion(
