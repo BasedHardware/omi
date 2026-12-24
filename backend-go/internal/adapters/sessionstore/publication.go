@@ -437,13 +437,18 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.afterFlush(ctx, a, row, handles, offer, now)
+	return nil
+}
+
+// afterFlush runs once the flush has committed: receipt candidates, then the playable-audio save it owes.
+func (s *Store) afterFlush(ctx context.Context, a queue.Admitting, row session.Session, handles []string, offer bool, now time.Time) {
 	if len(handles) > 0 && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, a.Tenant(), handles)
 	}
 	if offer {
 		s.Audio.OfferAudio(ctx, a, AudioTarget{UID: row.UID, ID: row.ID, Revision: row.Revision, Published: now})
 	}
-	return nil
 }
 
 type emptyDiscarder interface {
