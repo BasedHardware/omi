@@ -1,3 +1,6 @@
+// Manages consent and local-only playback in Transcription settings.
+// Bind every operation to the signed-in account and clear playback on sign-out.
+
 import AVFoundation
 import OmiTheme
 import SwiftUI

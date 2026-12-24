@@ -1,3 +1,6 @@
+// Owns encrypted, account-scoped storage for desktop conversation audio.
+// The pause marker survives recorder teardown, playback and clip deletion.
+
 import CryptoKit
 import Foundation
 import Security
