@@ -1138,6 +1138,7 @@ _add(
 _add(DriverEntry('database.apps.get_audio_apps_count', base={'app_ids': ['app-1', 'app-2']}))
 _add(DriverEntry('database.apps.get_omi_persona_apps_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_omi_personas_by_uid_db', base={'uid': UID}))
+_add(DriverEntry('database.apps.get_personas_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_persona_by_twitter_handle_db', base={'handle': 'shape-handle'}))
 _add(DriverEntry('database.apps.get_persona_by_uid_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_persona_by_username_db', base={'username': 'shape-name'}))
@@ -5435,6 +5436,10 @@ for _entry in (
             'limit': (64, 'inventory cap with one overflow sentinel'),
             'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
         },
+    ),
+    DriverEntry(
+        'database.conversation_merge_jobs.merged_away',
+        base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

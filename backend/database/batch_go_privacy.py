@@ -19,6 +19,9 @@ from database.batch_account_authority_schema import (
 logger = logging.getLogger(__name__)
 PATH = '/internal/batch/privacy'
 GO_BATCH_CUSTODY = 'go_batch_custody'
+# Workerd's batchComputeTimeout allows 4 s for auth and the owner-locked enqueue.
+# Leave 1 s for the response within the purge run's 120 s finalization margin.
+CONVERSATION_DELETE_READ_SECONDS = 5
 
 
 def _target() -> tuple[str, str] | None:
@@ -120,7 +123,7 @@ def deletion_fields(exists: bool, data: dict) -> dict:
     }
 
 
-def _send(target: tuple[str, str], body: dict) -> None:
+def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> None:
     from google.auth.transport.requests import Request as GoogleRequest
     from google.oauth2.id_token import fetch_id_token
 
@@ -137,7 +140,7 @@ def _send(target: tuple[str, str], body: dict) -> None:
             json={'version': 1, **body},
             headers={'Authorization': f'Bearer {token}'},
             allow_redirects=False,
-            timeout=(1, 2),
+            timeout=(1, read_timeout),
             stream=True,
         ) as response:
             if response.status_code != 204:
@@ -220,7 +223,11 @@ def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool
         target = _target()
         if target is not None:
             url, audience = target
-            _send((url + '/conversation-delete', audience), {'uid': uid, 'conversation_id': conversation_id})
+            _send(
+                (url + '/conversation-delete', audience),
+                {'uid': uid, 'conversation_id': conversation_id},
+                read_timeout=CONVERSATION_DELETE_READ_SECONDS,
+            )
         return target is not None or not required
     except Exception as error:
         logger.warning('Go batch conversation deletion push failed (%s)', type(error).__name__)
