@@ -8,6 +8,7 @@ import logging
 import re
 import struct
 import time
+from functools import partial
 from tempfile import TemporaryFile
 from urllib.parse import urlsplit
 
@@ -60,26 +61,34 @@ def _json_bytes(value):
     return json.dumps(value, separators=(',', ':'), allow_nan=False).encode()
 
 
+def chunk_key(owner, audio, capture_at):
+    # Matches session.Key, including the canonical representation of -0.0.
+    return hashlib.sha256(
+        struct.pack('>Q', len(owner)) + owner + struct.pack('>d', capture_at + 0.0) + hashlib.sha256(audio).digest()
+    ).hexdigest()
+
+
+def upload_handle(keys):
+    digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
+    return 'bp_go_' + digest
+
+
 class Upload:
     """Spool decoded chunks until the complete set of keys is known."""
 
     def __init__(self, uid):
         self.uid = uid
+        self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
+        self._journal = {}
         self._chunks: list[tuple[str, int]] = []
 
     def add(self, audio, capture_at, route, metadata):
         if len(self._chunks) >= MAX_UPLOAD_CHUNKS:
             _warn(0, 'chunk_limit')
             raise ValueError('capture bundle exceeds the session chunk limit')
-        # Matches session.Key, including the canonical representation of -0.0.
-        key = hashlib.sha256(
-            struct.pack('>Q', len(self._owner))
-            + self._owner
-            + struct.pack('>d', capture_at + 0.0)
-            + hashlib.sha256(audio).digest()
-        ).hexdigest()
+        key = chunk_key(self._owner, audio, capture_at)
         prefix = b'{"wav":"'
         suffix = b'",' + _json_bytes({'capture_at': capture_at, 'route': route, 'meta': metadata})[1:]
         wav = base64.b64encode(audio)
@@ -94,15 +103,25 @@ class Upload:
     def close(self):
         self._file.close()
 
-    def _keys(self):
+    def keys(self):
         return sorted({key for key, _ in self._chunks})
 
-    def handle(self):
-        keys = self._keys()
-        digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
-        return 'bp_go_' + digest
+    _keys = keys
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None):
+    def handle(self):
+        return upload_handle(self.keys())
+
+    def bind_capture(self, facts):
+        """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
+        encoded = _json_bytes(facts)
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
+            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        self._capture = encoded
+
+    def bind_journal(self, bucket, claim):
+        self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
+
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -114,13 +133,23 @@ class Upload:
         custody lease ends. Passed before any body byte is sent, the request is
         refused (``AdmissionNotSent``): workerd cannot have admitted it. It bounds
         every request of the upload, and no owner proof outlives it.
+
+        ``byok`` signs BYOK funding into every request's owner proof; workerd
+        stamps it on each chunk (#27933). No key is sent.
+
+        ``grant`` is ``('funded' | seconds, 'YYYY-MM')``: the edge's one allowance
+        decision. Workerd admits what it allows instead of reading the plan again; it
+        is signed in its own header and ignored by an older workerd.
         """
-        keys = self._keys()
+        keys = self.keys()
         handle = self.handle()
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
+        wire.update(self._journal)
         if record is not None:
+            # Native Record funding comes from the validated claim, not sync request keys.
+            byok = record.get('byok') is True
             wire['kind'] = 'native_record'
             wire['record_ranges'] = record['ranges']
             if record.get('finish') is not None:
@@ -144,7 +173,14 @@ class Upload:
             if length + bool(part) > remaining:
                 accepted = (
                     _submit(
-                        self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True, send_by=send_by
+                        self.uid,
+                        b''.join([head, b','.join(part), tail]),
+                        handle,
+                        allow_staged=True,
+                        send_by=send_by,
+                        byok=byok,
+                        grant=grant,
+                        capture=self._capture,
                     )
                     or accepted
                 )
@@ -152,12 +188,27 @@ class Upload:
                 remaining = budget
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
-        accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
+        accepted = (
+            _submit(
+                self.uid,
+                b''.join([head, b','.join(part), tail]),
+                handle,
+                send_by=send_by,
+                byok=byok,
+                grant=grant,
+                capture=self._capture,
+            )
+            or accepted
+        )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
 class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
     """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
+
+
+class AdmissionEpochSealed(GoAdmissionUnavailable):
+    """Workerd rejected this request before inserting chunks. Earlier requests may exist."""
 
 
 class AdmissionNotSent(GoAdmissionRefused):
@@ -178,15 +229,24 @@ def _bounded(payload, send_by):
         yield payload[offset : offset + SEND_SLICE_BYTES]
 
 
-def _submit_failure(status, phase, error):
+def _submit_failure(status, phase, error, detail=None):
     """Classify the edge failure independently of the workerd rejection tag."""
+    if status == 422:
+        if phase == 'receipt_conflict':
+            return AdmissionFailure.RECEIPT_CONFLICT
+        if phase != 'http' and detail:
+            # Only the closed 422 subset may reach logs and metrics, even with a newer workerd.
+            try:
+                return AdmissionFailure(f'invalid_{detail}')
+            except ValueError:
+                pass
+        return AdmissionFailure.INVALID
     if status not in (0, 200):
         return {
             401: AdmissionFailure.UNAUTHORIZED,
             403: AdmissionFailure.FORBIDDEN,
             404: AdmissionFailure.MISSING,
             410: AdmissionFailure.GONE,
-            422: AdmissionFailure.INVALID,
         }.get(status, AdmissionFailure.HTTP)
     if phase == 'identity':
         return AdmissionFailure.IDENTITY
@@ -199,7 +259,27 @@ def _submit_failure(status, phase, error):
     return AdmissionFailure.TRANSPORT
 
 
-def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
+# A workerd built before these facts ignores the header. Its body decoder would refuse them.
+CAPTURE_HEADER = 'X-Omi-Session-Capture'
+MAX_CAPTURE_BYTES = 4096
+PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+USAGE_PATH = '/internal/batch/session-usage'
+PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
+
+
+def _call(
+    method,
+    path,
+    uid,
+    payload=None,
+    *,
+    byok=None,
+    send_by=None,
+    timeout=HTTP_TIMEOUT_SECONDS,
+    token_timeout=None,
+    grant=None,
+    capture=None,
+):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     parsed = urlsplit(origin)
@@ -223,10 +303,21 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
+    grant_header = {}
+    if grant is not None and byok is False:
+        # Its own header, signed over the proof's subject: an older workerd never reads it.
+        claim = f'{grant[0]}:{grant[1]}'
+        signature = _b64(
+            hmac.digest(secret, f'allowance\n{method}\n{path}\n{subject}\n{claim}'.encode(), hashlib.sha256)
+        )
+        grant_header = {'X-Omi-Allowance': f'{claim}.{signature}'}
     status = 0
     reason = 'identity'
+    detail = None
     try:
-        token = fetch_id_token(GoogleRequest(), audience)
+        token = fetch_id_token(
+            GoogleRequest() if token_timeout is None else partial(GoogleRequest(), timeout=token_timeout), audience
+        )
         if send_by is not None and time.time() >= send_by:
             raise _NotSent
         if not isinstance(token, str) or not token:
@@ -239,17 +330,22 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
             headers={
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
+                **grant_header,
                 'Content-Type': 'application/json',
+                **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },
-            timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS, connect=3),
+            timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
         ) as response:
             status = response.status_code
-            if status in {404, 410} and path != ADMISSION_PATH:
+            # A paid release must not read a workerd without the route as done: only 410 is final there.
+            if path != ADMISSION_PATH and (status == 410 or (status == 404 and path != PAID_RELEASE_PATH)):
                 return None
             if status != 200:
                 tag = response.headers.get('X-Omi-Session-Rejection')
                 reason = tag if tag in _REJECTION_TAGS else 'http'
+                if path == ADMISSION_PATH and status == 422:
+                    detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
             reply = json.loads(read_workerd_receipt(response, 65536))
@@ -259,11 +355,14 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
-        failure = _submit_failure(status, reason, error)
+        failure = _submit_failure(status, reason, error, detail)
         if path == ADMISSION_PATH:
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
             _warn(status, reason)
+            if status == 503 and reason == 'epoch_sealed':
+                # Only a single-request native claim can hand back on this proof.
+                raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
@@ -272,21 +371,75 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
+def release_paid_held(uid, key, *, timeout, dry_run=False):
+    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
+
+    A dry run answers what the release would do and writes nothing. None when workerd has
+    erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
+    """
+    body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
+    if reply is None:
+        return None
+    if (
+        reply.get('version') != 1
+        or reply.get('state') not in PAID_RELEASE_STATES
+        or type(reply.get('chunks')) is not int
+        or not isinstance(reply.get('seconds'), (int, float))
+    ):
+        raise GoAdmissionUnavailable('paid release receipt mismatch')
+    return reply
+
+
+def usage(uid):
+    """``{'periods': {period: seconds}, 'fresh': {...}, 'metered': {...}}`` of ordinary speech workerd settled for the owner, or None."""
+    reply = _call('GET', USAGE_PATH, uid, timeout=5, token_timeout=2)
+    if not (isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('periods'), dict)):
+        return None
+    fresh = reply.get('fresh')
+    metered = reply.get('metered')
+    return {
+        'periods': reply['periods'],
+        'fresh': fresh if isinstance(fresh, dict) else {},
+        'metered': metered if isinstance(metered, dict) else {},
+    }
+
+
+def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
+    """Only a serving Record handler can justify a new owner handoff."""
+    try:
+        reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
+    except GoAdmissionUnavailable:
+        return False
+    return bool(
+        reply
+        and type(reply.get('version')) is int
+        and reply['version'] == 1
+        and reply.get('native_record') is True
+        and (not declared_server_batch or reply.get('declared_server_batch') is True)
+    )
+
+
 def require_ready_transport(uid):
     """An operator handoff must prove both the route and the shared owner key."""
     from database.batch_engine_pin import GoCohortRefused
+    from utils.observability.batch_rollout import RefusalCause
 
     try:
         reply = _call('GET', '/internal/batch/session-ready', uid)
     except GoAdmissionUnavailable:
-        raise GoCohortRefused('Go session readiness probe failed') from None
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS) from None
     if reply != {'version': 1, 'ready': True}:
-        raise GoCohortRefused('Go session readiness probe failed')
+        raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None, capture=None):
     bound = {} if send_by is None else {'send_by': send_by}
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=False, **bound)
+    if grant is not None:
+        bound['grant'] = grant
+    if capture:
+        bound['capture'] = capture
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
@@ -302,6 +455,33 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None):
     return reply['disposition'] == 'accepted'
 
 
+def backfill_receipt(uid, content_id):
+    return _call('GET', '/internal/batch/session-backfill/' + content_id, uid)
+
+
+def committed_receipt(uid, epoch, content_id):
+    """Only an explicit, owner-bound miss allows a new decode."""
+    request = {'epoch': epoch, 'content_id': content_id}
+    reply = _call('POST', '/internal/batch/session-receipt', uid, _json_bytes(request))
+    if (
+        not reply
+        or reply.get('version') != 1
+        or reply.get('epoch') != epoch
+        or reply.get('content_id') != content_id
+        or 'receipt' not in reply
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup unavailable')
+    receipt = reply['receipt']
+    if receipt is not None and (
+        not isinstance(receipt, dict)
+        or not isinstance(receipt.get('job_id'), str)
+        or not is_handle(receipt['job_id'])
+        or not {'status', 'total_files', 'total_segments', 'poll_after_ms', 'lane'} <= receipt.keys()
+    ):
+        raise GoAdmissionUnavailable('session receipt lookup mismatch')
+    return receipt
+
+
 def status(uid, handle):
     if not is_handle(handle):
         return None
@@ -315,10 +495,24 @@ class GoEpochDraining(GoAdmissionUnavailable):
     """Workerd acknowledged the seal but still has work in this epoch."""
 
 
-def sealed_receipts(uid, epoch, after):
+SEAL_PATH = '/internal/batch/session-seal'
+
+
+def sealed_receipts(uid, epoch, after, *, early=False):
+    """One page of the epoch's receipts. ``early`` does not wait for the epoch's work to settle.
+
+    A workerd built before the early form refuses its field with 422 and seals nothing; the page is then
+    asked for in the old form, which waits for the drain.
+    """
     if type(epoch) is not int or not 0 < epoch < 2**63 - 1:
         raise ValueError('invalid Go Batch engine epoch')
-    reply = _call('POST', '/internal/batch/session-seal', uid, _json_bytes({'epoch': epoch, 'after': after}))
+    request = {'epoch': epoch, 'after': after}
+    try:
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes({**request, 'early': True} if early else request))
+    except GoAdmissionRefused as error:
+        if not early or error.reason is not AdmissionFailure.INVALID:
+            raise
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes(request))
     if (
         reply is None
         or type(reply.get('version')) is not int

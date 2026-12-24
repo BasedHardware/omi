@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:math';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:path/path.dart' as path;
 
 /// Paces repeat custody probes for one recording. The WAL ledger owns audio and
@@ -11,18 +13,67 @@ class RecordingWaitDeferrals {
   RecordingWaitDeferrals(this._now, {bool persist = false}) : _prefs = persist ? SharedPreferencesUtil() : null;
 
   static const defaultWaitSeconds = 30;
-  static const _maxLocalWaitSeconds = 300;
   static const maxServerWaitSeconds = 1800;
-  static const _maxBaseSeconds = 240; // Leave room for jitter even at the cap.
-  static const _streakRetention = Duration(minutes: 30);
-  static const _prefKey = 'recordingCustodyWaitsV2';
+  static const _maxBaseSeconds = 24 * 60 * 60;
+  static const _parkAfter = Duration(hours: 72);
+  static const _parked = -1;
+  static const _prefKey = recordingWaitsKey;
 
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
   final _random = Random();
-  final Map<String, ({int deadlineMs, int baseSeconds})> _waits = {};
+
+  /// Files a 503 refused past 72 hours: moved to the daily retry, or parked when the switch is off.
+  void Function(int files, {required bool parked})? onExpired503;
+  final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
+  // Keep the persisted wait tuples readable by clients that predate daily probes.
+  final Set<String> _daily = {};
+  // Keep the original -1 deadline for older clients. A missing, malformed
+  // or unrecognised tag never turns a permanent park into a retry.
+  final Map<String, ({String fingerprint, int nextMs})> _accountHolds = {};
+  String? _enabledOwner;
+  int _revision = 0;
+  int get accountRevision => _revision;
+
+  bool confirmAccountSync(String owner, bool enabled) {
+    _loadOwner();
+    if (owner != _owner || owner.isEmpty || (enabled && owner == _enabledOwner)) return false;
+    _revision++;
+    _enabledOwner = enabled ? owner : null;
+    return enabled && _accountHolds.isNotEmpty;
+  }
+
+  bool canResume(String owner, int revision) {
+    _loadOwner();
+    return owner == _enabledOwner && owner == _owner && _revision == revision;
+  }
+
+  bool _due(String id) =>
+      _enabledOwner != null &&
+      _accountHolds.containsKey(id) &&
+      _accountHolds[id]!.nextMs <= _now().millisecondsSinceEpoch;
+
+  /// Reserve a bounded metadata check. Keep the actual park until an upload
+  /// succeeds, including across timeouts, account changes and process restarts.
+  Future<bool> reserveAccountCheck(Map<String, String> fingerprints) async {
+    _loadOwner();
+    final next = _now().add(const Duration(minutes: 15)).millisecondsSinceEpoch;
+    var matched = fingerprints.isNotEmpty;
+    for (final entry in fingerprints.entries) {
+      final id = _storageKey(entry.key);
+      final hold = _accountHolds[id];
+      if (hold == null || !_due(id)) return false;
+      _accountHolds[id] = (fingerprint: hold.fingerprint, nextMs: next);
+      if (entry.value != hold.fingerprint) matched = false;
+    }
+    await _save();
+    return matched;
+  }
+
   int _maxDeadlineMs = 0;
+  bool _hasParked = false;
   String? _owner;
+  int? _ownerSession;
 
   static final _storageKeys = <String, String>{};
 
@@ -44,7 +95,22 @@ class RecordingWaitDeferrals {
 
   bool get hasActiveWaits {
     _loadOwner();
-    return _waits.isNotEmpty && _now().millisecondsSinceEpoch < _maxDeadlineMs;
+    return _hasParked || _now().millisecondsSinceEpoch < _maxDeadlineMs;
+  }
+
+  bool isParked(String? key) {
+    if (key == null) return false;
+    _loadOwner();
+    return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
+  }
+
+  bool blocksRecovery(String? key) => (isParked(key) || isDailyProbe(key)) && isWaiting(key);
+
+  /// The server refused this file and only a daily probe asks again, due or not.
+  bool isDailyProbe(String? key) {
+    if (key == null) return false;
+    _loadOwner();
+    return _daily.isNotEmpty && _daily.contains(_storageKey(key));
   }
 
   bool isWaiting(String? key) {
@@ -52,30 +118,101 @@ class RecordingWaitDeferrals {
     _loadOwner();
     if (_waits.isEmpty) return false;
     final now = _now().millisecondsSinceEpoch;
-    if (now >= _maxDeadlineMs) return false;
-    final wait = _waits[_storageKey(key)];
-    return wait != null && wait.deadlineMs > now && _validDeadline(wait.deadlineMs, wait.baseSeconds, now);
+    if (!_hasParked && now >= _maxDeadlineMs) return false;
+    final id = _storageKey(key);
+    final deadline = _waits[id]?.deadlineMs;
+    if (deadline == _parked) return !_due(id);
+    return deadline != null && deadline > now && deadline - now <= _maxBaseSeconds * 1000;
   }
 
-  Future<void> defer(Set<String> keys, int? retryAfterSeconds, {int? recordingWaitSeconds}) async {
+  // While a response is in flight the next login can already be using this
+  // ledger. A late refusal belongs only to the original account.
+  RecordingWaitDeferrals _forOwner(String owner) {
+    final prefs = _prefs;
+    final target = prefs == null || owner == prefs.uid ? this : RecordingWaitDeferrals(_now, persist: true);
+    target._loadOwner(owner);
+    return target;
+  }
+
+  /// Persist a refusal and any available proof in one write. Never reopen the
+  /// file here. A missed digest or a prior permanent refusal keeps the park.
+  Future<void> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
+    if (keys.isEmpty) return;
+    final target = _forOwner(owner);
+    final now = _now().millisecondsSinceEpoch;
+    for (final key in keys) {
+      final id = _storageKey(key);
+      if (fingerprints == null) target._accountHolds.remove(id);
+      if (target._waits[id]?.deadlineMs == _parked) continue;
+      target._daily.remove(id);
+      target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
+      if (fingerprints?[key] case final fingerprint?) {
+        target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
+      }
+    }
+    target._recomputeMaxDeadline();
+    await target._save();
+  }
+
+  /// Only a fresh refusal after 72 hours parks a file. Time spent offline
+  /// alone must never strand a WAL. While [WalTemporary503Retry] is on, a late
+  /// 503 moves the file to the daily retry instead: the phone can hold the only
+  /// copy. [park] always parks. A group hold never parks unsent siblings.
+  Future<void> defer(Set<String> keys, int? retryAfterSeconds,
+      {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
     if (keys.isEmpty) return;
     _loadOwner();
+    // Once every submitted file is on a daily probe, renewing the shared
+    // deadline would let the first batch starve the rest of the recording.
+    final dailyProbe = _daily.isNotEmpty &&
+        keys.any((key) => key.startsWith('wal:')) &&
+        keys.every((key) => key.startsWith('group:') || _daily.contains(_storageKey(key)));
     final now = _now().millisecondsSinceEpoch;
-    _waits.removeWhere((_, wait) => !_validDeadline(wait.deadlineMs, wait.baseSeconds, now));
-    final seconds = recordingWaitSeconds ?? retryAfterSeconds;
-    final hintLimit = recordingWaitSeconds != null ? maxServerWaitSeconds : _maxLocalWaitSeconds;
-    final hint = (seconds == null || seconds <= 0) ? defaultWaitSeconds : min(seconds, hintLimit);
-    final storageKeys = keys.map(_storageKey).toList();
-    final previousBase = storageKeys.fold(0, (base, key) => max(base, _waits[key]?.baseSeconds ?? 0));
-    final base = max(hint, min(_maxBaseSeconds, previousBase * 2));
-    // A long server hint is already above the local backoff and jitter window.
-    final jitter = min(max(_maxLocalWaitSeconds, hint) - base, max(1, base ~/ 4));
-    final deadline = now + (base + _random.nextInt(jitter + 1)) * 1000;
-    for (final key in storageKeys) {
-      _waits[key] = (deadlineMs: deadline, baseSeconds: base);
+    final seconds = max(retryAfterSeconds ?? 0, recordingWaitSeconds ?? 0);
+    final hint = seconds <= 0 ? defaultWaitSeconds : min(seconds, _maxBaseSeconds);
+    final retry503 = WalTemporary503Retry.enabled;
+    var expired503 = 0;
+    for (final key in keys) {
+      if (dailyProbe && key.startsWith('group:')) continue;
+      final id = _storageKey(key);
+      final previous = _waits[id];
+      if (previous != null && previous.deadlineMs == _parked) {
+        final hold = _accountHolds[id];
+        if (hold == null) continue;
+        if (park && !allowDailyRetry) {
+          // A permanent refusal revokes the exception, never the park.
+          _accountHolds.remove(id);
+        } else {
+          // A generic 409 adds daily pacing to the permission check. A 503
+          // cannot convert that check into an unconditional upload either.
+          final delay = park || previous.baseSeconds == _maxBaseSeconds ? _maxBaseSeconds : hint;
+          _waits[id] = (deadlineMs: _parked, baseSeconds: delay, firstMs: previous.firstMs);
+          _accountHolds[id] = (fingerprint: hold.fingerprint, nextMs: max(hold.nextMs, now + delay * 1000));
+        }
+        continue;
+      }
+      final first = min(now, previous?.firstMs ?? now);
+      final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
+      // A temporary 503 on a probe must not turn its old firstMs into a
+      // permanent refusal. Explicit privacy and BYOK parks still win.
+      if (terminal && !park && !allowDailyRetry && !_daily.contains(id)) expired503++;
+      if ((terminal && (allowDailyRetry || (retry503 && !park))) || (!park && _daily.contains(id))) {
+        _daily.add(id);
+        _waits[id] = (deadlineMs: now + _maxBaseSeconds * 1000, baseSeconds: _maxBaseSeconds, firstMs: first);
+        continue;
+      }
+      _daily.remove(id);
+      final base = min(_maxBaseSeconds, max(hint, (previous?.baseSeconds ?? 0) * 2));
+      final jitter = base >= maxServerWaitSeconds ? 0 : min(_maxBaseSeconds - base, base ~/ 4);
+      _waits[id] = (
+        deadlineMs: terminal ? _parked : now + (base + _random.nextInt(jitter + 1)) * 1000,
+        baseSeconds: base,
+        firstMs: first,
+      );
     }
     _recomputeMaxDeadline();
     await _save();
+    if (expired503 > 0) onExpired503?.call(expired503, parked: !retry503);
   }
 
   Future<void> clear(Set<String> keys) async {
@@ -84,7 +221,10 @@ class RecordingWaitDeferrals {
     if (_waits.isEmpty) return;
     var changed = false;
     for (final key in keys) {
-      if (_waits.remove(_storageKey(key)) != null) changed = true;
+      final id = _storageKey(key);
+      _daily.remove(id);
+      _accountHolds.remove(id);
+      if (_waits.remove(id) != null) changed = true;
     }
     if (changed) {
       _recomputeMaxDeadline();
@@ -98,39 +238,64 @@ class RecordingWaitDeferrals {
       if (wait.deadlineMs > maxDeadline) maxDeadline = wait.deadlineMs;
     }
     _maxDeadlineMs = maxDeadline;
+    _hasParked = _waits.values.any((wait) => wait.deadlineMs == _parked);
   }
 
-  bool _validDeadline(int deadline, int base, int now) =>
-      deadline >= now - _streakRetention.inMilliseconds && deadline - now <= max(_maxLocalWaitSeconds, base) * 1000;
+  String _ownerKey(String owner) => '$_prefKey.${_storageKey(owner)}';
 
-  void _loadOwner() {
+  void _loadOwner([String? requestedOwner]) {
     final prefs = _prefs;
     if (prefs == null) return;
-    final owner = prefs.uid;
-    if (_owner == owner) return;
+    final owner = requestedOwner ?? prefs.uid;
+    if (_owner == owner && _ownerSession == prefs.accountSession) return;
+    _ownerSession = prefs.accountSession;
     _owner = owner;
+    _revision++;
+    _enabledOwner = null;
+    _accountHolds.clear();
     _waits.clear();
+    _daily.clear();
     _maxDeadlineMs = 0;
+    _hasParked = false;
     if (owner.isEmpty) return;
-    final raw = prefs.getString(_prefKey);
+    final saved = prefs.getString(_ownerKey(owner));
+    final raw = saved.isEmpty ? prefs.getString(_prefKey) : saved;
     if (raw.isEmpty) return;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map || decoded['owner'] != owner) return;
+      if (decoded is! Map) return;
+      if (decoded.containsKey('owner') ? decoded['owner'] != owner : decoded['ownerHash'] != _storageKey(owner)) return;
       final waits = decoded['waits'];
       if (waits is! Map<String, dynamic>) return;
       final now = _now().millisecondsSinceEpoch;
       for (final entry in waits.entries) {
         final value = entry.value;
-        if (value is List && value.length == 2 && value[0] is int && value[1] is int) {
+        if (value is List && (value.length == 2 || value.length == 3) && value.every((v) => v is int)) {
           final deadline = value[0] as int;
           final base = value[1] as int;
-          if (base > 0 && base <= maxServerWaitSeconds && _validDeadline(deadline, base, now)) {
-            _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base);
+          final first = value.length == 3 ? value[2] as int : now;
+          if (base > 0 &&
+              base <= _maxBaseSeconds &&
+              (deadline == _parked ||
+                  first > 0 && first <= now && deadline > 0 && deadline - now <= _maxBaseSeconds * 1000)) {
+            _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base, firstMs: first);
+            if (deadline == _parked) _hasParked = true;
             if (deadline > _maxDeadlineMs) _maxDeadlineMs = deadline;
           }
         }
       }
+      final holds = decoded['accountDisabled'];
+      if (holds is Map<String, dynamic>) {
+        for (final entry in holds.entries) {
+          if (_waits[entry.key]?.deadlineMs != _parked) continue;
+          if (entry.value case [String fingerprint, int nextMs]
+              when nextMs >= 0 && RegExp(r'^[a-f0-9]{64}$').hasMatch(fingerprint)) {
+            _accountHolds[entry.key] = (fingerprint: fingerprint, nextMs: nextMs);
+          }
+        }
+      }
+      final daily = decoded['daily'];
+      if (daily is List) _daily.addAll(daily.whereType<String>().where(_waits.containsKey));
     } on FormatException {
       // Corrupt pacing metadata expires independently of the audio ledger.
     }
@@ -142,11 +307,17 @@ class RecordingWaitDeferrals {
     if (prefs == null || owner == null || owner.isEmpty) return;
     try {
       await prefs.saveString(
-        _prefKey,
+        _ownerKey(owner),
         jsonEncode({
-          'owner': owner,
+          if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
+          if (_daily.isNotEmpty) 'daily': _daily.toList(),
+          if (_accountHolds.isNotEmpty)
+            'accountDisabled': {
+              for (final entry in _accountHolds.entries) entry.key: [entry.value.fingerprint, entry.value.nextMs],
+            },
           'waits': {
-            for (final entry in _waits.entries) entry.key: [entry.value.deadlineMs, entry.value.baseSeconds]
+            for (final entry in _waits.entries)
+              entry.key: [entry.value.deadlineMs, entry.value.baseSeconds, entry.value.firstMs]
           },
         }),
       );

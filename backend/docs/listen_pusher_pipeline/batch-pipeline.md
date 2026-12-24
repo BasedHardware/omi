@@ -4,11 +4,9 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Dev GPU feed replay
 
-The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends
-one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
-The worker calls `process_batch` once per flight and returns dispositions in
-request order. The model window limit remains independent of the flight size.
-This replay does not change production admission or serving configuration.
+The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
+The worker calls `process_batch` once per flight, returning dispositions in request order. Flight size does not affect the model window limit.
+Replay preserves production admission and serving settings.
 
 ## Batch final pass binding
 
@@ -19,32 +17,30 @@ share one conversation/unit-membership obligation; direct terminal settlement
 follows canonical persistence. Live or closed claims permit manual overlays but
 no second automatic pass. See the [serving and rollback contract](../runbooks/batch-conversation-speakers.md#rollback-on-every-serving-runtime).
 
-Prerecorded Modulate STT/LID and Parakeet v1/v2 POST boundaries count attempted
-audio payload bytes in `omi_prerecorded_vendor_payload_bytes_total` with fixed
-provider/endpoint labels. Retries count each attempt; breaker refusals count none.
-No audio, URL, user or job identity enters the metric. The two routine STT
-`*_prerecorded_from_bytes bytes_len` breadcrumbs are DEBUG; errors and existing
-outcome metrics remain unchanged. See [sync egress attribution](../runbooks/sync-egress-attribution.md).
+Prerecorded Modulate STT/LID and Parakeet v1/v2 POSTs count attempted audio bytes
+in `omi_prerecorded_vendor_payload_bytes_total` by fixed provider/endpoint.
+Each retry counts. Breaker refusals add nothing. The metric excludes audio, URLs
+and user/job IDs. Both routine STT `*_prerecorded_from_bytes bytes_len` logs use
+DEBUG. Errors and outcome metrics are unchanged. See [sync egress attribution](../runbooks/sync-egress-attribution.md).
 
 ## Pre-recorded Modulate credit-refusal failover
 
-`PRERECORDED_SONIOX_FAILOVER_ENABLED` defaults to `true` and is explicitly declared
-on every pre-recorded runtime co-host. Only a typed Modulate credit/quota refusal
-or an open Modulate breaker retries the same WAV once through the existing Soniox
-batch client. Soniox must accept the resolved language hint (or `multi` auto-detection)
-and its positive duration must not exceed two hours. Empty transcripts, client or
-validation errors, plain rate limits, other transient errors, and timeouts of a
-posted request whose billing state is unknown keep the original Modulate behavior.
-A Soniox 429 returns the original Modulate failure class without another provider
-loop. Successful fallback reports `provider=modulate,to=soniox,outcome=recovered`;
+`PRERECORDED_SONIOX_FAILOVER_ENABLED` defaults to `true` and is explicit on every
+pre-recorded runtime co-host. Only a typed Modulate credit/quota refusal or open
+Modulate breaker triggers one retry of the same WAV via the Soniox batch client.
+Soniox must support the resolved language hint (or `multi` auto-detection).
+Audio duration must be positive and at most two hours. Modulate behavior is unchanged
+for empty transcripts, client or validation errors, plain rate limits, other transient
+errors and POST timeouts with unknown billing state. A Soniox 429 returns the original
+Modulate failure class without further failover. Successful fallback reports `provider=modulate,to=soniox,outcome=recovered`;
 failure reports `exhausted`; both use `component=stt_prerecorded` with the bounded
 `provider_budget_exhausted` or `circuit_open` reason. Soniox audio seconds
 use `omi_prerecorded_vendor_audio_seconds_total{provider=soniox}`.
 
-Held-piece recovery and prompt-verification coordinators retain their existing single-provider attempt budgets. A prior failed Modulate POST suppresses cross-vendor failover even if a later retry receives a credit refusal. Direct authentication/client refusals do not fail over; a request refused locally by an open breaker can fail over as specified.
+Held-piece recovery and prompt-verification coordinators keep their single-provider attempt budgets. A failed Modulate POST blocks failover even after a later credit refusal. Direct auth/client refusals block failover, but local open-breaker refusals allow it as above.
 
-Rollback sets `PRERECORDED_SONIOX_FAILOVER_ENABLED=false` everywhere it is declared.
-No Deepgram route or ordinary `soniox` pre-recorded model token is added.
+Roll back with `PRERECORDED_SONIOX_FAILOVER_ENABLED=false` on all co-hosts.
+This adds no Deepgram route or ordinary `soniox` pre-recorded model token.
 
 ### Flagged shared batch diarization
 
@@ -58,10 +54,10 @@ acceptance gates and rollback: [batch cohort ramp](../diarizer-batch-cohort.md).
 
 `TRANSCRIPTION_FINAL_PASS_DIARIZER=legacy` preserves the current shadow and sync
 paths. `pyannote_shadow` admits the private `transcription-final-pass` cohort or
-`TRANSCRIPTION_FINAL_PASS_PERCENT`. The former UID env list remains a migration
+`TRANSCRIPTION_FINAL_PASS_PERCENT`. The old UID env list is a migration
 fallback only. `TRANSCRIPTION_FINAL_PASS_BACKEND` selects
 `pyannote` (default), `legacy_ahc`, or the contract-compatible `nemotron` HTTP
-adapter. The latter requires its own serving endpoint and qualification.
+adapter. Nemotron needs its own serving endpoint and qualification.
 
 The shadow worker retains the already decoded registered PCM with exact silence
 padding between capture chunks; it sends no second storage download. Anonymous
@@ -75,7 +71,7 @@ public provenance uses `speaker_label_provenance.project_source`.
 
 A sufficiently covered AHC result containing exactly one evidenced voice skips
 pyannote and uses the same assignment/naming stage. Missing/partial evidence never
-qualifies for this shortcut. V1 comparisons remain in `transcription_shadow_results/v1`;
+qualifies for this shortcut. Old shadow V1 comparisons remain in `transcription_shadow_results/v1`;
 v2 scalar outcomes/comparisons are separate. No private text or vectors enter metrics.
 
 `TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` independently gates sync/WAL cutover.
@@ -146,9 +142,17 @@ Under `go` and `to_python`, only native results may append to the Python log.
 Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
 Python admission and merge wait for sealed handback to complete.
 
-Only eligible listed protected owners with `GO_BATCH_NATIVE_RECORD_ROUTE=on`
-may submit native audio to Go. The claim rechecks the epoch, reservation and
-sealed revision before writing the fence and token. Ambiguous replies retain Go custody.
+Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`.
+`GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures in the external sync bucket.
+Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh.
+`GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED=false` disables this wait. Neither path may use an expired grant.
+With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
+The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
+Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
+Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing token transactions. Native publication and summary recheck the conversation. Finish, GPU grants and summary dispatch share the Postgres retention fence. Storage may still accept audio between checks.
+
+Late uploads keep receipts. Python rechecks retention through dispatch and projection.
+[Drain before tagging](../runbooks/retain-closed-captures.md#python-dispatch-drain).
 
 ### Batch projection summary custody
 
@@ -186,6 +190,8 @@ for the failure, read boundary and verification. No historical enrollment or
 runtime activation is implied by this contract.
 
 ### Dormant batch pull protocol
+
+`BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` (restart-only, default true) runs only Go GPU flights: [activation and rollback](changes/2026-12-17-go-only-gpu-worker.md).
 
 [Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off
 pull queue with 64 owner-hash scheduler shards and per-owner ordered result log.
@@ -300,6 +306,10 @@ transport failure keeps the upload retryable. Native record custody is unchanged
 Vendor speech evidence ends at the decoded WAV duration, before the minimum
 speech check.
 
+HTTP 422 adds an optional, fixed `X-Omi-Session-Rejection-Detail` for
+[diagnostics](changes/2026-12-19-go-session-422.md). Sync still returns 503
+with `Retry-After: 30`.
+
 For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
 flight admission. Every enforced ASR microbatch and recovery dispatch uses
 `POST /internal/batch/compute/recheck` with the same lease identity. A missing
@@ -360,7 +370,7 @@ omit private UID keys so live env survives a merge; Helm keeps every legacy
 allowlist until a separate removal PR after live seed and verification.
 OIDC sync tasks and delayed inline sync work await the first/expired cohort read
 before selecting lineage routing. Dream pass and model-turn admission, pusher
-shadow finalization, mobile batch renewals and
+shadow finalization and
 live-demand handovers also warm membership before deciding; warm checks make
 zero reads. Live audio archive snapshots each phase decision for an admitted connection
 to avoid packet gaps at cache expiry; cohort changes apply to that archive
@@ -549,19 +559,12 @@ best-effort cleanup and may persist to documented 30-day expiry after a crash.
 `config/prerecorded_stt.py` owns the Soniox model/key requirement shared by
 runtime and deployment validation. The CPU recovery audience requires a bound
 `SONIOX_API_KEY` when this path is enabled. A missing key refuses before the
-independent claim; it cannot consume that attempt. David approved the existing
-secret's production backend-integration binding (lead ruling ce5485), included
-here; dev remains unbound. Op1 verifies the live binding and accessor permission
-before deployment. Any needed IAM grant requires separate approval. Both
+independent claim; it cannot consume that attempt. Both
 dev/prod CPU recovery manifests and code remain off under ruling 404ca5.
 The worker chart also pins `worker.independentLanguageRecoveryEnabled=false`,
 keeping the separately deployed reader aligned. The approved config change must
 align both controls; no new Soniox credential is exposed to the GPU worker.
-The rollout lead owns a 2026-10-26 morning review, then op1 uses an exact-ID
-one-unit canary, verifies recovered words or evidenced hold and clean T1/T2/T4,
-and expands the approved ten-unit prefix only after lead approval. Keep batch
-admission at its approved percentage until the existing ramp gates clear;
-report an unactivated path at the morning review rather than silently deferring it.
+Approval and canary plan: [rollout note](changes/2026-12-18-independent-language-recovery-rollout.md).
 
 The serving coordinator awaits Soniox requests and polling outside the shared
 sync executor, using the shared async STT client and releasing its semaphore
@@ -605,7 +608,9 @@ transaction work; it does not limit positions searched within an owner. The
 labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
 head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
-names a parked owner. Unit ceilings compare at frame resolution: admitted record
+names a parked owner. Exception (SCA-9622): a head refused only because a cloud-sync-on owner deleted its conversation
+is retired as `privacy_blocked` after the pull commits (`omi_batch_pipeline_head_purged_total{reason="conversation_deleted"}`);
+its unit still passes its own privacy and pool checks before any lease (PL-322). Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
 Strict ordered merge remains authoritative; compute remains concurrent per owner.
@@ -618,19 +623,19 @@ frees the slot and retries the durable receipt on a later sweep. All siblings st
 ready receipts before atomic usage/content/client completion. Both controls
 are independent of new admission; rollback reuses the same queues and receipts.
 See [projection tail controls](../batch-pipeline-serving.md#dark-projection-tail-controls)
-for restart, privacy, ordering and p95 qualification limits. This changes no
-client wire fields or live STT ownership rules.
+for restart, privacy, ordering and p95 limits. Client fields and live STT ownership stay unchanged.
 
+### Provider STT recovery wakes
+
+Once the six-hour job sweep repairs a `provider_running` row, both sweeps retry with distinct task names and one token. Deferral or lease expiry rotates it. Set `BATCH_PROVIDER_RUNNING_STABLE_WAKE_ENABLED=false` to rotate on every repair.
 
 ### Paid quarantine recovery request lifetime
 
-Each serving sweep attempts up to `BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE`
-candidates across cohorts (default 16, supported range 1–64; malformed values
-use 16). Held rows and dispatch errors consume the same budget. The global
-query cursor and rotating allowlisted cohorts keep later work discoverable.
-Set the value to 1 to restore the former all-admitted dispatch rate. This only
-changes discovery throughput: `RecoveryStore.start` still fences paid intent,
-and ordered merge still owns per-owner result order.
+Each sweep attempts up to `BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE` candidates across cohorts
+(1–64, default 16 even for malformed input). Held rows and dispatch errors count against the budget.
+The global query cursor and rotating allowlisted cohorts keep later work discoverable.
+Set the batch size to 1 to restore the former all-admitted dispatch rate. `RecoveryStore.start` still fences paid intent
+and ordered merge controls per-owner result order.
 
 A quarantined unit with recovery state `held`, `prepared`, or `running` polls
 as `processing` with `poll_after_ms: 3000`, including during admission rollback.
@@ -650,7 +655,7 @@ intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
 The maintenance leader can also hand recently admitted, still-held units to the same recovery path
-oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`), except a language-guarded unit with no recovery attempt, a recovery-enabled policy and staged input that still exists (#27930), which it dispatches, since language recovery is still its path (#28410). `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED` (default off) with `_OWNERS` (uids or `*`) or `_UNITS` returns such parked units to `quarantined`/`held` with a fresh held deadline, one eighth of a dispatch pass at a time; see [language recovery](../runbooks/batch-language-recovery.md#parked-never-attempted-units). `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
 
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
@@ -1059,15 +1064,6 @@ stay clean; see the change note for the complete ramp and rollback. Lease
 urgency alone does not establish a two-hour
 transcript/projection/composition outcome.
 
-### Batch vendor VAD slicing
-
-`BATCH_VENDOR_VAD_SLICING_ENABLED` defaults on. Set it to `0` to send full PCM on new attempts.
-Only ordinary `unsupported_language` Soniox and Modulate units longer than five seconds use
-the union of strict speech spans padded by 4,000 samples per side at 16 kHz. The existing
-speech floor still runs first. The encrypted result keeps original clocks and acoustic evidence.
-`provider_intent.attempt_vad.sent` records sliced seconds for settlement, including redelivery.
-An absent field means the original duration for a vendor call. Local skips remain unbilled.
-
 ### Batch vendor overflow priorities
 
 Since 2026-11-30 (SCA-5986) overflow follows one rule for every stamped recording: inside the
@@ -1090,9 +1086,6 @@ backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half
 | `max_in_flight`, Modulate | 16 | 64 |
 | `max_in_flight`, Soniox | 6 | 20 |
 
-The production values are set on backend-sync, backend-sync-backfill and backend-integration
-and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
-Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
-keeps it. See the
-[change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
-See the [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
+Production values on backend-sync, backend-sync-backfill and backend-integration are pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+Existing units keep the due time calculated at admission from the enter seconds. See the [change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
+The [capacity runbook](../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full) covers saturation.

@@ -12,7 +12,9 @@ privacy fences. Only an ordinary upload with ready storage, dark legacy
 policy and all three cohort checks can claim a Python owner. The new
 `to_go` epoch admits Go while preserving Python drain rights. Intake never
 declares the legacy drain complete. It rechecks the pin before staging and
-after admission. A parked `to_python` owner resumes even after the ramp
+after admission. The percentage applies only to the first move to Go. The pause document
+`rollout_cohorts/go-batch-intake` is read in the same fenced transaction, so absent or
+malformed refuses before staging and again at the recheck. A parked `to_python` owner resumes even after the ramp
 increases. The final empty page alone reopens Python.
 
 The queue's tenant barrier, per-content subject lock and session privacy lock
@@ -31,7 +33,7 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
   decoder failure, clock overlap, padding and silence.
 * sessionstore TestPinCohort and TestOriginalOrder pin the ramp and deterministic packing.
 * cmd/apid TestSyncUploadEnrollConcurrent, TestSyncUploadEnrollFences and
-  TestSyncUploadResumeSealedHandback exercise ownership through HTTP.
+  TestSyncUploadEnrolledOwnerIgnoresPercentButHonorsPause exercise ownership through HTTP.
 * cmd/apid TestSyncUploadRecorded, TestSyncUploadRefusals and
   TestSyncUploadConcurrentAndPartial run multipart requests through Firestore
   and Postgres. Regenerate the synthetic recording from backend with the
@@ -39,6 +41,43 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
   `PYTHONPATH=. PROVIDER_MODE=offline OMI_ENV_STAGE=offline .venv/bin/python ../backend-go/internal/adapters/syncintake/testdata/record.py`.
 * sessionprivacy TestOriginalRollbackAndPurge checks shared generations,
   ambiguous commits and conversation deletion.
+
+## Firestore read budget
+
+Each authority walk reads the deletion marker, owner pin, privacy
+document, prior Python content receipt and account, plus a tombstone and row
+per target hop. Submit walks only under the SQL privacy lock, the tenant
+erasure barrier and the content lock it holds until admission:
+
+1. Before any byte is staged, with the upload policy (fair use, backfill
+   cap). Preflight answers only the configured pauses, so no read taken
+   before these barriers can admit a WAL. A handback owner is resumed after
+   Submit releases them; a first upload decodes, enrolls and reads again.
+2. After every decoded chunk is staged and immediately before SQL admission.
+   It must return the same epoch, privacy generation, handback, language and
+   target, or the request discards every generation it created. Admission
+   reserves against this read's plan, with no second account read.
+
+A replay reads once, before its receipt lookup. No walk follows the SQL
+commit: it could change only the reply, never custody. A revocation after
+read 2 waits on the shared privacy lock and then retires or purges the
+committed rows, exactly as one landing after the reply would. No result is
+cached across requests.
+
+For a new one-target upload, the walks take 16 reads, down from 34; an exact
+replay takes 8, down from 24. Record discovery adds two reads first. A
+no-target upload with the open gate takes 12 and 6. The ordinary POST wave
+reads the stage ramp once per request under the barriers. A rollout change
+applies to the next request, including an exact retry. Both walks still
+check the owner and custody documents. With a cold deletion gate this costs
+12 reads on admission and 7 on replay (TestUploadWaveColdGateBudget).
+Other paths read the ramp on both walks. No path writes to Firestore. cmd/apid
+TestSyncUploadFirestoreBudget counts these reads on the emulator.
+TestSyncUploadPreStagingFence revokes custody between Preflight and Submit
+and requires that no byte is staged. TestSyncUploadPreAdmissionFence revokes
+it while the original or the decoded chunks are staged and requires that
+nothing commits. TestSyncUploadPlanAtAdmission ends a paid period during
+chunk staging and requires a free-allowance reservation.
 
 The conversation fence walks server-owned merge redirects and checks each
 deletion tombstone in the same snapshot. Missing account policy fields use
@@ -93,3 +132,23 @@ fill, source-position or packet proof, retained formats requiring an
 unsupported decoder, and legacy ownership changes. No routing is enabled
 here. Record artifact reads require BUCKET_BATCH_PIPELINE and a matching
 encrypted, generation-pinned reference.
+
+## Phone retry after a missing GPU upload
+
+Deploy the worker, status readers and apid before enabling retries. Require
+the second transcriber on every worker and apid. The independent document
+`rollout_cohorts/phone-upload-retry` defaults closed. Require schema_version
+1, environment prod, open true, percent 0 for QA, qa_owner_sha256 set to one
+QA UID digest and chunks_per_minute between 1 and 128 per apid process.
+Account for all replicas before increasing the stable owner percentage.
+Set open false to stop repairs. Keep readers upgraded while accepted work
+drains. Leave the global ramp and intake control unchanged.
+
+Only the original owner and exact committed upload can repair a missing
+unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,
+changed privacy or epoch, and any previous handover. A fresh generation must
+read back byte for byte. Keep the same receipt and send only failed chunks
+through the existing second transcriber. A queued response keeps the phone
+copy. An empty retry result cannot report completion. Check
+`TestIncidentReplay` and `TestMissingRetry*` with the local emulators.
+Verify a full and partial failure on a QA phone before a wider rollout.

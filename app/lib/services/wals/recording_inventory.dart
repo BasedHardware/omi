@@ -13,6 +13,7 @@ import 'package:path/path.dart' as path;
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/services/wals/capture_committed_journal.dart';
+import 'package:omi/services/wals/legacy_ring_receipts.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/batch_recording.dart';
 
@@ -250,25 +251,43 @@ class RecordingCensusCancelled implements Exception {
   String toString() => 'RecordingCensusCancelled';
 }
 
-/// Stops a paced census worker when its owner leaves the foreground. The worker
-/// paces with synchronous sleeps, so it cannot receive port messages; it polls
-/// one native word that both isolates can read. Dispose only after the census
-/// future settles: the worker reads the word only until then.
+/// Stops a paced census worker when its owner leaves the foreground, and holds
+/// it while the user touches the screen. The worker paces with synchronous
+/// sleeps, so it cannot receive port messages; it polls native words that both
+/// isolates can read. Dispose only after the census future settles: the worker
+/// reads the words only until then.
 class RecordingCensusCancellation {
-  RecordingCensusCancellation() : _flag = calloc<Int32>();
+  RecordingCensusCancellation()
+      : _flag = calloc<Int32>(),
+        _holdUntil = calloc<Int64>();
 
   Pointer<Int32>? _flag;
+  Pointer<Int64>? _holdUntil;
 
   bool get isCancelled => (_flag?.value ?? 0) != 0;
 
   void cancel() => _flag?.value = 1;
 
+  /// Pauses the worker at its next checkpoint until [until] (wall clock). The
+  /// census stats every file and allocates for each one: run alongside a
+  /// scroll it competes for the disk, the CPU and the isolate group's GC. A
+  /// pause only delays the census, whose result is rechecked at every commit.
+  void holdUntil(DateTime until) {
+    final hold = _holdUntil;
+    if (hold != null && until.millisecondsSinceEpoch > hold.value) hold.value = until.millisecondsSinceEpoch;
+  }
+
   void dispose() {
-    final flag = _flag;
+    final flag = _flag, hold = _holdUntil;
     _flag = null;
+    _holdUntil = null;
     if (flag != null) calloc.free(flag);
+    if (hold != null) calloc.free(hold);
   }
 }
+
+/// Longest a census worker sleeps per hold check, so cancellation stays prompt.
+const _censusHoldPoll = Duration(milliseconds: 100);
 
 /// Async metadata reads never acquire the WAL writer/custody locks. JSON decode
 /// and all large correlation/aggregation run off the UI isolate. Never call the
@@ -293,6 +312,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
   // enough to outlive the foreground. The unbounded path is tests/diagnostics.
   if (cancellation?.isCancelled ?? false) throw const RecordingCensusCancelled();
   final cancelAddress = bounded ? cancellation?._flag?.address : null;
+  final holdAddress = bounded ? cancellation?._holdUntil?.address : null;
   Future<RecordingOrphanCensus> scan() => _captureRecordingCensus(
       documents: documents,
       memoryBuckets: memoryBuckets,
@@ -307,7 +327,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
       freeBytes: freeBytes,
       statForTesting: statForTesting,
       dryRunObservation: dryRunObservation,
-      pace: bounded ? _CensusPacer(cancelAddress: cancelAddress) : null);
+      pace: bounded ? _CensusPacer(cancelAddress: cancelAddress, holdAddress: holdAddress) : null);
   if (!bounded) return scan();
   // One private worker owns the directory stream, metadata and frame scratch.
   // Isolate.run transfers the final result when the worker exits.
@@ -315,11 +335,22 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
 }
 
 class _CensusPacer {
-  _CensusPacer({int? cancelAddress})
-      : _cancel = cancelAddress == null ? null : Pointer<Int32>.fromAddress(cancelAddress);
+  _CensusPacer({int? cancelAddress, int? holdAddress})
+      : _cancel = cancelAddress == null ? null : Pointer<Int32>.fromAddress(cancelAddress),
+        _hold = holdAddress == null ? null : Pointer<Int64>.fromAddress(holdAddress);
 
   final _active = Stopwatch()..start();
   final Pointer<Int32>? _cancel;
+  final Pointer<Int64>? _hold;
+
+  /// How long until the owner's hold lapses (zero when not held).
+  Duration _held() {
+    final hold = _hold;
+    if (hold == null) return Duration.zero;
+    final left = hold.value - DateTime.now().millisecondsSinceEpoch;
+    if (left <= 0) return Duration.zero;
+    return Duration(milliseconds: min(left, _censusHoldPoll.inMilliseconds));
+  }
 
   /// Every phase (walk, decode, classify, allocation probe) passes through a
   /// checkpoint, so a backgrounded owner stops the worker within one interval.
@@ -334,6 +365,11 @@ class _CensusPacer {
   // sleep only runs on the private census worker, never the caller's isolate.
   void checkpoint() {
     throwIfCancelled();
+    for (var wait = _held(); wait > Duration.zero; wait = _held()) {
+      sleep(wait);
+      throwIfCancelled();
+      _active.reset();
+    }
     if (_active.elapsedMilliseconds < 8) return;
     sleep(_active.elapsed * 3);
     _active.reset();
@@ -343,6 +379,10 @@ class _CensusPacer {
   Future<void> yieldBatch() async {
     throwIfCancelled();
     await Future<void>.delayed(_active.elapsed * 3);
+    for (var wait = _held(); wait > Duration.zero; wait = _held()) {
+      await Future<void>.delayed(wait);
+      throwIfCancelled();
+    }
     _active.reset();
     throwIfCancelled();
   }
@@ -406,6 +446,10 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     }
   }
 
+  const ringSources = {
+    'pendant_ring_custody': 'ring_custody',
+    'pendant_ring_custody.quarantine': 'ring_quarantine',
+  };
   for (var i = 0; i < roots.length; i++) {
     final files = <File>[];
     Future<void> reduce(List<File> batch) async {
@@ -424,7 +468,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           continue;
         }
         final name = path.basename(entry.path);
-        final kind = path.basename(path.dirname(entry.path)) == 'pendant_ring_custody' ? 'ring_custody' : _kind(name);
+        final kind = ringSources[path.basename(path.dirname(entry.path))] ?? _kind(name);
         final key = path.normalize(entry.path);
         final modified = stat.modified.microsecondsSinceEpoch, changed = stat.changed.microsecondsSinceEpoch;
         final value = kind == null
@@ -457,7 +501,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           continue;
         }
         if (entry is File && addToBatch(entry)) await drainBatch();
-        if (entry is Directory && path.basename(entry.path) == 'pendant_ring_custody') {
+        if (entry is Directory && ringSources.containsKey(path.basename(entry.path))) {
           await stamp(entry);
           await for (final receipt in entry.list(followLinks: false)) {
             if (receipt is File) {
@@ -577,6 +621,10 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           receiptScanErrors++;
         }
         result = _Decoded([], null);
+      } else if (meta.kind == 'ring_quarantine') {
+        // A torn record may be the only reference to audio. Fence the archive
+        // and withhold reclaim without interpreting any bytes as custody proof.
+        result = _Decoded([], 'unresolved_quarantine');
       } else if (meta.kind == 'sqlite_companion') {
         // Stamp only. A WAL-mode commit can change just the -wal file.
         result = _Decoded([], null);

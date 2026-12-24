@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from config import reliability_experiments
 from diarizer import batch_pipeline_phrase_boost as pb
 from diarizer.batch_pipeline_models import ParakeetWords
 from tests.unit.test_batch_admission_stage_metric_is_scraped import (
@@ -24,8 +25,11 @@ from tests.unit.test_batch_pipeline_phrase_boost import FakeBiasingASR, armed
 from tests.unit.test_batch_pipeline_worker import item, setup_worker
 from utils.batch_pipeline import admission, admission_vocabulary as av, compute_client
 from utils.batch_pipeline.contracts import LeasedWork
+from utils import omi_flags, reliability_flags
 from utils.llm import known_spellings as ks
 from utils.llm.known_spellings import UserVocabulary
+
+COHORT = reliability_experiments.PARAKEET_PHRASE_BOOST_FLAG_KEY
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +37,22 @@ def _no_sink():  # pyright: ignore[reportUnusedFunction]
     compute_client.set_vocabulary_sink(None)
     yield
     compute_client.set_vocabulary_sink(None)
+
+
+@pytest.fixture(autouse=True)
+def rules(monkeypatch):
+    """The flag store rule over an in-memory snapshot; it admits everyone unless a test changes it."""
+    rules = {COHORT: omi_flags.FlagRule(COHORT, active=True, rollout_percentage=100)}
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, rules))
+    monkeypatch.setattr(
+        reliability_experiments, '_resolver', lambda key, uid: getattr(omi_flags.resolve(key, uid), 'enabled', False)
+    )
+    yield rules
+
+
+def no_reads(uid):
+    raise AssertionError('an owner outside the cohort must cost no read')
 
 
 class Clock:
@@ -43,8 +63,10 @@ class Clock:
         return self.now
 
 
-def cache(loader, clock=None):
-    return av.VocabularyCache(loader, executor=ThreadPoolExecutor(max_workers=av.MAX_INFLIGHT), clock=clock or Clock())
+def cache(loader, clock=None, **kwargs):
+    return av.VocabularyCache(
+        loader, executor=ThreadPoolExecutor(max_workers=av.MAX_INFLIGHT), clock=clock or Clock(), **kwargs
+    )
 
 
 # Server: bounded, cached and fail-open.
@@ -93,6 +115,100 @@ def test_a_degraded_source_read_is_never_cached_as_an_empty_vocabulary(monkeypat
     assert stored == {}
     # Through the cache: the owner is omitted (the worker keeps its last vocabulary), never sent empty.
     assert asyncio.run(cache(av.load).lookup(['owner-a'], budget=1.0)) == {}
+
+
+# Server: the owner cohort (rule batch_parakeet_phrase_boost) decides who gets phrases.
+
+EMPTY = {'hash': '', 'phrases': []}
+
+
+@pytest.mark.parametrize(
+    'rule',
+    [
+        None,  # No rule.
+        omi_flags.FlagRule(COHORT, active=False, rollout_percentage=100, allow_uids=frozenset({'owner-a'})),
+        omi_flags.FlagRule(COHORT, active=True, rollout_percentage=0),
+        omi_flags.FlagRule(COHORT, active=True, rollout_percentage=100, deny_uids=frozenset({'owner-a'})),
+    ],
+)
+def test_owner_outside_the_cohort_gets_the_empty_entry_and_costs_no_read(rules, rule):
+    rules.pop(COHORT)
+    if rule is not None:
+        rules[COHORT] = rule
+    before = av.VOCABULARY.labels('outside_cohort')._value.get()  # pyright: ignore[reportPrivateUsage]
+    assert asyncio.run(cache(no_reads).lookup(['owner-a'], budget=1.0)) == {'owner-a': EMPTY}
+    assert av.VOCABULARY.labels('outside_cohort')._value.get() == before + 1  # pyright: ignore[reportPrivateUsage]
+
+
+def test_outside_owners_get_the_empty_entry_even_past_the_deadline():
+    c = cache(no_reads, admits=lambda uid: uid == 'inside')
+    c.prefetch(['outside'])  # Admission's early prefetch starts no read either.
+    assert asyncio.run(c.lookup(['outside', 'inside'], budget=-1.0)) == {'outside': EMPTY}
+
+
+def test_an_unreadable_flag_store_reads_as_outside_the_cohort(monkeypatch):
+    def down():
+        raise RuntimeError('flag store unavailable')
+
+    monkeypatch.setattr(omi_flags, 'snapshot', down)
+    assert asyncio.run(cache(no_reads).lookup(['owner-a'], budget=1.0)) == {'owner-a': EMPTY}
+
+
+def test_a_cold_owner_on_the_event_loop_reads_as_outside_until_learned(monkeypatch):
+    monkeypatch.setattr(reliability_experiments, '_resolver', reliability_flags.admits)
+    monkeypatch.setattr(reliability_flags, '_submit', lambda uid: None)  # The background learn lands later.
+    reliability_flags.reset()
+    try:
+        c = cache(lambda uid: av.entry(['Vesper Line']))
+        assert asyncio.run(c.lookup(['owner-a'], budget=1.0)) == {'owner-a': EMPTY}  # Never inline, never boosted.
+        asyncio.run(reliability_flags.warm('owner-a', COHORT))
+        assert asyncio.run(c.lookup(['owner-a'], budget=1.0))['owner-a']['phrases'] == ['Vesper Line']
+    finally:
+        reliability_flags.reset()
+
+
+def test_allow_list_loads_only_the_named_owner(rules):
+    rules[COHORT] = omi_flags.FlagRule(COHORT, active=True, allow_uids=frozenset({'david'}))
+    loads = []
+
+    def loader(uid):
+        loads.append(uid)
+        return av.entry(['Vesper Line'])
+
+    got = asyncio.run(cache(loader).lookup(['david', 'someone-else'], budget=1.0))
+    assert got == {'david': av.entry(['Vesper Line']), 'someone-else': EMPTY}
+    assert loads == ['david']
+
+
+def test_percentage_cohort_is_the_stable_owner_bucket(rules):
+    rules[COHORT] = omi_flags.FlagRule(COHORT, active=True, rollout_percentage=10)
+    owners = [f'owner-{n}' for n in range(400)]
+    inside = {uid for uid in owners if omi_flags.rollout_hash(COHORT, uid) < 0.10}
+    assert 20 < len(inside) < 60  # About 10 %.
+    assert {uid for uid in owners if av.admitted(uid)} == inside
+
+
+def test_turning_the_cohort_off_clears_the_workers_phrases_while_another_owner_stays_boosted(rules):
+    rules[COHORT] = omi_flags.FlagRule(COHORT, active=True, allow_uids=frozenset({'o1', 'o2'}))
+    owners = pb.OwnerVocabularies(lambda vocabulary: None)
+    server = cache(lambda uid: av.entry([f'{uid} term']))  # Warm: the 60 s local cache still holds both.
+    compute_client.set_vocabulary_sink(owners.offer)
+
+    def call():
+        reply = {
+            'allowed': ['u1', 'u2'],
+            'retry_after': {},
+            'held_reason': {},
+            'vocabularies': asyncio.run(server.lookup(['o1', 'o2'], budget=1.0)),
+        }
+        client(reply)([lease('u1', 'o1'), lease('u2', 'o2')])
+
+    call()
+    assert owners.of('o1') is not None and owners.of('o2') is not None
+    rules[COHORT] = omi_flags.FlagRule(COHORT, active=True, allow_uids=frozenset({'o2'}))  # o1 leaves the cohort.
+    call()
+    assert owners.of('o1') is None  # The empty entry, not an omission: o1 decodes unboosted (bias id -1).
+    assert owners.of('o2') == pb.Vocabulary('o2', av.entry(['o2 term'])['hash'], ('o2 term',))
 
 
 def test_lookup_serves_cached_entries_until_the_ttl_then_reloads():

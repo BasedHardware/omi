@@ -80,7 +80,6 @@ class TestPromptCacheRetention:
             "utils/llm/clients.py": 1,
             "utils/llm/model_config.py": 2,
             "utils/llm/conversation_prompt_prefix.py": 1,
-            "utils/llm/proactive_notification.py": 1,
             "llm_gateway/gateway/executor.py": 2,
         }
         for rel, minimum in sites.items():

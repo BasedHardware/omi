@@ -2,11 +2,22 @@
 
 from typing import Any, Mapping, Optional, List
 from datetime import datetime
+from time import monotonic
+
+from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.retry import Retry
 from google.cloud.firestore_v1 import FieldFilter
 from fastapi import HTTPException
 
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.sync import bridge_pending
+
+# Leave room for the base aggregation and HTTP response within the 30s GET timeout.
+_FILTERED_SECONDS = 24.0
+_FILTERED_ROWS = 20_000
+_BUDGET_ERROR = 'Filtered conversation count exceeds scan budget'
+# The sync Firestore stream also consults this predicate on mid-stream failures.
+_NO_RETRY = Retry(predicate=lambda exc: False)
 
 HIDDEN_LAYER_FIELDS = (
     'discarded',
@@ -90,27 +101,48 @@ def count_hidden(
     matching = 0
     now = bridge_pending.current_time()
 
+    filtered = bool(
+        statuses or sources or categories or start_date or end_date or folder_id is not None or starred is not None
+    )
+    deadline = monotonic() + _FILTERED_SECONDS
+    remaining = _FILTERED_ROWS
+
+    def scan(query, *, limit=None, probe=False):
+        nonlocal remaining
+        if not filtered:
+            yield from (query.limit(1) if probe else query).stream()
+            return
+        # Charge every snapshot, including the probe and overlaps. One extra
+        # row distinguishes exact exhaustion from a truncated (wrong) count.
+        allowed = min(remaining, limit) if limit is not None else remaining
+        timeout = deadline - monotonic()
+        if timeout <= 0:
+            raise HTTPException(503, _BUDGET_ERROR)
+        try:
+            for doc in query.limit(1 if probe else allowed + 1).stream(timeout=timeout, retry=_NO_RETRY):
+                if allowed == 0 or monotonic() >= deadline:
+                    raise HTTPException(503, _BUDGET_ERROR)
+                remaining -= 1
+                allowed -= 1
+                yield doc
+        except DeadlineExceeded as exc:
+            raise HTTPException(503, _BUDGET_ERROR) from exc
+        if monotonic() >= deadline:
+            raise HTTPException(503, _BUDGET_ERROR)
+
     def count_layer(*fields):
         query = collection
         for field in fields:
             query = query.where(filter=FieldFilter(field, '==', True))
         if not include_discarded:
             query = query.where(filter=FieldFilter('discarded', '==', False))
-        filtered = bool(
-            statuses or sources or categories or start_date or end_date or folder_id is not None or starred is not None
-        )
         if filtered:
-            # Rare filtered counts inspect at most 10k matching-layer metadata rows.
-            # No optional-predicate composite indexes, no transcript decoding.
-            snapshots = list(
+            snapshots = scan(
                 query.select(
                     ['discarded', 'status', 'source', 'structured.category', 'folder_id', 'starred', 'created_at']
-                )
-                .limit(10001)
-                .stream()
+                ),
+                limit=10_000,
             )
-            if len(snapshots) > 10000:
-                raise HTTPException(503, 'Filtered conversation count exceeds scan budget')
             return sum(
                 (starred is None or (doc.to_dict() or {}).get('starred') is starred)
                 and matches_list_predicates(
@@ -149,11 +181,11 @@ def count_hidden(
     # rather than opening a second full document stream on every count call.
     if not include_discarded:
         pending = collection.where(filter=FieldFilter('sync_bridge_pending.expires_at', '>', now))
-        if next(iter(pending.limit(1).stream()), None) is not None:
+        if next(scan(pending, probe=True), None) is not None:
             queries.append((pending.select(PENDING_LAYER_FIELDS), True))
     seen = set()
     for query, pending_only in queries:
-        for doc in query.stream():
+        for doc in scan(query):
             data = doc.to_dict() or {}
             identity = doc.id
             if identity in seen:

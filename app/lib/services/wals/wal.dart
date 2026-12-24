@@ -32,30 +32,10 @@ const newFrameSyncDelaySeconds = 15;
 const framesPerFlashPage = 8;
 const secondsPerFlashPage = 1.4;
 
-/// Sync lifecycle of a recording.
-///
-/// - [inProgress] — still being written (audio is live).
-/// - [miss]       — finalized locally, not yet uploaded (or reverted to retry).
-/// - [uploaded]   — audio safely received by the server (HTTP 202); the server
-///                  job is processing. NOT yet confirmed and NOT deletable —
-///                  the local file is retained until [synced]. A reconciler
-///                  resolves the job_id to [synced] / [miss] / [corrupted].
-/// - [synced]     — server job confirmed success; conversation created. Safe to clean up.
-/// - [corrupted]  — the underlying local file is missing/unreadable.
-/// - [outsideRecoveryWindow] — the server permanently refused this recording
-///                  because it is older than the automatic-recovery window
-///                  (HTTP 422 `backfill_lookback_exceeded`). The local file is
-///                  intact, but re-uploading it can never succeed, so it is
-///                  terminal for sync rather than pending work.
-/// - [unsupportedAudio] — the server accepted the bytes and its job then failed
-///                  on the audio itself (`sync_invalid_audio` / `stt_invalid_input`).
-///                  The same bytes produce the same verdict every time, so like
-///                  [outsideRecoveryWindow] this is terminal rather than pending.
-///                  The local file is kept; only deletion is offered.
-/// - [uploadRejected] — an upload request was refused (HTTP 400/413, or a
-///                  historical 403). Retained without user attention; automatic
-///                  uploads retry daily for seven days, then count as reported.
-///                  Invalid capture clocks continue weekly until accepted.
+/// [WalStatus.uploaded] retains the file during processing. [WalStatus.synced] stops
+/// uploads but never proves audio custody by itself. Rejected uploads retry daily
+/// for seven days (invalid clocks weekly). Unsupported audio and files beyond the
+/// server window stay local without retries.
 enum WalStatus {
   inProgress,
   miss,
@@ -77,8 +57,7 @@ enum WalAudioEvidence {
   /// Released only because the saved transcript seems to cover it. The server never confirmed the sound.
   transcriptOnly('transcript_only'),
 
-  /// The server confirmed it holds these exact bytes: writer receipts audited against the local
-  /// frames, or an upload it answered as complete.
+  /// Only meaningful for cleanup with a matching byte digest. Older clients trusted job completion.
   serverAudio('server_audio');
 
   const WalAudioEvidence(this.wireName);
@@ -291,7 +270,10 @@ class Wal implements CustodyIndexRow {
     if (_status == value) return;
     _changing();
     _status = value;
-    if (value != WalStatus.uploaded) _serverHeld = false;
+    if (value != WalStatus.uploaded) {
+      _serverHeld = false;
+      _allowanceHeld = false;
+    }
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
@@ -321,6 +303,8 @@ class Wal implements CustodyIndexRow {
     if (_onDeviceOnly == value) return;
     _changing();
     _onDeviceOnly = value;
+    // The cloud path transcribes a released recording from its audio.
+    if (!value) _onDeviceTranscript = null;
     _changed();
   }
 
@@ -362,6 +346,7 @@ class Wal implements CustodyIndexRow {
     if (_onDeviceConversation == value) return;
     _changing();
     _onDeviceConversation = value;
+    if (value != null) _onDeviceTranscript = null;
     _changed();
   }
 
@@ -372,6 +357,18 @@ class Wal implements CustodyIndexRow {
     if (_onDevicePreparedUpload == value) return;
     _changing();
     _onDevicePreparedUpload = value;
+    _changed();
+  }
+
+  /// The runner's decoded transcript of this file, kept until the server accepts it so a retry
+  /// does not decode the audio again. Times are relative to this recording. `session` is set once
+  /// the server has accepted the upload under that id but could not return the conversation.
+  Map<String, dynamic>? _onDeviceTranscript;
+  Map<String, dynamic>? get onDeviceTranscript => _onDeviceTranscript;
+  set onDeviceTranscript(Map<String, dynamic>? value) {
+    if (_onDeviceTranscript == value) return;
+    _changing();
+    _onDeviceTranscript = value;
     _changed();
   }
 
@@ -412,6 +409,7 @@ class Wal implements CustodyIndexRow {
     _changing();
     _audioReclaimed = true;
     _filePath = null;
+    _onDeviceTranscript = null;
     _changed();
   }
 
@@ -828,6 +826,7 @@ class Wal implements CustodyIndexRow {
     if (_jobId == value) return;
     _changing();
     _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
+    if (_audioEvidence != WalAudioEvidence.serverAudio) _custodyDigest = null;
     _jobId = value;
     _changed();
   }
@@ -851,9 +850,9 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
-  /// Unix seconds by which the server will process this uploaded recording at the latest: its job
-  /// is parked behind the monthly transcription allowance (status reason `allowance_held`). 0 when
-  /// not held. Display only; custody and retries never read it.
+  /// Unix seconds of the `retry_after` an older server sent with an `allowance_held` job status;
+  /// 0 when not held or when the server sent none. It is a hint, not a promise to process: a held
+  /// job waits for minutes or a plan in any month. Phone-first reclaim reads it.
   int _allowanceHeldUntil;
   int get allowanceHeldUntil => _allowanceHeldUntil;
   set allowanceHeldUntil(int value) {
@@ -862,6 +861,21 @@ class Wal implements CustodyIndexRow {
     _allowanceHeldUntil = value;
     _changed();
   }
+
+  /// The latest job status for this uploaded recording said `allowance_held`, with or without a
+  /// `retry_after`. Only a poll that no longer reports the hold clears it. Display only.
+  bool _allowanceHeld;
+  bool get allowanceHeld => _allowanceHeld;
+  set allowanceHeld(bool value) {
+    if (_allowanceHeld == value) return;
+    _changing();
+    _allowanceHeld = value;
+    _changed();
+  }
+
+  /// Whether the server holds this upload for the monthly allowance, as last polled. A hold
+  /// persisted before the server stopped sending `retry_after` still counts until a poll clears it.
+  bool get allowanceHeldByServer => _allowanceHeld || _allowanceHeldUntil > 0;
 
   /// The server answered `kept_on_device` for this recording (phone-first free tier, SCA-6157):
   /// it was over this month's cloud minutes, so the server kept nothing and the phone transcribes
@@ -929,6 +943,16 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  // Digest of bytes actually sent for this job, or audited against committed frames.
+  String? _custodyDigest;
+  String? get custodyDigest => _custodyDigest;
+  set custodyDigest(String? value) {
+    if (_custodyDigest == value) return;
+    _changing();
+    _custodyDigest = value;
+    _changed();
+  }
+
   WalAudioEvidence? _audioEvidence;
   WalAudioEvidence? get audioEvidence => _audioEvidence;
   set audioEvidence(WalAudioEvidence? value) {
@@ -938,11 +962,8 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
-  /// Released without proof that the server holds the sound, so this file may be the only copy of
-  /// words the transcript missed. A row released before [audioEvidence] existed reads the same way
-  /// when it belongs to a conversation and no upload was ever accepted for it: it stays released
-  /// (never uploaded again) and only retention treats it with more care. On-device recordings keep
-  /// their own rules.
+  /// Legacy conversation rows without a completed upload may also be the last copy.
+  /// They stay out of the upload queue and can still receive a later audio receipt.
   bool get releasedByTranscriptOnly =>
       _status == WalStatus.synced &&
       _syncedAt > 0 &&
@@ -951,6 +972,9 @@ class Wal implements CustodyIndexRow {
       onDeviceConversation == null &&
       (_audioEvidence == WalAudioEvidence.transcriptOnly ||
           _audioEvidence == null && conversationId != null && uploadedAt == 0 && !_speechDetectedNoText);
+
+  /// A failed job can leave uploadedAt set before text coverage later stamps syncedAt.
+  bool get needsAudioProofForCleanup => _audioEvidence != WalAudioEvidence.serverAudio || _custodyDigest?.length != 64;
 
   bool _keptForTranscriptRecovery;
   bool get keptForTranscriptRecovery => _keptForTranscriptRecovery;
@@ -1101,10 +1125,10 @@ class Wal implements CustodyIndexRow {
   bool refusalReported(int nowSeconds) =>
       status == WalStatus.uploadRejected && uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;
 
-  /// Display-only expiry: an old uploaded handle needs a recent server wait.
-  /// Never retires the WAL or authorizes deleting any audio.
+  /// Display-only expiry: an old uploaded handle needs a recent server wait, 15 min for an allowance hold
+  /// (the server re-asks every 5). Never retires the WAL or authorizes deleting any audio.
   int? get pendingWorkExpiresAt => status == WalStatus.uploaded && !catchUpStaleHandleOff
-      ? max(uploadedAt + 86401, jobPendingConfirmedAt + 301)
+      ? max(uploadedAt + 86401, jobPendingConfirmedAt + (allowanceHeldByServer ? 901 : 301))
       : null;
 
   bool countsAsPendingWork({int? nowSeconds}) {
@@ -1278,12 +1302,14 @@ class Wal implements CustodyIndexRow {
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
     int allowanceHeldUntil = 0,
+    bool allowanceHeld = false,
     bool keptForAllowance = false,
     String? reclaimedServerJobId,
     bool serverHeld = false,
     int syncedAt = 0,
     bool speechDetectedNoText = false,
     WalAudioEvidence? audioEvidence,
+    String? custodyDigest,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
     bool recordWaitCopy = false,
@@ -1346,12 +1372,14 @@ class Wal implements CustodyIndexRow {
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
         _allowanceHeldUntil = allowanceHeldUntil,
+        _allowanceHeld = allowanceHeld,
         _keptForAllowance = keptForAllowance,
         _reclaimedServerJobId = reclaimedServerJobId,
         _serverHeld = serverHeld && status == WalStatus.uploaded,
         _syncedAt = syncedAt,
         _speechDetectedNoText = speechDetectedNoText,
         _audioEvidence = audioEvidence,
+        _custodyDigest = custodyDigest,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
         _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
@@ -1436,12 +1464,14 @@ class Wal implements CustodyIndexRow {
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
       allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
+      allowanceHeld: json['allowance_held'] == true,
       keptForAllowance: json['kept_for_allowance'] == true,
       reclaimedServerJobId: json['reclaimed_server_job_id'] as String?,
       serverHeld: json['server_held'] == true,
       syncedAt: json['synced_at'] ?? 0,
       speechDetectedNoText: json['speech_detected_no_text'] == true,
       audioEvidence: WalAudioEvidence.parse(json['audio_evidence']),
+      custodyDigest: json['custody_sha256'] is String ? json['custody_sha256'] as String : null,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
       recordWaitCopy: json['record_wait_copy'] == true,
@@ -1455,9 +1485,11 @@ class Wal implements CustodyIndexRow {
       uploadRefusalLastAttemptAt: json['upload_refusal_last_attempt_at'] ?? 0,
       clockRecoveryValidBatches: json['clock_recovery_valid_batches'] ?? 0,
     )
+      .._onDeviceTranscript =
+          json['on_device_transcript'] is Map ? Map<String, dynamic>.from(json['on_device_transcript'] as Map) : null
       .._audioReclaimed = json['audio_reclaimed'] == true && json['file_path'] == null
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
-      ..repairLegacyImportedCustody();
+      ..repairLoadedCustody();
   }
 
   Map<String, dynamic> toJson() {
@@ -1475,6 +1507,7 @@ class Wal implements CustodyIndexRow {
       if (deviceType != null) 'device_type': deviceType!.name,
       'on_device_conversation': onDeviceConversation,
       if (onDevicePreparedUpload != null) 'on_device_prepared_upload': onDevicePreparedUpload,
+      if (onDeviceTranscript != null) 'on_device_transcript': onDeviceTranscript,
       if (onDeviceUploadFailure != null) 'on_device_upload_failure': onDeviceUploadFailure,
       if (capturedOnDeviceOnly != null) 'captured_on_device_only': capturedOnDeviceOnly,
       'file_path': filePath,
@@ -1521,12 +1554,14 @@ class Wal implements CustodyIndexRow {
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
       if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
+      if (allowanceHeld) 'allowance_held': true,
       if (keptForAllowance) 'kept_for_allowance': true,
       if (reclaimedServerJobId != null) 'reclaimed_server_job_id': reclaimedServerJobId,
       if (serverHeld) 'server_held': true,
       'synced_at': syncedAt,
       if (speechDetectedNoText) 'speech_detected_no_text': true,
       if (audioEvidence != null) 'audio_evidence': audioEvidence!.wireName,
+      if (custodyDigest != null) 'custody_sha256': custodyDigest,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
       if (recordWaitCopy) 'record_wait_copy': true,
@@ -1545,8 +1580,8 @@ class Wal implements CustodyIndexRow {
   /// Cheap change signal over exactly the fields [toJson] persists, so a save
   /// whose snapshot did not change can skip re-encoding the whole index. Every
   /// scalar and enum field mixes its value; string fields mix their content
-  /// hash; the three replaced-never-mutated object fields
-  /// ([onDeviceConversation], [onDevicePreparedUpload], [geolocation]) mix
+  /// hash; the four replaced-never-mutated object fields
+  /// ([onDeviceConversation], [onDevicePreparedUpload], [onDeviceTranscript], [geolocation]) mix
   /// instance identity. Runtime-only fields (isSyncing, transfer progress) are
   /// deliberately absent, like [toJson] itself. A new persisted field must be
   /// added here together with toJson, or its changes could be skipped.
@@ -1564,6 +1599,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, deviceType?.index ?? -1);
     h = _mixFingerprint(h, identityHashCode(onDeviceConversation));
     h = _mixFingerprint(h, identityHashCode(onDevicePreparedUpload));
+    h = _mixFingerprint(h, identityHashCode(onDeviceTranscript));
     h = _mixFingerprint(h, onDeviceUploadFailure?.hashCode ?? 0);
     h = _mixFingerprint(h, capturedOnDeviceOnly == null ? -1 : (capturedOnDeviceOnly! ? 1 : 0));
     h = _mixFingerprint(h, filePath?.hashCode ?? 0);
@@ -1609,10 +1645,12 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, syncedAt);
     if (speechDetectedNoText) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, allowanceHeldUntil);
+    h = _mixFingerprint(h, allowanceHeld ? 1 : 0);
     h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
     h = _mixFingerprint(h, reclaimedServerJobId?.hashCode ?? 0);
     h = _mixFingerprint(h, serverHeld ? 1 : 0);
     if (audioEvidence != null) h = _mixFingerprint(h, audioEvidence!.index + 1);
+    if (custodyDigest != null) h = _mixFingerprint(h, custodyDigest.hashCode);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);

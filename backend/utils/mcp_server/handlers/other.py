@@ -16,6 +16,7 @@ from database._client import db
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
+from config.llm_spend import pinecone_enabled
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -38,9 +39,13 @@ from utils.mcp_server.cursors import (
     resolve_offset_cursor,
 )
 from utils.mcp_server.errors import ToolExecutionError, raise_screen_activity_index_error
+from utils.mcp_server.helpers import list_fields
 from utils.mcp_server.payloads import admitted_row_count
+from utils.retrieval.token_overlap import rank_by_overlap
 
 logger = logging.getLogger(__name__)
+
+_LEXICAL_X_POST_SCAN = 200
 
 
 def _mcp_can_read_memories(auth_context: Optional[ProductAuthorizationContext]) -> bool:
@@ -73,12 +78,20 @@ def search_x_posts(
 
     timezone_name = arguments.get("timezone")
     zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
-    matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
-    if not matches:
-        return {"posts": []}
-
-    score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
-    posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    if pinecone_enabled():
+        matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
+        if not matches:
+            return {"posts": []}
+        score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
+        posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    else:
+        # Pinecone Exit: rank the newest posts by query-term coverage (bounded read, no embedding).
+        recent = x_posts_db.get_x_posts(uid, limit=_LEXICAL_X_POST_SCAN)
+        ranked = rank_by_overlap(str(query), recent, lambda post: post.get('text'), limit=limit)
+        if not ranked:
+            return {"posts": []}
+        score_map = {str(post.get('id')): score for post, score in ranked}
+        posts = [post for post, _score in ranked]
     results: List[Dict[str, Any]] = []
     for p in posts:
         results.append(
@@ -518,6 +531,15 @@ def screen_activity_core(
     return build(admitted_row_count(len(rows), build, max_response_chars))
 
 
+DAILY_FIELDS = tuple(
+    (
+        "id date status timezone covered_by_date headline overview day_emoji created_at window_start window_end generated_at "
+        "covers_until coverage_basis read_contract_version action_items_coverage stats highlights action_items unresolved_questions "
+        "decisions_made knowledge_nuggets locations conversation_refs memories_learned memories_learned_count memories_learned_coverage"
+    ).split()
+)
+
+
 def get_daily_summaries(
     uid: str,
     arguments: Dict[str, Any],
@@ -534,6 +556,9 @@ def get_daily_summaries(
     end_date = arguments.get('end_date')
     _start, _end, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
     filters = {'start': start_date, 'end': end_date, **({'timezone': str(zone)} if arguments.get('timezone') else {})}
+    fields = list_fields(arguments.get('fields'), DAILY_FIELDS)
+    if fields is not None:
+        filters['fields'] = fields
     offset = resolve_offset_cursor(arguments, kind='get_daily_summaries', uid=uid, filters=filters, offset=offset)
     if start_date and end_date:
         # Offsets count calendar days when a bounded window is requested, so a
@@ -613,6 +638,9 @@ def get_daily_summaries(
         raw_page, consumed, has_more = offset_page(fetched, limit)
         include_memories = _mcp_can_read_memories(auth_context) if raw_page else False
         page = [_mcp_daily_summary_payload(uid, row, str(zone), include_memories=include_memories) for row in raw_page]
+    if fields is not None:
+        keep = {"date", *(fields or ["id", "status"])}
+        page = [{key: value for key, value in row.items() if key in keep} for row in page]
     localized = localize_timestamps(page, zone)
 
     def build(count: int) -> Dict[str, Any]:

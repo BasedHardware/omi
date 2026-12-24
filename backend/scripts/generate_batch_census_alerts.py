@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 
 from config.queue_flow import HOLDS
+from paging.queue_routes import QUEUE_SILENT_UIDS
+from scripts.redis_pager_route import TELEGRAM_RECEIVER
 from scripts.queue_flow_rules import PROJECT, flow_alerts, recording_rules, _stock
 
 MONITORING = ROOT / 'backend' / 'charts' / 'monitoring'
@@ -28,6 +30,7 @@ FRESH_SECONDS = 1800
 SNAPSHOT_FRESH_SECONDS = 15 * 60
 BLIND_UID = 'omi-census-stocks-blind'
 SNAPSHOT_BLIND_UID = 'omi-census-snapshot-blind'
+QUEUE_SILENT_REVIEW_BY = '2026-12-23'
 
 
 def _query(ref_id: str, expr: str) -> dict:
@@ -167,12 +170,31 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
         severity='critical' if critical else 'warning',
     )
     if critical:
-        rule['labels']['paging_target'] = 'prod-queue-flow'
-        rule['notification_settings']['receiver'] = 'Omi - Queue flow phone wake'
+        if uid in QUEUE_SILENT_UIDS:
+            rule['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
+            rule['labels'].pop('paging_target', None)
+            rule['annotations'].update(
+                owner='Pipeline',
+                review_by=QUEUE_SILENT_REVIEW_BY,
+                safe_next_action=(
+                    rule['annotations']['safe_next_action']
+                    + f' Keep this alert on the silent route until Pipeline reviews it by {QUEUE_SILENT_REVIEW_BY}.'
+                ),
+            )
+            rule['notification_settings'].update(
+                receiver=TELEGRAM_RECEIVER,
+                group_wait='5m',
+                group_interval='1h',
+                repeat_interval='24h',
+                mute_time_intervals=['omi-tier-silent'],
+            )
+        else:
+            rule['labels']['paging_target'] = 'prod-queue-flow'
+            rule['notification_settings']['receiver'] = 'Omi - Queue flow phone wake'
     else:
-        rule['notification_settings']['receiver'] = 'Omi - Goal Pipeline (Telegram)'
+        rule['notification_settings']['receiver'] = TELEGRAM_RECEIVER
         rule['notification_settings'].update(
-            group_wait='5m', group_interval='1h', repeat_interval='24h', mute_time_intervals=[]
+            group_wait='5m', group_interval='1h', repeat_interval='24h', mute_time_intervals=['omi-tier-silent']
         )
     return rule
 
@@ -298,21 +320,29 @@ def rules() -> list[dict]:
     )
     paid_hold_age['for'] = '10m'
     rendered.append(paid_hold_age)
-    rendered.append(
-        _blind_rule(
-            SNAPSHOT_BLIND_UID,
-            'Batch stuck-state census has not completed',
-            '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)',
-            'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
-            threshold=SNAPSHOT_FRESH_SECONDS,
-            pending='0s',
-        )
+    snapshot_blind = _blind_rule(
+        SNAPSHOT_BLIND_UID,
+        'Batch stuck-state census has not completed',
+        '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)',
+        'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
+        threshold=SNAPSHOT_FRESH_SECONDS,
+        pending='0s',
     )
+    snapshot_blind['labels'].update(tier='agent', audience='agent', severity='warning', owner='goal-pipeline')
+    snapshot_blind['annotations'].update(owner='Pipeline')
+    snapshot_blind['notification_settings'].update(
+        receiver=TELEGRAM_RECEIVER,
+        group_wait='30s',
+        group_interval='1h',
+        repeat_interval='24h',
+        mute_time_intervals=['omi-tier-silent'],
+    )
+    rendered.append(snapshot_blind)
     rendered.append(
         _blind_rule(
             BLIND_UID,
             'Batch stuck-state census is missing stocks',
-            '(omi_batch_pipeline_census_registered_stocks or vector(0)) '
+            '(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) '
             '- count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds '
             f'> (time() - {FRESH_SECONDS})))',
             'One or more registered stocks has no fresh observation; its count and age are unmeasured.',

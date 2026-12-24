@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 NAMESPACE = "prod-omi-backend"
 TARGET = "prod-omi-batch-pipeline-worker"
@@ -498,8 +499,52 @@ def dry_run(baseline, image, receipt_path, run=kubectl, rollback_receipt=None):
     return result
 
 
-def verify(receipt, run=kubectl):
+def wait_for_rollback(target, expected_digest, run):
+    """After rollout status, allow bounded API lag before accepting the running image."""
+    require(target["image"] == f"{REPOSITORY}@{expected_digest}", "rollback receipt digest mismatch")
+    deadline = time.monotonic() + 120
+    while True:
+        obj = run("get", "deployment", TARGET, "-o", "json")
+        require(target_state(obj)[0] == target, "rollback target drift")
+        spec, status = obj["spec"], obj.get("status", {})
+        selector = spec["selector"]
+        require(selector.get("matchLabels") and not selector.get("matchExpressions"), "unsupported worker selector")
+        labels = ",".join(f"{k}={v}" for k, v in selector["matchLabels"].items())
+        pods = run("get", "pods", "-l", labels, "-o", "json")["items"]
+        active = [p for p in pods if not p["metadata"].get("deletionTimestamp")
+                  and p.get("status", {}).get("phase") not in ("Succeeded", "Failed")]
+        # Rollout status already established convergence. The HPA may now be
+        # adding pods that have the right pin but are still waiting for GPUs.
+        ready = sum(pod_ready(p) for p in active)
+        if (ready > 0 and status.get("observedGeneration") == obj["metadata"]["generation"]
+                and status.get("updatedReplicas") == len(active) and status.get("readyReplicas") == ready
+                and all(worker_matches(p, target["image"]) for p in active)):
+            print(f"{TARGET}: {ready} Ready pods on {expected_digest}")
+            return
+        require(time.monotonic() < deadline, f"rollback timed out verifying {ready} Ready pods on {expected_digest}")
+        time.sleep(5)
+
+
+def pod_ready(pod):
+    return any(c["type"] == "Ready" and c["status"] == "True"
+               for c in pod.get("status", {}).get("conditions", []))
+
+
+def worker_matches(pod, image):
+    status = pod.get("status", {})
+    worker = next((c for c in status.get("containerStatuses", []) if c["name"] == "worker"), {})
+    image_id = worker.get("imageID", "")
+    if pod_ready(pod) and (status.get("phase") != "Running" or worker.get("ready") is not True):
+        return False
+    if not image_id and status.get("phase") == "Pending":
+        return any(c["name"] == "worker" and c["image"] == image for c in pod["spec"]["containers"])
+    return image_id.split("://")[-1].split("@")[-1] == image.split("@")[1]
+
+
+def verify(receipt, run=kubectl, *, rollback_digest=None):
     run = guarded(run)
+    if rollback_digest:
+        wait_for_rollback(receipt["after"], rollback_digest, run)
     _, actual = snapshot(run)
     require(actual == {"target": receipt["after"], "consumers": receipt["consumers"]}, "post-roll runtime/consumer drift")
     require_t4_serves(run("get", RESOURCES, "-o", "json")["items"], receipt["after"]["image"])
@@ -598,6 +643,7 @@ def main():
     parser.add_argument("--image")
     parser.add_argument("--receipt")
     parser.add_argument("--rollback-receipt")
+    parser.add_argument("--rollback-digest")
     args = parser.parse_args()
     if args.command == "inventory":
         print(json.dumps(snapshot()[1], indent=2))
@@ -629,7 +675,7 @@ def main():
         if args.command == "verify-t4":
             verify_t4(receipt)
         else:
-            verify(receipt)
+            verify(receipt, rollback_digest=args.rollback_digest)
 
 
 if __name__ == "__main__":

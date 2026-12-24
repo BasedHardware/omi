@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -101,6 +103,131 @@ void main() {
     expect(source, isNot(contains('forgetDevice')));
   });
 
+  group('accountBtDevice', () {
+    // As an older build saved it: the type by index, the locator as DeviceLocator writes it.
+    String record(String id, {Object? type = 0, String name = 'Omi', Object? locator}) => jsonEncode({
+          'id': id,
+          'name': name,
+          'type': type,
+          'locator': locator ?? {'kind': 0, 'bluetoothId': id, 'extras': {}},
+        });
+
+    Future<SharedPreferencesUtil> stored(Map<String, Object> values) async {
+      SharedPreferences.setMockInitialValues({'btDevice': record('aa:bb'), 'btDevices': <String>[], ...values});
+      await SharedPreferencesUtil.init();
+      return SharedPreferencesUtil();
+    }
+
+    test('is the saved device only for the account that connected it', () async {
+      final prefs = await stored({
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      });
+      expect(prefs.accountBtDevice?.device.id, 'aa:bb');
+      prefs.uid = 'user-456';
+      expect(prefs.accountBtDevice, isNull);
+      prefs.uid = '';
+      expect(prefs.accountBtDevice, isNull);
+    });
+
+    test('is null for a record Connect cannot reach, or that is not an Omi', () async {
+      final owned = {
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['aa:bb', ' '],
+      };
+      expect((await stored({...owned, 'btDevice': record('aa:bb', type: 'omi')})).accountBtDevice, isNotNull);
+      for (final unusable in [
+        record('aa:bb', locator: const {'kind': 0, 'bluetoothId': null}),
+        record('aa:bb', locator: const {'kind': 0, 'bluetoothId': ' '}),
+        record('aa:bb', locator: const {'kind': 0, 'bluetoothId': 'cc:dd'}),
+        record('aa:bb', locator: const {'kind': 1}),
+        record('aa:bb', locator: const {'kind': 2}),
+        record('aa:bb', locator: 'aa:bb'),
+        record(' ', locator: const {'kind': 0, 'bluetoothId': ' '}),
+        record('aa:bb', name: 'OMI Glass'),
+        for (final type in DeviceType.values.where((type) => type != DeviceType.omi)) record('aa:bb', type: type.name),
+        record('aa:bb', type: 'a later device'),
+        record('aa:bb', type: null),
+      ]) {
+        expect((await stored({...owned, 'btDevice': unusable})).accountBtDevice, isNull, reason: unusable);
+      }
+    });
+
+    test('after Sign Out is null for the next account, and the owner\'s again when they return', () async {
+      final prefs = await stored({
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      });
+      await clearPreferencesForSignOut();
+      expect(prefs.accountBtDevice, isNull, reason: 'signed out');
+      for (final (uid, id) in [('user-456', null), ('user-123', 'aa:bb'), ('user-456', null)]) {
+        prefs.uid = uid;
+        expect(prefs.btDevice.id, 'aa:bb');
+        expect(prefs.accountBtDevice?.device.id, id, reason: uid);
+      }
+    });
+
+    test('after Sign Out is null for an owner who never had a pairing history', () async {
+      final prefs = await stored({'uid': 'user-123'});
+      await clearPreferencesForSignOut();
+      prefs.uid = 'user-123';
+      expect(prefs.accountBtDevice, isNull);
+    });
+
+    test('a returning owner still needs an Omi that Connect can reach', () async {
+      for (final unusable in [
+        record('aa:bb', type: 'limitless'),
+        record('aa:bb', locator: const {'kind': 1}),
+        record('aa:bb', locator: const {'kind': 0, 'bluetoothId': 'cc:dd'}),
+      ]) {
+        final prefs = await stored({
+          'uid': 'user-123',
+          'pairedDeviceIds:user-123': ['AA:BB'],
+          'btDevice': unusable,
+        });
+        await clearPreferencesForSignOut();
+        prefs.uid = 'user-123';
+        expect(prefs.accountBtDevice, isNull, reason: unusable);
+      }
+    });
+
+    test('is decoded once until something it depends on changes', () async {
+      final owned = {
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      };
+      final prefs = await stored(owned);
+      final first = prefs.accountBtDevice!.device;
+      await prefs.saveString('givenName', 'Ada');
+      expect(prefs.accountBtDevice!.device, same(first));
+      prefs.uid = 'user-456';
+      expect(prefs.accountBtDevice, isNull);
+      await prefs.saveStringList('pairedDeviceIds:user-456', ['aa:bb']);
+      expect(prefs.accountBtDevice?.owner, 'user-456');
+      await prefs.saveString('btDevice', record('aa:bb', name: 'Omi Two'));
+      expect(prefs.accountBtDevice?.device.name, 'Omi Two');
+      // Another engine's write arrives through a reload, with nothing announced here.
+      SharedPreferences.setMockInitialValues({...owned, 'btDevice': record('aa:bb', name: 'Omi Three')});
+      await SharedPreferencesUtil.rawPreferences!.reload();
+      expect(prefs.accountBtDevice?.device.name, 'Omi Three');
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.rawPreferences!.reload();
+      expect(prefs.accountBtDevice, isNull);
+    });
+
+    test('is null once forgotten, when nothing was saved, and for a different saved device', () async {
+      final owned = {
+        'uid': 'user-123',
+        'pairedDeviceIds:user-123': ['AA:BB'],
+      };
+      final prefs = await stored(owned);
+      await prefs.btDeviceForget('AA:BB');
+      expect(prefs.accountBtDevice, isNull);
+      expect((await stored({...owned, 'btDevice': ''})).accountBtDevice, isNull);
+      expect((await stored({...owned, 'btDevice': record('CC:DD')})).accountBtDevice, isNull);
+    });
+  });
+
   test('the keep-list holds no credentials', () {
     for (final key in kPreferencesKeptOnSignOut) {
       expect(key.toLowerCase(), isNot(contains('token')));
@@ -120,6 +247,49 @@ void main() {
       expect(WalFileManager.pendingOwnerStamp, pending ? 'user-123' : '');
     });
   }
+
+  // The receipts only help a returning owner; nothing about them may hold up leaving the account.
+  for (final fails in [_WriteFailure.throws, _WriteFailure.returnsFalse]) {
+    test('sign out finishes when the pairing receipt write ${fails.name}', () async {
+      const receipts = 'flutter.${SharedPreferencesUtil.pairedDeviceReceiptsKey}';
+      final store = _DyingStore({
+        'flutter.uid': 'user-123',
+        'flutter.givenName': 'Ada',
+        'flutter.btDevice': '{"id":"AA:BB"}',
+        'flutter.btDevices': <String>['{"id":"AA:BB"}'],
+        'flutter.pairedDeviceIds:user-123': <String>['AA:BB'],
+      })
+        ..failing = {receipts: fails};
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = store;
+      await SharedPreferencesUtil.init();
+
+      await clearPreferencesForSignOut();
+
+      expect(store.refused, [receipts]);
+      expect(store.data.keys.where((key) => key.contains('user-123') || key.contains('pairedDeviceIds')), isEmpty);
+      expect(store.data, isNot(contains('flutter.uid')));
+      expect(store.data, isNot(contains('flutter.givenName')));
+      expect(store.data['flutter.btDevice'], '{"id":"AA:BB"}');
+      expect(store.data['flutter.btDevices'], ['{"id":"AA:BB"}']);
+      // Nothing that did not reach the disk is left answering in memory.
+      expect(SharedPreferencesUtil.rawPreferences!.get(SharedPreferencesUtil.pairedDeviceReceiptsKey), isNull);
+    });
+  }
+
+  test('a wipe that fails after the receipt was kept is still reported', () async {
+    final store = _DyingStore({
+      'flutter.uid': 'user-123',
+      'flutter.givenName': 'Ada',
+      'flutter.pairedDeviceIds:user-123': <String>['AA:BB'],
+    });
+    SharedPreferences.resetStatic();
+    SharedPreferencesStorePlatform.instance = store;
+    await SharedPreferencesUtil.init();
+    store.writesBeforeDeath = 1;
+    await expectLater(clearPreferencesForSignOut(), throwsA(isA<StateError>()));
+    expect(store.data, contains('flutter.${SharedPreferencesUtil.pairedDeviceReceiptsKey}'));
+  });
 
   // #28819 residual: the sign-out wipe must never leave a moment with the kept keys gone from disk.
   for (var survives = 1; survives <= 3; survives++) {
@@ -162,12 +332,16 @@ void main() {
   }
 }
 
+enum _WriteFailure { throws, returnsFalse }
+
 /// A store whose process dies (throws) after [writesBeforeDeath] writes reached the disk.
 class _DyingStore extends SharedPreferencesStorePlatform {
   _DyingStore(Map<String, Object> initial) : data = Map.of(initial);
 
   final Map<String, Object> data;
   int writesBeforeDeath = 1 << 30;
+  Map<String, _WriteFailure> failing = {};
+  final refused = <String>[];
 
   void _write() {
     if (writesBeforeDeath-- <= 0) throw StateError('process died');
@@ -178,6 +352,11 @@ class _DyingStore extends SharedPreferencesStorePlatform {
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
+    if (failing[key] case final failure?) {
+      refused.add(key);
+      if (failure == _WriteFailure.throws) throw StateError('refused');
+      return false;
+    }
     _write();
     data[key] = value;
     return true;

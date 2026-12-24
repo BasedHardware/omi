@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
@@ -27,6 +28,7 @@ import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'dart:io';
 
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
+import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/experiments/native_locked_bg_park.dart';
@@ -99,6 +101,7 @@ import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 import 'package:omi/services/audio_sources/ble_device_source.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -211,7 +214,6 @@ class CaptureController extends ChangeNotifier
   /// Lets a host test enter native park, which otherwise runs only on Android and iOS.
   @visibleForTesting
   static bool nativeParkForTesting = false;
-  bool _mobileStandardBatchAllowed = false;
   bool _mobileBatchOwnsSocketAudio = false;
   HomeRowTelemetry? homeRowTelemetry;
 
@@ -250,7 +252,6 @@ class CaptureController extends ChangeNotifier
   static const int _syncActivityIntervalMs = 60000;
   static const int _batchSilenceIntervalMs = 1000;
   EndCheckpoint? _pendingEnd;
-  int _endCaptureGeneration = 0;
 
   /// End-of-recording clock for pendant audio the batch lane journals. Fed by
   /// the lane's VAD; reports through [captureEndReporter] when one is installed.
@@ -277,7 +278,7 @@ class CaptureController extends ChangeNotifier
         homeRowTelemetry?.speech((recordingId: recordingId, windowRevision: windowRevision), at);
       }
     };
-    lane.authorize(_mobileStandardBatchAllowed, localPreview: _localPreview.admitted);
+    lane.authorize(_localPreview.admitted);
     lifetime.listenTo(lane.visibility, lane.visibilityChanged);
     lifetime.own(lane.close);
   }
@@ -411,7 +412,7 @@ class CaptureController extends ChangeNotifier
 
   /// One closure per controller, so an unpark clears only the hold this controller installed.
   late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
-  late final void Function(String deviceId) _ringCustodyListener = _onRingCustodyProgress;
+  late final void Function() _removeRingCustodyListeners;
   bool _ringCustodyCheckQueued = false;
   _NativeParkRetryKey? _nativeParkRetryKey;
 
@@ -738,11 +739,23 @@ class CaptureController extends ChangeNotifier
     }
     _installIngressByteObserver();
     _installLiveRecovery();
+    unawaited(Future<void>.microtask(_reportButtonTapsBeforeEngine)
+        .catchError((Object e) => Logger.debug('[Capture] tap report before engine failed: $e')));
     final omiCall = _omiCallState;
     if (omiCall != null) {
       omiCall.addListener(_onOmiCallStateChanged);
       lifetime.own(() => omiCall.removeListener(_onOmiCallStateChanged));
     }
+    // A Bee bracelet's capture-live state follows its encryption status (key
+    // installed, audio decoding), which changes outside the capture pipeline.
+    // Rebuild the capture surfaces when it does, so "needs key / no audio"
+    // clears the instant audio starts decoding and shows the instant it stops.
+    void onBeeEncryptionChanged() {
+      if (_recordingDevice?.type == DeviceType.bee && !_captureControllerDisposed) notifyListeners();
+    }
+
+    BeeDeviceConnection.encryptionStatus.addListener(onBeeEncryptionChanged);
+    lifetime.own(() => BeeDeviceConnection.encryptionStatus.removeListener(onBeeEncryptionChanged));
     lifetime.own(() {
       ble.removeBatchRecordingFinalizedListener(_onOfflineRecordingFinalized);
       _bleBytesStream?.cancel();
@@ -797,6 +810,10 @@ class CaptureController extends ChangeNotifier
     if (state == AppLifecycleState.paused) _lockedPark.appPaused();
     if (!_appSuspended) {
       _appSuspended = true;
+      if (LockedParkV2.enabled) {
+        _metrics.setAppActive(false);
+        if (_recordingDevice != null) _syncContinuityWatch();
+      }
       _syncCalendarGapTimer();
       _deferInProgressConversationRefresh();
     }
@@ -804,7 +821,11 @@ class CaptureController extends ChangeNotifier
 
   void onAppResumed() {
     if (_captureControllerDisposed) return;
-    _appSuspended = false;
+    if (_appSuspended) {
+      _appSuspended = false;
+      _metrics.setAppActive(true);
+      if (_recordingDevice != null) _syncContinuityWatch();
+    }
     _lockedPark.appResumed();
     _syncCalendarGapTimer();
     _resumeInProgressConversationRefresh();
@@ -927,6 +948,22 @@ class CaptureController extends ChangeNotifier
     return socket.liveRecording?.recordingId;
   }
 
+  // A pendant pause tears down Listen. Its last verified ID may differ from the
+  // client's after silence. Keep it for paused UI only, never as a live socket.
+  ({String uid, String clientId, String serverId})? _pausedRecording;
+
+  String? get pausedServerRecordingId {
+    final paused = _pausedRecording;
+    if (paused == null ||
+        !isPaused ||
+        paused.uid != _preferences.uid ||
+        paused.clientId != activeRecordingId ||
+        hasClosedServerRecording(paused.serverId)) {
+      return null;
+    }
+    return paused.serverId;
+  }
+
   /// Whether the capture has seen the server close this exact recording.
   bool hasClosedServerRecording(String recordingId) => _closedServerRecordings.contains(recordingId);
 
@@ -1026,6 +1063,13 @@ class CaptureController extends ChangeNotifier
   Future<int> _setCaptureMuted(bool muted) async {
     _uplinkSilence.cancel();
     if (!muted && silencePaused) await _preferences.saveBool(_silencePausedKey, false);
+    if (muted && !isPaused) {
+      final server = verifiedLiveServerRecordingId;
+      final client = activeRecordingId;
+      _pausedRecording = server != null && client != null && !hasClosedServerRecording(server)
+          ? (uid: _preferences.uid, clientId: client, serverId: server)
+          : null;
+    }
     final pending = _preferences.setCaptureMuted(muted);
     notifyListeners();
     try {
@@ -1041,6 +1085,7 @@ class CaptureController extends ChangeNotifier
         notifyListeners();
         return committed.revision;
       }
+      if (!committed.muted) _pausedRecording = null;
       await _setIngressAuthorized(!committed.muted && _capture.stagedReadModel.pendantOwns);
       notifyListeners();
       return committed.revision;
@@ -1059,6 +1104,7 @@ class CaptureController extends ChangeNotifier
   /// writer cuts on the next packet; the timer resets immediately for feedback.
   void startNewOfflineRecording() {
     _systemSurfaceConversationRevision++;
+    _overtakeWaitingFinish();
     _preferences.batchCutRequested = true;
     _offlineSessionStartSeconds = _nowSeconds;
     _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
@@ -1071,6 +1117,7 @@ class CaptureController extends ChangeNotifier
     SyncHealthWatchdog.instance.recordSyncActivity(source: 'batch_recording_finalized');
     if (_offlineSessionStartSeconds == 0) return;
     _systemSurfaceConversationRevision++;
+    _overtakeWaitingFinish();
     _offlineSessionStartSeconds = _nowSeconds;
     _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
     notifyListeners();
@@ -1274,6 +1321,7 @@ class CaptureController extends ChangeNotifier
   int _voiceCommandSubmissionGeneration = 0;
   bool _voiceCommandStartedDuringOnboarding = false;
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
+  bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
   Timer? _voiceCommandTimeoutTimer; // 15s auto-end timer for voice questions
   static const Duration _voiceCommandAutoSubmitGrace = Duration(seconds: 2);
@@ -1377,6 +1425,30 @@ class CaptureController extends ChangeNotifier
 
   // Force-processing requests share one optimistic row; only the newest may remove it.
   int _processingPlaceholderOwner = 0;
+  int _endOrdinal = 0;
+  static const _pendingFinishKey = 'pendingFinishConversationId';
+
+  /// The conversation a Finish was still waiting to close when the app last stopped.
+  late String? _finishFromLastRun = _preferences.getString(_pendingFinishKey);
+
+  /// An offline cut ends the recording a waiting Finish was for, now and after a restart.
+  void _overtakeWaitingFinish() {
+    _endOrdinal++;
+    _finishFromLastRun = null;
+    unawaited(_preferences.saveString(_pendingFinishKey, ''));
+  }
+
+  /// Carries that Finish out once the server shows its conversation still open; anything else
+  /// (closed since, or a newer one) means there is nothing left to do.
+  void _resumePendingFinish(ServerConversation? open) {
+    final target = _finishFromLastRun;
+    if (target == null || target.isEmpty) return;
+    _finishFromLastRun = null;
+    unawaited(_preferences.saveString(_pendingFinishKey, ''));
+    if (open?.id != target) return;
+    unawaited(forceProcessingCurrentConversation(manualFinish: true, liveConversationId: target)
+        .catchError((Object e, StackTrace s) => _reportDetachedCaptureError('capture_resume_finish', e, s)));
+  }
 
   /// The active device source (e.g. 'omi'), or null.
   /// Derived solely from committed coordinator ownership, never recordingState.
@@ -1415,7 +1487,20 @@ class CaptureController extends ChangeNotifier
     return ble is CaptureIngressPort ? ble as CaptureIngressPort : null;
   }
 
+  /// The recording Bee bracelet's encryption status, or null when the recording
+  /// device isn't a Bee (the native-pendant path below is then unchanged).
+  BeeEncryptionStatus? get _beeCaptureStatus {
+    final device = _recordingDevice;
+    if (device?.type != DeviceType.bee) return null;
+    return BeeDeviceConnection.encryptionStatus.value[device!.id];
+  }
+
   bool get pendantCaptureVerified {
+    // A Bee reads as listening only once its key is in and audio is decoding.
+    // Until then the link can be up and capture active with no decodable sound.
+    if (_recordingDevice?.type == DeviceType.bee) {
+      return BeeDeviceConnection.beeCaptureVerified(_beeCaptureStatus);
+    }
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return true;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.verifiedAt(_now()) ?? false;
   }
@@ -1425,6 +1510,11 @@ class CaptureController extends ChangeNotifier
   /// automatic repair is left. The one ingress state surfaces may present as a
   /// failure with a reconnect action; every other unverified moment is a wait.
   bool get pendantCaptureActionRequired {
+    // A Bee that needs the key page (no key, wrong key, key won't decrypt) is a
+    // user action; awaiting the first decrypted audio is only a wait.
+    if (_recordingDevice?.type == DeviceType.bee) {
+      return BeeDeviceConnection.beeCaptureActionRequired(_beeCaptureStatus);
+    }
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return false;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.actionable ?? false;
   }
@@ -1567,15 +1657,15 @@ class CaptureController extends ChangeNotifier
 
   void _rollCaptureSession(String identity) {
     if (!_captureControllerDisposed) _lockedPark.unpark('session_changed');
-    _retireEndBarrier();
+    _releaseEndBarrier();
     _unansweredEndAt = null;
     _unansweredEndCheckpoint = null;
     _lastPendantPacket = null;
     _lastPendantPacketAt = null;
     _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
+    _pausedRecording = null;
     _captureSttRevision = null;
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
     _localPreview.end(send: _openSocketSender);
@@ -1635,7 +1725,7 @@ class CaptureController extends ChangeNotifier
   void updateRecordingDevice(BtDevice? device, {String? reconnectDeviceId}) {
     if (_captureControllerDisposed) return;
     _deviceIdentityRevision++;
-    _retireEndBarrier();
+    _releaseEndBarrier();
     if (_testingReconnectProbeDepth > 0 &&
         _capture.readModel.phase == CapturePhase.idle &&
         !_capture.readModel.callActive) {
@@ -1663,6 +1753,7 @@ class CaptureController extends ChangeNotifier
     liveHeldAudio.reset();
     _sessionStartSeconds = rearmLive ? _nowSeconds : 0;
     _conversationWindowRevision++;
+    _pausedRecording = null;
     _endOfflineSession();
     notifyListeners();
   }
@@ -2071,7 +2162,8 @@ class CaptureController extends ChangeNotifier
     if (refusal != null) _localPreview.preview?.clientRefused(refusal.wireName, midSession: false);
     _localPreview.language = language;
 
-    if (_fenceUplinkForSync()) return null;
+    // A connect admitted in front can outlive the debounce while STT or preview flags load.
+    if (_fenceUplinkForSync() || (LockedParkV2.enabled && _lockedPark.holdsUplink())) return null;
     final socket = await openConversationSocket(
       codec: codec,
       sampleRate: sampleRate,
@@ -2127,6 +2219,7 @@ class CaptureController extends ChangeNotifier
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
+      _mobileStandardBatch?.authorize(false);
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
       _lockedPark
@@ -2347,6 +2440,7 @@ class CaptureController extends ChangeNotifier
       'subscribed': _bleButtonStream != null,
       'retained': listener == null && previous != null,
     }));
+    if (_bleButtonStream != null) unawaited(_sendNativeVoiceQuestions(deviceId));
   }
 
   @visibleForTesting
@@ -2364,6 +2458,7 @@ class CaptureController extends ChangeNotifier
     final tutorial = deviceOnboardingProvider;
     if (tutorial?.isOnboardingActive == true) {
       if (tutorial!.currentStep != DeviceOnboardingProvider.askQuestionStep) {
+        if (buttonState == 1) _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.tutorialConsumed);
         tutorial.onButtonEvent(buttonState);
         return;
       }
@@ -2376,6 +2471,11 @@ class CaptureController extends ChangeNotifier
     // onboarding (handled above) still receives button events regardless.
     if (_omiButtonActionsDisabled && deviceOnboardingProvider?.isOnboardingActive != true) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.actionsDisabled);
+      return;
+    }
+
+    if (buttonState < 1 || buttonState > 5) {
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.unknownButtonState);
       return;
     }
 
@@ -2553,8 +2653,10 @@ class CaptureController extends ChangeNotifier
           blePayload = null;
         }
 
-        // Preserve preview for legacy device adapters that only expose their raw packet.
-        if (blePayload == null && snapshot.length > BleDeviceSource.headerSize) {
+        // Ray-Ban PCM and third-party Opus arrive headerless. Apple Watch PCM has a three-byte prefix.
+        if (source == null && (codec.isOpusSupported() || _recordingDevice?.type == DeviceType.raybanMeta)) {
+          _captureFrameListeners.emit(snapshot, null);
+        } else if (blePayload == null && snapshot.length > BleDeviceSource.headerSize) {
           _captureFrameListeners.emit(Uint8List.sublistView(snapshot, BleDeviceSource.headerSize), null);
         }
         bool voiceCommandSupported = _recordingDevice != null
@@ -2604,6 +2706,7 @@ class CaptureController extends ChangeNotifier
     _startMetricsTracking();
     _bleBytesStream = lifetime.takeSubscription(_bleBytesStream, subscription);
     _observePendantSubscription();
+    if (_appSuspended) _syncContinuityWatch();
     notifyListeners();
     return true;
   }
@@ -2628,14 +2731,14 @@ class CaptureController extends ChangeNotifier
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
     _localPreview.refuseForSocket(send: _sendPendantToSocket);
-    _mobileStandardBatch?.dropLocalPreview();
+    _mobileStandardBatch?.authorize(false);
   }
 
   void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
       sendControl: (reason) =>
           _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
       send: _sendPendantToSocket,
-      dropLocalPreview: () => _mobileStandardBatch?.dropLocalPreview());
+      revokeJournal: () => _mobileStandardBatch?.authorize(false));
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
@@ -2666,14 +2769,7 @@ class CaptureController extends ChangeNotifier
 
   // ---- End checkpoint (experiment `end_checkpoint`) -------------------------------------------------
 
-  /// The capture ended or was replaced: an End still waiting on it must not close what follows.
-  void _retireEndBarrier() {
-    _endCaptureGeneration++;
-    _releaseEndBarrier();
-  }
-
-  /// Only the socket changed (renewal, stale open, close): an End waiting for its closing packet
-  /// goes on without the barrier, and stays fenced to the capture it ended.
+  /// The capture or its socket changed: an End waiting for its closing packet goes on without the barrier.
   void _releaseEndBarrier() {
     _pendingEnd?.complete(EndLane.none);
     _pendingEnd = null;
@@ -2903,6 +2999,7 @@ class CaptureController extends ChangeNotifier
       final installed = _bleBytesStream;
       if (installed != null && !identical(installed, priorBytesStream)) {
         _bleBytesStream = null;
+        if (_appSuspended) _syncContinuityWatch();
         CaptureIntervals.active?.listen(_preferences.uid, false);
         await installed.cancel();
       }
@@ -2924,7 +3021,7 @@ class CaptureController extends ChangeNotifier
       _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
     }
     if (_deviceIdentityStale(deviceRevision)) return note(changed);
-    note(RecordingStartStep.awaitingAudio);
+    note(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio);
     updateRecordingState(isPaused ? RecordingState.pause : RecordingState.deviceRecord);
     if (connection is LimitlessDeviceConnection && connection.supportsCustomLiveRecovery) {
       _limitlessAudioConnection = connection;
@@ -3241,6 +3338,7 @@ class CaptureController extends ChangeNotifier
     _conversationWindowRevision++;
     _segmentArrivals.clear();
     _liveSocketIdentity = null;
+    _pausedRecording = null;
     final microphone = _microphone != null || _micStarting || _captureInstance?.state.active?.deviceId == 'phone-mic';
     final batch = _mobileStandardBatch;
     if (accountDeleted) {
@@ -3250,7 +3348,6 @@ class CaptureController extends ChangeNotifier
     final edge = CaptureIdentityChanged(accountDeleted: accountDeleted);
     final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
     if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (microphone) {
       // Every held phone packet is already in the retiring account's journal.
@@ -3284,6 +3381,9 @@ class CaptureController extends ChangeNotifier
     _metrics.stop();
   }
 
+  @visibleForTesting
+  bool get metricsSamplingForTesting => _metrics.isSampling;
+
   /// Triggers a metrics calculation for testing.
   /// This allows verifying that notifyListeners is gated by _metricsNotifyEnabled.
   @visibleForTesting
@@ -3292,7 +3392,7 @@ class CaptureController extends ChangeNotifier
   }
 
   Future _closeBleStream({bool disableNativeBackground = false}) async {
-    _retireEndBarrier();
+    _releaseEndBarrier();
     _uplinkSilence.cancel();
     await _audioSubscriptionErrors?.cancel();
     _audioSubscriptionErrors = null;
@@ -3369,7 +3469,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
     _lockedPark.close();
-    PendantRingCustody.shared.removeProgressListener(_ringCustodyListener);
+    _removeRingCustodyListeners();
     final coordinator = RecordingTransferCoordinator.instance;
     if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
       coordinator.holdsBacklogForParkedUplink = null;
@@ -3386,7 +3486,7 @@ class CaptureController extends ChangeNotifier
   void updateRecordingState(RecordingState state) {
     recordingState = state;
     if (state == RecordingState.stop) {
-      _retireEndBarrier();
+      _releaseEndBarrier();
       _lockedPark.clearRefusedFrames();
       _localPreview.end(send: _openSocketSender);
     }
@@ -3612,7 +3712,6 @@ class CaptureController extends ChangeNotifier
       }
     }
     final closedGeneration = ++_socketEventGeneration;
-    _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     _localPreview.revoke();
     _socketCloseQueued = true;
@@ -4000,6 +4099,7 @@ class CaptureController extends ChangeNotifier
     _snapshotEpoch++;
     final startedAt = requestEpoch ?? _snapshotEpoch;
     _conversation = nextConversation;
+    _resumePendingFinish(nextConversation);
     if (_conversation != null) {
       segments = List<TranscriptSegment>.of(_conversation!.transcriptSegments)
         ..sort((a, b) => a.start.compareTo(b.start));
@@ -4155,8 +4255,7 @@ class CaptureController extends ChangeNotifier
           // A refusal streams the held frames, in order, before any new one.
           send: _sendPendantToSocket,
         );
-        _mobileStandardBatchAllowed = event.mobileStandardBatch;
-        _mobileStandardBatch?.authorize(event.mobileStandardBatch, localPreview: localPreview);
+        _mobileStandardBatch?.authorize(localPreview);
         if (event.status == 'mobile_batch_admission') {
           // Absent means the server wants no silence end from this phone.
           _captureEnd.silenceSeconds = event.endSilenceSeconds;
@@ -4231,11 +4330,33 @@ class CaptureController extends ChangeNotifier
     final endTappedAt = tappedAt ?? DateTime.now();
     final endedAtNow = DateTime.now();
     final parkedTail = _lockedPark.beforeEnd();
-    // The parked tail can take up to [LockedUplinkPark.endTailTimeout]; a capture that replaced this
-    // one meanwhile must not be closed by this End.
-    final tailGeneration = _endCaptureGeneration;
-    final tailRecordingId = activeRecordingId;
-    final tailRevision = _systemSurfaceConversationRevision;
+    // This End is for what is open at the tap. It can wait (parked tail, barrier, disk) through a
+    // reconnect, which replaces the capture but not the conversation; it is dropped only when a later
+    // End or offline cut took over, or that conversation is already closed or replaced.
+    final ordinal = ++_endOrdinal;
+    final closedAtTap = _closedServerRecordings.toSet();
+    var target = liveConversationId ?? _conversation?.id ?? verifiedLiveServerRecordingId;
+    if (target != null && closedAtTap.contains(target)) target = null;
+    // Saved until the request settles, so an app restart does not lose it.
+    _finishFromLastRun = null;
+    unawaited(_preferences.saveString(_pendingFinishKey, target ?? ''));
+    void forget() {
+      if (target != null && _preferences.getString(_pendingFinishKey) == target) {
+        unawaited(_preferences.saveString(_pendingFinishKey, ''));
+      }
+    }
+
+    bool superseded() {
+      if (ordinal != _endOrdinal) return true;
+      // Never the phone's recording id: a pendant reconnect mints a new one for the same conversation.
+      final open = _conversation?.id;
+      final replaced = target == null
+          ? _closedServerRecordings.any((id) => !closedAtTap.contains(id))
+          : hasClosedServerRecording(target) || (liveConversationId == null && open != null && open != target);
+      if (replaced) forget();
+      return replaced;
+    }
+
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
@@ -4260,9 +4381,6 @@ class CaptureController extends ChangeNotifier
     EndCheckpoint? end;
     EndLane? endLane;
     if (checkpoint && endedAt != null) {
-      final endGeneration = _endCaptureGeneration;
-      final endRecordingId = activeRecordingId;
-      final endRevision = _systemSurfaceConversationRevision;
       final barrierStarted = _now();
       if (retry != null) {
         end = retry;
@@ -4274,10 +4392,7 @@ class CaptureController extends ChangeNotifier
         _unansweredEndWindow = liveConversationId;
         endLane = await _closeEndBarrier(end);
       }
-      if (lifetime.isClosed ||
-          endGeneration != _endCaptureGeneration ||
-          endRecordingId != activeRecordingId ||
-          endRevision != _systemSurfaceConversationRevision) {
+      if (lifetime.isClosed || superseded()) {
         if (identical(_unansweredEndCheckpoint, end)) {
           _unansweredEndAt = null;
           _unansweredEndCheckpoint = null;
@@ -4296,10 +4411,7 @@ class CaptureController extends ChangeNotifier
     }
     if (parkedTail != null) {
       await parkedTail; // Parked audio uploads before forwarding End.
-      if (lifetime.isClosed ||
-          tailGeneration != _endCaptureGeneration ||
-          tailRecordingId != activeRecordingId ||
-          tailRevision != _systemSurfaceConversationRevision) {
+      if (lifetime.isClosed || superseded()) {
         if (end != null && identical(_unansweredEndCheckpoint, end)) {
           _unansweredEndAt = null;
           _unansweredEndCheckpoint = null;
@@ -4311,7 +4423,6 @@ class CaptureController extends ChangeNotifier
     // up to it go with the request. Off: null, and the live words are left as they are.
     final liveTail = endedAt == null ? null : liveWordsOnEnd?.call(endedAt);
     final recordingSessionId = activeRecordingId;
-    final conversationRevision = _systemSurfaceConversationRevision;
     final close = _admitConversationClose(processNow: true);
     _pendingProcessCloses.add(close);
     _observeHomeClose(close);
@@ -4338,10 +4449,7 @@ class CaptureController extends ChangeNotifier
       // at its instant, so the request leaves after [endDiskWait] even while the file queue is held. A
       // drain that fails later is reported by the close's own stamp.
       await (endedAt == null ? close.snapshot : close.snapshot.timeout(endDiskWait, onTimeout: () => null));
-      if (lifetime.isClosed ||
-          !_closeStoreIsCurrent(close) ||
-          recordingSessionId != activeRecordingId ||
-          conversationRevision != _systemSurfaceConversationRevision) {
+      if (lifetime.isClosed || !_closeStoreIsCurrent(close) || superseded()) {
         // A matching server close may already have bound this cut during the drain.
         close.bind(null);
         if (showManualFinish) actions.onManualFinishSettled(placeholder, null, showFailure: false);
@@ -4369,6 +4477,7 @@ class CaptureController extends ChangeNotifier
       if (confirmedProcessing) _lastProcessRequest = request;
       _processInFlight = request.then((_) {}, onError: (_) {});
       request.then<void>((outcome) async {
+        forget();
         // Bind before any asynchronous publication and before awaiting the ordered stamp slot.
         final saved = outcome.response?.conversation;
         final conversationId = saved?.id;
@@ -4415,6 +4524,7 @@ class CaptureController extends ChangeNotifier
           }
         }
       }).catchError((Object error, StackTrace stack) async {
+        forget();
         close.bind(null);
         _pendingProcessCloses.remove(close);
         if (!_closeStoreIsCurrent(close) || _captureControllerDisposed) return;
@@ -4430,6 +4540,7 @@ class CaptureController extends ChangeNotifier
         );
       });
     } catch (_) {
+      forget();
       close.bind(null);
       if (showManualFinish) {
         // The detail button is still available to retry a failed local drain.

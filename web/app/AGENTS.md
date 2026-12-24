@@ -15,24 +15,10 @@ bun run dev     # full build, serve, rebuild on change (scripts/dev.ts)
 `NEXT_PUBLIC_*` and writes the real server, and the app boots blank without it.
 Use Bun, never npm or pnpm — `Dockerfile` installs from `bun.lock`.
 
-## Quality Gates
-
-| Gate | Command | Status |
-|---|---|---|
-| Types | `bun run typecheck` | enforced |
-| Tests | `bun run test` — `bun test` for the moonshine smoke suite, then vitest for `src/` | enforced |
-| Both | `bun run check` — what `./test.sh` and CI run | enforced |
-| Lint | `bun run lint` (`oxlint`) | not in `check` |
-
-`./test.sh` (manifest: `web-app-checks`) installs deps if absent, then `bun run
-check`. Vitest is scoped to `src/`; `scripts/` is `bun test` only, because the
-moonshine smoke test imports `bun:test`.
-
 ## Destinations
 
 `/home` is the hub *and* the chat, `/conversations` is conversations plus
-recaps, `/connectors` is apps plus services. `/chat`, `/recaps`, `/my-apps` and
-`/persona` were removed, not redirected — do not re-add aliases.
+recaps, `/connectors` is apps plus services.
 Route map, shared page chrome, shadcn, the moonshine >= 0.3.7 floor, and this
 runtime's two motion traps:
 [`.github/agent-docs/web-app-destinations.md`](../../.github/agent-docs/web-app-destinations.md).
@@ -40,12 +26,7 @@ runtime's two motion traps:
 ## State & Tests
 
 Home runs on `@tschk/moonshine` signals, not React state: `useAsyncResource` for
-reads, a signal store for optimistically-written lists. Import only the kernel —
-why and the pitfalls: [`.github/agent-docs/web-app-signals.md`](../../.github/agent-docs/web-app-signals.md).
-
-Tests live in `__tests__/` beside the code (`vitest.config.mts`, jsdom, `@` →
-`src/`). Prefer pure logic in `src/lib/` and `src/hooks/`; reserve component
-rendering for behavior that only appears in the tree.
+reads, a signal store for optimistically-written lists. Background and pitfalls: [`.github/agent-docs/web-app-signals.md`](../../.github/agent-docs/web-app-signals.md).
 
 ## Parity With Desktop
 

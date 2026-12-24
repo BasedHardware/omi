@@ -36,6 +36,7 @@ def _setup_mock_db(
     managed: bool = True,
     byok_active: bool = False,
 ):
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     mock_conversations = {
         CONV_LOCKED_1: {
             "id": CONV_LOCKED_1,
@@ -275,7 +276,7 @@ def test_http_keyword_search_retains_paid_locked_hits_before_hydration_but_hides
             }
         ]
     }
-    monkeypatch.setattr(search_module, 'client', fake_client)
+    monkeypatch.setattr(search_module, '_get_typesense_search_client', lambda _read_budget: fake_client)
     monkeypatch.setattr(routes.vector_db, 'index', None)
     with _http_client() as client:
         response = client.post(

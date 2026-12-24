@@ -34,6 +34,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get deleteConversationTitle => 'Obrisati razgovor?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopije u oblaku brišu se s vašeg računa i svih sinkroniziranih uređaja. Brisanje je trajno nakon isteka vremena za poništavanje.';
+
+  @override
   String get deleteConversationMessage => 'Ovo će obrisati i povezane uspomene, zadatke i audio datoteke.';
 
   @override
@@ -971,10 +975,11 @@ class AppLocalizationsHr extends AppLocalizations {
   String get showShortConversationsDesc => 'Prikaži razgovore kraće od praga';
 
   @override
-  String get showDiscardedConversations => 'Prikaži odbijene razgovore';
+  String get showDiscardedConversations => 'Prikaži filtrirane razgovore';
 
   @override
-  String get showDiscardedConversationsDesc => 'Uključi razgovore označene kao odbijeni';
+  String get showDiscardedConversationsDesc =>
+      'Uključi filtrirane razgovore i razgovore s pozadinskom bukom na početni zaslon';
 
   @override
   String get shortConversationThreshold => 'Prag kratkog razgovora';
@@ -14128,16 +14133,6 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dosegli ste ograničenje za ovaj mjesec. Vaše snimke su spremljene i bit će transkribirane nakon što se ograničenje resetira $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nove snimke transkribirat će se na ovom telefonu. Snimke na čekanju bit će transkribirane nakon što se ograničenje resetira $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Snimka, $time';
   }
@@ -14159,18 +14154,8 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribira se nakon što se ograničenje resetira $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration na čekanju';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribira se nakon što se ograničenje resetira $date';
   }
 
   @override
@@ -15644,6 +15629,19 @@ class AppLocalizationsHr extends AppLocalizations {
   String get playPurchasePending => 'Plaćanje je na čekanju. Omi Pro počinje kad ga Google Play potvrdi.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Vaš Omi Pro je na drugom računu. Prijavite se računom kojim ste ga kupili ili se obratite podršci.';
+
+  @override
+  String get playRestoreUnavailable => 'Nismo mogli potvrditi kupnju. Pokušajte ponovno ili se obratite podršci.';
+
+  @override
+  String get playRestoreSwitch => 'Promijeni račun';
+
+  @override
+  String get playRestoreSupport => 'Kontaktiraj podršku';
+
+  @override
   String get playPurchaseOtherAccount => 'Ova kupnja na Google Playu pripada drugom Omi računu.';
 
   @override
@@ -15743,19 +15741,6 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Ponovno pokrenite Omi za osvježavanje';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Bit će obrađene $date kada se obnove tvoje minute';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ili ih odmah obradi uz nadogradnju plana';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Obradit će se $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Pritisnite i držite redak da imenujete tko govori.';
@@ -16545,21 +16530,6 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Ništa ne čeka obradu';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Besplatno se obrađuje nakon obnove tvojih minuta $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Besplatno se obrađuje nakon obnove tvojih minuta $date. Obradi odmah uz minute ovog mjeseca ili nadogradi plan.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Besplatno se obrađuje nakon $date ili nadogradi plan za trenutačnu obradu';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Preuzimaj samo tijekom punjenja';
@@ -17623,4 +17593,210 @@ class AppLocalizationsHr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Ovo također briše $duration sigurnosnih kopija spremljenih razgovora. Kratke praznine koje je transkripcija na uređaju propustila kasnije se neće moći vratiti.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Povijest veze nije dostupna';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee audio ključ';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee firmware 0.6.1 i noviji šifrira zvuk. Omi ga dešifrira na ovom telefonu ključem tvoje narukvice. Narukvica koja već ima ključ neće prihvatiti novi, pa Omi treba ključ koji ona već koristi. Dohvati ga svojom Bee prijavom ili ga zalijepi ako ga imaš. Ključ treba dohvatiti samo jednom, a zatim se ponovno koristi.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Za ovu narukvicu nije spremljen ključ';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Spremljeno: puni Bee token ključa';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Spremljeno: audio ključ od 16 bajtova';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Zadnja veza: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Dohvati ključ Bee prijavom';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi šalje iste zahtjeve kao aplikacija Bee. Zalijepi token sesije (zaglavlje x-bee-token iz zahtjeva aplikacije Bee) i frazu za oporavak, ili vrijednosti x-bee-proof i x-bee-secret iz istog zahtjeva. Šalju se samo na Bee poslužitelje i ne spremaju se. Čuva se samo dohvaćeni ključ, u sigurnoj pohrani ovog telefona.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Najprije poveži narukvicu kako bi Omi mogao pročitati njezin ID uređaja.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token sesije (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Fraza za oporavak';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Ili, umjesto fraze za oporavak:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Dokaz (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Tajna (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Dohvati ključ';
+
+  @override
+  String get beeAudioKeyFetching => 'Dohvaćanje...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Zalijepi ključ koji već imaš';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Zalijepi audio ključ od 16 bajtova ili puni Bee token ključa od 108 bajtova, kao hex ili base64. Može i cijeli okvir za instalaciju ključa, početni 18 C0 uklanja se automatski.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Ključ ili token ključa';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Očekuje se ključ od 16 bajtova ili Bee token ključa od 108 bajtova, kao hex ili base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Ovaj token ključa izdan je za drugu narukvicu.';
+
+  @override
+  String get beeAudioKeySave => 'Spremi ključ';
+
+  @override
+  String get beeAudioKeyReplace => 'Zamijeni ključ';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopiraj ključ';
+
+  @override
+  String get beeAudioKeyRemove => 'Ukloni ključ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Ukloniti Bee audio ključ?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi neće moći dešifrirati zvuk s ove narukvice dok ponovno ne dodaš ključ. Ključ na narukvici se ne mijenja. Najprije kopiraj ključ ako ga želiš zadržati.';
+
+  @override
+  String get beeAudioKeySaved => 'Ključ je spremljen. Prekini vezu s narukvicom i ponovno je poveži da bi ga koristio.';
+
+  @override
+  String get beeAudioKeyCopied => 'Ključ je kopiran. Čuvaj ga na privatnom mjestu.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Ključ nije moguće spremiti.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Ključ nije moguće dohvatiti. Pokušaj ponovno.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee nije prihvatio token sesije. Kopiraj novi i pokušaj ponovno.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee nije vratio ključ za oporavak za ovaj račun.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Fraza za oporavak se ne podudara. Provjeri riječi i pokušaj ponovno.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee nije prihvatio dokaz i tajnu.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Odgovor od Bee nije sadržavao token ključa za ovu narukvicu.';
+
+  @override
+  String get beeFetchNetwork => 'Nije moguće doći do Bee poslužitelja. Provjeri vezu i pokušaj ponovno.';
+
+  @override
+  String get beeFetchServerError => 'Bee poslužitelj vratio je pogrešku. Pokušaj ponovno kasnije.';
+
+  @override
+  String get beeEncryptionReady => 'Šifrirani zvuk radi.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Ključ je postavljen. Čeka se zvuk s narukvice da ga potvrdi.';
+
+  @override
+  String get beeEncryptionOpus => 'Narukvica šalje Opus zvuk, koji Omi još ne dekodira s Bee uređaja.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Narukvica nije odgovorila na zahtjev za sigurni ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Narukvica već ima ključ. Dohvati ga ili zalijepi ovdje, a zatim se ponovno poveži.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Narukvica još nema ključ i treba joj puni Bee token ključa od 108 bajtova. Dohvati ga svojom Bee prijavom.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Narukvica nije odgovorila na instalaciju ključa.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Narukvica je odbila token ključa.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Narukvica nije poslala nonce sesije.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Zvuk stiže, ali se ne dešifrira. Spremljeni ključ vjerojatno nije od ove narukvice.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Postavljanje šifriranog zvuka nije uspjelo. Ponovno se poveži za novi pokušaj.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Tvoj $name koristi firmware v$version, koji šifrira zvuk.\n\nOmi ga može dekodirati kada dobije audio ključ narukvice: otvori Postavke uređaja, dodirni Bee audio ključ, dohvati ključ svojom Bee prijavom ili zalijepi ključ koji već imaš, a zatim se ponovno poveži.\n\nDok se ne doda ključ, snimanje zvuka neće raditi s ovim firmwareom.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopirati ključ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Svatko tko ima ovaj ključ može dešifrirati zvuk s tvoje narukvice, a druge aplikacije mogu čitati međuspremnik. Odmah ga zalijepi na privatno mjesto. Omi briše međuspremnik nakon 1 minute.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nije pronađen aktivan plan. Uključuje li tvoja kupnja Pro? Potraži link ili kod u e-pošti narudžbe.';
+
+  @override
+  String get restoreEnterCode => 'Unesi kod';
+
+  @override
+  String get shopifyClaimUsed => 'Ova ponuda je već preuzeta.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Već imaš aktivan plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ova ponuda više nije dostupna.';
+
+  @override
+  String get shopifyClaimInvalid => 'Ovaj link nije ispravan. Potraži originalni link u e-pošti narudžbe.';
+
+  @override
+  String get shopifyClaimFailed => 'Nije moguće aktivirati Omi Pro. Pokušaj ponovno.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro je aktivan do $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Pronašli smo tvoj Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Vraćanje nije dovršeno';
 }

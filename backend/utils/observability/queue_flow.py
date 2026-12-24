@@ -28,7 +28,11 @@ _BOUND_LABELS = tuple(floatToGoString(bound) for bound in (*DRAIN_AGE_BUCKETS, m
 REVIEW_BY = Gauge('omi_queue_hold_review_by_seconds', 'UTC deadline for an owner to review a hold', ['hold', 'owner'])
 
 # Cloud Run and short-lived jobs need a push surface. One bounded delta per
-# touched label pair per minute; no logging, network or Firestore IO per row.
+# touched label pair per flush; no logging, network or Firestore IO per row.
+# Each flush line becomes a log-based metric point per (resource, labels) series,
+# billed as Metric Volume: at 60s these two metrics were ~41 MiB/day (~$9.6/day,
+# 2026-12-18). Every reader takes increase()[>=1h] offset 10m, so a 300s flush
+# changes no alert. Rollback: QUEUE_FLOW_FLUSH_SECONDS=60.
 _pending: Counts[tuple[str, str]] = Counts()
 # Exclusive bins in memory. The exporter emits a complete cumulative bucket vector,
 # including zeros, so combining sources cannot manufacture or erase a lower bound.
@@ -80,10 +84,15 @@ def _flush() -> None:
 def _schedule_flush_locked() -> None:
     global _timer
     if _timer is None:
-        timer = Timer(60, _flush)
+        timer = Timer(_flush_seconds(), _flush)
         timer.daemon = True
         timer.start()
         _timer = timer
+
+
+def _flush_seconds() -> float:
+    # Keep it under the readers' 10m offset, or a flush lands after the window closes.
+    return float(os.getenv('QUEUE_FLOW_FLUSH_SECONDS', '300'))
 
 
 def _log_export() -> bool:

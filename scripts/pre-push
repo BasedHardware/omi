@@ -706,7 +706,6 @@ check_runtime_image_source_closure_if_needed() {
     '.github/workflows/gcp_diarizer.yml' \
     '.github/workflows/gcp_models.yml' \
     '.github/workflows/gcp_parakeet.yml' \
-    '.github/workflows/gcp_nllb_translation.yml' \
     '.github/workflows/gcp_notifications_job.yml' \
     '.github/workflows/gcp_plugins.yml' \
     'plugins/*.py' \

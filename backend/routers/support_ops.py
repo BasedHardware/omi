@@ -26,6 +26,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, Valida
 
 from config.plan_catalog import allocation_limit
 from database import conversations, fair_use, legal_holds, support_actions, user_usage, users
+from database.conversation_disclosure import disclose
+from utils.conversations import media_disclosure
 from database.support_actions import ActionContext, ActionRecord
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline.owner_cancel import CancelDisabled
@@ -133,6 +135,9 @@ class HeldUploadCancelBody(_Body):
 class DsarExportBody(_Body):
     approval_note_id: str | None = Field(default=None, max_length=200)
     audio: bool = True
+    include_staging_audio: bool = False
+    include_speech_profile: bool = False
+    readme_note: str | None = Field(default=None, max_length=dsar_export.MAX_README_NOTE_CHARS)
     url_days: int = dsar_export.DEFAULT_URL_DAYS
 
 
@@ -470,6 +475,11 @@ def show_conversation(
         conversation = conversations.get_conversation(
             args.uid, args.conversation_id, include_transcript_decode_status=True
         )
+        if conversation and not media_disclosure.is_visible(args.uid, args.conversation_id, conversation):
+            conversation = None
+        if conversation:
+            conversation = media_disclosure.project_card(args.uid, args.conversation_id, conversation)
+        conversation = disclose(args.uid, conversation).row
         if not conversation:
             record.summary = {'found': False}
             raise HTTPException(status_code=404, detail='Conversation not found')
@@ -649,11 +659,23 @@ def dsar_export_account(
         raise HTTPException(status_code=422, detail='approval_note_id is required')
     if not 1 <= body.url_days <= dsar_export.MAX_URL_DAYS:
         raise HTTPException(status_code=422, detail=f'url_days must be between 1 and {dsar_export.MAX_URL_DAYS}')
+    if not body.audio and (body.include_staging_audio or body.include_speech_profile):
+        raise HTTPException(
+            status_code=422, detail='include_staging_audio and include_speech_profile require audio=true'
+        )
     return run_action(
         caller,
         operator,
         'dsar export',
-        {'uid': _uid(uid), 'approval': approval_note_id, 'audio': body.audio, 'url_days': body.url_days},
+        {
+            'uid': _uid(uid),
+            'approval': approval_note_id,
+            'audio': body.audio,
+            'include_staging_audio': body.include_staging_audio,
+            'include_speech_profile': body.include_speech_profile,
+            'readme_note': body.readme_note,
+            'url_days': body.url_days,
+        },
         dsar_export.export,
         apply=body.apply,
         attributes={'approval_id': approval_id, 'approval_note_id': approval_note_id},

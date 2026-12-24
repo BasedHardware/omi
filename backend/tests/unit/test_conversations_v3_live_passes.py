@@ -1764,7 +1764,6 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
         now = last + timedelta(minutes=minutes)
         return await reconcile_at(strict, monkeypatch, now, outline_entries=outline, loader=loader, **kwargs)
 
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     # The grown continuation must buy (and fail) a fresh outline; growth reuse would hand it the paid one.
     monkeypatch.setenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'off')
     assert await reconcile(10) == 'committed'
@@ -1785,7 +1784,7 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
     assert continuation[service.planner.HOME_OWNER_FIELD] == card['id']
     if case == 'on_open':
         assert continuation['v3_process_failure_reason'] == 'outline' and continuation['status'] == 'completed'
-        assert await reconcile(50, on_open=True, conversation_id=continuation['id']) == 'committed'
+        assert await reconcile(50, on_open=True, promote_llm=True, conversation_id=continuation['id']) == 'committed'
         for minutes in (60, 70):
             strict.rows[path('late1')]['v3_pending'] = True
             assert await reconcile(minutes) == 'committed'
@@ -1807,7 +1806,7 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
         assert await reconcile(45) == 'committed'
         assert service.planner.HOME_OWNER_FIELD not in strict.rows[path(continuation['id'])]
     if failed:
-        assert await reconcile(48, on_open=True, conversation_id=continuation['id']) == 'committed'
+        assert await reconcile(48, on_open=True, promote_llm=True, conversation_id=continuation['id']) == 'committed'
     for minutes in (50, 60):
         if minutes == 60 or not failed:
             strict.rows[path('late1')]['v3_pending'] = True

@@ -13,8 +13,8 @@ use backend and Flutter backend client paths. Other callers can use the workflow
         --repo OWNER/REPO --pr 123        # writes applies=true|false and reason=... to $GITHUB_OUTPUT
     backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event merge_group \
         --changed-files-file /tmp/merge-group-paths
-    backend_unit_scope.py --event pull_request --paths-preset emulator-proofs \
-        --changed-files-file /tmp/pull-request-paths
+    backend_unit_scope.py --workflow .github/workflows/backend-emulator-proofs.yml --event merge_group \
+        --paths-preset emulator-proofs --changed-files-file /tmp/merge-group-paths
 """
 import argparse
 import os
@@ -27,9 +27,8 @@ FLUTTER_BACKEND_CLIENT_PATH = "app/lib/backend/**"
 
 # The emulator proofs' path policy. It lives here, not in the workflow's
 # `pull_request.paths` filter, because the required "Backend emulator proofs"
-# check must report on every pull request (#27478, SCA-6392): an eligible
-# change runs the proofs, and a path-ineligible change reports the same check
-# with the proof steps skipped. The merge group reads this same list.
+# check must report on every pull request (#27478, SCA-6392). Only the merge
+# group reads this list: pull requests report the check without the proofs.
 #
 # One glob per line in GitHub path-filter syntax. Re-derive from
 # run-emulator-proofs.sh when a proof is added.
@@ -55,6 +54,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/testing/replay_harness/**",
     "backend/testing/hermetic_network.py",
     "backend/testing/store_fixtures.py",
+    "backend/tests/integration/test_recording_session_transactions_emulator.py",
     "backend/tests/integration/test_replay_harness_firestore.py",
     "backend/tests/unit/test_replay_harness*.py",
     "backend/utils/conversations/**",

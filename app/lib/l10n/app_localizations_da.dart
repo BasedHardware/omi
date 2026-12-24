@@ -34,6 +34,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deleteConversationTitle => 'Slet samtale?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopier i skyen slettes fra din konto og alle synkroniserede enheder. Sletningen er permanent, når tiden til at fortryde er udløbet.';
+
+  @override
   String get deleteConversationMessage => 'Dette vil også slette tilknyttede minder, opgaver og lydfiler.';
 
   @override
@@ -970,10 +974,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get showShortConversationsDesc => 'Vis samtaler kortere end tærsklen';
 
   @override
-  String get showDiscardedConversations => 'Vis kasserede samtaler';
+  String get showDiscardedConversations => 'Vis filtrerede samtaler';
 
   @override
-  String get showDiscardedConversationsDesc => 'Inkluder samtaler markeret som kasseret';
+  String get showDiscardedConversationsDesc =>
+      'Inkluder filtrerede samtaler og samtaler med baggrundsstøj på hjemmeskærmen';
 
   @override
   String get shortConversationThreshold => 'Kort samtale-tærskel';
@@ -14084,16 +14089,6 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Du har nået denne måneds grænse. Dine optagelser er gemt og bliver transskriberet, efter din grænse nulstilles $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nye optagelser transskriberes på denne telefon. Ventende optagelser transskriberes, efter din grænse nulstilles $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Optagelse, $time';
   }
@@ -14115,18 +14110,8 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transskriberes, efter din grænse nulstilles $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration venter';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transskriberes, efter din grænse nulstilles $date';
   }
 
   @override
@@ -15603,6 +15588,19 @@ class AppLocalizationsDa extends AppLocalizations {
   String get playPurchasePending => 'Din betaling afventer. Omi Pro starter, når Google Play bekræfter den.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Dit Omi Pro er på en anden konto. Log ind med den konto, du brugte til købet, eller kontakt support.';
+
+  @override
+  String get playRestoreUnavailable => 'Vi kunne ikke bekræfte dit køb. Prøv igen, eller kontakt support.';
+
+  @override
+  String get playRestoreSwitch => 'Skift konto';
+
+  @override
+  String get playRestoreSupport => 'Kontakt support';
+
+  @override
   String get playPurchaseOtherAccount => 'Dette Google Play-køb tilhører en anden Omi-konto.';
 
   @override
@@ -15701,19 +15699,6 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Genstart Omi for at opdatere værdien';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Behandles $date, når dine minutter fornyes';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Eller behandl dem med det samme med en opgradering af din plan';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Behandles $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Tryk og hold på en linje for at navngive den, der taler.';
@@ -16499,21 +16484,6 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Intet venter på at blive behandlet';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Behandles gratis, når dine minutter fornyes den $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Behandles gratis, når dine minutter fornyes den $date. Behandl den nu med denne måneds minutter, eller opgrader.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Behandles gratis efter $date, eller opgrader for at behandle den nu';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Download kun under opladning';
@@ -17573,4 +17543,207 @@ class AppLocalizationsDa extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Sletter også $duration sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Forbindelseshistorik er ikke tilgængelig';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee-lydnøgle';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-firmware 0.6.1 og nyere krypterer lyd. Omi dekrypterer den på denne telefon med dit armbånds nøgle. Et armbånd, der allerede har en nøgle, accepterer ikke en ny, så Omi skal bruge den nøgle, armbåndet allerede bruger. Hent den med dit Bee-login, eller indsæt den, hvis du har den. En nøgle skal kun hentes én gang og genbruges derefter.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Ingen nøgle gemt for dette armbånd';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Gemt: fuldt Bee-nøgletoken';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Gemt: 16-byte lydnøgle';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Seneste forbindelse: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Hent nøglen med dit Bee-login';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi sender de samme forespørgsler som Bee-appen. Indsæt dit sessionstoken (x-bee-token-headeren fra en forespørgsel i Bee-appen) og din gendannelsesfrase, eller værdierne x-bee-proof og x-bee-secret fra samme forespørgsel. De sendes kun til Bees servere og gemmes ikke. Kun den hentede nøgle gemmes, i telefonens sikre lager.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Forbind først armbåndet, så Omi kan læse dets enheds-id.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Sessionstoken (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Gendannelsesfrase';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Eller i stedet for gendannelsesfrasen:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bevis (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Hemmelighed (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Hent nøgle';
+
+  @override
+  String get beeAudioKeyFetching => 'Henter...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Indsæt en nøgle, du allerede har';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Indsæt den 16-byte lydnøgle eller det fulde 108-byte Bee-nøgletoken som hex eller base64. En hel nøgleinstallationsramme virker også, det indledende 18 C0 fjernes automatisk.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Nøgle eller nøgletoken';
+
+  @override
+  String get beeAudioKeyInvalid => 'Forventede en 16-byte nøgle eller et 108-byte Bee-nøgletoken som hex eller base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Dette nøgletoken er udstedt til et andet armbånd.';
+
+  @override
+  String get beeAudioKeySave => 'Gem nøgle';
+
+  @override
+  String get beeAudioKeyReplace => 'Erstat nøgle';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopiér nøgle';
+
+  @override
+  String get beeAudioKeyRemove => 'Fjern nøgle';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Fjern Bee-lydnøglen?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi kan ikke dekryptere lyd fra dette armbånd, før du tilføjer nøglen igen. Nøglen på armbåndet ændres ikke. Kopiér nøglen først, hvis du vil beholde den.';
+
+  @override
+  String get beeAudioKeySaved => 'Nøglen er gemt. Afbryd og forbind armbåndet igen for at bruge den.';
+
+  @override
+  String get beeAudioKeyCopied => 'Nøglen er kopieret. Opbevar den et privat sted.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Nøglen kunne ikke gemmes.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Nøglen kunne ikke hentes. Prøv igen.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee accepterede ikke sessionstokenet. Kopiér et nyt, og prøv igen.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee returnerede ingen gendannelsesnøgle for denne konto.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Gendannelsesfrasen passede ikke. Tjek ordene, og prøv igen.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee accepterede ikke beviset og hemmeligheden.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bees svar indeholdt intet nøgletoken til dette armbånd.';
+
+  @override
+  String get beeFetchNetwork => 'Kunne ikke nå Bees servere. Tjek din forbindelse, og prøv igen.';
+
+  @override
+  String get beeFetchServerError => 'Bees server returnerede en fejl. Prøv igen senere.';
+
+  @override
+  String get beeEncryptionReady => 'Krypteret lyd virker.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Nøglen er indstillet. Venter på lyd fra armbåndet for at bekræfte den.';
+
+  @override
+  String get beeEncryptionOpus => 'Armbåndet sender Opus-lyd, som Omi endnu ikke afkoder fra Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Armbåndet svarede ikke på anmodningen om sikkert id.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'Armbåndet har allerede en nøgle. Hent eller indsæt den her, og forbind igen.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Armbåndet har endnu ingen nøgle og skal bruge det fulde 108-byte Bee-nøgletoken. Hent det med dit Bee-login.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Armbåndet svarede ikke på nøgleinstallationen.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Armbåndet afviste nøgletokenet.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Armbåndet sendte ingen sessions-nonce.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Lyden kommer frem, men kan ikke dekrypteres. Den gemte nøgle tilhører sandsynligvis ikke dette armbånd.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Opsætning af krypteret lyd mislykkedes. Forbind igen for at prøve igen.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Din $name kører firmware v$version, som krypterer lyden.\n\nOmi kan afkode den, når den har armbåndets lydnøgle: Åbn Enhedsindstillinger, tryk på Bee-lydnøgle, hent nøglen med dit Bee-login eller indsæt en, du allerede har, og forbind igen.\n\nIndtil der er tilføjet en nøgle, virker lydoptagelse ikke med denne firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopiér nøglen?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Alle med denne nøgle kan dekryptere lyden fra dit armbånd, og andre apps kan læse udklipsholderen. Indsæt den et privat sted med det samme. Omi rydder udklipsholderen efter 1 minut.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Ingen aktiv plan fundet. Indeholder dit køb Pro? Tjek din ordremail for et link eller en kode.';
+
+  @override
+  String get restoreEnterCode => 'Indtast kode';
+
+  @override
+  String get shopifyClaimUsed => 'Dette tilbud er allerede indløst.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Du har allerede en aktiv plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Dette tilbud er ikke længere tilgængeligt.';
+
+  @override
+  String get shopifyClaimInvalid => 'Dette link er ugyldigt. Tjek din ordremail for det oprindelige link.';
+
+  @override
+  String get shopifyClaimFailed => 'Kunne ikke indløse Omi Pro. Prøv venligst igen.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro er aktivt indtil $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Vi fandt dit Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
 }

@@ -213,11 +213,15 @@ def test_stale_finalize_targets_are_neither_failures_nor_paid(samples):
     assert sim['upload_status'].get('pending', 0) == 0
 
 
-def test_without_the_purge_a_fenced_head_blocks_the_owners_ordered_merge(samples):
+def test_without_the_purge_a_deleted_conversation_head_is_retired_and_the_owners_merge_proceeds(samples):
+    # The scheduler retires a ready head whose conversation was deleted as terminal privacy_blocked
+    # (SCA-9622), so the owner's later rows lease, commit and stop waiting behind it. Other privacy
+    # refusals (pending deletion, holds, recording policy, sync off) keep their head parked:
+    # tests/unit/test_batch_pipeline_deleted_head.py.
     sample = samples['stale_no_purge']
     states = sample['sim']['job_states']
-    assert states.get('privacy_blocked', 0) > 0 and states.get('result_ready', 0) > 0
-    assert sample['projection_obligations_over_15m'] > 0
+    assert states.get('privacy_blocked', 0) > 0 and states.get('result_ready', 0) == 0
+    assert sample['projection_obligations_over_15m'] == 0
 
 
 def test_protected_service_preserves_unpurged_privacy_obligations_without_paid_calls(samples):

@@ -21,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -45,6 +46,43 @@ func TestVendorResultUsesAcousticSpeechSeconds(t *testing.T) {
 	}
 	if err := json.Unmarshal(result.Payload, &wire); err != nil || wire.Recovery != 1 || len(wire.Spans) != 2 {
 		t.Fatalf("vendor material: %+v %v", wire, err)
+	}
+}
+
+func TestVendorResultForAWholeChunkOfSpeechCanBePublished(t *testing.T) {
+	// Epoch clocks lose precision, so measured speech can pass the audio's end.
+	c := session.Chunk{CaptureStart: 1_790_000_000.1, CaptureEnd: 1_790_000_030.1}
+	duration := c.CaptureEnd - c.CaptureStart
+	spans := []session.SpeechSpan{{End: duration + .00005}}
+	seconds, err := session.SpeechLength(spans, duration)
+	if err != nil || seconds <= duration {
+		t.Fatalf("speech = %v of %v: %v", seconds, duration, err)
+	}
+	result, err := vendorResult(speech.Transcript{Utterances: []speech.Utterance{
+		{Text: "word", Start: 0, End: 30, Speaker: "SPEAKER_00"},
+	}}, duration, seconds, spans, "soniox")
+	if err != nil || result.SpeechSeconds != duration {
+		t.Fatalf("speech total: %+v %v", result, err)
+	}
+	if err = publishable(c, result); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSettlementRefusesWhatPublicationCannotRead(t *testing.T) {
+	c := session.Chunk{CaptureStart: 100, CaptureEnd: 102}
+	for _, words := range []string{
+		`{"word":"late","timestamp":[1,3]}`,
+		`{"word":" ","timestamp":[0,1]}`,
+		`{"word":"b","timestamp":[1,2]},{"word":"a","timestamp":[0,1]}`,
+	} {
+		result := session.Result{SpeechSeconds: 1, Payload: []byte(`{"audio_seconds":2,"speech_seconds":1,"words":[` + words + `]}`)}
+		if err := publishable(c, result); !errors.Is(err, session.ErrInvalid) {
+			t.Errorf("accepted %s: %v", words, err)
+		}
+	}
+	if err := publishable(c, session.Result{}); err != nil {
+		t.Fatalf("silence: %v", err)
 	}
 }
 
@@ -79,34 +117,37 @@ func TestVendorSettlementRacesExpiry(t *testing.T) {
 					return err
 				}
 				if tc.elapsed == vendorTimeout {
-					if err := store.ExpireAuthorized(ctx); err != nil {
+					if err := store.ExpireAuthorized(ctx, sessionstore.DefaultMaxAttempts); err != nil {
 						return err
 					}
 				}
 				swept := make(chan error, 1)
-				go func() { swept <- store.ExpireAuthorized(ctx) }()
+				go func() { swept <- store.ExpireAuthorized(ctx, sessionstore.DefaultMaxAttempts) }()
 				result := session.Result{Paid: true, SpeechSeconds: 1, Payload: []byte(`{"speech_seconds":1}`)}
 				won, settleErr := store.Settle(ctx, a, c.Key, token, result)
+				if errors.Is(settleErr, session.ErrLease) {
+					settleErr = nil // The sweep already gave the chunk to the other vendor.
+				}
 				if sweepErr := <-swept; settleErr != nil || sweepErr != nil {
 					t.Fatalf("settle %v, sweep %v", settleErr, sweepErr)
 				}
 				if !won && tc.elapsed == vendorTimeout {
 					t.Fatal("sweeper expired an active vendor")
 				}
-				if err := store.ExpireAuthorized(ctx); err != nil {
+				if err := store.ExpireAuthorized(ctx, sessionstore.DefaultMaxAttempts); err != nil {
 					return err
 				}
-				if changed, err := store.Settle(ctx, a, c.Key, token, result); err != nil || changed {
+				if changed, err := store.Settle(ctx, a, c.Key, token, result); changed || won != (err == nil) {
 					t.Fatalf("replay %t: %v", changed, err)
 				}
 				row, err := store.Lookup(ctx, a, c.Key)
-				if err != nil || !row.Paid || (won && (row.State != session.Complete || len(row.Result) == 0)) || (!won && row.State != session.Failed) {
+				if err != nil || row.Paid != won || (won && (row.State != session.Complete || len(row.Result) == 0)) || (!won && (row.State != session.Pending || row.Route != session.Soniox)) {
 					t.Fatalf("settled row %+v: %v", row, err)
 				}
 				var calls int
 				var seconds float64
-				err = pool.QueryRow(ctx, "SELECT paid_calls,speech_seconds FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
-				if err != nil || calls != 1 || seconds != row.SpeechSeconds || won != (seconds == 1) {
+				err = pool.QueryRow(ctx, "SELECT COALESCE(sum(paid_calls),0),COALESCE(sum(speech_seconds),0) FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
+				if err != nil || won != (calls == 1) || seconds != row.SpeechSeconds || won != (seconds == 1) {
 					t.Fatalf("usage %d %v: %v", calls, seconds, err)
 				}
 				return nil
@@ -170,7 +211,7 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 					if _, err := pool.Exec(ctx, "UPDATE session_chunks SET lease_until=statement_timestamp() WHERE chunk_key=$1", c.Key); err != nil {
 						return err
 					}
-					if err := store.ExpireAuthorized(ctx); err != nil {
+					if err := store.ExpireAuthorized(ctx, sessionstore.DefaultMaxAttempts); err != nil {
 						return err
 					}
 				} else if err := gpu.vendorPass(ctx, session.Soniox, vendor); err != nil {
@@ -184,13 +225,13 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 					t.Fatalf("replay sent %d vendor calls: %v", vendor.calls, replayErr)
 				}
 				var removed int
-				worked, purgeErr := privacy.Purge(ctx, func(_ context.Context, uid, key string) error {
+				worked, purgeErr := privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold, Remove: func(_ context.Context, uid, key string) error {
 					if uid != c.UID || key != string(c.Key) {
 						t.Fatalf("wrong staging scope: %q %q", uid, key)
 					}
 					removed++
 					return nil
-				}, nil)
+				}})
 				if purgeErr != nil || !worked || removed != 1 {
 					t.Fatalf("staging purge: worked=%t removed=%d err=%v", worked, removed, purgeErr)
 				}
@@ -200,6 +241,20 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 					WHERE uid='owner'`).Scan(&calls, &seconds, &revision)
 				if err != nil || calls != 1 || seconds != .75 || revision != 1 {
 					t.Fatalf("usage %d %v, revision %d: %v", calls, seconds, revision, err)
+				}
+				// Real settlement writes the first chunk before marking its session dirty.
+				var beforeDirty bool
+				err = pool.QueryRow(ctx, `SELECT c.settled_at < s.dirty_since FROM session_chunks c
+					JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`, c.UID, c.Key).Scan(&beforeDirty)
+				if err != nil || !beforeDirty {
+					t.Fatalf("first settlement before dirty marker = %t, err = %v", beforeDirty, err)
+				}
+				if err = privacy.Apply(ctx, sessionprivacy.Notice{UID: c.UID, Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true}); err != nil {
+					return err
+				}
+				row, err = store.Lookup(ctx, a, c.Key)
+				if err != nil || row.Result != nil {
+					t.Fatalf("first settled chunk retains result = %t, err = %v", row.Result != nil, err)
 				}
 				return nil
 			})
@@ -244,6 +299,14 @@ func TestVendorReceiptRefusalReleasesSoniox(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSonioxStagingOutlivesTheVendorPass keeps the sweep from deleting a copy
+// a live pass may still release or read.
+func TestSonioxStagingOutlivesTheVendorPass(t *testing.T) {
+	if sessionstore.SonioxStagingGrace <= vendorLease {
+		t.Fatalf("staging grace %v must exceed the vendor lease %v", sessionstore.SonioxStagingGrace, vendorLease)
 	}
 }
 

@@ -73,6 +73,8 @@ class _RouteMissing(Exception):
 # provider IO, so it must run outside every transaction. True registers the
 # owner straight into its partition; False or an exception keeps legacy.
 NewOwnerProbe = Callable[[], bool]
+NEW_OWNER_PROBE_SOURCE = 'new_owner_probe'
+NEW_OWNER_PROBE_RESET_SOURCE = 'new_owner_probe_reset'
 
 
 @dataclass(frozen=True)
@@ -172,7 +174,7 @@ def _read(ref: Any, key: PartitionKey, transaction: Any | None = None) -> dict[s
 
 def _snapshot_row(snapshot: Any, key: PartitionKey, *, partitioned: bool = False) -> dict[str, Any]:
     if not snapshot.exists:
-        return {
+        row = {
             'schema_version': 1,
             'index_name': key.index_name,
             'family': key.family,
@@ -185,6 +187,10 @@ def _snapshot_row(snapshot: Any, key: PartitionKey, *, partitioned: bool = False
             'unknown_freshness': True,
             'uncertain_count': 0,
         }
+        if partitioned:
+            # Audit trail: every route the new-owner probe placed is findable later.
+            row['registration_source'] = NEW_OWNER_PROBE_SOURCE
+        return row
     row = snapshot.to_dict()
     if not isinstance(row, dict):
         raise PartitionStateError('partition route is not an object')
@@ -362,6 +368,48 @@ def begin_mutation(
         mark_mutation_uncertain(key, ticket, firestore_client=client)
         raise PartitionBusy('Pinecone mutation admitted during shutdown; provider was not called')
     return ticket
+
+
+def route_authority_client(firestore_client: Any | None = None) -> Any:
+    """The Firestore client route rows (and their owners' account docs) are read from."""
+    return _client(firestore_client)
+
+
+def peek_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+    """Read the route without registering a missing row (operator inventory)."""
+    client = _client(firestore_client)
+    return _route(_read(_document(client, key), key))
+
+
+def reset_unwritten_partitioned_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+    """Return a never-written partitioned route to legacy (new-owner probe recovery).
+
+    Only a route that no mutation or migration was ever admitted on qualifies
+    (revision 0, nothing pending or uncertain): its partition holds nothing of
+    this owner, so legacy serving loses no vector. Anything else must use the
+    verified ``begin_rollback`` copy. Concurrent admission bumps the revision
+    inside its transaction, so this reset and a write can never both win.
+    """
+    client = _client(firestore_client)
+    return _reset_unwritten_partitioned_route(client.transaction(), _document(client, key), key)
+
+
+@_transactional
+def _reset_unwritten_partitioned_route(transaction: Any, ref: Any, key: PartitionKey) -> Route:
+    snapshot = ref.get(transaction=transaction)
+    if not snapshot.exists:
+        raise PartitionConflict('route is not registered')
+    row = _snapshot_row(snapshot, key)
+    if row['mode'] != 'partitioned' or row['revision'] != 0 or row['pending'] or row['uncertain_count']:
+        raise PartitionConflict('route was written or migrated; use the verified rollback instead')
+    row.update(
+        mode='legacy',
+        primary_namespace=key.family,
+        revision=1,
+        registration_source=NEW_OWNER_PROBE_RESET_SOURCE,
+    )
+    transaction.set(ref, row)
+    return _route(row)
 
 
 @_transactional

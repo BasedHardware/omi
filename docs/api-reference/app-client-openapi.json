@@ -4994,6 +4994,14 @@
               }
             ]
           },
+          "original_file_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Original File Ids",
+            "type": "array"
+          },
           "poll_after_ms": {
             "anyOf": [
               {
@@ -16535,6 +16543,28 @@
             ],
             "title": "First Paired At"
           },
+          "first_pairing_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Pairing Seen At"
+          },
+          "is_first_time_buyer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is First Time Buyer"
+          },
           "previously_paired": {
             "title": "Previously Paired",
             "type": "boolean"
@@ -18284,6 +18314,71 @@
           }
         },
         "title": "ExecuteToolResponse",
+        "type": "object"
+      },
+      "ExperimentAssignment": {
+        "properties": {
+          "arm": {
+            "title": "Arm",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "payload_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "JSON-encoded payload of the arm, when it has one",
+            "title": "Payload Json"
+          }
+        },
+        "required": [
+          "key",
+          "arm"
+        ],
+        "title": "ExperimentAssignment",
+        "type": "object"
+      },
+      "ExperimentAssignmentsRequest": {
+        "properties": {
+          "keys": {
+            "description": "The experiment keys this build can show. Only these are assigned.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "ExperimentAssignmentsRequest",
+        "type": "object"
+      },
+      "ExperimentAssignmentsResponse": {
+        "properties": {
+          "assignments": {
+            "description": "Only experiments the caller is in. An absent key keeps the build's default.",
+            "items": {
+              "$ref": "#/components/schemas/ExperimentAssignment"
+            },
+            "title": "Assignments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assignments"
+        ],
+        "title": "ExperimentAssignmentsResponse",
         "type": "object"
       },
       "ExternalIntegration": {
@@ -26710,6 +26805,39 @@
       "OnboardingPaywallTestsResponse": {
         "description": "Each test's arm; an absent arm means the reader is not in that test (the shipped paywall, no exposure).",
         "properties": {
+          "hard_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hard Position"
+          },
+          "paywall_dismissible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paywall Dismissible"
+          },
+          "paywall_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paywall Position"
+          },
           "placement": {
             "anyOf": [
               {
@@ -32225,6 +32353,30 @@
         "title": "RestoreLegacyConversationItemsResponse",
         "type": "object"
       },
+      "ResumeCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "no_stored_reason": {
+            "default": false,
+            "title": "No Stored Reason",
+            "type": "boolean"
+          },
+          "recording_session_id": {
+            "title": "Recording Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "recording_session_id"
+        ],
+        "title": "ResumeCheck",
+        "type": "object"
+      },
       "RetentionOfferResponse": {
         "properties": {
           "currency": {
@@ -35397,6 +35549,49 @@
         "title": "SharedTranscriptSegment",
         "type": "object"
       },
+      "ShopifyGrantClaimRequest": {
+        "properties": {
+          "token": {
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ShopifyGrantClaimRequest",
+        "type": "object"
+      },
+      "ShopifyGrantClaimResponse": {
+        "properties": {
+          "ends_at": {
+            "title": "Ends At",
+            "type": "integer"
+          },
+          "months": {
+            "title": "Months",
+            "type": "integer"
+          },
+          "plan": {
+            "title": "Plan",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "plan",
+          "ends_at",
+          "months"
+        ],
+        "title": "ShopifyGrantClaimResponse",
+        "type": "object"
+      },
       "ShortlistEligibility": {
         "additionalProperties": false,
         "properties": {
@@ -35503,6 +35698,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
           },
           "source": {
             "anyOf": [
@@ -45759,7 +45965,7 @@
     },
     "/v1/action-items/search": {
       "get": {
-        "description": "Semantic search across action items using vector similarity.",
+        "description": "Search action items: vector similarity, or term overlap when Pinecone is off.",
         "operationId": "search_action_items_v1_action_items_search_get",
         "parameters": [
           {
@@ -62602,6 +62808,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "No correction writer is available (detail: entity_correction_writer_unavailable)."
           }
         },
         "security": [
@@ -63513,6 +63722,91 @@
         "tags": [
           "episodes"
         ]
+      }
+    },
+    "/v1/experiments/assignments": {
+      "post": {
+        "description": "Asked by a build for the experiments it can show. The first answer for an account assigns\nits arm, stores it and records the exposure; later answers return the stored arm.",
+        "operationId": "experiment_assignments_v1_experiments_assignments_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentAssignmentsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentAssignmentsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Experiment Assignments"
       }
     },
     "/v1/fair-use/case/{case_ref}/status": {
@@ -73694,6 +73988,18 @@
             }
           },
           {
+            "description": "True from a build that places and locks the onboarding paywall as told; only such a build is assigned to the hard/soft, start/end test.",
+            "in": "query",
+            "name": "paywall_plan",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "True from a build that places and locks the onboarding paywall as told; only such a build is assigned to the hard/soft, start/end test.",
+              "title": "Paywall Plan",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-App-Platform",
             "required": false,
@@ -73720,6 +74026,15 @@
           },
           {
             "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -73733,15 +74048,6 @@
             "required": false,
             "schema": {
               "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
               "type": "string"
             }
           }
@@ -74511,6 +74817,91 @@
           }
         ],
         "summary": "Accept Retention Offer Endpoint"
+      }
+    },
+    "/v1/payments/shopify-grant/claim": {
+      "post": {
+        "description": "Claim a Shopify prepaid month of Omi Pro from its emailed link. Errors carry a reason code as ``detail``.",
+        "operationId": "claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShopifyGrantClaimRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShopifyGrantClaimResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Claim Shopify Grant Endpoint"
       }
     },
     "/v1/payments/subscription": {
@@ -94362,6 +94753,94 @@
         "tags": [
           "v2"
         ]
+      }
+    },
+    "/v2/sync-local-files/privacy-check": {
+      "post": {
+        "operationId": "check_sync_resume_v2_sync_local_files_privacy_check_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Check Sync Resume V2 Sync Local Files Privacy Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Check Sync Resume"
       }
     },
     "/v2/sync-local-files/{job_id}": {

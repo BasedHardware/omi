@@ -99,6 +99,9 @@ func newFirestoreTap(t *testing.T, emulator string) (*firestoreTap, string) {
 				}
 				return recvErr
 			}
+			if path.Base(method) == "RunQuery" {
+				tap.countPayload("query documents", msg, 1)
+			}
 			if sendErr := in.SendMsg(&msg); sendErr != nil {
 				return sendErr
 			}
@@ -119,7 +122,28 @@ func newFirestoreTap(t *testing.T, emulator string) (*firestoreTap, string) {
 	return tap, ln.Addr().String()
 }
 
+// Count RunQueryResponse.document and CommitRequest.writes on the wire.
+// A read-only transaction may send Commit with an empty writes array.
+func (tap *firestoreTap) countPayload(label string, msg []byte, target protowire.Number) {
+	tap.mu.Lock()
+	defer tap.mu.Unlock()
+	for tap.open && len(msg) > 0 {
+		field, _, n := protowire.ConsumeField(msg)
+		if n < 0 {
+			tap.rpcs["unparsed"]++
+			return
+		}
+		if field == target {
+			tap.rpcs[label]++
+		}
+		msg = msg[n:]
+	}
+}
+
 func (tap *firestoreTap) record(method string, msg []byte) {
+	if path.Base(method) == "Commit" {
+		tap.countPayload("writes", msg, 2)
+	}
 	tap.mu.Lock()
 	defer tap.mu.Unlock()
 	if !tap.open {

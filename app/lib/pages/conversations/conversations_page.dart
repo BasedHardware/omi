@@ -90,6 +90,7 @@ typedef _HomeSnapshot = ({
   bool showsPendingFinishOnHome,
   bool hasActiveHomeFilter,
   bool showStarredOnly,
+  bool showFiltered,
   DateTime? selectedStartDate,
   DateTime? selectedEndDate,
   bool isSelectionModeActive,
@@ -114,6 +115,7 @@ _HomeSnapshot _homeSnapshot(ConversationProvider c, LocalRecordingsProvider r) =
       showsPendingFinishOnHome: c.showsPendingFinishOnHome,
       hasActiveHomeFilter: c.hasActiveHomeFilter,
       showStarredOnly: c.showStarredOnly,
+      showFiltered: c.showDiscardedConversations,
       selectedStartDate: c.selectedStartDate,
       selectedEndDate: c.selectedEndDate,
       isSelectionModeActive: c.isSelectionModeActive,
@@ -142,8 +144,6 @@ String conversationLoadMoreFilterKey({
   required DateTime? endDate,
   required bool starredOnly,
   required bool discarded,
-  required bool shortOnly,
-  required int shortThreshold,
 }) =>
     [
       query,
@@ -153,8 +153,6 @@ String conversationLoadMoreFilterKey({
       endDate?.toIso8601String() ?? '',
       starredOnly,
       discarded,
-      shortOnly,
-      shortThreshold,
     ].join('|');
 
 /// Home: one prompt at most, then every day newest first, its live row and rows, loading more as it
@@ -529,8 +527,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       endDate: provider.selectedEndDate,
       starredOnly: provider.showStarredOnly,
       discarded: provider.showDiscardedConversations,
-      shortOnly: provider.showShortConversations,
-      shortThreshold: provider.shortConversationThreshold,
     );
     if (_loadMoreFilterKey != filterKey) {
       _loadMoreFilterKey = filterKey;
@@ -816,8 +812,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       _watchSpeechAfterEnd(livePreview, v3?.listeningSuppressedSince(captureId), captureId);
     }
 
-    // Home's own view: no search, filter or selection. Showing short or discarded conversations widens the
-    // list; it is not a filter, so the live row and saved recordings stay.
+    // Including filtered conversations widens Home and keeps the live row and saved recordings.
     final defaultView = convoProvider.showsPendingFinishOnHome;
     final live = v3?.live;
     // A cached account-wide live row can outlive a reconnect or a recording
@@ -859,8 +854,9 @@ class _ConversationsPageState extends State<ConversationsPage>
     final terminalFinish = manualFinish == null ? null : v3!.finishTerminalMatch(convoProvider.conversations);
     // The server's row takes over as soon as Home shows it, from the list or the processing rows the
     // list has not caught up with: it says its own step, and Finishing up… never sits beside it.
-    final finishHandedOff =
-        manualFinish != null && v3!.finishHasSuccessor([...listedNow, ...processing].where(listedOnHome));
+    final finishHandedOff = manualFinish != null &&
+        v3!.finishHasSuccessor([...listedNow, ...processing]
+            .where((c) => listedOnHome(c, showFiltered: convoProvider.showDiscardedConversations)));
     final finishSettled = finishHandedOff || terminalFinish != null;
     final showFinish = defaultView && manualFinish != null && !finishSettled;
     if (manualFinish != null && finishSettled) {
@@ -883,6 +879,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final model = buildHome(HomeInputs(
       now: now,
       listed: [...listedNow, ...processing],
+      showFiltered: convoProvider.showDiscardedConversations,
       defaultView: defaultView,
       live: liveRemoved ? null : live,
       // The owner deleted the conversation in progress: nothing stands in for it.

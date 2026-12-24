@@ -144,7 +144,7 @@ async def _drain_task(task):
 class Pump:
     def __init__(
         self,
-        scheduler: Scheduler,
+        scheduler: Scheduler | None,
         worker: BatchWorker,
         *,
         merge: OrderedMerge | None = None,
@@ -171,10 +171,12 @@ class Pump:
             or not 1 <= flights <= 4
         ):
             raise ValueError('invalid bounded pump configuration')
-        self.scheduler = scheduler
-        self.ready_discovery = ReadyDiscovery(scheduler.store, 'gpu_pump')
+        self._local = scheduler
         self.worker = worker
-        self.merge = merge or OrderedMerge(scheduler.store, metrics=metrics, commit_source='gpu_pump')
+        # A remote-only pump has no local queue to recover, sample or merge.
+        if scheduler is not None:
+            self.ready_discovery = ReadyDiscovery(scheduler.store, 'gpu_pump')
+            self.merge = merge or OrderedMerge(scheduler.store, metrics=metrics, commit_source='gpu_pump')
         self.metrics = metrics
         self.batch_size = batch_size
         self.poll_seconds = poll_seconds
@@ -220,6 +222,12 @@ class Pump:
         self._normal_flights = 0
         self.timings = timings or StageTimings()
 
+    @property
+    def scheduler(self) -> Scheduler:
+        if self._local is None:
+            raise RuntimeError('local scheduler disabled')
+        return self._local
+
     async def run(self, stop_event: asyncio.Event) -> None:
         """SIGTERM sets stop_event; in-flight chains drain with heartbeats intact."""
         halt = asyncio.Event()
@@ -231,7 +239,9 @@ class Pump:
         relaying = asyncio.create_task(relay())
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        maintaining = create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN)
+        maintaining = []
+        if self._local is not None:
+            maintaining.append(create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN))
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
         lanes = [
@@ -248,7 +258,7 @@ class Pump:
             halt.set()
             outcomes = await asyncio.gather(*lanes, return_exceptions=True)
             relaying.cancel()
-            await asyncio.gather(maintaining, relaying, return_exceptions=True)
+            await asyncio.gather(relaying, *maintaining, return_exceptions=True)
             await self._wait_timers.close()
         errors = [v for v in outcomes if isinstance(v, BaseException)]
         for error in errors:
@@ -354,7 +364,7 @@ class Pump:
         borrow_when_fresh_busy: bool = False,
     ) -> int:
         with self.timings.measure('pump_cycle'):
-            if maintain and not self._maintenance.locked():
+            if maintain and self._local is not None and not self._maintenance.locked():
                 async with self._maintenance:
                     await self._maintain()
             if stop_event is not None and stop_event.is_set():
@@ -363,71 +373,84 @@ class Pump:
 
     async def _maintain(self) -> None:
         if self.shadow is not None:
-            try:
-                await self.shadow.maintain()
-            except Exception:
-                pass
+            with worker_metrics.maintenance_reads('shadow'):
+                try:
+                    await self.shadow.maintain()
+                except Exception:
+                    pass
         sampled_at = time.monotonic()
         if sampled_at - self._last_recovery >= 5:
-            # Expired-lease recovery and the global result_ready drain are
-            # idempotent and transaction-fenced; with several replicas one
-            # leader runs them per tick. Each pump still drains the owners of
-            # its own completions after each flight. The lease fails open on
-            # store errors.
-            if self.leader is None or await self._run_blocking('maintenance', db_executor, self.leader.acquire):
-                if self.project_pending:
+            # Advisory leader election fails open. Local completion drains and
+            # in-memory holds remain each replica's responsibility.
+            with worker_metrics.maintenance_reads('coordination'):
+                leads = self.leader is None or await self._run_blocking('maintenance', db_executor, self.leader.acquire)
+                if leads and self.project_pending:
                     await self._run_blocking('projection', sync_executor, self.project_pending)
-                await self._run_blocking(
-                    'maintenance',
-                    db_executor,
-                    self.scheduler.recover,
-                    time.time(),
-                    caller=RecoveryCaller.PUMP,
-                )
-                page = await self._run_blocking('maintenance', db_executor, self.ready_discovery.page)
-                if page is not None:
-                    while owner := await self._run_blocking(
-                        'maintenance', db_executor, self.ready_discovery.next_owner, page
-                    ):
-                        _, owner_id = owner
-                        try:
-                            if owner_id:
-                                await self.drain_owner(owner_id)
-                        except Exception as error:
-                            self._log_held_retry('ready_cursor', error)
-                if page is None or not await self._run_blocking(
-                    'maintenance', db_executor, self.ready_discovery.finish, page
-                ):
-                    ready = await self._run_blocking(
-                        'maintenance', db_executor, self.scheduler.store.due, 'result_ready', time.time(), 100
-                    )
-                    try:
-                        await self._drain_ready_owners(ready)
-                    except Exception as error:
-                        # A fenced head on the page must not stop the held-owner re-offer below.
-                        self._log_held_retry('ready_page', error)
-                # Durable hold markers outlive the in-memory set below (restarts).
-                marked = await self._run_blocking('maintenance', db_executor, self.merge.marked_page, 50)
-                for key, owner_id in marked:
-                    try:
-                        if owner_id:
-                            await self.drain_owner(owner_id)
-                        await self._run_blocking(
-                            'maintenance', db_executor, self.merge.release_hold, key, force=not owner_id
-                        )
-                    except Exception as error:
-                        self._log_held_retry('marker', error)
-            # Every pump re-offers the owners its merge held for projection
-            # depth; their rows may never surface in the 100-row page above.
-            for owner_id in list(self.merge.held_owners):
-                try:
-                    await self.drain_owner(owner_id)
-                except Exception as error:
-                    self._log_held_retry('held', error)
+            if leads:
+                await self._recover_and_discover()
+                with worker_metrics.maintenance_reads('markers'):
+                    await self._drain_markers()
+            with worker_metrics.maintenance_reads('held'):
+                await self._reoffer_held()
             self._last_recovery = sampled_at
         if self.inline_metrics and self.metrics and sampled_at - self._last_metrics >= 15:
             await self.sample_metrics()
             self._last_metrics = sampled_at
+
+    async def _recover_and_discover(self) -> None:
+        with worker_metrics.maintenance_reads('recover'):
+            await self._run_blocking(
+                'maintenance',
+                db_executor,
+                self.scheduler.recover,
+                time.time(),
+                caller=RecoveryCaller.PUMP,
+            )
+        with worker_metrics.maintenance_reads('ready_cursor'):
+            page = await self._run_blocking('maintenance', db_executor, self.ready_discovery.page)
+            if page is not None:
+                while owner := await self._run_blocking(
+                    'maintenance', db_executor, self.ready_discovery.next_owner, page
+                ):
+                    _, owner_id = owner
+                    try:
+                        if owner_id:
+                            await self.drain_owner(owner_id)
+                    except Exception as error:
+                        self._log_held_retry('ready_cursor', error)
+            if page is not None and await self._run_blocking(
+                'maintenance', db_executor, self.ready_discovery.finish, page
+            ):
+                return
+        with worker_metrics.maintenance_reads('ready_fallback'):
+            ready = await self._run_blocking(
+                'maintenance', db_executor, self.scheduler.store.due, 'result_ready', time.time(), 100
+            )
+            try:
+                await self._drain_ready_owners(ready)
+            except Exception as error:
+                # A fenced head on the page must not stop the held-owner re-offer below.
+                self._log_held_retry('ready_page', error)
+
+    async def _drain_markers(self) -> None:
+        # Durable hold markers outlive the in-memory set below (restarts).
+        marked = await self._run_blocking('maintenance', db_executor, self.merge.marked_page, 50)
+        for key, owner_id in marked:
+            try:
+                if owner_id:
+                    await self.drain_owner(owner_id)
+                await self._run_blocking('maintenance', db_executor, self.merge.release_hold, key, force=not owner_id)
+            except Exception as error:
+                self._log_held_retry('marker', error)
+
+    async def _reoffer_held(self) -> None:
+        # Every pump re-offers the owners its merge held for projection
+        # depth; their rows may never surface in the 100-row page above.
+        for owner_id in list(self.merge.held_owners):
+            try:
+                await self.drain_owner(owner_id)
+            except Exception as error:
+                self._log_held_retry('held', error)
 
     @property
     def recheck_compute(self):

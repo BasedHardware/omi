@@ -210,7 +210,7 @@ def test_competing_socket_and_aba_teardown_are_fenced(batch):
 
 def test_expired_producer_late_frames_cannot_mutate_replacement(batch):
     assert claim(batch, 'a') == 'claimed'
-    assert claim(batch, 'b', NOW + timedelta(seconds=120)) == 'claimed'
+    assert claim(batch, 'b', NOW + timedelta(seconds=config.LEASE_SECONDS)) == 'claimed'
     before = deepcopy(batch.rows[ROW])
     assert not server_batch_audio.note_server_batch_audio_received(
         'synthetic', 'old', producer_token='a', firestore_client=batch
@@ -509,9 +509,9 @@ async def test_dark_deploy_is_legacy_until_enable_and_rollback_does_not_steal_li
     'elapsed, current_docs, updated_docs',
     [
         (0, (), ()),
-        (30, (), (ROW, SESSION)),
-        (30, (ROW,), (SESSION,)),
-        (30, (SESSION,), (ROW,)),
+        (config.RENEW_SECONDS, (), (ROW, SESSION)),
+        (config.RENEW_SECONDS, (ROW,), (SESSION,)),
+        (config.RENEW_SECONDS, (SESSION,), (ROW,)),
     ],
 )
 def test_renew_writes_only_documents_with_changed_timestamps(batch, elapsed, current_docs, updated_docs):
@@ -649,3 +649,11 @@ async def test_finalized_row_cannot_ack_another_recordings_receipt(batch, late_p
         await controller.disconnect_batch_producer('old', reason=None)
     assert archive.uncommitted and not archive.host.events
     assert claim(batch, 'new') == 'busy'
+
+
+def test_crash_lease_matches_capture_session_bound_with_renew_margin():
+    from database.recording_sessions import RECORDING_SESSION_LEASE_DURATION
+
+    assert config.LEASE_SECONDS == RECORDING_SESSION_LEASE_DURATION.total_seconds()
+    assert config.LEASE_SECONDS >= 2.5 * config.RENEW_SECONDS
+    assert config.grace_seconds() <= 120  # Clean-disconnect grace is independent of the crash lease.

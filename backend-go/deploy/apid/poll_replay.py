@@ -8,9 +8,9 @@ For each URL: (i) urlmap.resolve on a route-mode matcher that holds only the wav
 backend default (an `unverified` reading counts as reaching apid); (ii) Go's own request-shape
 decision for the route, mirrored from backend-go/internal/api/conversations (lane/apid-conv-home,
 #28710): list.go decodeList and queryValue, adapters/conversationviews/capture.go listPage and
-readmodel/pagefill/pagefill.go for P1; unit.go detailShape and decodeDetail for P2. Request
+readmodel/pagefill/pagefill.go for P1; unit.go detailShape and decodeDetail for P2 and D1 (#28744). Request
 headers are not in the load-balancer log, so header-only refusals (X-Omi-Home-List-Transcript with
-indexed list reads) are not replayed; P1's backend precondition holds them off.
+indexed list reads, X-Omi-Recording-Detail on plain reads) are not replayed; P1's backend precondition holds them off.
 
 Prints only aggregates: counts, and for any URL the rule may send to Go that Go would not serve
 on shape, its shape signature (parameter names and value classes; no ids or free-text values).
@@ -30,7 +30,7 @@ RFC3339 = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)')
 NAIVE = re.compile(r'\d{4}-\d\d-\d\d([T ]\d\d:\d\d:\d\d)?')
 # GET /v1/conversations/<literal> routes apid mounts beside {conversation_id} (conversations unit,
 # lane/apid-conv-home): Go's router sends these to their own handler, not the detail read.
-LITERALS = {'count', 'hidden-noise-counts'}
+LITERALS = {'count', 'hidden-noise-counts', 'live'}
 
 
 def go_query(raw):
@@ -85,13 +85,14 @@ def go_list(q):
     return 'served'
 
 
-def go_detail(q):
-    """decodeDetail / detailShape (unit.go:157-180)."""
+def go_detail(q, recording_detail=None):
+    """decodeDetail / detailShape (unit.go, #28744)."""
     v, h = last(q, 'include_discarded')
     if h and v.lower() not in BOOL:
         return 'go_422'
     poll = q.get('status_poll', [])
-    if not (len(poll) == 1 and poll[0] == '1') or 'include_translations' in q or 'translation_cursor' in q:
+    if ('include_translations' in q or 'translation_cursor' in q or
+            (poll != ['1'] if poll else recording_detail == '1')):
         return 'conversation_projection_unavailable(shape)'
     return 'served_source' if 'source' in q else 'served'
 
@@ -116,6 +117,10 @@ def replay(lines, name):
         guard = urlmap.guard_rule(wave_plan.guards(w), wave_plan.guard_priority(name), wave_plan.description(name), PY)
         rules.append(guard)
         guard_matches = guard['matchRules']
+    if 'beforePollGuards' in w:
+        early = wave_plan.before_poll_rule(w, PY)
+        rules.append(early)
+        guard_matches = guard_matches + early['matchRules']
     matcher = {'defaultService': PY, 'routeRules': rules}
     rows, table, bad = 0, collections.Counter(), collections.Counter()
     guarded = guarded_to_apid = guarded_wave_match = 0

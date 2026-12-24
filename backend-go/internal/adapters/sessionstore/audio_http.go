@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
@@ -31,22 +32,9 @@ func (p *PlanReader) read(ctx context.Context, a queue.Admitting) (AudioPlan, er
 		if !found {
 			return rules.ErrSubscription
 		}
-		sub, err := rules.ParseSubscription(user, false)
-		if err != nil {
-			return err
-		}
-		id, err := sub.ValidPlan(now, nil)
-		if err != nil {
-			return err
-		}
-		plan = AudioPlan{Plan: id, Now: now}
-		if id != "" && id != rules.Basic && sub.End != nil {
-			plan.PaidUntil = *sub.End
-		} else {
-			plan.Plan = rules.Basic
-			plan.NewFree = user["new_free_transcription_grant"] == true
-		}
-		return nil
+		observed, err := rules.ObserveAccountPlan(user, now)
+		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now}
+		return err
 	})
 	return plan, err
 }
@@ -68,32 +56,49 @@ func (s *Store) Subscription(ctx context.Context, c apix.Call, _ userstail.Clien
 		v.Plan = map[string]any{"plan": plan.Plan, "limits": map[string]any{}}
 		v.Allowance = &userstail.Allowance{Mode: "managed"}
 		if !plan.paid() {
-			remaining, err := available(ctx, s.pool, a.Tenant(), plan, false)
+			remaining, known, err := releasable(ctx, s.pool, a.Tenant(), plan)
 			if err != nil {
 				return err
 			}
-			v.SecondsUsed = userstail.FreeSeconds - int64(remaining)
-			v.Allowance.Limit = new(int64(userstail.FreeSeconds))
-			v.Allowance.Remaining = new(int64(remaining))
-			if remaining < 1 {
-				v.Allowance.Mode = "on_device"
-				v.Allowance.Reason = "plan_allowance_exhausted"
+			// Without a current decision from the edge the figure would be Go's own
+			// reservations alone, which ignore minutes used in Python: name the limit
+			// and leave the remainder unknown. No limit would read as no monthly cap.
+			if !known {
+				v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+			} else if remaining < fundedSeconds/10 {
+				showRemaining(&v, remaining)
 			}
 		}
 		if held.Count > 0 {
-			held.State = "paused"
-			held.RetainLive = v.Allowance.Mode == "on_device"
-			held.ResetAt = time.Date(plan.Now.Year(), plan.Now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Unix()
-			v.Held = &held
-			v.Backlog = &userstail.Backlog{Count: held.Count, Seconds: held.Seconds, State: "waiting_choice"}
-			if held.RetainLive {
-				v.Backlog.State = "capped"
-				v.Backlog.Exhausted = true
-			}
+			showHeld(&v, held, plan.Now)
 		}
 		return nil
 	})
 	return v, err
+}
+
+// showRemaining fills the finite allowance figures.
+func showRemaining(v *userstail.Subscription, remaining float64) {
+	v.SecondsUsed = userstail.FreeSeconds - int64(min(remaining, userstail.FreeSeconds))
+	v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+	v.Allowance.Remaining = new(int64(remaining))
+	if remaining < 1 {
+		v.Allowance.Mode = "on_device"
+		v.Allowance.Reason = "plan_allowance_exhausted"
+	}
+}
+
+// showHeld fills the held audio and what the owner can do about it.
+func showHeld(v *userstail.Subscription, held userstail.HeldAudio, now time.Time) {
+	held.State = "paused"
+	held.RetainLive = v.Allowance.Mode == "on_device"
+	held.ResetAt = time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	v.Held = &held
+	v.Backlog = &userstail.Backlog{Count: held.Count, Seconds: held.Seconds, State: "waiting_choice"}
+	if held.RetainLive {
+		v.Backlog.State = "capped"
+		v.Backlog.Exhausted = true
+	}
 }
 
 // Process is the only HTTP call that can unpark existing chunks.
@@ -109,4 +114,43 @@ func (s *Store) Process(ctx context.Context, c apix.Call, key string) (*userstai
 		return err
 	})
 	return &out, err
+}
+
+// PaidReleaseRate paces ReleasePaid: seconds of held audio made claimable per
+// wall-clock second, oldest first. Released chunks keep their intake priority
+// and sort ahead of newer work, so the pace bounds the vendor share one
+// release can take. Above real time (1), no chunk becomes claimable at an age
+// beyond the oldest chunk's age at release, so pacing cannot carry a chunk past
+// the staging deletion the oldest one beats.
+const PaidReleaseRate = 4.0
+
+// PaidRelease reports one ReleasePaid call. State "unpaid" means workerd does
+// not see a paid plan and nothing was released or recorded.
+type PaidRelease struct {
+	State   string
+	Chunks  int64
+	Seconds float64
+}
+
+// ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
+// statement, paced at PaidReleaseRate. It reads the plan itself and never acts
+// for an unpaid owner, so it cannot spend the free allowance. A repeated key
+// returns its first state and releases nothing. A dry run reports the same
+// answer and writes nothing.
+func (s *Store) ReleasePaid(ctx context.Context, uid, key string, dryRun bool) (PaidRelease, error) {
+	out := PaidRelease{State: "unpaid"}
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		plan, err := s.Plans.read(ctx, a)
+		if errors.Is(err, rules.ErrSubscription) {
+			return nil
+		}
+		if err != nil || !plan.paid() {
+			return err
+		}
+		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
+		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}
+		return err
+	})
+	return out, err
 }

@@ -170,12 +170,54 @@ the undated legacy claimed projection have no waiting-age buckets.
 ## Cost
 
 At the ten-minute schedule, each count costs
-`144 × max(1, ceil(matching index entries / 1000))` reads per day. A stock
-with a clock adds 144 single-row lookups. The frame, vector, playback marker,
-and Dream stocks use only COUNT. At two million playback markers the marker
-stock costs approximately 288,000 reads per day. Closed provider receipts and
-delivered memory events incur zero census reads. The account-deletion cohort
-costs 288 reads/day while at or below 1,000 matching rows.
+`144 × max(1, ceil(matching index entries / 1000))` reads per day.
+
+`batch:committed` and `batch_projection:completed` are terminal stocks of about
+56 million and 55 million rows (Query Explain, December 21). One exact count
+of each scans every row in eight hex-ID ranges at one read time, about 11 s
+and 7,000 reads per range. A fleet-wide Redis reservation
+(`batch-census:exact-count:<hour>`) admits that count on the first ten-minute
+pass of each UTC hour, so they cost about 111,000 reads per hour or
+2.7 million per day. The pass that claims the hour issues 81 counts; the other
+passes issue 65. Those passes republish the stored exact count
+(`batch-census:exact-count-value:<key>`, logged as `count_age_s`) with a fresh
+oldest-row age. If a terminal stock has no valid count for the current UTC
+hour, the first later scheduler pass at least ten minutes after the hourly
+reservation may claim one full-count recovery for that stock. Redis admits at
+most one recovery claim per stock and hour, so concurrent workers cannot
+duplicate it. The count restarts all eight disjoint ranges at one new read
+time; partial ranges from the failed attempt are never combined. A valid
+current-hour cache skips the recovery. If the initial count and its one retry
+both fail, that stock stays closed for the rest of the hour and its observation
+timestamp goes stale. A count from an earlier UTC hour, a malformed value or a
+Redis outage is never published.
+
+The normal hourly allocation remains 81 count RPCs on the claiming pass and 65
+on each ordinary pass. A recovery pass can add up to eight RPCs per failed
+terminal stock, so the two stocks can add at most 16 RPCs in an hour. The
+six-pass hourly ceiling is therefore 422 RPCs (81 initial + four ordinary
+passes at 65 + one 65-RPC pass with up to 16 recovery RPCs). Each terminal
+stock can issue at most 16 range requests per UTC hour: eight for the initial
+attempt and eight for its one retry. Conservatively treating a failed full
+attempt as if all its ranges were billed, the terminal pair costs at most
+about 222,000 reads per hour or 5.4 million per day with a recovery every hour,
+compared with the current 111,000 per hour or 2.7 million per day without
+retries. This is an additional upper bound of 2.7 million reads per day and
+was approved by the Pipeline batch-custody owner in SCA-10341 comment
+`01a29c92-bbcc-7ea8-a59c-a639d70827e4` for PR #29557 at head
+`64350439ea35eeceb82846c996b292d6bda76aaa`. The owner extended that approval
+to this documentation-only successor; the runtime and test files are
+unchanged. The approved ceiling is one recovery attempt per missing terminal
+stock per UTC hour after ten minutes, at most 16 extra count RPCs/hour across
+both stocks and about 5.4 million terminal reads/day at current volumes. Revert
+PR #29557 to restore the prior budget.
+
+A stock with a clock adds 144 single-row lookups. The frame, vector, playback
+marker, and Dream stocks use only COUNT. At two million playback markers the
+marker stock costs approximately 288,000 reads per day. Closed provider
+receipts and delivered memory events incur zero census reads. The
+account-deletion cohort costs 288 reads/day while at or below 1,000 matching
+rows.
 
 The hourly scan adds 89 range COUNTs over 30 waiting stocks. The deep-backlog
 predicate already requires age over seven days, so its one-day and seven-day
@@ -189,6 +231,47 @@ most about 72,000 reads/day per million memberships, or 48,000 for deep
 backlog. Actual billing depends on the age mix and index entries scanned.
 
 ## Responding to a breach
+
+For `omi-census-snapshot-blind`, Pipeline owns the Multica recording step when the
+silent Telegram info receiver delivers a firing. This is owner-invoked; Grafana does
+not write to Multica. From the repository root in an authenticated Multica workspace,
+run `backend/scripts/record_census_snapshot_incident.py` with `--state missing` or
+`--state stale`, `--window-start` from the alert's `startsAt`, and `--window-end` from
+its firing `endsAt` (use `ongoing` while active). Supply `--age-seconds` only when the
+age is known. For example:
+
+```bash
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing
+```
+
+The recorder always posts to SCA-2119, so `--parent` must identify a comment on SCA-2119.
+When running from a comment-triggered task on SCA-2119, pass that task's triggering
+comment ID. A trigger comment on SCA-9464 or another issue cannot parent a comment on
+SCA-2119; from another issue, run the recorder from an SCA-2119 task or use a standalone
+shell or untriggered run without `--parent`. Omitting `--parent` posts top-level. Agent
+runs use the runtime-provided `MULTICA_CLI_PATH`; standalone shells can use `multica` on
+`PATH`. Invalid-parent errors explain the SCA-2119 requirement; other rejections include
+the final CLI error line, with credential-like values redacted.
+
+```bash
+# Set TRIGGER_COMMENT_ID to a triggering comment ID on SCA-2119.
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing \
+  --parent "$TRIGGER_COMMENT_ID"
+```
+
+The record contains only the rule UID, missing/stale state, age or `unknown`, and
+incident window. Reuse the original `startsAt` on repeat notifications: the script
+passes a stable Multica idempotency key, so retries and repeated firings for that
+incident create one comment. A later firing with a new start time creates a new
+record. Never include user IDs, transcript text, alert labels, or payload data.
 
 1. Confirm the sample is fresh: `omi_batch_pipeline_census_state_observed_at_seconds`
    for that state must be newer than 30 minutes. If it is not, fix the census

@@ -3,6 +3,7 @@
 part of 'capture_controller.dart';
 
 extension _CaptureFrameRouting on CaptureController {
+  @hotPath
   void _consumeCaptureFrames({
     required String deviceId,
     required BleAudioCodec codec,
@@ -29,7 +30,7 @@ extension _CaptureFrameRouting on CaptureController {
     }
 
     // Batch routing happens before either ordinary WAL or WS ownership.
-    // A visibility switch never replays previously batched frames live.
+    // A journal refusal leaves this frame on the normal capture path.
     if (journalEligible && _mobileStandardBatch != null) {
       final batched = _mobileStandardBatch!.route(
         payload,

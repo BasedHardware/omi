@@ -1,8 +1,10 @@
-# Mobile Standard pendant batch lane
+# Mobile local-preview audio journal
 
-Default off. Scope: Omi pendant Opus and explicit phone microphone Opus on the ordinary Omi STT path. Explicit
-Transcribe Later, OpenGlass, custom/on-device STT, onboarding,
-voice commands and installations with realtime integrations keep existing routing.
+Omi pendant and explicit phone microphone Opus can use this journal when
+the socket declares local preview and Listen grants it. Both `local_preview`
+and `mobile_standard_batch` must be true on ready or renewal. A standalone
+grant from an older server does not authorize journaling. Transcribe Later,
+custom STT, on-device-only audio and onboarding keep their own routing.
 No UI or localization changes. ONNX Runtime requires iOS 15.1, so the deployment
 minimum advances from 15.0 to 15.1; flag rollback does not undo that binary minimum.
 
@@ -43,12 +45,10 @@ Training use remains subject to existing consent; retention is not training opt-
 
 ## Routing, durability and bounds
 
-The same `ListenClientState` that emits `{foreground, transcript_visible}` selects
-routing at the BLE packet boundary. A batch-owned packet goes to neither the live
-socket nor the ordinary streaming safety WAL. Showing the transcript seals the
-batch and sends only subsequent frames live; hiding it admits subsequent frames
-back to batch. There is no replay of earlier batch audio into live STT. Existing
-streamed safety copies keep their current server-evidence reconciliation. Socket
+A journaled packet bypasses both the live socket and the streaming safety
+WAL. Transcript visibility never transfers ownership. The opened-app vendor
+experiment may seal the file when the transcript opens. A refused packet
+continues through normal safety WAL and socket delivery. Socket
 transcript expectations pause during batch ownership and restart with a fresh
 deadline on live handback; BLE ingress recovery remains active.
 
@@ -67,7 +67,7 @@ engine is absent keeps the existing capture/recovery route; this does not introd
 an independently authorized native batch recorder. A restarted engine reloads the
 journal and gets a fresh server authorization before batching again.
 
-Raw chunks seal at 60 audio-seconds, on visible/realtime demand, and after a
+Raw chunks seal at the file cap (60 audio-seconds by default) and after a
 speech-to-silence transition with 2s hangover. A 500ms pre-roll is inherently
 preserved because all frames are kept. Backend VAD/word-end assignment, not local
 chunk edges, owns the existing 120s conversation silence boundary. Chunk files
@@ -96,36 +96,23 @@ DYLD_LIBRARY_PATH=/opt/homebrew/lib backend/.venv/bin/python app/tool/benchmark_
 probe passed 60s of Opus and recurrent inference at 24.38 elapsed ms/audio-second. These are host baselines,
 not physical-phone recall, power, thermal or suspension evidence.
 
-For workspace `battery-hillclimb`, compare flag-off versus this UID cohort on the
+For workspace `battery-hillclimb`, compare ordinary and preview capture on the
 same pendant/phone: CPU/audio-second (decode + inference), wakeups, BLE delivery,
 network bytes, disk writes, upload latency, missed words and battery/hour. Include
 speech/noise and screen-off traces. `inferenceTime`/`vadAudioSamples` expose wrapper
 cost; the native-core benchmark separates model cost from Dart/platform overhead.
 Physical iOS/Android power and noisy-speech recall qualification must precede ramps.
 
-## Release and rollback (lead-owned)
+## Release and rollback
 
-1. Deploy this PR's backend-sync raw archive acceptance first; verify that silence
-   is retained and a simulated archive failure leaves the phone's WAL retryable.
-2. Deploy backend-listen capability handling. New clients on old listen servers
-   remain live: a missing capability is false. Keep flags off during binary review.
-3. On listen, `MOBILE_STANDARD_BATCH_ENABLED=true` plus
-   `MOBILE_STANDARD_BATCH_UIDS=<dogfood-uids>` authorizes dogfood. Empty/default
-   allowlist and `MOBILE_STANDARD_BATCH_PERCENT=0` authorize nobody. The percentage
-   uses stable salted UID hashing; malformed percentages fail closed.
-4. Admission also requires private-cloud sync and no enabled apps, audio webhook,
-   developer realtime-transcript webhook or custom STT. Authorization renews via
-   existing client-state control records every 60s; inventory reads are bounded to
-   once/30s. Missing renewal expires client permission after 2min. The server can
-   revoke on the next heartbeat; transcript visibility takes effect per packet.
-5. Lead ramps to **at most 5%**, waits **at least 12h**, checks capture integrity,
-   duplicates, backlog/disk, VAD recall and physical-phone battery, then expands.
-6. Rollback: set `MOBILE_STANDARD_BATCH_ENABLED=false` (percent 0, clear allowlist).
-   Existing batch files still archive/process through sync; retain the archive
-   handler while any released clients can upload them. Never delete pending local
-   files or permanent raw audio to perform a routing rollback.
-
-No merge, deployment, release or App Store submission is performed by this lane.
+The [Listen admission change](../../backend/docs/listen_pusher_pipeline/changes/2026-12-17-preview-journal.md)
+retires the separate cohort. Older builds can still have files from that rollout.
+Deploy backend-sync archive acceptance before Listen advertises permission.
+Verify original silence and speech bytes and retry after a failed archive.
+Listen renews the socket grant via client state every 60 seconds. The lease
+expires after two minutes without renewal. Revocation seals the open file.
+On rollback keep the archive handler and recovery path available for all
+pending uploads, including files written by older builds.
 
 ## Quiet upload trial (SCA-9362)
 

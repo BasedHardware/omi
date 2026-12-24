@@ -749,6 +749,7 @@ export interface AudioTimelineProvenance {
 export interface AudioUrlsResponse {
   audio_files: Array<AudioFileUrlInfo>;
   conversation_audio?: ConversationAudioUrlInfo | null;
+  original_file_ids?: Array<string>;
   poll_after_ms?: number | null;
 }
 
@@ -2539,6 +2540,8 @@ export interface DevicePairingStateResponse {
   account_created_at?: string | null;
   first_device_paired_at?: string | null;
   first_paired_at?: string | null;
+  first_pairing_seen_at?: string | null;
+  is_first_time_buyer?: boolean | null;
   previously_paired: boolean;
 }
 
@@ -2847,6 +2850,20 @@ export interface ExecuteToolRequest {
 export interface ExecuteToolResponse {
   error?: string | null;
   result?: string | null;
+}
+
+export interface ExperimentAssignment {
+  arm: string;
+  key: string;
+  payload_json?: string | null;
+}
+
+export interface ExperimentAssignmentsRequest {
+  keys: Array<string>;
+}
+
+export interface ExperimentAssignmentsResponse {
+  assignments: Array<ExperimentAssignment>;
 }
 
 export interface ExternalIntegration {
@@ -4213,6 +4230,9 @@ export interface OAuthUrlResponse {
 export type OfflineQueueInstruction = "none" | "drain" | "quarantine";
 
 export interface OnboardingPaywallTestsResponse {
+  hard_position?: string | null;
+  paywall_dismissible?: boolean | null;
+  paywall_position?: string | null;
   placement?: string | null;
   trial_terms?: string | null;
 }
@@ -5147,6 +5167,12 @@ export interface RestoreLegacyConversationItemsResponse {
   status?: string;
 }
 
+export interface ResumeCheck {
+  conversation_id: string;
+  no_stored_reason?: boolean;
+  recording_session_id: string;
+}
+
 export interface RetentionOfferResponse {
   currency?: string | null;
   discounted_amount?: number | null;
@@ -5695,6 +5721,17 @@ export interface SharedTranscriptSegment {
   text: string;
 }
 
+export interface ShopifyGrantClaimRequest {
+  token: string;
+}
+
+export interface ShopifyGrantClaimResponse {
+  ends_at: number;
+  months: number;
+  plan: string;
+  status: string;
+}
+
 export interface ShortlistEligibility {
   inside_due_window: boolean;
   open: boolean;
@@ -5712,6 +5749,7 @@ export interface SimpleActionItem {
   description: string;
   due_at?: string | null;
   id: string;
+  owner?: string | null;
   source?: string | null;
   updated_at?: string | null;
 }
@@ -7489,6 +7527,9 @@ export interface OmiApiSchemas {
   "EvidenceScope": EvidenceScope;
   "ExecuteToolRequest": ExecuteToolRequest;
   "ExecuteToolResponse": ExecuteToolResponse;
+  "ExperimentAssignment": ExperimentAssignment;
+  "ExperimentAssignmentsRequest": ExperimentAssignmentsRequest;
+  "ExperimentAssignmentsResponse": ExperimentAssignmentsResponse;
   "ExternalIntegration": ExternalIntegration;
   "ExternalIntegrationConversationSource": ExternalIntegrationConversationSource;
   "ExtractKnowledgeGraphRequest": ExtractKnowledgeGraphRequest;
@@ -7790,6 +7831,7 @@ export interface OmiApiSchemas {
   "ReplyToReviewRequest": ReplyToReviewRequest;
   "ResponseMessage": ResponseMessage;
   "RestoreLegacyConversationItemsResponse": RestoreLegacyConversationItemsResponse;
+  "ResumeCheck": ResumeCheck;
   "RetentionOfferResponse": RetentionOfferResponse;
   "RetryAllRequest": RetryAllRequest;
   "ReviewAnswer": ReviewAnswer;
@@ -7869,6 +7911,8 @@ export interface OmiApiSchemas {
   "SharedSection": SharedSection;
   "SharedStructured": SharedStructured;
   "SharedTranscriptSegment": SharedTranscriptSegment;
+  "ShopifyGrantClaimRequest": ShopifyGrantClaimRequest;
+  "ShopifyGrantClaimResponse": ShopifyGrantClaimResponse;
   "ShortlistEligibility": ShortlistEligibility;
   "SimpleActionItem": SimpleActionItem;
   "SimpleChatMessage": SimpleChatMessage;
@@ -10133,6 +10177,7 @@ export interface OmiApiPaths {
         "204": void;
         "401": void;
         "422": HTTPValidationError;
+        "503": void;
       };
     };
   };
@@ -10217,6 +10262,16 @@ export interface OmiApiPaths {
       operationId: "wrap_up_episode_v1_episodes__episode_id__wrap_up_post";
       responses: {
         "200": Episode;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/experiments/assignments": {
+    post: {
+      operationId: "experiment_assignments_v1_experiments_assignments_post";
+      responses: {
+        "200": ExperimentAssignmentsResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -11486,6 +11541,16 @@ export interface OmiApiPaths {
       operationId: "accept_retention_offer_endpoint_v1_payments_retention_offer_post";
       responses: {
         "200": RetentionOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/shopify-grant/claim": {
+    post: {
+      operationId: "claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post";
+      responses: {
+        "200": ShopifyGrantClaimResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -13582,6 +13647,16 @@ export interface OmiApiPaths {
         "200": unknown;
         "401": void;
         "404": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v2/sync-local-files/privacy-check": {
+    post: {
+      operationId: "check_sync_resume_v2_sync_local_files_privacy_check_post";
+      responses: {
+        "200": Record<string, boolean>;
+        "401": void;
         "422": HTTPValidationError;
       };
     };
@@ -18021,6 +18096,27 @@ export async function wrap_up_episode_v1_episodes__episode_id__wrap_up_post(path
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function experiment_assignments_v1_experiments_assignments_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ExperimentAssignmentsRequest, init?: OmiApiClientInit): Promise<ExperimentAssignmentsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/experiments/assignments`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_public_case_status_v1_fair_use_case__case_ref__status_get(path: { case_ref: string }, init?: OmiApiClientInit): Promise<PublicFairUseCaseStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/fair-use/case/${path.case_ref}/status`;
@@ -20310,7 +20406,7 @@ export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
+export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean, paywall_plan?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, X_App_Version?: string, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/onboarding-paywall-tests`;
   const _params = query ? Object.entries(query)
@@ -20324,9 +20420,9 @@ export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_p
       ...init?.headers,
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_App_Build !== undefined ? { "X-App-Build": String(header.X_App_Build) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
-      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
@@ -20491,6 +20587,27 @@ export async function accept_retention_offer_endpoint_v1_payments_retention_offe
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ShopifyGrantClaimRequest, init?: OmiApiClientInit): Promise<ShopifyGrantClaimResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/shopify-grant/claim`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
@@ -24773,6 +24890,27 @@ export async function list_held_audio_endpoint_v2_sync_local_files_held_audio_ge
 export async function commit_held_audio_endpoint_v2_sync_local_files_held_audio_commit_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: HeldLocalCommitRequest, init?: OmiApiClientInit): Promise<HeldLocalCommitResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/sync-local-files/held-audio/commit`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function check_sync_resume_v2_sync_local_files_privacy_check_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ResumeCheck, init?: OmiApiClientInit): Promise<Record<string, boolean>> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/sync-local-files/privacy-check`;
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "POST",

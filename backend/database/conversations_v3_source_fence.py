@@ -15,6 +15,7 @@ SOURCE_FENCE_FIELDS = (
     'deleted_spans',
     'sync_merged_into',
     'data_protection_level',
+    'processing_tier',
     'is_locked',
     'started_at',
     'claims',

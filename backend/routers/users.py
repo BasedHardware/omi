@@ -19,14 +19,13 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import Aborted, NotFound
+from google.api_core.exceptions import NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
     conversations as conversations_db,
     memories as memories_db,
     chat as chat_db,
-    user_usage as user_usage_db,
     notifications as notification_db,
     daily_summaries as daily_summaries_db,
     llm_usage as llm_usage_db,
@@ -38,7 +37,6 @@ from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
 from database.go_queue_erase import ERASE_LEASE_SECONDS
-from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
@@ -74,7 +72,6 @@ from utils.storefront_copy import format_money
 from utils.chat_rating_triage import extract_rating_triage_fields, normalize_rating_reason
 from database.users import (
     claim_deletion_wipe_for_task,
-    get_user_transcription_preferences,
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
@@ -85,6 +82,8 @@ from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
+from config import shopify_prepaid_grant as shopify_grant_config
+from utils import shopify_prepaid_grants
 import database.play_subscriptions as play_subscriptions_db
 from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
 from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
@@ -92,8 +91,7 @@ from config.stt_cap_dispatch import any_execution_admission_enabled as funded_pr
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from models.users import PlayBillingConfig, ProcessingBacklog
 from config.stt_provider_policy import supports_live_multilingual_mode
-from models.users import AvailableLanguage, AvailableLanguagesResponse
-from utils.user_language import PRIMARY_LANGUAGE_OPTIONS, normalize_user_language
+from utils.user_language import normalize_user_language
 from utils.feedback import record_chat_message_feedback
 from utils.product_metrics import sanitize_app_build
 from utils.marketplace_reviewers import is_marketplace_reviewer
@@ -103,7 +101,6 @@ from models.geolocation import Geolocation, GeolocationInput, validated_geolocat
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
 from models.other import Person, CreatePerson
 from typing import Optional
-from models.user_usage import UserUsageResponse, UsagePeriod
 from datetime import datetime, time, timedelta
 
 from models.users import (
@@ -120,7 +117,6 @@ from models.users import (
     PlanType,
     PricingOption,
     PhoneCallQuota,
-    TrialMetadata,
     LocationContextConsentResponse,
     LocationContextConsentUpdate,
 )
@@ -151,9 +147,7 @@ from utils.subscription import (
     adapt_plans_for_legacy_client,
     wire_plan_for_client,
     legacy_plan_features,
-    get_trial_metadata,
 )
-from database import user_usage as user_usage_db
 from utils import stripe as stripe_utils
 from utils.cloud_tasks import (
     AccountDeletionTaskAuthentication,
@@ -194,7 +188,6 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
 from utils.other import recap_window
-from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from utils.other.storage import (
@@ -247,22 +240,6 @@ class UserStatusResponse(BaseModel):
     message: Optional[str] = None
 
 
-class UserProfileResponse(BaseModel):
-    model_config = ConfigDict(extra='allow')
-
-    uid: str
-    email: Optional[str] = None
-    name: Optional[str] = None
-    time_zone: Optional[str] = None
-    created_at: Optional[datetime] = None
-    motivation: Optional[str] = None
-    use_case: Optional[str] = None
-    job: Optional[str] = None
-    company: Optional[str] = None
-    data_protection_level: Optional[str] = None
-    migration_status: Optional[Dict[str, Any]] = None
-
-
 class UserWebhooksStatusResponse(BaseModel):
     audio_bytes: bool
     memory_created: bool
@@ -293,10 +270,6 @@ class UserDataExportResponse(BaseModel):
     export_complete: Optional[bool] = None
 
 
-class StoreRecordingPermissionResponse(BaseModel):
-    store_recording_permission: bool
-
-
 class PrivateCloudSyncResponse(BaseModel):
     private_cloud_sync_enabled: bool
 
@@ -307,10 +280,6 @@ class OnboardingStateResponse(BaseModel):
     device_onboarding_completed: bool = False
 
 
-class UserLanguageResponse(BaseModel):
-    language: Optional[str] = None
-
-
 class UserLanguageUpdateResponse(UserStatusResponse):
     single_language_mode: bool
 
@@ -318,11 +287,6 @@ class UserLanguageUpdateResponse(UserStatusResponse):
 class MemorySummaryRatingResponse(BaseModel):
     has_rating: bool
     rating: Optional[int] = None
-
-
-class TrainingDataOptInResponse(BaseModel):
-    opted_in: bool
-    status: Optional[str] = None
 
 
 def _location_context_consent_response(consent) -> LocationContextConsentResponse:
@@ -363,16 +327,6 @@ def submit_pendant_stop_feedback(
         users_db.set_user_pendant_stop_feedback(uid, data.reason, data.details, data.days_without_connection)
     except NotFound as exc:
         raise HTTPException(status_code=404, detail='User profile not found') from exc
-
-
-@router.get('/v1/users/profile', tags=['v1'], response_model=UserProfileResponse)
-def get_user_profile_endpoint(uid: str = Depends(auth.get_current_user_uid)):
-    """Gets the full user profile, including data protection and migration status."""
-    profile = get_user_profile(uid)
-    if not profile:
-        raise HTTPException(status_code=410, detail="User not found")
-    profile.setdefault('uid', uid)
-    return profile
 
 
 # response_model omitted: include_in_schema=False Cloud Tasks handler; JSONResponse
@@ -687,11 +641,6 @@ def store_recording_permission(value: bool, uid: str = Depends(auth.get_current_
     return {'status': 'ok'}
 
 
-@router.get('/v1/users/store-recording-permission', tags=['v1'], response_model=StoreRecordingPermissionResponse)
-def get_store_recording_permission(uid: str = Depends(auth.get_current_user_uid)):
-    return {'store_recording_permission': get_user_store_recording_permission(uid)}
-
-
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
     revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
@@ -839,16 +788,7 @@ def update_person_name(
 
 @router.delete('/v1/users/people/{person_id}', tags=['v1'], status_code=204)
 def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    try:
-        delete_person(uid, person_id)
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
-        raise account_gate_busy_http_exception() from error
-    except Aborted as error:
-        raise account_gate_busy_http_exception() from error
-    except ValueError as error:
-        if re.fullmatch(r"Failed to commit transaction in \d+ attempts\.?", str(error)):
-            raise account_gate_busy_http_exception() from error
-        raise
+    delete_person(uid, person_id)
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -937,11 +877,13 @@ def set_memory_summary_rating(
     '/v1/users/analytics/memory_summary',
     tags=['v1'],
     response_model=MemorySummaryRatingResponse,
-    dependencies=[Depends(auth.get_current_user_uid)],
 )
-def get_memory_summary_rating(memory_id: str):
+def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_current_user_uid)):
     rating = get_conversation_summary_rating_score(memory_id)
-    if not rating:
+    if not rating or rating.get('uid') != uid:
+        return {'has_rating': False}
+    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=['deleted'])
+    if owner_record is None or owner_record.get('deleted'):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
 
@@ -964,7 +906,9 @@ def set_chat_message_analytics(
         reason: Optional reason for thumbs down. Enum keys only.
     """
     rating_value = None if value == 0 else value
-    snapshot = chat_db.update_message_rating(uid, message_id, rating_value) or {}
+    snapshot = chat_db.update_message_rating(uid, message_id, rating_value)
+    if snapshot is None:
+        return {'status': 'ok'}
     triage = extract_rating_triage_fields(snapshot)
     normalized_reason = normalize_rating_reason(reason)
     app_version = (x_app_version or '').strip()[:64] or None
@@ -1030,19 +974,6 @@ def set_chat_message_analytics(
 # ***************************************
 
 
-@router.get('/v1/users/available-languages', tags=['v1'], response_model=AvailableLanguagesResponse)
-def get_available_languages(uid: str = Depends(auth.get_current_user_uid)):
-    """Primary-language options for the picker, in render order."""
-    return {'languages': [{'code': code, 'name': name} for code, name in PRIMARY_LANGUAGE_OPTIONS]}
-
-
-@router.get('/v1/users/language', tags=['v1'], response_model=UserLanguageResponse)
-def get_user_language(uid: str = Depends(auth.get_current_user_uid)):
-    """Get the user's preferred language."""
-    language = get_user_language_preference(uid)
-    return {'language': language or None}
-
-
 class SetUserLanguageRequest(BaseModel):
     language: str
 
@@ -1064,24 +995,9 @@ def set_user_language(data: SetUserLanguageRequest, uid: str = Depends(auth.get_
 # *************************************************
 
 
-class TranscriptionPreferencesResponse(BaseModel):
-    single_language_mode: bool = False
-    vocabulary: List[str] = Field(default_factory=list)
-    language: str = ''
-    uses_custom_stt: bool = False
-    custom_stt_since: Optional[datetime] = None
-
-
 class TranscriptionPreferencesUpdate(BaseModel):
     single_language_mode: Optional[bool] = None
     vocabulary: Optional[List[str]] = None
-
-
-@router.get('/v1/users/transcription-preferences', tags=['v1'], response_model=TranscriptionPreferencesResponse)
-def get_transcription_preferences_endpoint(uid: str = Depends(auth.get_current_user_uid)):
-    """Get user's transcription preferences (single language mode, vocabulary)."""
-    prefs = get_user_transcription_preferences(uid)
-    return prefs
 
 
 @router.patch('/v1/users/transcription-preferences', tags=['v1'], response_model=UserStatusResponse)
@@ -1260,15 +1176,6 @@ def clear_preferred_app_for_user(uid: str = Depends(auth.get_current_user_uid)):
 # **************************************
 
 
-@router.get('/v1/users/training-data-opt-in', tags=['v1'], response_model=TrainingDataOptInResponse)
-def get_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid)):
-    """Get the user's training data opt-in status."""
-    opt_in_data = get_user_training_data_opt_in(uid)
-    if not opt_in_data:
-        return {'opted_in': False, 'status': None}
-    return {'opted_in': True, 'status': opt_in_data.get('status')}
-
-
 @router.post('/v1/users/training-data-opt-in', tags=['v1'], response_model=UserStatusResponse)
 def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = Depends(auth.get_current_user_uid)):
     """Opt-in for training data program. User's request will be reviewed.
@@ -1304,28 +1211,6 @@ def set_location_context_consent(update: LocationContextConsentUpdate, uid: str 
 # **************************************
 # ************* Usage ******************
 # **************************************
-
-
-@router.get('/v1/users/me/usage', tags=['v1'], response_model=UserUsageResponse)
-def get_user_usage_stats_endpoint(
-    uid: str = Depends(auth.get_current_user_uid),
-    period: UsagePeriod = UsagePeriod.TODAY,
-    time_zone: str | None = None,
-):
-    """Gets daily and monthly usage stats for the authenticated user."""
-
-    def valid_zone(value: str | None) -> str | None:
-        if not value:
-            return None
-        try:
-            pytz.timezone(value)
-        except (pytz.UnknownTimeZoneError, ValueError):
-            return None
-        return value
-
-    zone = valid_zone(time_zone) or valid_zone(notification_db.get_user_time_zone(uid)) or 'UTC'
-    stats = user_usage_db.get_current_user_usage(uid, period.value, tz_name=zone)
-    return stats
 
 
 _SHA256_HEX_RE = re.compile(r'^[a-f0-9]{64}$')
@@ -1454,8 +1339,31 @@ async def _get_user_subscription(
         response = await _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
+        if await _auto_claim_shopify_grant(uid, response):
+            already_read.clear()
+            response = await _user_subscription_response(
+                uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
+            )
     await read_billing_db(_attach_subscription_allowance, response, uid, x_app_platform, x_app_build, already_read)
     return response, already_read
+
+
+async def _auto_claim_shopify_grant(uid: str, response: UserSubscriptionResponse) -> bool:
+    """Claim a Shopify prepaid month bought with this user's verified email. Off: no read at all.
+
+    Fails open: any error logs a warning and the normal subscription response is returned."""
+    if shopify_grant_config.mode() == 'off' or response.subscription.plan != PlanType.basic:
+        return False
+    try:
+        claimed = await run_blocking(db_executor, shopify_prepaid_grants.auto_claim_for_user, uid)
+    except Exception as error:  # noqa: BLE001 - never break the subscription route
+        logger.warning('shopify grant auto-claim failed uid=%s: %s', uid, type(error).__name__)
+        return False
+    if claimed:
+        # Once per grant: refresh credits and unlock free-tier-locked content before answering. after_claim
+        # logs and swallows its own errors.
+        await run_blocking(db_executor, shopify_prepaid_grants.after_claim, uid)
+    return claimed
 
 
 def _attach_subscription_allowance(
@@ -1935,12 +1843,6 @@ def get_user_paywall_status(
     return PaywallStatusResponse(paywalled=False)
 
 
-@router.get('/v1/users/me/trial', tags=['users'], response_model=TrialMetadata)
-def get_user_trial_status(uid: str = Depends(auth.get_current_user_uid)):
-    """Retain the disabled trial's constant metadata for released desktop decoders."""
-    return get_trial_metadata(uid)
-
-
 # **************************************
 # ****** Daily Summary Settings ********
 # **************************************
@@ -2115,7 +2017,9 @@ def test_daily_summary(
         uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2508,7 +2412,9 @@ def regenerate_daily_summary(
             uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
         )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
@@ -2662,10 +2568,6 @@ class LlmUsageResponse(BaseModel):
 
 class LlmUsageRecordResponse(BaseModel):
     status: str
-
-
-class LlmTotalCostResponse(BaseModel):
-    total_cost_usd: float
 
 
 @router.get('/v1/users/me/llm-usage', tags=['users'], response_model=LlmUsageResponse)
@@ -2842,11 +2744,6 @@ class UpdateAssistantSettingsRequest(BaseModel):
 
 class AssistantSettingsResponse(UpdateAssistantSettingsRequest):
     model_config = ConfigDict(extra='allow')
-
-
-@router.get('/v1/users/assistant-settings', tags=['users'], response_model=AssistantSettingsResponse)
-def get_assistant_settings(uid: str = Depends(auth.get_current_user_uid)):
-    return users_db.get_assistant_settings(uid)
 
 
 @router.patch('/v1/users/assistant-settings', tags=['users'], response_model=AssistantSettingsResponse)
@@ -3032,12 +2929,6 @@ def record_llm_usage_bucket(
     return {'status': 'ok'}
 
 
-@router.get('/v1/users/me/llm-usage/total', tags=['users'], response_model=LlmTotalCostResponse)
-def get_total_llm_cost(uid: str = Depends(auth.get_current_user_uid)):
-    total = llm_usage_db.get_total_llm_cost(uid)
-    return {'total_cost_usd': total}
-
-
 class SurfaceStateRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     session_id: str = Field(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9-]+$')
@@ -3080,6 +2971,8 @@ class DevicePairingStateResponse(BaseModel):
     first_paired_at: Optional[str] = None
     first_device_paired_at: Optional[str] = None
     account_created_at: Optional[str] = None
+    is_first_time_buyer: Optional[bool] = None
+    first_pairing_seen_at: Optional[str] = None
 
 
 @router.post(

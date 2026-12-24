@@ -2499,12 +2499,12 @@ class ListenReceiver(ReplayFilterMixin):
             if payload.get('mobile_batch_capability_v1') is True:
                 # Client renews its bounded authorization lease. No audio is
                 # consumed here; legacy state reports keep their current shape.
-                await self.host.refresh_mobile_batch_admission()
+                local_preview = self.host.refresh_mobile_batch_admission()
                 await self.host.asend_event(
                     MessageServiceStatusEvent(
                         status='mobile_batch_admission',
-                        mobile_standard_batch=self.host.mobile_standard_batch,
-                        local_preview=True if getattr(self.host, 'local_preview_batch', False) else None,
+                        mobile_standard_batch=local_preview,
+                        local_preview=True if local_preview else None,
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )
@@ -2650,6 +2650,11 @@ class ListenReceiver(ReplayFilterMixin):
             return False
         await self.raw_archive.finish_recording(conversation_id)
         return boundary.ready(conversation_id)
+
+    def _archive_empty_frame_time(self, arrival: float) -> float:
+        """Archive clock for a zero-sample frame: the capture timeline when this session has one."""
+        timeline = self.capture_timeline
+        return arrival if timeline is None else timeline.empty_frame_wall(arrival)
 
     async def receive_data(self) -> None:
         request = self.host.request
@@ -2799,7 +2804,9 @@ class ListenReceiver(ReplayFilterMixin):
                                             if frame is not None
                                             else self.host.state.current_conversation_id
                                         ),
-                                        edge_frame.receipt if edge_frame is not None else time.time(),
+                                        self._archive_empty_frame_time(
+                                            edge_frame.receipt if edge_frame is not None else time.time()
+                                        ),
                                         0,
                                     )
                                 continue
@@ -2848,7 +2855,7 @@ class ListenReceiver(ReplayFilterMixin):
                                         if frame is not None
                                         else self.host.state.current_conversation_id
                                     ),
-                                    now,
+                                    self._archive_empty_frame_time(now),
                                     0,
                                 )
                                 self._record_decode_failure(request.codec, error, len(data))
@@ -2863,7 +2870,7 @@ class ListenReceiver(ReplayFilterMixin):
                                         if frame is not None
                                         else self.host.state.current_conversation_id
                                     ),
-                                    now,
+                                    self._archive_empty_frame_time(now),
                                     0,
                                 )
                                 continue
@@ -3060,6 +3067,7 @@ class ListenReceiver(ReplayFilterMixin):
                     except asyncio.CancelledError:
                         self.stt_drain_complete.set()
                         self.host.state.active = False
+                        self.raw_archive.hand_over()
                         raise  # Custody remains supervised and keeps the PCM alive.
                     except Exception as error:
                         mark_listen_internal_error(self.host.state)
@@ -3071,7 +3079,7 @@ class ListenReceiver(ReplayFilterMixin):
                 # Archive I/O runs only after transcript drain, outside the STT
                 # shutdown deadline. Its bounded wait cannot cancel STT tails.
                 try:
-                    await self.raw_archive.close()
+                    await self.raw_archive.leave()
                 except Exception as error:
                     logger.warning('archive tail flush failed: %s', type(error).__name__)
 

@@ -45,7 +45,7 @@ void main() {
         isSignedIn: () => true,
         conversationListFetcher: () async => (items: [short], ok: true),
       );
-      conversations.showShortConversations = !speakerSearch;
+      conversations.showDiscardedConversations = !speakerSearch;
       conversations.selectedSpeakerId = speakerSearch ? 'fixture-speaker' : null;
       conversations.searchedConversations = speakerSearch ? [short] : [];
       conversations.conversations = [short];

@@ -20,11 +20,13 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database import conversation_tombstones
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
 import database.users as users_db
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from utils.conversations.media_disclosure import pairing_allows, project_card
 from models.screen_frame import (
     ConversationScreenFrameSet,
     ScreenFrameAdjudicationRequest,
@@ -315,12 +317,16 @@ def adjudicate_screen_frames(
     # finalizer treats this marker as "the evidence is readable"
     # (utils/conversations/meeting_evidence_admission.py), so it must never precede the docs,
     # and a failure building the response (URL signing) must not leave the pass unmarked.
-    screen_frames_db.mark_conversation_screen_frames_adjudicated(
+    # An all-rejected pass on a live conversation still marks; a conversation deleted while it was
+    # judged is not recreated as a marker-only stub, and its persist above already removed the bytes.
+    stamp = screen_frames_db.mark_conversation_screen_frames_adjudicated(
         uid,
         request.subject.id,
         selection_fingerprint=selection_fingerprint,
         bucket=bucket,
     )
+    if stamp is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     frame_set = enforcement.build_frame_set_response(uid, request.subject.id)
     background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
     response = ScreenFrameAdjudicationResponse(
@@ -430,12 +436,21 @@ def get_shared_conversation_screenshots(conversation_id: str):
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    if conversation is None or conversations_db.is_soft_deleted(conversation):
+    if conversation is None or conversations_db.is_soft_deleted(conversation) or not pairing_allows(uid, conversation):
         return EMPTY_FRAME_SET
 
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         return EMPTY_FRAME_SET
+
+    try:
+        if (
+            conversation_tombstones.is_deleted(uid, conversation_id)
+            or project_card(uid, conversation_id, conversation) is not conversation
+        ):
+            return EMPTY_FRAME_SET
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
     if not screen_frames_db.get_conversation_screenshot_sharing_enabled(conversation):
         return EMPTY_FRAME_SET

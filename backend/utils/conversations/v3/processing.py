@@ -9,6 +9,7 @@ from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_processing as writers
 from models.finalization_owner import FinalizationOwnedElsewhere
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, policy
 from utils.conversations.v3.triggers import enqueue
 from utils.llm.notes_observability import notes_stage
@@ -75,6 +76,8 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                     result = fn(uid, language, conversation, *args, persistence_observer=observed, **kwargs)
                 if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
                     raise _not_completed(persisted, monotonic() - started)
+                # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open.
+                transcript_only = bool(row.get('uses_custom_stt')) and not present(result.structured)
             except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
                 if backfill_prior is not None:
                     writers.park_backfill_processing(uid, conversation.id, token, backfill_prior)
@@ -114,8 +117,8 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                     conversation.id,
                     token,
                     revision,
-                    conversation.finished_at,
-                    notes=True,
+                    None if transcript_only else conversation.finished_at,
+                    notes=not transcript_only,
                     content_hash=content_hash,
                 )
             except Conflict as error:

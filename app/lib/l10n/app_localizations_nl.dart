@@ -34,6 +34,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deleteConversationTitle => 'Gesprek verwijderen?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'De cloudkopieën worden uit je account en van alle gesynchroniseerde apparaten verwijderd. Zodra de tijd om dit ongedaan te maken voorbij is, is de verwijdering definitief.';
+
+  @override
   String get deleteConversationMessage =>
       'Dit zal ook de bijbehorende herinneringen, taken en audiobestanden verwijderen.';
 
@@ -972,10 +976,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get showShortConversationsDesc => 'Gesprekken korter dan de drempel weergeven';
 
   @override
-  String get showDiscardedConversations => 'Verwijderde gesprekken tonen';
+  String get showDiscardedConversations => 'Gefilterde gesprekken tonen';
 
   @override
-  String get showDiscardedConversationsDesc => 'Gesprekken gemarkeerd als verwijderd opnemen';
+  String get showDiscardedConversationsDesc =>
+      'Toon gefilterde gesprekken en gesprekken met achtergrondruis op het startscherm';
 
   @override
   String get shortConversationThreshold => 'Drempel voor korte gesprekken';
@@ -14135,16 +14140,6 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Je hebt de limiet van deze maand bereikt. Je opnamen zijn bewaard en worden getranscribeerd nadat je limiet op $date wordt gereset.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Nieuwe opnamen worden op deze telefoon getranscribeerd. Wachtende opnamen worden getranscribeerd nadat je limiet op $date wordt gereset.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Opname, $time';
   }
@@ -14166,18 +14161,8 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transcriptie nadat je limiet op $date wordt gereset';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration in de wacht';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Getranscribeerd nadat je limiet op $date wordt gereset';
   }
 
   @override
@@ -15653,6 +15638,20 @@ class AppLocalizationsNl extends AppLocalizations {
   String get playPurchasePending => 'Je betaling is in behandeling. Omi Pro start zodra Google Play die bevestigt.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Je Omi Pro staat op een ander account. Log in met het account waarmee je het hebt gekocht of neem contact op met support.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'We konden je aankoop niet verifiëren. Probeer het opnieuw of neem contact op met support.';
+
+  @override
+  String get playRestoreSwitch => 'Van account wisselen';
+
+  @override
+  String get playRestoreSupport => 'Contact opnemen met support';
+
+  @override
   String get playPurchaseOtherAccount => 'Deze Google Play-aankoop hoort bij een ander Omi-account.';
 
   @override
@@ -15753,19 +15752,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Start Omi opnieuw op om te vernieuwen';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Worden verwerkt op $date wanneer je minuten vernieuwen';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Of verwerk ze direct met een upgrade van je plan';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Worden verwerkt op $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Houd een regel ingedrukt om de spreker een naam te geven.';
@@ -16553,21 +16539,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Er staat niets klaar om te verwerken';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Wordt gratis verwerkt nadat je minuten op $date zijn vernieuwd';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Wordt gratis verwerkt nadat je minuten op $date zijn vernieuwd. Verwerk het nu met de minuten van deze maand of upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Wordt gratis verwerkt na $date, of upgrade om het nu te verwerken';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Alleen downloaden tijdens het opladen';
@@ -17628,4 +17599,213 @@ class AppLocalizationsNl extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Hiermee worden ook $duration aan back-ups van opgeslagen gesprekken verwijderd. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer worden hersteld.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Verbindingsgeschiedenis niet beschikbaar';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee-audiosleutel';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-firmware 0.6.1 en nieuwer versleutelt audio. Omi ontsleutelt die op deze telefoon met de sleutel van je armband. Een armband die al een sleutel heeft, accepteert geen nieuwe, dus Omi heeft de sleutel nodig die de armband al gebruikt. Haal hem op met je Bee-login of plak hem als je hem hebt. Een sleutel hoeft maar één keer opgehaald te worden en wordt daarna hergebruikt.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Geen sleutel opgeslagen voor deze armband';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Opgeslagen: volledig Bee-sleuteltoken';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Opgeslagen: audiosleutel van 16 bytes';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Laatste verbinding: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Sleutel ophalen met je Bee-login';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi doet dezelfde verzoeken als de Bee-app. Plak je sessietoken (de x-bee-token-header uit een verzoek van de Bee-app) en je herstelzin, of de waarden x-bee-proof en x-bee-secret uit hetzelfde verzoek. Ze gaan alleen naar de servers van Bee en worden niet opgeslagen. Alleen de opgehaalde sleutel wordt bewaard, in de beveiligde opslag van deze telefoon.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Verbind eerst de armband zodat Omi de apparaat-ID kan uitlezen.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Sessietoken (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Herstelzin';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Of, in plaats van de herstelzin:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bewijs (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Geheim (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Sleutel ophalen';
+
+  @override
+  String get beeAudioKeyFetching => 'Ophalen...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Plak een sleutel die je al hebt';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Plak de audiosleutel van 16 bytes of het volledige Bee-sleuteltoken van 108 bytes, als hex of base64. Een volledig sleutelinstallatieframe werkt ook, de voorloop 18 C0 wordt automatisch verwijderd.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Sleutel of sleuteltoken';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Verwacht een sleutel van 16 bytes of een Bee-sleuteltoken van 108 bytes, als hex of base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Dit sleuteltoken is uitgegeven voor een andere armband.';
+
+  @override
+  String get beeAudioKeySave => 'Sleutel opslaan';
+
+  @override
+  String get beeAudioKeyReplace => 'Sleutel vervangen';
+
+  @override
+  String get beeAudioKeyCopy => 'Sleutel kopiëren';
+
+  @override
+  String get beeAudioKeyRemove => 'Sleutel verwijderen';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee-audiosleutel verwijderen?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi kan audio van deze armband pas weer ontsleutelen als je de sleutel opnieuw toevoegt. De sleutel op de armband verandert niet. Kopieer de sleutel eerst als je hem wilt bewaren.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Sleutel opgeslagen. Verbreek de verbinding met de armband en maak opnieuw verbinding om hem te gebruiken.';
+
+  @override
+  String get beeAudioKeyCopied => 'Sleutel gekopieerd. Bewaar hem op een privéplek.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Kan de sleutel niet opslaan.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Kan de sleutel niet ophalen. Probeer het opnieuw.';
+
+  @override
+  String get beeFetchSessionRejected =>
+      'Bee heeft het sessietoken niet geaccepteerd. Kopieer een nieuw token en probeer het opnieuw.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee heeft geen herstelsleutel voor dit account teruggegeven.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'De herstelzin klopt niet. Controleer de woorden en probeer het opnieuw.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee heeft het bewijs en geheim niet geaccepteerd.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Het antwoord van Bee bevatte geen sleuteltoken voor deze armband.';
+
+  @override
+  String get beeFetchNetwork =>
+      'Kan de servers van Bee niet bereiken. Controleer je verbinding en probeer het opnieuw.';
+
+  @override
+  String get beeFetchServerError => 'De server van Bee gaf een fout. Probeer het later opnieuw.';
+
+  @override
+  String get beeEncryptionReady => 'Versleutelde audio werkt.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Sleutel ingesteld. Wachten op audio van de armband om hem te bevestigen.';
+
+  @override
+  String get beeEncryptionOpus => 'De armband stuurt Opus-audio, die Omi van Bee nog niet decodeert.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'De armband reageerde niet op het verzoek om een beveiligde ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'De armband heeft al een sleutel. Haal hem hier op of plak hem, en maak daarna opnieuw verbinding.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'De armband heeft nog geen sleutel en heeft het volledige Bee-sleuteltoken van 108 bytes nodig. Haal het op met je Bee-login.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'De armband reageerde niet op de sleutelinstallatie.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'De armband heeft het sleuteltoken geweigerd.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'De armband heeft geen sessie-nonce gestuurd.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Er komt audio binnen, maar die wordt niet ontsleuteld. De opgeslagen sleutel is waarschijnlijk niet van deze armband.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Instellen van versleutelde audio is mislukt. Maak opnieuw verbinding om het nog eens te proberen.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Je $name draait firmware v$version, die de audio versleutelt.\n\nOmi kan die decoderen zodra het de audiosleutel van de armband heeft: open Apparaatinstellingen, tik op Bee-audiosleutel, haal de sleutel op met je Bee-login of plak een sleutel die je al hebt, en maak daarna opnieuw verbinding.\n\nZolang er geen sleutel is toegevoegd, werkt audio-opname niet met deze firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Sleutel kopiëren?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Iedereen met deze sleutel kan de audio van je armband ontsleutelen, en andere apps kunnen het klembord lezen. Plak hem meteen op een privéplek. Omi wist het klembord na 1 minuut.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Geen actief plan gevonden. Bevat je aankoop Pro? Kijk in je bestel-e-mail voor een link of code.';
+
+  @override
+  String get restoreEnterCode => 'Code invoeren';
+
+  @override
+  String get shopifyClaimUsed => 'Dit aanbod is al ingewisseld.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Je hebt al een actief plan.';
+
+  @override
+  String get shopifyClaimRevoked => 'Dit aanbod is niet meer beschikbaar.';
+
+  @override
+  String get shopifyClaimInvalid => 'Deze link is ongeldig. Kijk in je bestel-e-mail voor de originele link.';
+
+  @override
+  String get shopifyClaimFailed => 'Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro is actief tot $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'We hebben je Omi Pro gevonden';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Herstellen is niet voltooid';
 }

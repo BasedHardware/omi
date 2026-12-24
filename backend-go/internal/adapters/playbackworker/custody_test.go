@@ -230,3 +230,26 @@ func TestRegionalMultiChannelPackSkipped(t *testing.T) {
 		t.Fatal(parts, err)
 	}
 }
+
+func TestRegionalReceiptAfterPause(t *testing.T) {
+	raw, m, r := packFixture(t, "regional", false)
+	// The discontinuity cut the previous window. The new PCM pack has no
+	// internal gap but its first frame still marks the preceding pause.
+	raw.object.Metadata["gap_count"] = "0"
+	raw.object.Metadata["capture_end"] = "10.02"
+	body, err := json.Marshal(doc{
+		"schema": "audio_custody_v1", "media": r.mediaRef, "capture": raw.object.Metadata,
+		"frames": []doc{{"start": 10.0, "samples": 320, "gap_before": true, "sequence": 2}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.data, m.object.Size, r.Digest = body, uint64(len(body)), checksum(body)
+	m.object.Metadata["sha256"] = r.Digest
+	s := archive(t, raw, m)
+	s.Regional = "regional"
+	parts, err := s.regionalPack(t.Context(), "u", "r", r)
+	if err != nil || len(parts) != 1 || parts[0].count != 320 {
+		t.Fatalf("regional window after pause: %d parts, %v", len(parts), err)
+	}
+}

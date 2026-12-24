@@ -24,9 +24,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// - [PhoneKeptAudioCard]: over this month's cloud minutes, kept on the phone; the phone
 ///   transcribes it for free while charging. Process on Phone Now, Use This Month's Minutes, or
 ///   Upgrade.
-/// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). The
-///   server can process it on idle capacity. Unclaimed audio expires from the server
-///   after 60 days. Process Now (this month's minutes, newest first) or Upgrade skips the wait.
+/// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). It
+///   waits for Process Now (this month's minutes, newest first) or Upgrade. Unclaimed audio
+///   expires from the server after 60 days.
 
 /// What the phone's speech engine can do for kept audio right now.
 enum PhoneKeptEngineState { ready, transcribing, settingUp, waitingForWifi, unsupported }
@@ -243,9 +243,8 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
   }
 }
 
-/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3, v4). A status,
-/// not a warning: the server processes it on idle capacity; Process Now spends this month's
-/// minutes to skip the wait.
+/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3). A status, not
+/// a warning: it waits until Process Now spends this month's minutes on it or a plan upgrade.
 class CloudHeldAudioCardView extends StatelessWidget {
   const CloudHeldAudioCardView({
     super.key,

@@ -14,6 +14,7 @@ import 'package:omi/services/on_device/on_device_tuning.dart';
 import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/sockets/on_device_transcript_quality_gate.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
+import 'package:omi/utils/isolate_parent_exit.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Decoder threads. Two keeps a charging run off the phone's big cores most of the time; energy and
@@ -182,8 +183,9 @@ sherpa.OfflineRecognizerConfig sherpaConfigFor(AsrModelSpec spec, String dir, St
 }
 
 class _WorkerStart {
-  const _WorkerStart(this.reply, this.spec, this.dir, this.language, this.guard);
+  const _WorkerStart(this.reply, this.parent, this.spec, this.dir, this.language, this.guard);
   final SendPort reply;
+  final Isolate parent;
   final AsrModelId spec;
   final String dir;
   final String language;
@@ -217,7 +219,8 @@ class SherpaBatchEngine {
     final replies = StreamIterator<dynamic>(port);
     Isolate? isolate;
     try {
-      isolate = await Isolate.spawn(_worker, _WorkerStart(port.sendPort, spec.id, dir, language, guard),
+      isolate = await Isolate.spawn(
+          _worker, _WorkerStart(port.sendPort, Isolate.current, spec.id, dir, language, guard),
           onError: port.sendPort, onExit: port.sendPort, debugName: 'sherpa-asr');
       if (!await replies.moveNext()) throw StateError('Speech engine did not start');
       final first = replies.current;
@@ -281,11 +284,11 @@ class SherpaBatchEngine {
     }
     final isWhisper = spec.id == AsrModelId.whisperSmall || spec.id == AsrModelId.whisperBase;
     final whisperGate = isWhisper ? OnDeviceTranscriptQualityGate() : null;
-    final port = ReceivePort();
+    // Also ends when a destroyed engine never sends null, so the recognizer and the isolate group go too.
+    final port = WorkerPort(start.parent);
     start.reply.send(port.sendPort);
     try {
-      await for (final message in port) {
-        if (message == null) break;
+      await for (final message in port.requests) {
         try {
           final (buffer, allowLongAudio) = message as (TransferableTypedData, bool);
           final (audio, rate) = _readWav(buffer.materialize().asUint8List());

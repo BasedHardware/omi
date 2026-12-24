@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -26,13 +27,24 @@ func MigrationFiles() embed.FS { return migrations }
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	pool  *pgxpool.Pool
-	queue *queue.Store
-	Plans *PlanReader
+	NativeDocs *docstore.Store
+	pool       *pgxpool.Pool
+	queue      *queue.Store
+	Plans      *PlanReader
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
+	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
+	// lets a new upload reopen such a chunk.
+	SecondTranscriber bool
+	// KeepStagedAudio leaves a settled chunk's source audio in staging. Off
+	// deletes it at settlement.
+	KeepStagedAudio bool
 	// ObserveCompleted receives newly committed successful units.
 	ObserveCompleted func(outcome string, count int)
+	observeRoute     func(session.Route, string)
+	observeHandover  func(string)
+	// observeInterrupted counts granted chunks that ended without a transcript.
+	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

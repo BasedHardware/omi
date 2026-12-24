@@ -87,6 +87,8 @@ def test_every_rest_route_has_a_scope_or_documented_firebase_owner_exemption():
             assert requirements == [expected_scope], (operation, requirements, expected_scope)
             if operation == ("GET", "/v1/mcp/conversations"):
                 assert rest.get_uid_with_mcp_conversations_list_read in calls
+            elif operation == ("GET", "/v1/mcp/conversations/{conversation_id}"):
+                assert rest.get_uid_with_mcp_conversations_detail_read in calls
             else:
                 assert dependencies.get_mcp_api_key_auth in calls
             assert dependencies.get_uid_from_mcp_api_key not in calls

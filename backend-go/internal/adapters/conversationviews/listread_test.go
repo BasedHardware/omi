@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -335,6 +336,38 @@ func TestListReadDeadlineContext(t *testing.T) {
 	}
 	if f.truncated("deadline") != 1 {
 		t.Errorf("deadline cut not counted")
+	}
+}
+
+// The capture poll with X-Omi-Home-List-Transcript: 1 under OMI_INDEXED_LIST_READS_ENABLED is
+// served as get_conversations' preserve_unknown page: a row stored without
+// transcript_segments omits it and transcript_segments_compressed, a row that has it keeps it.
+func TestListCompactCapturePoll(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		fields   map[string]any
+		segments bool
+	}{
+		{"unloaded", nil, false},
+		{"loaded", map[string]any{"transcript_segments": []any{}}, true},
+	} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.IndexedListReads = true })
+		f.capture("row", listNow.Add(-time.Minute), tc.fields)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations?statuses=in_progress&limit=1&offset=0", nil)
+		req.Header.Set("Authorization", apitest.Bearer(ownerID))
+		req.Header.Set("X-Omi-Home-List-Transcript", "1")
+		res := httptest.NewRecorder()
+		f.kit.Handler().ServeHTTP(res, req)
+		var rows []map[string]any
+		if err := json.Unmarshal(res.Body.Bytes(), &rows); res.Code != http.StatusOK || err != nil || len(rows) != 1 {
+			t.Fatalf("%s: %d %v %s", tc.name, res.Code, err, res.Body.String())
+		}
+		_, segments := rows[0]["transcript_segments"]
+		_, compressed := rows[0]["transcript_segments_compressed"]
+		if segments != tc.segments || compressed != tc.segments || f.refused(conversations.ReasonCompactRows) != 0 {
+			t.Errorf("%s: transcript_segments %v, compressed %v, refused %v", tc.name, segments, compressed, f.refused(conversations.ReasonCompactRows))
+		}
 	}
 }
 

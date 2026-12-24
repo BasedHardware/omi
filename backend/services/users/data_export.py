@@ -8,20 +8,25 @@ from itertools import chain
 from typing import IO, Any, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
+from database.conversation_disclosure import Disclosure, disclose
+from utils.conversations.media_disclosure import project_card
 from database import conversations as conversations_db
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
 from utils.retrieval.frame_request_storage import download_frame_request_pixels
 from database.users import get_people, get_user_profile
+from services.users.export_audio import ExportAudio
 from services.users import data_export_iterators as _export_iterators
 from services.users.data_export_iterators import (
     PortabilityScopedIterator,
     SpooledExportIterator,
 )
 from utils.conversations.pre_pairing_quarantine import (
+    QUARANTINE_REASON,
     is_pre_pairing_quarantined,
     resolve_pairing_anchor,
     should_quarantine_derived,
+    should_quarantine_untrusted_conversation,
 )
 from utils.memory.memory_service import MemoryService
 from utils.other.portability_read import (
@@ -119,10 +124,46 @@ MEMORY_LEDGER_EXPORT_COLLECTIONS = (
 )
 
 
-def _json_default(obj: object) -> str:
+# Lossless, explicitly-marked marker for a value JSON cannot represent natively.
+# Firestore stores ``bytes`` (``bytesValue``) in a handful of legacy fields --
+# notably a conversation whose ``transcript_segments`` blob predates the
+# compressed/pointer encodings. Base64 keeps the payload byte-for-byte
+# recoverable while making the encoding unambiguous to a reader of the export.
+_BYTES_BASE64_KEY = "$bytes_base64"
+
+# Fallback marker for a value the export cannot encode even recursively. It keeps
+# the record's position in the archive and names what was dropped instead of
+# aborting every remaining record.
+_UNSERIALIZABLE_TYPE_KEY = "$unserializable_type"
+
+
+def _json_default(obj: object) -> Any:
     if isinstance(obj, datetime):
         return obj.isoformat()
+    if isinstance(obj, (bytes, bytearray, memoryview)):
+        return {_BYTES_BASE64_KEY: base64.b64encode(bytes(obj)).decode("ascii")}
     raise TypeError(f"Type {type(obj)} not serializable")
+
+
+def _mark_unserializable(value: Any) -> Any:
+    """Return a JSON-safe copy of ``value``, explicitly marking what cannot be encoded.
+
+    JSON-safe leaves are returned untouched, so a record only reaches this path
+    after ``json.dumps`` rejected it and its representable fields keep their
+    original shape. Non-finite floats are deliberately preserved so the caller
+    still fails closed on them; only structurally unencodable values are marked.
+    """
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {_BYTES_BASE64_KEY: base64.b64encode(bytes(value)).decode("ascii")}
+    if isinstance(value, Mapping):
+        return {str(key): _mark_unserializable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_mark_unserializable(item) for item in value]
+    return {_UNSERIALIZABLE_TYPE_KEY: type(value).__name__}
 
 
 def _dumps(obj: object, **kwargs: Any) -> str:
@@ -150,6 +191,22 @@ def _dump(obj: object, fp: IO[str], **kwargs: Any) -> None:
         ) from exc
 
 
+def _dumps_record(obj: object, **kwargs: Any) -> str:
+    """Serialize one exported record without letting it abort every later record.
+
+    A record can carry a value JSON structurally cannot encode (a legacy Firestore
+    ``bytes`` blob, or another opaque value). ``_json_default`` already renders
+    ``bytes`` losslessly, so this fallback only runs for records that still fail;
+    it marks the offending leaves in place instead of dropping the record or
+    failing the whole export. Non-finite numbers keep aborting the export through
+    ``_dumps`` because a silently truncated numeric value is not a portable record.
+    """
+    try:
+        return _dumps(obj, **kwargs)
+    except TypeError:
+        return _dumps(_mark_unserializable(obj), **kwargs)
+
+
 def _yield_json_array(items: Iterable[Mapping[str, Any]]) -> Iterator[str]:
     iterator = iter(items)
     try:
@@ -159,7 +216,7 @@ def _yield_json_array(items: Iterable[Mapping[str, Any]]) -> Iterator[str]:
             if not first:
                 yield ',\n'
             first = False
-            yield '    ' + _dumps(item, indent=4)
+            yield '    ' + _dumps_record(item, indent=4)
         yield '\n  ]'
     finally:
         close = getattr(iterator, 'close', None)
@@ -183,7 +240,7 @@ def _spool_export_memories_json(uid: str) -> IO[str]:
             if not first:
                 spool.write(",\n")
             first = False
-            spool.write("    " + _dumps(memory.model_dump(mode="json"), indent=4))
+            spool.write("    " + _dumps_record(memory.model_dump(mode="python"), indent=4))
         spool.write("\n  ]")
         spool.seek(0)
         return spool
@@ -251,33 +308,84 @@ def _export_photo_manifest(
     return result
 
 
-def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) -> Iterator[str]:
+def _is_hidden_export_record(row: Mapping[str, Any] | None) -> bool:
+    if not isinstance(row, Mapping):
+        return False
+    if is_pre_pairing_quarantined(row) or row.get("hidden") is True or row.get("suppressed") is True:
+        return True
+    promotion = row.get("promotion")
+    if isinstance(promotion, Mapping) and (
+        is_pre_pairing_quarantined(promotion)
+        or promotion.get("home_hidden_reason") == QUARANTINE_REASON
+        or promotion.get("hidden") is True
+        or promotion.get("suppressed") is True
+    ):
+        return True
+    return False
+
+
+def _filter_export_records(rows: Iterable[Mapping[str, Any]]) -> Generator[Mapping[str, Any], None, None]:
+    for row in rows:
+        if not _is_hidden_export_record(row):
+            yield row
+
+
+def _iter_user_data_export_from_spool(
+    uid: str, memories_spool: IO[str] | None, audio: ExportAudio | None = None, *, recheck: bool = False
+) -> Iterator[str]:
     yield "{\n"
 
     profile = cast(JsonRecord | None, get_user_profile(uid))
-    yield ('  "profile": ' + _dumps(profile if profile else {}, indent=2) + ",\n")
+    if audio is not None:
+        audio.account(profile or {})
+    yield ('  "profile": ' + _dumps_record(profile if profile else {}, indent=2) + ",\n")
 
     yield '  "conversations": [\n'
     first = True
+    incomplete = False
+    restricted = False
+    quarantined_conv_ids: set[str] = set()
+
+    def observe_export(row: Mapping[str, Any]) -> None:
+        cid = row.get('id')
+        if isinstance(cid, str) and (row.get('deleted') or row.get('v3_audio_erased') or _is_hidden_export_record(row)):
+            quarantined_conv_ids.add(cid)
+        if audio is not None:
+            audio.links(row)
+
     raw_conversations = iter_portability_guarded(
-        conversations_db.iter_all_conversations(uid, include_discarded=True, include_recordings=True)
+        conversations_db.iter_all_conversations(
+            uid,
+            include_discarded=True,
+            include_recordings=True,
+            on_read=observe_export,
+        )
     )
     claim_status_cache: dict[str, str] = {}
-    anchor_loaded = False
-    anchor_value: datetime | None = None
+    anchor_by_device: dict[str, datetime | None] = {}
+
+    def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
+        raw_device = row.get("client_device_id") or row.get("device_key")
+        device_key = raw_device.strip() if isinstance(raw_device, str) and raw_device.strip() else ""
+        if device_key not in anchor_by_device:
+            anchor_by_device[device_key] = resolve_pairing_anchor(uid, recordings=[row], device_key=device_key or None)
+        return anchor_by_device[device_key]
 
     def _recording_predates_anchor(rec: Mapping[str, Any]) -> bool:
-        nonlocal anchor_loaded, anchor_value
-        if not anchor_loaded:
-            anchor_value = resolve_pairing_anchor(uid, recordings=[rec])
-            anchor_loaded = True
-        return should_quarantine_derived({**rec, 'v3_derived': True}, [rec], anchor_value)
+        return should_quarantine_derived({**rec, 'v3_derived': True}, [rec], _anchor_for_row(rec))
+
+    def _untrusted_conv_predates_anchor(conv_row: Mapping[str, Any]) -> bool:
+        return should_quarantine_untrusted_conversation(conv_row, _anchor_for_row(conv_row))
 
     try:
         for conv in raw_conversations:
-            if conv is None or is_pre_pairing_quarantined(conv):
+            if conv is None:
                 continue
             conv_id = conv.get('id')
+            if _is_hidden_export_record(conv):
+                if isinstance(conv_id, str) and conv_id:
+                    quarantined_conv_ids.add(conv_id)
+                continue
             if conv.get('recording'):
                 if conv.get('capture_time_trust') == 'untrusted':
                     claims = [
@@ -301,18 +409,64 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
                         if not has_active and (
                             all(s == 'quarantined' for s in statuses) or _recording_predates_anchor(conv)
                         ):
+                            if isinstance(conv_id, str) and conv_id:
+                                quarantined_conv_ids.add(conv_id)
+                                if audio is not None:
+                                    audio.block(conv_id, 'before_pairing')
                             continue
                     elif _recording_predates_anchor(conv):
+                        if isinstance(conv_id, str) and conv_id:
+                            quarantined_conv_ids.add(conv_id)
+                            if audio is not None:
+                                audio.block(conv_id, 'before_pairing')
                         continue
+            elif conv.get('capture_time_trust') == 'untrusted' and _untrusted_conv_predates_anchor(conv):
+                if isinstance(conv_id, str) and conv_id:
+                    quarantined_conv_ids.add(conv_id)
+                    if audio is not None:
+                        audio.block(conv_id, 'before_pairing')
+                continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
+            visible = disclose(uid, conv)
+            if visible.row is not conv:
+                restricted = True
+            if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
+                redirects: dict[str, str] = {}
+                # Even a locally redacted card must still respect its sources.
+                candidate = visible.row
+                if candidate is not conv:
+                    candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
+                projected = (
+                    project_card(
+                        uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects
+                    )
+                    if isinstance(conv_id, str) and conv_id
+                    else None
+                )
+                visible = Disclosure(projected, visible.incomplete or projected is None)
+                if audio is not None and projected is conv:
+                    audio.resolve_merges(conv_id, redirects)
+            if audio is not None:
+                audio.observe(conv, whole=visible.row is conv and not visible.incomplete)
+            incomplete |= visible.incomplete
+            if visible.row is not conv:
+                if isinstance(conv_id, str) and conv_id:
+                    quarantined_conv_ids.add(conv_id)
+            if visible.row is None or recheck:
+                continue
             if not first:
                 yield ",\n"
             first = False
-            yield "    " + _dumps(conv, indent=4)
+            yield "    " + _dumps_record(visible.row, indent=4)
     finally:
         raw_conversations.close()
     yield "\n  ],\n"
+
+    if recheck:
+        if audio is not None:
+            audio.complete = not incomplete
+        return
 
     # Durable JIT receipts are user data too. They contain no pixels, but the
     # bounded derived vision description and lifecycle metadata remain part of
@@ -334,7 +488,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             MemoryService().iter_portability_export_memories(uid, include_archive=True)
         )
         try:
-            yield from _yield_json_array(memory.model_dump(mode="json") for memory in memory_items)
+            yield from _yield_json_array(memory.model_dump(mode="python") for memory in memory_items)
         finally:
             memory_items.close()
     else:
@@ -345,14 +499,14 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     yield '  "memory_review_data": {\n'
     for index, collection_name in enumerate(MEMORY_REVIEW_EXPORT_COLLECTIONS):
         yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_iter_user_subcollection(uid, collection_name))
+        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
         yield ",\n" if index < len(MEMORY_REVIEW_EXPORT_COLLECTIONS) - 1 else "\n"
     yield '  },\n'
 
     yield '  "memory_ledger_data": {\n'
     for index, collection_name in enumerate(MEMORY_LEDGER_EXPORT_COLLECTIONS):
         yield f"    {json.dumps(collection_name)}: "
-        yield from _yield_json_array(_iter_user_subcollection(uid, collection_name))
+        yield from _yield_json_array(_filter_export_records(_iter_user_subcollection(uid, collection_name)))
         yield ",\n" if index < len(MEMORY_LEDGER_EXPORT_COLLECTIONS) - 1 else "\n"
     yield '  },\n'
 
@@ -368,7 +522,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     # Soft-dismissed people stay in the user's portable archive even though
     # normal product and MCP reads hide them.
     people = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
-    yield '  "people": ' + _dumps(people, indent=2) + ",\n"
+    yield '  "people": ' + _dumps_record(people, indent=2) + ",\n"
 
     # Plugins-service connections (Notion CRM, Zapier, Multion) live outside users/{uid}.
     plugin_state = export_plugin_user_state(uid)
@@ -380,17 +534,18 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     yield '  "task_data": {\n'
     task_export_sections = [
-        (collection_name, _iter_user_subcollection(uid, collection_name)) for collection_name in TASK_EXPORT_COLLECTIONS
+        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
+        for collection_name in TASK_EXPORT_COLLECTIONS
     ]
     task_export_sections.extend(
         (
             export_name,
-            _iter_user_nested_subcollection(uid, parent_collection_name, child_collection_name),
+            _filter_export_records(_iter_user_nested_subcollection(uid, parent_collection_name, child_collection_name)),
         )
         for export_name, parent_collection_name, child_collection_name in TASK_NESTED_EXPORT_COLLECTIONS
     )
     task_export_sections.extend(
-        (collection_name, _iter_user_subcollection(uid, collection_name))
+        (collection_name, _filter_export_records(_iter_user_subcollection(uid, collection_name)))
         for collection_name in MEMORY_SWEEP_EXPORT_COLLECTIONS
     )
     for index, (collection_name, records) in enumerate(task_export_sections):
@@ -407,7 +562,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             if not first:
                 yield ",\n"
             first = False
-            yield "    " + _dumps(msg, indent=4)
+            yield "    " + _dumps_record(msg, indent=4)
     finally:
         messages.close()
     yield "\n  ]"
@@ -418,6 +573,8 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False)
             for conversation_id, photo in photo_source
             if isinstance(photo, Mapping)
+            and str(conversation_id) not in quarantined_conv_ids
+            and not _is_hidden_export_record(photo)
         )
         try:
             first_photo = next(photo_rows, None)
@@ -437,7 +594,11 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         photo_source = iter_portability_guarded(conversations_db.iter_all_conversation_photos(uid))
         try:
             for conversation_id, photo in photo_source:
-                if not isinstance(photo, Mapping):
+                if (
+                    not isinstance(photo, Mapping)
+                    or str(conversation_id) in quarantined_conv_ids
+                    or _is_hidden_export_record(photo)
+                ):
                     continue
                 if photo_count:
                     photo_spool.write(",\n")
@@ -466,7 +627,16 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         rows = _iter_user_subcollection(uid, "frame_requests")
         try:
             for row in rows:
-                if not isinstance(row.get("state"), str):
+                if (
+                    not isinstance(row.get("state"), str)
+                    or _is_hidden_export_record(row)
+                    or str(row.get("conversation_id") or "") in quarantined_conv_ids
+                ):
+                    continue
+                parent = row.get("conversation_id")
+                if parent and (
+                    not isinstance(parent, str) or '/' in parent or conversations_db.export_deleted_ids(uid, [parent])
+                ):
                     continue
                 request = dict(row)
                 storage_id = request.get("storage_id")
@@ -507,13 +677,26 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     yield "\n"
 
-    if memories_spool is None:
+    if restricted:
+        yield ',\n  "recording_redactions": {"applied": true}'
+    if incomplete:
+        if audio is not None:
+            audio.complete = False
+        yield ',\n  "export_complete": false\n}\n'
+    elif memories_spool is None:
         yield ',\n  "export_complete": true\n}\n'
     else:
         yield "}\n"
 
 
-def iter_user_data_export(uid: str, *, read_context: Optional[PortabilityReadContext] = None) -> Iterator[str]:
+def recheck_audio_visibility(uid: str, audio: ExportAudio) -> Iterator[str]:
+    with portability_read_scope(PortabilityReadContext()):
+        yield from _iter_user_data_export_from_spool(uid, None, audio, recheck=True)
+
+
+def iter_user_data_export(
+    uid: str, *, audio: ExportAudio | None = None, read_context: Optional[PortabilityReadContext] = None
+) -> Iterator[str]:
     # Build the complete export before the first response byte. Every retained
     # image object and every authority-sensitive section must either be present
     # or raise a real HTTP error; a 200 response containing a truncated archive
@@ -523,7 +706,7 @@ def iter_user_data_export(uid: str, *, read_context: Optional[PortabilityReadCon
         memories_spool = _spool_export_memories_json(uid)
         export_spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+", encoding="utf-8")
         try:
-            for chunk in _iter_user_data_export_from_spool(uid, memories_spool):
+            for chunk in _iter_user_data_export_from_spool(uid, memories_spool, audio):
                 export_spool.write(chunk)
             export_spool.seek(0)
         except BaseException:

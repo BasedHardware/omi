@@ -18,8 +18,7 @@ from utils.other.gcs_read_reuse import (
 )
 from utils.observability.sync_phases import sync_phase
 import datetime
-import base64
-import google_crc32c
+from utils.other.record_wal_readback import verified_original
 import hashlib
 import io
 import json
@@ -67,8 +66,8 @@ from database.redis_db import (
     get_cached_signed_url_ttl,
     delete_cached_signed_url,
 )
-from database.legal_holds import external_write_fence, destructive_operation_gate
-from database import live_privacy_lease
+from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
+from database import audio_purge, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -279,7 +278,10 @@ def owner_storage_targets(uid: str) -> list[tuple[Optional[str], tuple[str, ...]
             canonical_regional_bucket(),
             tuple(f'{prefix}/{uid}/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')),
         ),
-        (syncing_local_bucket, (f'syncing/{uid}/', f'_incident-hold-1022/syncing/{uid}/', f'/tmp/{uid}_')),
+        (
+            syncing_local_bucket,
+            (f'syncing/{uid}/', f'_incident-hold-1022/syncing/{uid}/', f'imports/{uid}/', f'/tmp/{uid}_'),
+        ),
         (
             os.getenv('BUCKET_AUDIO_DERIVED'),
             (f'merged/{uid}/', f'playback/{uid}/', f'syncing/{uid}/', f'/tmp/{uid}_', f'chunks/{uid}/'),
@@ -737,6 +739,56 @@ def schedule_syncing_temporal_file_deletion(
     _syncing_temporal_deleter.schedule(file, delay_seconds)
 
 
+def _resolve_import_staging_bucket() -> Optional[str]:
+    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
+    provider_mode = os.getenv('PROVIDER_MODE', '').strip().lower()
+    if stage in {'local', 'offline'} or provider_mode == 'offline':
+        return None
+    return (syncing_local_bucket or os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL') or '').strip() or None
+
+
+def upload_import_archive(uid: str, job_id: str, local_path: str) -> Optional[Tuple[str, str]]:
+    """Stage an import archive in GCS with a 24h custom_time TTL; returns (bucket, blob) or None."""
+    bucket_name = _resolve_import_staging_bucket()
+    if not bucket_name:
+        return None
+    blob_name = f'imports/{uid}/{job_id}.zip'
+    bucket = _get_storage_client().bucket(bucket_name)
+    blob = bucket.blob(blob_name)
+    blob.custom_time = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)
+    with owner_storage_write_gate(uid, bucket):
+        blob.upload_from_filename(local_path)
+    return bucket_name, blob_name
+
+
+def download_import_archive(bucket_name: str, blob_name: str, local_path: str) -> None:
+    """Download a staged import archive from GCS to ``local_path``."""
+    directory = os.path.dirname(local_path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    bucket = _get_storage_client().bucket(bucket_name)
+    blob = bucket.blob(blob_name)
+    blob.download_to_filename(local_path)
+
+
+def delete_import_archive(bucket_name: str, blob_name: str) -> None:
+    """Best-effort delete of a staged import archive from GCS; ignores NotFound."""
+    if not bucket_name or not blob_name:
+        return
+    try:
+        bucket = _get_storage_client().bucket(bucket_name)
+        bucket.blob(blob_name).delete()
+    except BlobNotFound:
+        pass
+    except Exception as exc:
+        logger.warning(
+            'import archive cleanup failed bucket=%s blob=%s error_class=%s',
+            bucket_name,
+            blob_name,
+            type(exc).__name__,
+        )
+
+
 @sync_phase('gcs')
 def upload_syncing_temporal_file(file_path: str):
     """Stage a local file in the syncing bucket (blob name = local relative path)."""
@@ -964,7 +1016,7 @@ def chunk_source_bucket(name: Optional[str]) -> Any:
 
 def _chunk_bucket_names(primary: str) -> List[str]:
     """``primary`` first, then every other bucket a chunk path can live in."""
-    others = (private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip())
+    others = (private_cloud_sync_bucket, audio_archive.derived_chunk_bucket())
     return [primary, *dict.fromkeys(name for name in others if name and name != primary)]
 
 
@@ -1172,7 +1224,7 @@ def delete_audio_chunks(uid: str, conversation_id: str, timestamps: List[float])
     (listed and matched by start timestamp). Sweeps every chunk bucket: a
     regional-cohort owner's batches live in BUCKET_AUDIO_DERIVED.
     """
-    for name in _chunk_bucket_names(private_cloud_sync_bucket):
+    for name in dict.fromkeys(filter(None, (private_cloud_sync_bucket, audio_archive.derived_audio_bucket()))):
         _delete_audio_chunks_in(_get_storage_client().bucket(name), uid, conversation_id, timestamps)
 
 
@@ -1237,10 +1289,13 @@ def list_audio_chunks(
     strict_refresh: bool = False,
     playback_sources: list[dict[str, Any]] | None = None,
     listing_memo: ReadMemo | None = None,
+    strict_raw: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     List conversation chunks; ``include_archive=False`` selects encoded inventory only.
     ``require_archive``: a failed raw-archive listing raises.
+    ``strict_raw``: a raw pack without a unique custody manifest raises instead of being skipped
+    (admission only: a skipped middle pack would otherwise leave a silent hole in the units).
 
     Returns:
         List of dicts with chunk info: {'timestamp': float, 'path': str, 'size': int}
@@ -1248,7 +1303,7 @@ def list_audio_chunks(
     return list_chunk_inventory(
         _get_storage_client() if client is None else client,
         private_cloud_sync_bucket,
-        os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
+        audio_archive.derived_chunk_bucket(),
         uid,
         conversation_id,
         timeout=timeout,
@@ -1265,6 +1320,7 @@ def list_audio_chunks(
         strict_refresh=strict_refresh,
         playback_sources=playback_sources,
         list_raw=list_packs,
+        strict_raw=strict_raw,
     )
 
 
@@ -1311,18 +1367,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
-            # Original sync files may span conversations; deleting a linked
-            # conversation removes the shared original too, so its audio cannot
-            # remain in another conversation's canonical object.
-            for prefix in ('raw-sync', 'raw-mobile-batch'):
-                for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
-                    metadata = blob.metadata or {}
-                    try:
-                        links = json.loads(metadata.get('conversation_ids', '[]'))
-                    except (TypeError, ValueError):
-                        links = []
-                    if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                        blob.delete()
+            audio_purge.delete_linked_originals(bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket))
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
@@ -1452,7 +1497,7 @@ def download_and_decode_chunk_blob(
                 )
             avoided('private_sync_metadata', 'metadata')
     except NotFound:
-        regional = os.getenv('BUCKET_AUDIO_DERIVED', '').strip()
+        regional = audio_archive.derived_chunk_bucket()
         if (
             regional
             and not (download_kwargs or {}).get('if_generation_match')
@@ -2087,11 +2132,11 @@ def get_playback_failure_retry_epoch(
 ) -> str | None:
     """Allow an accessed failed merge one new task per marker generation.
 
-    Permanent missing/empty/source-changed verdicts stay terminal. A failed
-    retry writes a fresh marker and waits another 15 minutes, rather than
-    creating a task on every client poll or waiting for the 30-day lifecycle.
-    No marker or audio object is deleted. The marker's GCS generation also
-    escapes Cloud Tasks' tombstone for the original task name.
+    Merge failures and conversation piece-readiness expiry (pieces may land late)
+    retry; missing/empty/source-changed verdicts stay terminal. A failed retry
+    writes a fresh marker and waits another 15 minutes, rather than creating a
+    task on every client poll or waiting for the 30-day lifecycle. No marker or
+    audio object is deleted. Marker generation escapes the task-name tombstone.
     """
     if not playback_manifest_recovery_enabled():
         return None
@@ -2108,8 +2153,8 @@ def get_playback_failure_retry_epoch(
         content = blob.download_as_bytes(if_generation_match=blob.generation).decode()
     except (BlobNotFound, PreconditionFailed, UnicodeDecodeError):
         return None
-    expected = f'{fingerprint}:merge_failed' if audio_file_id is None else 'merge_failed'
-    return f'mf{blob.generation}' if content == expected else None
+    expected = {f'{fingerprint}:merge_failed', f'{fingerprint}:piece_readiness_expired'}
+    return f'mf{blob.generation}' if content in (expected if audio_file_id is None else {'merge_failed'}) else None
 
 
 def enqueue_conversation_audio_merge(
@@ -2767,34 +2812,7 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         data_protection_level=protection,
         bucket=bucket,
     )
-    blob = bucket.blob(path)
-    blob.reload(timeout=10, retry=None)
-    generation = int(blob.generation or 0)
-    if generation <= 0 or not blob.size or not blob.crc32c:
-        raise ValueError('original requires generation size and checksum')
-    if any((blob.metadata or {}).get(key) != value for key, value in expected.items()):
-        raise ValueError('original metadata conflict')
-    stored = blob.download_as_bytes(if_generation_match=generation, timeout=10, retry=None)
-    checksum = base64.b64encode(google_crc32c.value(stored).to_bytes(4, 'big')).decode()
-    if len(stored) != int(blob.size) or checksum != blob.crc32c:
-        raise ValueError('original stored checksum mismatch')
-    plaintext = stored
-    if protection == 'enhanced':
-        plaintext, consumed = encryption.decrypt_audio_chunk(stored, uid)
-        if consumed != len(stored):
-            raise ValueError('original ciphertext framing mismatch')
-    if len(plaintext) != entry['size'] or hashlib.sha256(plaintext).hexdigest() != entry['sha256']:
-        raise ValueError('original plaintext identity mismatch')
-    return {
-        'file_id': entry['file_id'],
-        'name': entry['name'],
-        'size': len(plaintext),
-        'sha256': entry['sha256'],
-        'generation': str(generation),
-        'stored_size': len(stored),
-        'crc32c': checksum,
-        'uri': f'gs://{destination or private_cloud_sync_bucket}/{path}#{generation}',
-    }
+    return verified_original(bucket, path, uid, entry, expected, protection, None)
 
 
 def delete_record_wal_original(uid, receipt):
@@ -2999,13 +3017,23 @@ def get_canonical_audio_bucket() -> Any:
         return bucket
 
 
+def reconcile_audio_purges():
+    buckets = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip(), canonical_regional_bucket()}
+    audio_purge.reconcile(_get_storage_client, buckets - {None, ''})
+
+
+def audio_purge_gate(uid: str):
+    return destructive_operation_gate(
+        uid, kind='audio_conversation_deletion', recoverable_audio=audio_purge.recoverable()
+    )
+
+
 def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_ids: List[str] | None = None) -> None:
-    """Erase conversation audio under one legal-hold gate for packs and prefixes."""
-    with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
+    """Keep the account fenced across pack rewrites and replayable prefix deletes."""
+    with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
-            conversation_ids: List[str] = [conversation_id]
-            conversation_ids.extend(source_ids or [])
-            for cid in set(conversation_ids):
+            for cid in {conversation_id, *(source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
-        delete_conversation_audio_files(uid, conversation_id)
+        with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
+            delete_conversation_audio_files(uid, conversation_id)

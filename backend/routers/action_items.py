@@ -14,7 +14,6 @@ import database.action_items as action_items_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
-from database.firestore_transaction_retry import FirestoreContentionExhausted
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
 from utils.retrieval.tool_services.action_items import (
     create_action_item as create_task,
@@ -37,6 +36,8 @@ from database.action_items_cache import (
     write_cached_list,
 )
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
+from config.llm_spend import pinecone_enabled
+from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 from config.firestore_read_levers import lever_enabled
 from utils.action_items_list_guard import enforce_hot_client_list_ceiling, enforce_stale_client_list_refusal
 from utils.metrics import record_action_items_list_cache
@@ -75,6 +76,15 @@ from utils.observability.fallback import record_fallback
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+
+def _index_saved_tasks(uid: str, items: list[dict]) -> None:
+    """The tasks are already saved, so a refused index write must not fail the request (SCA-6490)."""
+    try:
+        upsert_action_item_vectors_batch(uid, items)
+    except Exception:
+        logger.exception('task index write failed uid=%s count=%d (tasks saved, vectors missing)', uid, len(items))
+
 
 # Import-compatible aliases; canonical ownership lives in models.action_item.
 CreateActionItemRequest = ActionItemCreateRequest
@@ -148,6 +158,10 @@ def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> L
     validation so one malformed or legacy item cannot 500 a whole list endpoint."""
     responses: List[ActionItemResponse] = []
     for item in items:
+        if isinstance(item, dict) and item.get('is_locked', False):
+            description = item.get('description') or ''
+            if isinstance(description, str):
+                item = {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
         try:
             responses.append(ActionItemResponse(**item))
         except ValidationError:
@@ -311,7 +325,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
     updated_ids = set(result.updated_ids)
     desc_updates = [u for u in updates if u['id'] in updated_ids and 'description' in u['data']]
     if desc_updates:
-        upsert_action_item_vectors_batch(
+        _index_saved_tasks(
             uid,
             [{'action_item_id': u['id'], 'description': u['data']['description']} for u in desc_updates],
         )
@@ -339,6 +353,20 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
+            if data.get('completed') is True:
+                # The committed write alone proves the reminder must not fire:
+                # cancel it without the follow-up read (best-effort). A completed
+                # row reconciles to the cancel message, so reuse the shared path.
+                try:
+                    sync_action_item_reminder(
+                        user_id=uid,
+                        action_item_id=update['id'],
+                        description='',
+                        completed=True,
+                        due_at=None,
+                    )
+                except Exception:
+                    logger.warning('action_item_reminder_cancel_failed action_item_id=%s', update['id'])
             continue
         if not stored:
             continue
@@ -396,8 +424,6 @@ def create_action_item(
         action_item_id = create_task(uid, action_item_data, idempotency_key=_client_idempotency_key(idempotency_key))
     except TaskSourceValidationError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FirestoreContentionExhausted as exc:
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
     except action_items_db.TaskRelationshipConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     action_item = action_items_db.get_action_item(uid, action_item_id)
@@ -654,11 +680,6 @@ def get_action_items(
     has_more = truncated or len(action_items) > limit
     action_items = action_items[:limit]
 
-    for item in action_items:
-        if item.get('is_locked', False):
-            description = item.get('description') or ''
-            item['description'] = (description[:70] + '...') if len(description) > 70 else description
-
     response_items = _safe_action_item_responses(action_items, uid=uid)
     if truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
@@ -703,8 +724,11 @@ def search_action_items(
     limit: int = Query(10, ge=1, le=50, description="Maximum results"),
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    """Semantic search across action items using vector similarity."""
-    action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    """Search action items: vector similarity, or term overlap when Pinecone is off."""
+    if pinecone_enabled():
+        action_item_ids = search_action_items_by_vector(uid, query, limit=limit)
+    else:
+        action_item_ids = lexical_search_action_item_ids(uid, query, limit=limit)
     if not action_item_ids:
         return {"action_items": []}
 
@@ -790,8 +814,6 @@ def update_action_item(
     # Update the action item
     try:
         success = action_items_db.update_action_item(uid, action_item_id, update_data)
-    except FirestoreContentionExhausted as exc:
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
     except action_items_db.TaskRelationshipConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not success:
@@ -1021,8 +1043,6 @@ def create_action_items_batch(
         created_ids = create_tasks(uid, action_items_data)
     except TaskSourceValidationError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FirestoreContentionExhausted as exc:
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
     except action_items_db.TaskRelationshipConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -1046,7 +1066,7 @@ def create_action_items_batch(
                     deleted=bool(item.get('deleted')),
                 )
 
-    upsert_action_item_vectors_batch(
+    _index_saved_tasks(
         uid,
         [
             {'action_item_id': aid, 'description': data['description']}

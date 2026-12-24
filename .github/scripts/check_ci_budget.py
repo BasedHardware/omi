@@ -289,6 +289,31 @@ def push_condition_narrowed(before: str | None, after: str | None) -> bool:
     return re.sub(r"\s+", "", narrowed) == re.sub(r"\s+", "", after)
 
 
+def pinned_to_other_event(condition: str | None) -> bool:
+    """Return true when a top-level `&&` term pins the job to one non-push event.
+
+    Such a job (`github.event_name == 'pull_request' && ...`) can never run on
+    an added push trigger, so the push adds no runs to it.
+    """
+    text = _normalize_if(condition or "")
+    terms, depth, start = [], 0, 0
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and text.startswith("||", idx):
+            return False
+        elif depth == 0 and text.startswith("&&", idx):
+            terms.append(text[start:idx])
+            start = idx + 2
+    terms.append(text[start:])
+    return any(
+        (match := re.fullmatch(r"github\.event_name\s*==\s*'([a-z_]+)'", term.strip())) and match[1] != "push"
+        for term in terms
+    )
+
+
 def dependencies_narrowed(before, after) -> bool:
     """Return true when a job only drops one or more upstream dependencies."""
     before = [before] if isinstance(before, str) else before
@@ -621,7 +646,16 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
             condition.startswith("github.event_name == 'merge_group' && ") and "||" not in condition
         )
         dormant_push_only = is_push_only_job(job.get("if")) and "push" not in triggers
-        if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only and not dormant_push_only:
+        # A job skipped on pull requests reports a passing required check there
+        # without a runner, so it has no PR runs to forecast.
+        pr_skipped = condition == "github.event_name != 'pull_request'"
+        if (
+            workflow in pr_names
+            and job.get("expected_runs_per_day", 0) == 0
+            and not merge_group_only
+            and not dormant_push_only
+            and not pr_skipped
+        ):
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
         if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
             group_runs = job.get("expected_merge_group_runs_per_day")
@@ -707,6 +741,13 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                     and row.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
                     and "merge_group" in actual["workflows"][workflow_name]["triggers"]
                 )
+                emulator_proofs_cancel_gate = (
+                    section == "jobs"
+                    and key == "backend-emulator-proofs.yml/emulator-proofs-gate"
+                    and previous.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"
+                    and row.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+                    and "merge_group" in actual["workflows"][workflow_name]["triggers"]
+                )
                 if changed or raised:
                     if row["rationale"] == previous.get("rationale") and not deferred_draft_check:
                         errors.append(f"{key}: structural or budget change needs rationale change")
@@ -715,7 +756,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         widening = (
                             row["matrix_size"] > previous.get("matrix_size", 1)
                             or row["runner"] != previous.get("runner")
-                            or (row["if"] != previous.get("if") and not deferred_draft_check and not merge_group_fail_fast_gate)
+                            or (
+                                row["if"] != previous.get("if")
+                                and not deferred_draft_check
+                                and not merge_group_fail_fast_gate
+                                and not emulator_proofs_cancel_gate
+                            )
                             or (row["runs_on"] != previous.get("runs_on") and not moved_to_slim(previous.get("runs_on"), row["runs_on"]))
                         )
                         if widening:
@@ -756,6 +802,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         if dispatch_mode_excludes_expansion(previous["triggers"], row["triggers"], before, job, job_source):
                             continue
                         if "push" in added_events and push_condition_narrowed(before.get("if"), job.get("if")):
+                            continue
+                        if (
+                            added_events == {"push"}
+                            and _normalize_if(before.get("if") or "") == _normalize_if(job.get("if") or "")
+                            and pinned_to_other_event(job.get("if"))
+                        ):
                             continue
                         if "merge_group" in added_events:
                             before_group_runs = before.get("expected_merge_group_runs_per_day", 0)

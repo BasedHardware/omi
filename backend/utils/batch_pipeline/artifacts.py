@@ -42,6 +42,7 @@ from database.batch_pipeline_staging import (
     RESULT_RESERVATION_METADATA,
     ResultReservationUnavailable,
     StagedResultURI,
+    note_reservation_candidate,
     result_attach_retirement_enabled,
 )
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
@@ -111,7 +112,7 @@ class ArtifactStore:
         namespace: str,
         authorize: Callable[[WorkItem], ProtectionContext],
         key_for_owner: Callable[[str], bytes],
-        register_artifact: Callable[..., None],
+        register_artifact: Callable[..., ProtectionContext | None],
         shadow_result: Callable | None = None,
         authorize_read: Callable | None = None,
         bind_result_generation: Callable[[WorkItem, str, str], None] | None = None,
@@ -187,11 +188,14 @@ class ArtifactStore:
         intake_silence: bool = False,
         record_origin: bool | None = None,
         record_lane_owner: str | None = None,
+        handback: bool = False,
     ) -> str:
         if not body or len(body) > limit:
             raise ValueError('batch artifact exceeds bounded payload size')
-        context = self.authorize(item)
-        if item.privacy_generation is None or context.generation != item.privacy_generation:
+        # A rollback manifest takes its encryption context from the fresh
+        # registration transaction. Both live checks around the upload remain.
+        context = None if handback else self.authorize(item)
+        if item.privacy_generation is None or (context is not None and context.generation != item.privacy_generation):
             raise PermissionError('batch artifacts require the admitted privacy generation')
         key = result_key or uuid4().hex
         if not re.fullmatch(r'[0-9a-f]{32}', key):
@@ -203,7 +207,7 @@ class ArtifactStore:
         # Reserved random names are create-only and are never reused. The outbox
         # may erase this unique name before the provider returns its generation.
         registered_at = time.monotonic()
-        leaf_timings.call(
+        registered = leaf_timings.call(
             'artifact_register',
             self.register_artifact,
             item,
@@ -215,6 +219,12 @@ class ArtifactStore:
             **({'record_lane_owner': record_lane_owner} if record_lane_owner is not None else {}),
             **({'result_reservation_id': reservation_id} if reservation_id else {}),
         )
+        if handback:
+            if not isinstance(registered, ProtectionContext) or registered.generation != item.privacy_generation:
+                raise PermissionError('registration did not authorize the manifest')
+            context = registered
+        if context is None:
+            raise PermissionError('missing artifact protection')
         self._unchanged(item, context)
         if kind == 'voice_evidence':
             self.verify_voice_retention()
@@ -252,6 +262,8 @@ class ArtifactStore:
         uri = f'gs://{self.bucket_name}/{name}#{generation}'
         if bind and reservation_id:
             bind(item, uri, reservation_id)
+        elif bind and kind == 'results':
+            note_reservation_candidate('upload', uri)
         if (
             kind in {'audio', 'results'}
             and result_key is None
@@ -458,11 +470,23 @@ class ArtifactStore:
         return payload
 
     def stage_audio(
-        self, item: WorkItem, wav: bytes, *, record_origin: bool | None = None, record_lane_owner: str | None = None
+        self,
+        item: WorkItem,
+        wav: bytes,
+        *,
+        record_origin: bool | None = None,
+        record_lane_owner: str | None = None,
+        handback: bool = False,
     ) -> str:
         """Admission calls this before enqueue; audio AAD excludes its own URI."""
         return self._write(
-            item, 'audio', wav, AUDIO_LIMIT, record_origin=record_origin, record_lane_owner=record_lane_owner
+            item,
+            'audio',
+            wav,
+            AUDIO_LIMIT,
+            record_origin=record_origin,
+            record_lane_owner=record_lane_owner,
+            handback=handback,
         )
 
     def stage_record_plan(self, item: WorkItem, plan: dict, *, record_lane_owner: str | None = None) -> str:
@@ -605,11 +629,8 @@ class ArtifactStore:
             return None
         uri = f'gs://{self.bucket_name}/{name}#{int(blob.generation)}'
         bind = self.bind_result_generation
-        reservation_id = (
-            (blob.metadata or {}).get(RESULT_RESERVATION_METADATA)
-            if bind and result_attach_retirement_enabled()
-            else None
-        )
+        retirement = bind and result_attach_retirement_enabled()
+        reservation_id = (blob.metadata or {}).get(RESULT_RESERVATION_METADATA) if retirement else None
         # Authenticate the owner, admitted clocks, generation and encrypted body
         # before acknowledging an upload whose successful reply was lost.
         observed = RecoveryObservation(blob)
@@ -623,6 +644,9 @@ class ArtifactStore:
                 payload = self.load_result(item, uri)
             if bind and reservation_id:
                 bind(item, uri, reservation_id)
+            elif bind and not retirement:
+                # Legacy objects have no reservation metadata. Count every authenticated recovery.
+                note_reservation_candidate('recover', uri)
         except ResultReservationUnavailable:
             return None
         except NotFound:

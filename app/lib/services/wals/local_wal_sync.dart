@@ -1,16 +1,15 @@
-// The phone's single audio-custody ledger (wals.json + .bin files) and its
-// upload drain: every captured byte the server has not confirmed lives here,
-// and every upload path funnels through this ledger's gate.
-//
-// One ledger and one uploader is the contract that makes crash, retry and
-// account-change safe -- producers hand finished files to addExternalWal and
-// never upload, poll or delete audio on their own (CUSTODY.md).
+// The phone's audio ledger owns every captured byte the server has not confirmed.
+// Producers hand finished files to addExternalWal and never upload, poll or
+// delete audio on their own (CUSTODY.md). Server-held replay stages transcripts
+// separately. Accepted account deletion must purge both stores.
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'dart:async';
+import 'package:omi/services/on_device/held_replay_queue.dart';
 import 'receipt_waiter.dart';
 import 'native_custody_diagnostics.dart';
 import 'ring_custody_diagnostics.dart';
@@ -28,8 +27,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
-import 'package:omi/services/wals/storage_clear.dart'
-    show StorageClearScope, walPastServerSyncLookback, walSafeForFreeUpSpace;
+import 'package:omi/services/wals/storage_clear.dart' show StorageClearScope, walSafeForFreeUpSpace;
 import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
@@ -45,8 +43,12 @@ import 'package:omi/services/wals/wal_ring_position.dart';
 import 'wal_index_inventory.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
+import 'package:omi/utils/hot_path.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_worker.dart';
 import 'package:disk_space_2/disk_space_2.dart';
+import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerDownEvent, PointerEvent, PointerMoveEvent;
 import 'package:flutter/widgets.dart';
 
 import 'package:path_provider/path_provider.dart';
@@ -89,7 +91,8 @@ import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/backend/http/api/conversations.dart'
-    show syncWalCoverageIsPaced, syncWalCoverageRecoveryDue, syncWalHasAnyCoverageWaits, syncWalHasUnresolvedCoverage;
+    show purgeWalCoverageWaitsForOwner, syncWalCoverageReady, syncWalCoverageTurn, syncWalHasUnresolvedCoverage;
+import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageTurn;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/wals/wal_evidence_runs.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -113,12 +116,14 @@ part 'wal_job_reconciliation.dart';
 part 'wal_index_persistence.dart';
 part 'device_chunk_persistence.dart';
 part 'wal_account_purge.dart';
+part 'wal_cleanup.dart';
 part 'wal_discard.dart';
 part 'wal_orphan_recovery.dart';
 part 'wal_orphan_reclaim.dart';
 part 'wal_server_cancel.dart';
 part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
+part 'pendant_tail_schedule.dart';
 part 'wal_phone_first_custody.dart';
 part 'phone_recording_review.dart';
 part 'phone_recording_handoff.dart';
@@ -226,6 +231,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Timer? _chunkingTimer;
   Timer? _flushingTimer;
   Timer? _pendantTimer;
+  DateTime? _protectedSince;
+  late final void Function() _tailFlagListener = _syncTailSchedule;
+  late final void Function(String) _tailCustodyListener = _tailCustodyChanged;
 
   /// The pendant/phone-mic drain timer's period.
   static const pendantDrainInterval = Duration(seconds: 10);
@@ -236,6 +244,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   static const backgroundRingCustodyDrainInterval = Duration(seconds: 30);
 
   bool _appBackground = false;
+  DateTime? _lastUserTouchAt;
+  // One closure, so the global pointer route added at start is the one removed at stop.
+  late final void Function(PointerEvent) _touchRoute = _noteUserTouch;
+  bool _touchRouteAdded = false;
   int _pendantTicksSinceDrain = 0;
   DateTime? _lastOrphanRecoveryWake;
   bool _lastOrphanRecoveryCancelled = false;
@@ -519,12 +531,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   @visibleForTesting
   Set<String> coldShadowKeysForTesting() => _coldShadowKeys(_coldBefore!);
 
+  DateTime? _lowPhoneStorageSince;
+  DateTime? get lowPhoneStorageSince => _lowPhoneStorageSince;
   WalRetentionRisk? _retentionRisk;
 
   WalRetentionRisk? get retentionRisk => _retentionRisk;
 
   bool _isCurrent(int generation) => generation == _sessionGeneration;
 
+  final Future<void> Function(String) _purgeCoverageWaits;
   final _deletedOwners = <String>{};
 
   /// Load admission for a disk record: it belongs to this session when it
@@ -603,7 +618,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   @override
-  void clearUserData() {
+  void clearUserData({String? ownerUid}) {
     mobileBatchUploadHold?.clear();
     _backlogTelemetry.clearUserData();
     _heldWalSignal.clearUserData();
@@ -618,17 +633,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     conversationCompletions.value = null;
     _lastStaleWalReportAt = null;
     cancelSync();
-    // Back-fill the owner on retiring records that predate stamping, while the
-    // logout path still has the signing-out uid available (clearUserData runs
-    // before prefs are cleared). Unstamped records otherwise fall through the
-    // load filter as "shared" and would reappear in the next account.
-    final droppedPlaybackCopies = _dropPlaybackCopiesForSignOut();
+    // A direct switch can install new credentials during the microphone seal.
+    // Stamp both resident and cold rows with the owner captured before it.
+    final droppedAtSignOut = _dropPlaybackCopiesForSignOut() | _dropOnDeviceTranscriptsForSignOut();
     // Cold history (wal_working_set.dart) is not in [_wals]: stamp it in SQLite. Keys are
     // taken before the loop below re-keys the ledger's own rows, which its save writes.
     // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
-    final signingOut = _currentWalOwnerUid(), coldBefore = _coldBefore;
+    final signingOut = ownerUid ?? _currentWalOwnerUid(), coldBefore = _coldBefore;
     unawaited(WalFileManager.stampOwnerlessCold(signingOut,
-        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
+        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore),
+        signOut: true,
+        admissionPending: _initialIndexAdmissionPending));
     for (final wal in _wals) {
       wal.ownerUid ??= signingOut;
     }
@@ -648,14 +663,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _nextSourceFramePosition = 0;
     _sourceClockEpoch = 0;
     _admissionReservations.clear();
+    _lowPhoneStorageSince = null;
+    _retentionRisk = null;
     _liveProofPendingWalIds.clear();
     _pendantBlockedByStorage = false;
     _pendantStorageBackpressureActive = false;
     _receiptlessDirectorySyncPending.clear();
     _forceIndexWrite = true;
     heldRevision.value++;
-    // The dropped copies must not come back from the index if the app dies before the next save.
-    if (droppedPlaybackCopies) {
+    // What was dropped must not come back from the index if the app dies before the next save.
+    if (droppedAtSignOut) {
       unawaited(
         _saveWalsToFile(
           _sessionGeneration,
@@ -707,6 +724,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   // periodic timers, and the shared HTTP job-status endpoint.
   final DateTime Function()? _nowOverride;
   final Timer Function(Duration, void Function(Timer))? _periodicOverride;
+  final Timer Function(Duration, void Function()) _once;
   final Future<SyncJobFetch> Function(String jobId)? _jobStatusFetcherOverride;
   final Future<SyncJobCancelResult> Function(String jobId)? _serverCancelOverride;
   final WalServerCancelStore _serverCancelStore;
@@ -723,6 +741,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   final Future<Object?> Function()? _retentionPayloadOverride;
   final bool Function()? _playbackCopyEnabledOverride;
   final bool Function()? _retentionV2OffOverride;
+  final bool Function()? _workerMutationsOff;
   final Future<bool?> Function()? _existingRetentionOff;
   final Future<String?> Function(String? filePath)? _playbackCopyPathOverride;
   final Future<void> Function(String path, List<int> bytes)? _playbackCopyWriteOverride;
@@ -746,34 +765,47 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   DateTime _now() => _nowOverride?.call() ?? DateTime.now();
   bool _isRecordingWaiting(Wal wal) => _isRecordingWaitingWith(
         wal,
-        coverageWaits: true,
+        coverage: syncWalCoverageTurn(),
         recordingWaits: _uploadGate.hasActiveRecordingWaits,
       );
 
-  /// [_isRecordingWaiting] for a drain turn that read both "any waits" flags once
-  /// for every pending WAL. With no tracked coverage file, neither coverage check
-  /// can be true, so it skips both per-WAL reads. [groupWaits] memoizes the
-  /// recording-group answer within one synchronous turn: a grouped wait key
-  /// ignores the file path, so every WAL of one recording shares it.
+  /// The coverage-wait name of [wal]'s file, or '' without a file (never tracked).
+  static String _coverageName(Wal wal) {
+    final path = wal.filePath;
+    return path == null || path.isEmpty ? '' : wal.fileBasename;
+  }
+
+  /// [_isRecordingWaiting] for a drain turn that resolved its coverage view and
+  /// the recording "any waits" flag once for every pending WAL. A turn with no
+  /// tracked coverage file answers both coverage checks without a lookup.
+  /// [groupWaits] memoizes the recording-group answer within one synchronous
+  /// turn: a grouped wait key ignores the file path, so every WAL of one
+  /// recording shares it.
   bool _isRecordingWaitingWith(
     Wal wal, {
-    required bool coverageWaits,
+    required WalCoverageTurn coverage,
     required bool recordingWaits,
     Map<String, bool>? groupWaits,
   }) {
-    if (coverageWaits && syncWalCoverageIsPaced(wal.filePath)) return true;
-    if (!recordingWaits || (coverageWaits && syncWalCoverageRecoveryDue(wal.filePath))) return false;
+    final coverageWaits = coverage.hasAny;
+    final name = coverageWaits ? _coverageName(wal) : '';
+    if (coverageWaits && coverage.isPaced(name)) return true;
+    if (!recordingWaits) return false;
+    // Daily coverage recovery bypasses transient waits, never a daily probe deadline or park.
+    if (coverageWaits && coverage.recoveryDue(name)) return _uploadGate.blocksFileRecovery(wal.filePath);
+    if (_uploadGate.isRecordingWaiting(filePath: wal.filePath)) return true;
     final group = recordingWaitGroupKey(wal);
-    if (group == null || groupWaits == null) {
-      return _uploadGate.isRecordingWaiting(recordingGroup: group, filePath: wal.filePath);
+    if (group == null) return false;
+    if (groupWaits == null) {
+      return _uploadGate.isRecordingWaiting(recordingGroup: group);
     }
     return groupWaits[group] ??= _uploadGate.isRecordingWaiting(recordingGroup: group, filePath: wal.filePath);
   }
 
   /// The long record wait keeps a recording out of the automatic drain only. A deliberate
   /// single-recording upload and the daily coverage recovery still go through.
-  bool _recordWaitHolds(Wal wal, int nowSeconds) =>
-      wal.recordWaitHolds(nowSeconds) && !syncWalCoverageRecoveryDue(wal.filePath);
+  bool _recordWaitHolds(Wal wal, int nowSeconds, [WalCoverageTurn? coverage]) =>
+      wal.recordWaitHolds(nowSeconds) && !(coverage ?? syncWalCoverageTurn()).recoveryDue(_coverageName(wal));
 
   /// Keeps each recording's record-wait streak in step with the answer its upload just got.
   /// The gate's own pre-dispatch wait is not an answer and changes nothing.
@@ -879,6 +911,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   LocalWalSyncImpl(
     this.listener, {
+    Future<void> Function(String) purgeCoverageWaits = purgeWalCoverageWaitsForOwner,
     Future<RecordingOrphanCensus> Function()? orphanCensus,
     Future<bool> Function()? orphanRecoveryOff,
     Future<bool> Function()? orphanReclaimOff,
@@ -891,6 +924,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     WalBacklogTelemetry? backlogTelemetry,
     DateTime Function()? now,
     Timer Function(Duration, void Function(Timer))? periodic,
+    Timer Function(Duration, void Function())? once,
     Future<SyncJobFetch> Function(String jobId)? jobStatusFetcher,
     Future<SyncJobCancelResult> Function(String jobId)? serverCancel,
     WalServerCancelStore? serverCancelStore,
@@ -907,6 +941,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     Future<Object?> Function()? retentionPayload,
     bool Function()? playbackCopyEnabled,
     bool Function()? retentionV2Off,
+    bool Function()? workerMutationsOff,
     Future<bool?> Function()? existingRetentionOff,
     Future<String?> Function(String? filePath)? playbackCopyPath,
     Future<void> Function(String path, List<int> bytes)? playbackCopyWrite,
@@ -925,10 +960,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         _uploadGateOverride = uploadGate,
         _nowOverride = now,
         _periodicOverride = periodic,
+        _once = once ?? Timer.new,
         _jobStatusFetcherOverride = jobStatusFetcher,
         _serverCancelOverride = serverCancel,
         _serverCancelStore = serverCancelStore ?? PreferencesWalServerCancelStore(),
         _receiptWaitFetcherOverride = receiptWaitFetcher,
+        _purgeCoverageWaits = purgeCoverageWaits,
         _persistWalsOverride = persistWals,
         _deltaIndexAllowedOverride = deltaIndexAllowed,
         _loadWalsOverride = loadWals,
@@ -941,6 +978,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         _retentionPayloadOverride = retentionPayload,
         _playbackCopyEnabledOverride = playbackCopyEnabled,
         _retentionV2OffOverride = retentionV2Off,
+        _workerMutationsOff = workerMutationsOff,
         _existingRetentionOff = existingRetentionOff,
         _playbackCopyPathOverride = playbackCopyPath,
         _playbackCopyWriteOverride = playbackCopyWrite,
@@ -1136,17 +1174,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         );
       },
     );
-    _pendantTimer = _periodic(pendantDrainInterval, (t) async {
-      final generation = _sessionGeneration;
-      if (_walReady.isCompleted && !_initialIndexAdmissionPending) {
-        _heldWalSignal.hourly(_wals, _now());
-      }
-      if (_pendantTailDrainDue()) await _logTickFailure('pendant drain', _drainPendantTail(generation));
-      await _logTickFailure('phone-mic drain', _drainPhoneTail(generation));
-      _maybeRecoverOrphanAudio();
-    });
+    _custody.addLiveListener(_tailCustodyListener);
+    AnalyticsManager().featureFlagRefreshes.addListener(_tailFlagListener);
+    _syncTailSchedule();
     try {
       WidgetsBinding.instance.addObserver(this);
+      if (!_touchRouteAdded) {
+        GestureBinding.instance.pointerRouter.addGlobalRoute(_touchRoute);
+        _touchRouteAdded = true;
+      }
     } catch (_) {}
   }
 
@@ -1166,7 +1202,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
       _appBackground = true;
     }
+    _syncTailSchedule();
     if (state == AppLifecycleState.resumed) {
+      // Protected files may have become readable since background startup.
+      if (_initialIndexAdmissionPending && !_headlessIndexLoad) {
+        unawaited(_logTickFailure('resume index admission', _retryAdmissionOnResume()));
+      }
       invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
       _maybeRecoverOrphanAudio();
@@ -1285,6 +1326,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _headlessIndexLoad = true;
     await _initializeWals();
     if (_initialIndexAdmissionPending) throw StateError('WAL index admission unavailable');
+  }
+
+  Future<void> _retryAdmissionOnResume() async {
+    final generation = _sessionGeneration, epoch = _startEpoch;
+    // Unlock can race the failure of the read started in the background.
+    await _initializationInFlight;
+    if (_isCurrent(generation) &&
+        epoch == _startEpoch &&
+        (_flushingTimer?.isActive ?? false) &&
+        !_appBackground &&
+        !_headlessIndexLoad &&
+        _initialIndexAdmissionPending) {
+      await _initializeWals();
+    }
   }
 
   Future<void> _initializeWals() => _initializationInFlight ??= _initializeWalsOnce().whenComplete(() {
@@ -1458,10 +1513,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _chunkingTimer?.cancel();
     _orphanReclaimDue = null;
     _flushingTimer?.cancel();
+    _custody.removeLiveListener(_tailCustodyListener);
+    AnalyticsManager().featureFlagRefreshes.removeListener(_tailFlagListener);
     _pendantTimer?.cancel();
+    _pendantTimer = null;
+    _protectedSince = null;
     _cancelOrphanCensuses();
     try {
       WidgetsBinding.instance.removeObserver(this);
+      if (_touchRouteAdded) {
+        _touchRouteAdded = false;
+        GestureBinding.instance.pointerRouter.removeGlobalRoute(_touchRoute);
+      }
     } catch (_) {}
 
     if (!stopTailDrainEnabled) {
@@ -1617,6 +1680,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _bufferDeviceType = sourceDeviceType;
     _deviceId = deviceId;
     _deviceModel = deviceModel;
+    _syncTailSchedule();
   }
 
   @override
@@ -2318,7 +2382,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       });
     }
 
-    await _persistCaptureCommits(generation);
+    // Never rescan the whole backlog every flush: see _persistFlushedCaptureCommits.
+    await _persistFlushedCaptureCommits(generation, durableWals);
     await _evaluateRetentionPressure();
     onIndexSave?.call('index_save_started');
     final indexSaved = await _saveWalsToFile(generation);
@@ -2344,7 +2409,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               wal.ownerUid!,
               wal.timerStart.toDouble(),
               wal.timerStart + wal.totalFrames * wal.frameSize / wal.sampleRate,
-              serverReachable: watchWalConfirmedForDedupe(wal, nowSeconds: _now().millisecondsSinceEpoch ~/ 1000),
+              serverReachable: watchWalConfirmedForDedupe(wal),
             );
           } catch (e) {
             Logger.debug('Watch coverage journal unavailable: $e');
@@ -2631,19 +2696,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// recordings whose [Wal.syncedAt] is older than the retention window.
   /// Cloud storage keeps the data — the server ack is what makes the local
   /// copy redundant. A copy released by its transcript alone has no such ack
-  /// and outlives the window ([LocalAudioRetention.transcriptOnlyAgeProtected]).
-  /// Records with an unknown sync time (syncedAt == 0: synced
-  /// before the field existed, or a live-streamed copy whose status came from
-  /// transport-only socket sends rather than a server acknowledgement) are
-  /// deliberately never removed. Unknown age also stops mattering for the
-  /// retention-pressure count once the status is synced —
-  /// [_pendingDiskWalCount] counts acknowledgement, not age — so it delays
-  /// deletion without keeping the count cap engaged.
+  /// and is excluded from every sweep.
+  /// Never remove copies with unknown sync time (syncedAt == 0), including legacy records
+  /// and live streams with only a socket send. Once synced, they no longer count toward
+  /// [_pendingDiskWalCount], which tracks acknowledgement regardless of age.
   ///
   /// Best-effort and quiet: a record whose file delete fails stays for the
   /// next hook. Returns the number of local copies removed.
   @visibleForTesting
   Future<int> enforceSyncedCopyRetentionForTesting() => _removeExpiredSyncedCopies();
+
+  @visibleForTesting
+  Future<int>? get retentionSweepInFlightForTesting => _retentionSweepInFlight;
 
   @override
   Future<int> applySyncedCopyRetention() => _removeExpiredSyncedCopies();
@@ -2724,12 +2788,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final sizes = HashMap<Wal, int>.identity();
     if (estimatedKept > policy.capBytes * 0.8 || lowDisk) {
       // Use real sizes for recent and speech-protected audio when approaching a storage limit.
-      for (var i = 0; i < keptByAge.length; i++) {
-        if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
-        final wal = keptByAge[i];
-        final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+      if (_workerCleanup && _walFileLengthOverride == null) {
+        sizes.addAll(await _probeCopies(keptByAge, generation));
         if (!_isCurrent(generation)) return 0;
-        if (length != null) sizes[wal] = length;
+      } else {
+        for (var i = 0; i < keptByAge.length; i++) {
+          if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
+          final wal = keptByAge[i];
+          final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+          if (!_isCurrent(generation)) return 0;
+          if (length != null) sizes[wal] = length;
+        }
       }
     }
     int sizeOf(Wal wal) => sizes[wal] ?? LocalAudioRetention.estimatedBytes(wal);
@@ -2748,7 +2817,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       ..addAll(doomed.where((wal) => LocalAudioRetention.speechAgeProtected(wal, nowSeconds)));
     final ageRemovals = HashSet<Wal>.identity()..addAll(doomed.where((wal) => policy.expiresByAge(wal, nowSeconds)));
     var flaggedEarlyAgeRemovals = 0;
-    var transcriptOnlyRemovals = 0;
     final result = await _deleteRetainedBatch(
       doomed,
       generation,
@@ -2762,11 +2830,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         if (ageRemovals.contains(wal) && LocalAudioRetention.speechAgeProtected(wal, nowSeconds)) {
           flaggedEarlyAgeRemovals++;
         }
-        if (LocalAudioRetention.transcriptOnlyAgeProtected(wal, nowSeconds)) transcriptOnlyRemovals++;
       },
     );
-    _reportSpeechRetention(rows, 'recent_audio', flaggedEarlyAgeRemovals, sizeOf,
-        transcriptOnlyRemovals: transcriptOnlyRemovals);
+    _reportSpeechRetention(rows, 'recent_audio', flaggedEarlyAgeRemovals, sizeOf);
     if (result.removed == 0) return 0;
     DebugLogManager.logEvent('wal_synced_copy_autoremove', {
       'policy': 'recent_audio',
@@ -2793,6 +2859,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
+    if (_workerCleanup) {
+      final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable);
+      if (removed.isEmpty) return (removed: 0, bytes: 0);
+      if (onRemoved != null) removed.forEach(onRemoved);
+      final bytes = removed.fold<int>(0, (total, wal) => total + (sizeOf?.call(wal) ?? 0));
+      if (_isCurrent(generation)) {
+        await _saveWalsToFile(generation);
+        _notifyUpdated(generation);
+      }
+      return (removed: removed.length, bytes: bytes);
+    }
     final names = doomed.map(nameOf).toSet();
     final gone = HashSet<Wal>.identity();
     var bytes = 0;
@@ -2827,13 +2904,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           return false;
         }
       }
+      final stamp = wal.playbackCopy ? null : await _verifiedCopy(file, wal);
+      if (!wal.playbackCopy && stamp == null) return false;
       // After the last await: the counts hold only at their revision, and a lease may be new.
       if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
+      // Absence permits forgetting the old row, never unlinking a file that has since taken its name.
+      if (stamp?.type == FileSystemEntityType.notFound) return true;
       try {
         await file.delete();
         if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
       } on PathNotFoundException {
-        // Already gone (the OS cleared the cache, or an earlier pass): the row goes too.
+        return true; // Already gone. Any later sidecar may belong to a replacement.
       } catch (e) {
         Logger.debug('Retention delete failed: $e');
         return false;
@@ -2931,40 +3012,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return (removed: gone.length, bytes: bytes);
   }
 
-  /// Playback copies are never custody, so they age out (and rows whose file is gone are dropped)
-  /// under every policy, including "Always" and the legacy sweep: a policy change never strands one.
-  Future<int> _prunePlaybackCopies() async {
-    final generation = _sessionGeneration;
-    final copies = [..._retiredWals, ..._foreignWals, ..._wals]
-        .where(
-          (wal) => wal.playbackCopy && !_playbackLeases.containsKey(wal.id) && !identical(wal, _playbackCopyWal),
-        )
-        .toList();
-    if (copies.isEmpty) return 0;
-    final cutoff = _now().millisecondsSinceEpoch ~/ 1000 - LocalAudioRetention.defaultDays * Duration.secondsPerDay;
-    final doomed = <Wal>[];
-    for (var i = 0; i < copies.length; i++) {
-      if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
-      final wal = copies[i];
-      if (wal.timerStart + wal.seconds <= cutoff) {
-        doomed.add(wal);
-        continue;
-      }
-      final path = await (_playbackCopyPathOverride ?? Wal.getFilePath)(
-        wal.filePath,
-      );
-      if (!_isCurrent(generation)) return 0;
-      if (path == null || !await File(path).exists()) doomed.add(wal);
-    }
-    if (doomed.isEmpty) return 0;
-    final result = await _deleteRetainedBatch(
-      doomed,
-      generation,
-      stillDeletable: (wal) => wal.playbackCopy && !_playbackLeases.containsKey(wal.id),
-    );
-    return result.removed;
-  }
-
   /// Kill switch for the 7-day policy: only an explicit `true` restores the 30-day sweep.
   bool get _retentionV2Off {
     final override = _retentionV2OffOverride;
@@ -3059,6 +3106,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (!allowed()) return 0;
     final documents = (await getApplicationDocumentsDirectory()).path;
     final sqlite = WalFileManager.sqliteIndexActive;
+    final worker = _workerCleanup;
     final selection = sqlite
         ? await WalFileManager.retainedCopies(now - LocalAudioRetention.defaultDays * Duration.secondsPerDay)
         : null;
@@ -3117,56 +3165,54 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       for (var start = 0; start < candidates.length; start += orphanReclaimBatchSize) {
         if (start != 0) await Future<void>.delayed(const Duration(milliseconds: 16));
         if (!allowed() || !await ExistingSyncedAudioRetention.enabled(read: _existingRetentionOff)) break;
+        final batch = candidates.skip(start).take(orphanReclaimBatchSize).toList();
+        void acknowledge(int i) {
+          final (wal, original) = batch[i];
+          wal.markAudioReclaimed();
+          revision = _retentionRevision;
+          if (original != null) {
+            originals[removed] = original;
+            cold[removed] = {...original, 'file_path': null, 'audio_reclaimed': true};
+          }
+          removed++;
+        }
+
+        String fullPath(Wal wal) => '$documents/${_walBasename(wal.filePath!)}';
+        final verified = <Wal, FileStat?>{};
+        if (selection == null || !worker) {
+          for (final (wal, _) in batch) {
+            verified[wal] = await _verifiedCopy(File(fullPath(wal)), wal);
+          }
+        }
         void unlink() {
-          for (final (wal, original) in candidates.skip(start).take(orphanReclaimBatchSize)) {
+          for (final (i, (wal, _)) in batch.indexed) {
+            final stamp = verified[wal];
+            if (stamp == null) continue;
             if (!allowed() || revision != _retentionRevision) return;
-            if (!eligible(wal)) continue;
-            final name = _walBasename(wal.filePath!);
-            final file = File('$documents/$name');
-            try {
-              // A managed file with a live receipt still belongs to replay.
-              // Once retired, the durable index alone owns its confirmed copy.
-              if (LiveWalReceipt.managedId(name) != wal.liveFileWriteId) continue;
-              if (wal.liveFileWriteId != null) {
-                final receipt = '${LiveWalReceipt.directory(file.parent).path}/$name.json';
-                // omi-perf-allow: sync-file-io -- Direct receipt lookup only, no traversal or await before unlink.
-                if (FileSystemEntity.typeSync(receipt, followLinks: false) != FileSystemEntityType.notFound) continue;
-              }
-              // omi-perf-allow: sync-file-io -- No await between lease check and unlink, at most 25 copies per turn.
-              final type = FileSystemEntity.typeSync(file.path, followLinks: false);
-              if (type == FileSystemEntityType.file) {
-                if (name.startsWith('audio_omibatch')) {
-                  final sidecar = File(nativeBatchGeolocationSidecarPath(file.path));
-                  // omi-perf-allow: sync-file-io -- Direct geolocation companion, never traverse links.
-                  final sidecarType = FileSystemEntity.typeSync(sidecar.path, followLinks: false);
-                  if (sidecarType == FileSystemEntityType.file) {
-                    // omi-perf-allow: sync-file-io -- Delete location first so it cannot outlive the recording.
-                    sidecar.deleteSync();
-                  } else if (sidecarType != FileSystemEntityType.notFound) {
-                    continue;
-                  }
-                }
-                // omi-perf-allow: sync-file-io -- One confirmed recording, under the same playback and export fence.
-                file.deleteSync();
-              } else if (type != FileSystemEntityType.notFound) {
-                continue;
-              }
-            } on FileSystemException {
-              continue;
-            }
-            // An interrupted prior pass can leave only the path to clear.
-            wal.markAudioReclaimed();
-            revision = _retentionRevision;
-            if (original != null) {
-              originals[removed] = original;
-              cold[removed] = {...original, 'file_path': null, 'audio_reclaimed': true};
-            }
-            removed++;
+            if (eligible(wal) && reclaimConfirmedCopy(fullPath(wal), wal.liveFileWriteId, stamp)) acknowledge(i);
           }
         }
 
         if (selection == null) {
           unlink();
+        } else if (worker) {
+          if (!allowed() || revision != _retentionRevision) break;
+          final indexes = [
+            for (final (i, (wal, _)) in batch.indexed)
+              if (eligible(wal) && !_liveWalWrites.contains(wal.fileBasename)) i
+          ];
+          final requests = <List<Object?>>[
+            for (final i in indexes)
+              [fullPath(batch[i].$1), batch[i].$1.filePath, batch[i].$1.liveFileWriteId, batch[i].$1.custodyDigest],
+          ];
+          final result = await WalFileManager.cleanupBatch(selection.generation, requests, {}, reclaim: true);
+          if (result == null || !_isCurrent(generation)) break;
+          final changed = revision != _retentionRevision;
+          for (final i in result.removed) {
+            final wal = batch[indexes[i]].$1;
+            if (wal.filePath == requests[i][1] && wal.liveFileWriteId == requests[i][2]) acknowledge(indexes[i]);
+          }
+          if (changed) break;
         } else if (!await WalFileManager.withRetentionFence(selection.generation, unlink)) {
           break;
         }
@@ -3220,39 +3266,21 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (!_isCurrent(generation)) return 0;
     }
     final rows = [..._retiredWals, ..._foreignWals, ..._wals];
-    final expired = <Wal>[], transcriptOnly = <Wal>[];
-    for (final wal in rows.where(pastAge)) {
-      (LocalAudioRetention.transcriptOnlyAgeProtected(wal, nowSeconds) ? transcriptOnly : expired).add(wal);
-    }
-    // This sweep has no size limit of its own, so the copies it keeps past its age get one.
-    if (transcriptOnly.isNotEmpty) {
-      final free = await _freeDiskBytes();
-      if (!_isCurrent(generation)) return 0;
-      final freeing = expired.fold<int>(0, (total, wal) => total + LocalAudioRetention.estimatedBytes(wal));
-      expired.addAll(const LocalAudioRetention().select(
-        transcriptOnly,
-        nowSeconds: nowSeconds,
-        sizeOf: LocalAudioRetention.estimatedBytes,
-        freeBytes: free == null ? null : free + freeing,
-      ));
-    }
+    final expired = rows.where(pastAge).toList();
     if (expired.isEmpty) {
       _reportSpeechRetention(rows, 'synced_age_days', 0, LocalAudioRetention.estimatedBytes);
       return 0;
     }
     var flaggedEarlyAgeRemovals = 0;
-    var transcriptOnlyRemovals = 0;
     final result = await _deleteRetainedBatch(
       expired,
       generation,
       stillDeletable: pastAge,
       onRemoved: (wal) {
         if (LocalAudioRetention.speechAgeProtected(wal, nowSeconds)) flaggedEarlyAgeRemovals++;
-        if (LocalAudioRetention.transcriptOnlyAgeProtected(wal, nowSeconds)) transcriptOnlyRemovals++;
       },
     );
-    _reportSpeechRetention(rows, 'synced_age_days', flaggedEarlyAgeRemovals, LocalAudioRetention.estimatedBytes,
-        transcriptOnlyRemovals: transcriptOnlyRemovals);
+    _reportSpeechRetention(rows, 'synced_age_days', flaggedEarlyAgeRemovals, LocalAudioRetention.estimatedBytes);
     if (result.removed == 0) return 0;
     DebugLogManager.logEvent('wal_synced_copy_autoremove', {
       'policy': recent ? 'recent_audio_off' : 'synced_age_days',
@@ -3263,16 +3291,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   DateTime? _lastSpeechRetentionReport;
-  int _unreportedTranscriptOnlyRemovals = 0;
 
   void _reportSpeechRetention(
     Iterable<Wal> rows,
     String policy,
     int earlyAgeRemovals,
-    int Function(Wal) sizeOf, {
-    int transcriptOnlyRemovals = 0,
-  }) {
-    _unreportedTranscriptOnlyRemovals += transcriptOnlyRemovals;
+    int Function(Wal) sizeOf,
+  ) {
     final now = _now();
     final lastReport = _lastSpeechRetentionReport;
     if (earlyAgeRemovals == 0 && lastReport != null && now.difference(lastReport) < const Duration(days: 1)) return;
@@ -3284,16 +3309,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         bytes += sizeOf(wal);
       }
     }
-    final transcriptOnlyEarly = _unreportedTranscriptOnlyRemovals;
-    if (count == 0 && earlyAgeRemovals == 0 && transcriptOnlyEarly == 0) return;
+    if (count == 0 && earlyAgeRemovals == 0) return;
     _lastSpeechRetentionReport = now;
-    _unreportedTranscriptOnlyRemovals = 0;
     final fields = {
       'policy': policy,
       'flagged_count': count,
       'flagged_estimated_bytes': bytes,
       'flagged_early_age_removals': earlyAgeRemovals,
-      'transcript_only_early_removals': transcriptOnlyEarly,
     };
     DebugLogManager.logEvent('wal_speech_retention', fields);
     try {
@@ -3301,7 +3323,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         flaggedCount: count,
         flaggedEstimatedBytes: bytes,
         flaggedEarlyAgeRemovals: earlyAgeRemovals,
-        transcriptOnlyEarlyRemovals: transcriptOnlyEarly > 0 ? transcriptOnlyEarly : null,
       ));
     } catch (_) {
       // Retention must succeed even when analytics is unavailable.
@@ -3364,6 +3385,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     Wal wal, {
     required int generation,
     bool accountPurge = false,
+    bool confirmedOnly = false,
     LiveWalPurgeSnapshot? liveWalPurgeSnapshot,
   }) async {
     if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
@@ -3408,13 +3430,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           if (!shared && _coldBefore != null) {
             final cold = await _coldFileReferenced(fileName);
             // Warm rows again after the read: a row it raced into the ledger was excluded from it.
-            // Nothing awaits between this check and the unlink.
             shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
+          }
+          FileStat? stamp;
+          if (confirmedOnly && !wal.playbackCopy) {
+            final revision = _referenceRevision;
+            stamp = await _verifiedCopy(file, wal);
+            if (stamp == null || revision != _referenceRevision) return false;
           }
           if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
           if (shared) {
             if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
-          } else {
+          } else if (stamp?.type != FileSystemEntityType.notFound) {
             await file.delete();
             if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
             final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));
@@ -3968,13 +3995,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<void> _deleteEach(
     List<Wal> wals,
     int generation,
-    WalDeleteProgress? onProgress,
-  ) async {
+    WalDeleteProgress? onProgress, {
+    bool confirmedOnly = false,
+  }) async {
     onProgress?.call(0, wals.length);
     if (_coldBefore != null) await _prefetchColdReferences(wals.map(_WalWorkingSet._fileNameOf));
     for (var i = 0; i < wals.length; i++) {
       if (!_isCurrent(generation)) break;
-      if (!_uploadInFlight(wals[i])) await _deleteWal(wals[i], generation: generation);
+      if (!_uploadInFlight(wals[i])) await _deleteWal(wals[i], generation: generation, confirmedOnly: confirmedOnly);
       onProgress?.call(i + 1, wals.length);
     }
   }
@@ -3983,19 +4011,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<void> deleteAllSyncedWals({
     WalDeleteProgress? onProgress,
     bool includeUnconfirmed = false,
-    int? nowSeconds,
   }) async {
     final generation = _sessionGeneration;
-    final now = nowSeconds ?? currentEpochSeconds;
     if (_coldBefore != null) {
       await _hydrateCold(WalColdQuery(owners: _sessionOwners, statuses: const ['synced']));
       if (!_isCurrent(generation)) return;
     }
-    final syncedWals = _wals
-        .where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, nowSeconds: now)))
-        .toList();
+    final syncedWals =
+        _wals.where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w))).toList();
     await _refreshWatchCoverageFor(syncedWals);
-    await _deleteEach(syncedWals, generation, onProgress);
+    await _deleteEach(syncedWals, generation, onProgress, confirmedOnly: !includeUnconfirmed);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
   }
@@ -4046,6 +4071,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   @override
+  @hotPath
   WalFrame onFrameCaptured(WalFrame frame, {String? captureRoot}) {
     final blockedMicrophone = _deviceId == 'phone-mic' &&
         (_pendantBlockedByStorage || _retentionRisk?.reason == 'disk_reserve') &&
@@ -4164,8 +4190,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     _pendingPhoneOnly = phoneOnly;
     _frames.add(positioned);
+    if (_protectedSince != null && _pendantTimer == null) _armProtectedTail();
     _frameSynced.add(false);
+    final recovered = !_lastFrameAccepted;
     _lastFrameAccepted = true;
+    if (recovered && _deviceId != null && LockedParkV2.enabled) _custody.notifyCustodyProgress(_deviceId!);
     _lastLiveFrameAt = _now();
     if (_isPendantFrame(frame) && _deviceId != null) {
       RingCustodyDiagnostics.shared.route(
@@ -4286,15 +4315,46 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }) =>
       _syncAll(progress: progress, liveCaptureOnly: false, burstBudget: burstBudget);
 
+  /// Longest a drain trusts its last full candidate scan for WALs it found waiting.
+  static const drainPendingRescanSeconds = 30;
+
+  /// Per-WAL pending checks and full candidate scans made by drains, for tests.
+  @visibleForTesting
+  static int drainPendingChecksForTesting = 0;
+  @visibleForTesting
+  static int drainPendingFullScansForTesting = 0;
+
+  @visibleForTesting
+  static int get drainCandidateVisitsForTesting => SyncUploadDrain.candidateVisits;
+  @visibleForTesting
+  static set drainCandidateVisitsForTesting(int value) => SyncUploadDrain.candidateVisits = value;
+
   Future<SyncLocalFilesResponse?> _syncAll({
     IWalSyncProgressListener? progress,
     required bool liveCaptureOnly,
     Duration? maxCaptureAge,
     Duration? burstBudget,
   }) async {
+    final drain = SyncUploadDrain(refusedBefore: (wal) => _uploadGate.isDailyProbe(wal.filePath));
+    try {
+      return await _drainUploads(drain, progress, liveCaptureOnly, maxCaptureAge, burstBudget);
+    } finally {
+      drain.dispose();
+    }
+  }
+
+  Future<SyncLocalFilesResponse?> _drainUploads(
+    SyncUploadDrain drain,
+    IWalSyncProgressListener? progress,
+    bool liveCaptureOnly,
+    Duration? maxCaptureAge,
+    Duration? burstBudget,
+  ) async {
     bool withinAge(Wal wal, int nowSeconds) =>
         maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
     final generation = _sessionGeneration;
+    final session = SharedPreferencesUtil().accountSession;
+    bool current() => _isCurrent(generation) && session == SharedPreferencesUtil().accountSession;
     final cancellationEpoch = _syncCancellationEpoch;
     bool passCancelled() => cancellationEpoch != _syncCancellationEpoch;
     // Start the pass before yielding to queued IO. A cancel during the flush
@@ -4319,7 +4379,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       );
       notePreamble('flush_finished');
     });
-    if (!_isCurrent(generation) || passCancelled()) return null;
+    if (!current() || passCancelled()) return null;
     notePreamble('discard_started');
     await _dropDiscardedWals(generation);
     notePreamble('discard_finished');
@@ -4331,21 +4391,24 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final holdLabel =
         batchHold?.label ?? (MobileBatchUploadHoldGate.enabled() ? MobileBatchUploadHold.indexedLabel : null);
     final initialNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-    final eligibleWals = _autoUploadCandidateWals()
-        .where(
-          (wal) =>
-              isAutoUploadEligible(wal, nowSeconds: initialNowSeconds) &&
-              !_isDiscardedRecording(wal) &&
-              (!liveCaptureOnly || isLiveCaptureWal(wal, initialNowSeconds)) &&
-              withinAge(wal, initialNowSeconds),
-        )
-        .toList();
-    final wals = eligibleWals.where((wal) => !(batchHold?.isHeld(wal) ?? false)).toList();
+    final wals = drain.initial;
+    var eligibleCount = 0;
+    for (final wal in _autoUploadCandidateWals()) {
+      SyncUploadDrain.candidateVisits++;
+      if (!isAutoUploadEligible(wal, nowSeconds: initialNowSeconds) ||
+          _isDiscardedRecording(wal) ||
+          (liveCaptureOnly && !isLiveCaptureWal(wal, initialNowSeconds)) ||
+          !withinAge(wal, initialNowSeconds)) {
+        continue;
+      }
+      eligibleCount++;
+      if (!(batchHold?.isHeld(wal) ?? false)) wals.add(wal);
+    }
     if (wals.isEmpty) {
-      final heldOnly = eligibleWals.isNotEmpty;
+      final heldOnly = eligibleCount > 0;
       if (heldOnly) {
         DebugLogManager.logEvent('local_upload_held', {
-          'walCount': eligibleWals.length,
+          'walCount': eligibleCount,
         });
       } else {
         Logger.debug("All synced!");
@@ -4399,6 +4462,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final isolateAfterRefusal = <String>{};
     var refusalRetries = 0;
     String walAttemptKey(Wal wal) => captureEvidenceWalClaimable(wal) ? _durableKey(wal) : wal.id;
+    bool attempted(Wal wal) => attemptedBaseIds.contains(wal.id) && attemptedWalIds.contains(walAttemptKey(wal));
     // A conversation whose first batch uploaded unclaimed stays unclaimable for
     // the rest of the drain: the manifest is immutable per conversation, so a
     // later remainder must not claim one covering only part of it.
@@ -4419,64 +4483,115 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // Let one batch finish even when preparation used the whole burst window;
     // aborting and retrying a large multipart body every burst can make no progress.
     bool burstBudgetReached() => (batchesCompleted + batchesFailed) > 0 && burstExpired();
+    // Each turn reads coverage waits from memory; load the durable copy first.
+    await syncWalCoverageReady();
+    // Keep wait decisions for at most 30s. Recheck the selected batch before
+    // upload, newly stamped siblings before claim, and all waits before exit.
+    int? lastFullScanSeconds;
+    var forceRescan = false;
+    var staleStreak = 0;
     while (true) {
       if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-      final hasCoverageWaits = syncWalHasAnyCoverageWaits();
+      // One coverage view per turn: per-WAL checks below are map lookups only.
+      final coverage = syncWalCoverageTurn();
+      final hasCoverageWaits = coverage.hasAny;
       final hasRecordingWaits = _uploadGate.hasActiveRecordingWaits;
       final checkWait = hasCoverageWaits || hasRecordingWaits;
       final groupWaits = <String, bool>{};
-      final pending = [
-        for (final wal in _autoUploadCandidateWals())
-          if ((!liveCaptureOnly || isLiveCaptureWal(wal, batchNowSeconds)) &&
-              withinAge(wal, batchNowSeconds) &&
-              isAutoUploadEligible(wal, nowSeconds: batchNowSeconds) &&
-              !(batchHold?.isHeld(wal) ?? false) &&
-              !_isDiscardedRecording(wal) &&
-              (!attemptedBaseIds.contains(wal.id) || !attemptedWalIds.contains(walAttemptKey(wal))) &&
-              (!checkWait ||
-                  !_isRecordingWaitingWith(
-                    wal,
-                    coverageWaits: hasCoverageWaits,
-                    recordingWaits: hasRecordingWaits,
-                    groupWaits: groupWaits,
-                  )) &&
-              !_recordWaitHolds(wal, batchNowSeconds) &&
-              (wal.status != WalStatus.uploadRejected || refusalRetries < walMaxRefusalRetriesPerDrain))
-            wal,
-      ];
-      if (pending.isEmpty) break;
-      // Compute full-list group keys only when a group is deferred or hits its share cap.
-      var groupKeys = deferredGroups.isEmpty ? null : recordingGroupKeysForTargets(_wals, pending);
-      final clockRecoveryTurn = pending.any(
-        (wal) =>
-            walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown &&
-            wal.clockRecoveryValidBatches >= maxValidBatchesBeforeClockRecovery,
-      );
-      final turnPending = clockRecoveryTurn
-          ? [
-              for (final wal in pending)
-                if (walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown) wal,
-            ]
-          : pending;
-      // A deferred group waits only while another group can still be served in
-      // this pass. Once nothing else is pending it rejoins the candidates, so
-      // a capped recording finishes in the same drain instead of stranding its
-      // tail until a later pass — a custom-STT user confirms one sync, and a
-      // recording near the server's backfill deadline must not wait for a second
-      // confirmation the deadline may not survive (#14688).
-      final waiting = groupKeys == null
-          ? turnPending
-          : [
-              for (final wal in turnPending)
-                if (!deferredGroups.contains(groupKeys[wal])) wal,
-            ];
-      final candidates = waiting.isNotEmpty ? waiting : turnPending;
-      var batch = nextSyncUploadBatch(candidates, batchNowSeconds, holdLabel: holdLabel);
+      // [admits] without the wait-store lookups: per-WAL fields only.
+      bool eligible(Wal wal) =>
+          (!liveCaptureOnly || isLiveCaptureWal(wal, batchNowSeconds)) &&
+          withinAge(wal, batchNowSeconds) &&
+          isAutoUploadEligible(wal, nowSeconds: batchNowSeconds) &&
+          !(batchHold?.isHeld(wal) ?? false) &&
+          !_isDiscardedRecording(wal) &&
+          !attempted(wal) &&
+          (wal.status != WalStatus.uploadRejected || refusalRetries < walMaxRefusalRetriesPerDrain);
+      bool admits(Wal wal) {
+        drainPendingChecksForTesting++;
+        return eligible(wal) &&
+            (!checkWait ||
+                !_isRecordingWaitingWith(
+                  wal,
+                  coverage: coverage,
+                  recordingWaits: hasRecordingWaits,
+                  groupWaits: groupWaits,
+                )) &&
+            !_recordWaitHolds(wal, batchNowSeconds, coverage);
+      }
+
+      void fullScan() {
+        drainPendingFullScansForTesting++;
+        lastFullScanSeconds = batchNowSeconds;
+        forceRescan = false;
+        staleStreak = 0;
+        drain.refresh(_activeWals, batchNowSeconds, admits, fullScan: true);
+      }
+
+      var scanned = forceRescan ||
+          lastFullScanSeconds == null ||
+          batchNowSeconds < lastFullScanSeconds! ||
+          batchNowSeconds - lastFullScanSeconds! >= drainPendingRescanSeconds;
+      if (scanned) {
+        fullScan();
+      } else {
+        drain.refresh(_activeWals, batchNowSeconds, admits, fullScan: false);
+      }
+
+      bool pending(Wal wal) {
+        if (!drain.admitted(wal)) return false;
+        if (scanned) return true;
+        if (!eligible(wal)) {
+          // Isolated retries remove their attempt keys before this turn.
+          // A temporary hold can lift again, so only retire spent attempts.
+          if (attempted(wal)) drain.retire(wal);
+          return false;
+        }
+        return !wal.recordWaitHolds(batchNowSeconds) || admits(wal);
+      }
+
+      if (!scanned && drain.pending(pending).isEmpty) {
+        fullScan();
+        scanned = true;
+      }
+      final clockRecoveryTurn = drain.recoveryDue(pending);
+      bool inClockTurn(Wal wal) =>
+          !clockRecoveryTurn || walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown;
+      final lead = drain.pending(pending).where(inClockTurn).firstOrNull;
+      if (lead == null) break;
+      // Refused files sort last. Until their turn they neither join a batch nor
+      // count as recordings waiting behind one.
+      final refusedTurn = drain.refused(lead);
+      bool inTurn(Wal wal) => inClockTurn(wal) && drain.refused(wal) == refusedTurn;
+      // Deferred groups rejoin once all other groups in this turn have drained.
+      final turn = drain.pending(pending).where(inTurn);
+      bool waiting(Wal wal) => !deferredGroups.contains(drain.group(wal));
+      final yieldDeferred = deferredGroups.isNotEmpty && turn.any(waiting);
+      bool selected(Wal wal) => inTurn(wal) && (!yieldDeferred || waiting(wal));
+      final first = turn.where(selected).firstOrNull;
+      if (first == null) break;
+      var batch = drain.batch(first, batchNowSeconds, pending, selected, holdLabel);
       if (batch.isEmpty) break;
-      final dueRecovery = hasCoverageWaits ? batch.indexWhere((wal) => syncWalCoverageRecoveryDue(wal.filePath)) : -1;
+      // Between scans only the chosen batch re-runs the wait lookups: catches
+      // new coverage/recording waits or a WAL stamped into another recording
+      // without rescanning thousands of backlog rows. If a large group was
+      // newly deferred (3 consecutive stale batches), prune it in one scan.
+      if (!scanned) {
+        final stale = [
+          for (final wal in batch)
+            if (!admits(wal)) wal,
+        ];
+        if (stale.isNotEmpty) {
+          drain.exclude(stale);
+          if (++staleStreak >= 3) forceRescan = true;
+          continue;
+        }
+        staleStreak = 0;
+      }
+      final dueRecovery = hasCoverageWaits ? batch.indexWhere((wal) => coverage.recoveryDue(_coverageName(wal))) : -1;
       if (dueRecovery >= 0) {
         batch = [batch[dueRecovery]];
       } else if (batch.any(
@@ -4486,50 +4601,63 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       )) {
         batch = [batch.first];
       }
-      final drainGroup = groupKeys != null ? groupKeys[batch.first]! : recordingGroupKeyForTarget(_wals, batch.first);
-      if (!clockRecoveryTurn &&
-          (_drainGroupBatchCounts[drainGroup] ?? 0) >= maxBatchesPerRecordingPerDrain &&
-          pending.any(
-            (wal) =>
-                (groupKeys ??= recordingGroupKeysForTargets(_wals, pending))[wal] != drainGroup &&
-                !deferredGroups.contains(groupKeys![wal]),
-          )) {
-        // This recording spent its share while others still wait: defer its
-        // remainder instead of letting it own every interrupted drain. The
-        // waiting groups drain first; oldest-first then resumes this recording
-        // within the same pass, so an uninterrupted drain empties the backlog.
-        deferredGroups.add(drainGroup);
-        DebugLogManager.logEvent('local_upload_recording_deferred', {
-          'group': drainGroup,
-          'batchesAttempted': _drainGroupBatchCounts[drainGroup],
-          'pendingBehind': pending
-              .where(
-                (wal) => groupKeys![wal] != drainGroup && !deferredGroups.contains(groupKeys![wal]),
-              )
-              .length,
-        });
+      final batchConversationId = batch.first.conversationId;
+      // The live-capture manifest is immutable: a sibling skipped since the
+      // last scan whose wait has lapsed (including one stamped with this
+      // conversationId after the scan) must join before anything is claimed.
+      if (!scanned &&
+          batchConversationId != null &&
+          drain.rejoinSiblings(batchConversationId, batchNowSeconds, admits)) {
         continue;
+      }
+      final drainGroup = drain.group(batch.first);
+      if (!clockRecoveryTurn && (_drainGroupBatchCounts[drainGroup] ?? 0) >= maxBatchesPerRecordingPerDrain) {
+        final behind = turn.where((wal) => drain.group(wal) != drainGroup && waiting(wal)).length;
+        if (behind > 0) {
+          deferredGroups.add(drainGroup);
+          DebugLogManager.logEvent('local_upload_recording_deferred', {
+            'group': drainGroup,
+            'batchesAttempted': _drainGroupBatchCounts[drainGroup],
+            'pendingBehind': behind,
+          });
+          continue;
+        }
       }
       _drainGroupBatchCounts[drainGroup] = (_drainGroupBatchCounts[drainGroup] ?? 0) + 1;
       _drainGroupCountedAt[drainGroup] = batchNowSeconds;
+      // Compute same-conversation candidates before updating attempt IDs and
+      // refusalRetries, so a distinct-file sibling sharing wal.id still passes admits().
+      final canClaim = batchConversationId != null &&
+          !unclaimableConversationIds.contains(batchConversationId) &&
+          isLiveCaptureWal(batch.first, batchNowSeconds);
+      final conversationCandidates = <Wal>[];
+      var hasHeldSibling = false;
+      if (canClaim) {
+        // Holds can change without a ledger edit. Check them in the same
+        // conversation walk, including rows outside automatic admission.
+        for (final wal in drain.conversation(batchConversationId)) {
+          if (batchHold?.isHeld(wal) ?? false) {
+            hasHeldSibling = true;
+            break;
+          }
+          if (pending(wal) &&
+              (selected(wal) || drain.refused(wal)) &&
+              (scanned || batch.contains(wal) || admits(wal))) {
+            conversationCandidates.add(wal);
+            if (conversationCandidates.length > batch.length) break;
+          }
+        }
+      }
       if (batch.first.status == WalStatus.uploadRejected) refusalRetries++;
       for (final wal in batch) {
         attemptedBaseIds.add(wal.id);
         attemptedWalIds.add(walAttemptKey(wal));
       }
-      final batchConversationId = batch.first.conversationId;
-      // A held sibling is absent from candidates but its bytes still belong
-      // to this conversation. Do not claim an immutable partial manifest.
-      final hasHeldSibling = batchConversationId != null &&
-          batchHold != null &&
-          _wals.any(
-            (wal) => wal.conversationId == batchConversationId && batchHold.isHeld(wal),
-          );
-      final claimLiveCapture = !hasHeldSibling &&
-          !unclaimableConversationIds.contains(batchConversationId) &&
+      final claimLiveCapture = canClaim &&
+          !hasHeldSibling &&
           canClaimLiveCapture(
             batch,
-            candidates.where((wal) => wal.conversationId == batchConversationId).toList(),
+            conversationCandidates,
             batchNowSeconds,
           );
       if (!claimLiveCapture && batchConversationId != null) {
@@ -4626,11 +4754,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
       void reportUploadProgress() {
         if (!_isCurrent(generation)) return;
-        final done = wals
-            .where(
-              (w) => w.status == WalStatus.uploaded || w.status == WalStatus.synced,
-            )
-            .length;
+        final done = drain.doneCount;
         progress?.onWalSyncedProgress(
           totalFilesToUpload > 0 ? done / totalFilesToUpload : 0.0,
           phase: SyncPhase.uploadingToCloud,
@@ -4655,14 +4779,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         )) {
           return resp;
         }
-        if (!await reserveClockRecoveryBudget(
-          batchWals,
-          generation,
-          batchNowSeconds,
-        )) {
+        if (drain.needsClockCheck(_activeWals) &&
+            !await reserveClockRecoveryBudget(
+              batchWals,
+              generation,
+              batchNowSeconds,
+            )) {
           return resp;
         }
-        if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) {
+        if (!current() || passCancelled() || burstBudgetReached()) {
           for (final wal in batchWals) {
             wal.isSyncing = false;
           }
@@ -4709,6 +4834,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         try {
           result = await _uploadGate.upload(
             files,
+            sessionCurrent: () => current() && batchWals.every(_walAdmittedAtLoad),
             onDispatch: () => _observePendantWals(batchWals),
             conversationId: batchWals.first.conversationId,
             captureEvidence: captureEvidenceUploadHeader(batchWals, files),
@@ -4752,7 +4878,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           for (final wal in batchWals) {
             if (r.speechDetectedNoText && !r.hasPartialFailure) wal.markSpeechDetectedNoText();
             wal.status = WalStatus.synced;
-            wal.audioEvidence = WalAudioEvidence.serverAudio;
             wal.isSyncing = false;
             wal.syncStartedAt = null;
             wal.syncEtaSeconds = null;
@@ -4768,7 +4893,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           _jobPoller.defer(result.jobId!, result.pollAfterMs);
           for (final wal in batchWals) {
             wal.status = WalStatus.uploaded;
+            wal.audioEvidence = null;
             wal.jobId = result.jobId;
+            wal.custodyDigest = result.sentDigests[wal.fileBasename];
             wal.uploadedAt = now;
             wal.isSyncing = false;
             wal.syncStartedAt = null;
@@ -4989,6 +5116,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (wal.isSyncing || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced) return null;
     final held = wal.holdForUser;
     final generation = _sessionGeneration;
+    final session = SharedPreferencesUtil().accountSession;
     if (held) {
       wal.isSyncing = true;
       heldRevision.value++;
@@ -4996,13 +5124,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     var reserved = held;
     try {
       await _enqueueBuffer(() => _flush(generation));
-      if (!_isCurrent(generation) || wal.status == WalStatus.synced || wal.status == WalStatus.uploaded) return null;
+      if (!_isCurrent(generation) ||
+          session != SharedPreferencesUtil().accountSession ||
+          wal.status == WalStatus.synced ||
+          wal.status == WalStatus.uploaded) {
+        return null;
+      }
       if (!held) {
         if (wal.isSyncing) return null;
         wal.isSyncing = true;
         reserved = true;
       }
-      return await _syncWal(wal: wal, progress: progress);
+      return await _syncWal(wal: wal, progress: progress, session: session);
     } finally {
       if (reserved) wal.isSyncing = false;
       if (held && _isCurrent(generation)) heldRevision.value++;
@@ -5011,6 +5144,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   Future<SyncLocalFilesResponse?> _syncWal({
     required Wal wal,
+    required int session,
     IWalSyncProgressListener? progress,
   }) async {
     if (wal.onDeviceOnly) return null;
@@ -5035,7 +5169,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return null;
     }
     final walToSync = matches.first;
-    if (_isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
+    await syncWalCoverageReady();
+    if (!_isCurrent(generation)) return null;
+    if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
     // A deliberate single-recording retry is a fresh start, so it restores the
     // auto-upload budget a previous failure spent. It costs at most one extra
     // upload for a permanently refused recording: the reconciler spends the
@@ -5138,6 +5274,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(
         [walFile],
+        sessionCurrent: () =>
+            _isCurrent(generation) &&
+            session == SharedPreferencesUtil().accountSession &&
+            _walAdmittedAtLoad(walToSync),
         onDispatch: () => _observePendantWals([walToSync]),
         conversationId: walToSync.conversationId,
         captureEvidence: captureEvidenceUploadHeader([walToSync], [walFile]),
@@ -5175,7 +5315,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         );
         if (r.speechDetectedNoText && !r.hasPartialFailure) walToSync.markSpeechDetectedNoText();
         walToSync.status = WalStatus.synced;
-        walToSync.audioEvidence = WalAudioEvidence.serverAudio;
         walToSync.isSyncing = false;
         walToSync.syncStartedAt = null;
         walToSync.syncEtaSeconds = null;
@@ -5189,7 +5328,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       } else {
         final now = _now().millisecondsSinceEpoch ~/ 1000;
         walToSync.status = WalStatus.uploaded;
+        walToSync.audioEvidence = null;
         walToSync.jobId = result.jobId;
+        walToSync.custodyDigest = result.sentDigests[walToSync.fileBasename];
         _jobPoller.defer(result.jobId!, result.pollAfterMs);
         walToSync.uploadedAt = now;
         walToSync.isSyncing = false;

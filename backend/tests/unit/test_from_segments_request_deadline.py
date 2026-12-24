@@ -332,7 +332,7 @@ def test_stalled_auth_call_answers_a_retryable_503_within_the_budget(monkeypatch
     """A hung identity call is abandoned at the budget, not waited out."""
     release = threading.Event()
 
-    def _stalled_verify_token(token: str) -> str:
+    def _stalled_verify_token(token: str, **_kwargs) -> str:
         release.wait(30)
         raise RuntimeError('released')
 
@@ -358,7 +358,7 @@ def test_auth_chain_still_runs_inline_without_a_budget(monkeypatch):
     """Every other route keeps the existing synchronous auth path."""
     seen: list[str] = []
 
-    def _verify(token: str) -> str:
+    def _verify(token: str, **_kwargs) -> str:
         seen.append(token)
         return 'uid1'
 

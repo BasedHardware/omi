@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -200,6 +198,23 @@ void main() {
     expect(find.textContaining('Dec 1'), findsNothing);
     expect(_retryButton, findsNothing);
     expect(_indicator, findsNothing);
+  });
+
+  testWidgets('after its capture month closes a held card still says Waiting to process', (tester) async {
+    final lastMinute = DateTime.utc(2026, 12, 31, 23, 59).toIso8601String();
+    await withClock(Clock.fixed(DateTime.utc(2027, 1, 1, 0, 1)), () async {
+      await _pumpRow(tester,
+          conversation: ServerConversation.fromJson({
+            ...heldListRowJson(),
+            'transcription_admission': 'allowance_held',
+            'created_at': lastMinute,
+            'started_at': lastMinute,
+          }));
+    });
+    final l10n = _l10n(tester);
+    expect(find.text(l10n.heldAudioWaitingStatus), findsOneWidget);
+    expect(find.text(l10n.cloudHeldAudioProcessing), findsNothing);
+    expect(_retryButton, findsNothing);
   });
 
   testWidgets('a row the server marks overdue says not transcribed yet before any tap', (tester) async {

@@ -153,6 +153,19 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                ['retained_without_transcription_at'],
+                ['stripe_checkout_state'],
+                ['subscription', 'stripe_checkout_state'],
+                [
+                    'record_background_stt_exposed',
+                    'record_background_stt_late',
+                    'deleted',
+                    'discarded',
+                    'record_lane_owner',
+                    'record_audio_closed',
+                    'record_audio_partial',
+                ],
+                ['processing_tier'],
                 ['deleted'],
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
@@ -194,6 +207,12 @@ class StrictFirestoreDocument:
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
+                [
+                    'uses_custom_stt',
+                    'private_cloud_sync_enabled',
+                    'data_protection_level',
+                    'retained_without_transcription_at',
+                ],
                 ['discarded', 'deleted', 'sync_merged_into'],
                 [
                     'deleted',
@@ -578,6 +597,9 @@ class StrictFirestoreTransaction:
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
+                # The Go enrollment marker merges one scalar into existing revocation state.
+                self._database.rows.setdefault(ref.path, {}).update(payload)
             elif ref.path[0] == 'users' and len(ref.path) == 2:
                 # Firestore merge=True recursively merges nested maps while replacing
                 # scalar/list leaves, matching emulator behavior for users/{uid} writes.
@@ -696,13 +718,12 @@ class StrictFirestore:
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
         # pending-marker masks (a non-transactional read of one or two fields) are modelled.
         if field_paths is not None and field_paths not in (
+            ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
         ):
-            raise UnsupportedFirestoreOperationError(
-                'only whole-document, folder membership or v3_pending BatchGet is supported'
-            )
+            raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []
         for reference in reversed(references):
             if reference._database is not self:

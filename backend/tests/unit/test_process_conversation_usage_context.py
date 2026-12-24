@@ -67,7 +67,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))
     for attr in [
         "find_similar_memories",
-        "upsert_memory_vector",
         "delete_memory_vector",
         "upsert_vector2",
         "update_vector_metadata",
@@ -108,10 +107,8 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add("database.memories", AutoMockModule("database.memories"))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={"vector_delete_ids": []})
     memories.get_memories = MagicMock(return_value=[])
     memories.get_memory = MagicMock(return_value=None)
-    memories.invalidate_memory = MagicMock()
     memories.set_memory_kg_extracted = MagicMock()
 
     for name in [
@@ -316,7 +313,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     llm_clients.generate_embedding = MagicMock()
 
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
-    for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
+    for attr in ["send_notification", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))
@@ -575,6 +572,7 @@ def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(mo
 
 def _explicit_selection_flow_conversation():
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = "conversation-explicit-selection"
     completed.dict.return_value = {"id": "conversation-explicit-selection", "status": "completed"}
     completed.structured = None  # skip analytics counting

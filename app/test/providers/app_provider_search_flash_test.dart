@@ -183,10 +183,51 @@ void main() {
       expect(provider.filteredApps.map((app) => app.name), ['Filtered Result']);
     });
 
-    test('clearing the search box discards a request that is still in flight', () async {
-      final inFlight = Completer<SearchResponse>();
-      var requestCount = 0;
+    for (final reset in [false, true]) {
+      test('clearing the search or resetting filters discards an in-flight request (reset: $reset)', () async {
+        final inFlight = Completer<SearchResponse>();
+        var requestCount = 0;
 
+        provider.searchAppsOverride = ({
+          String? query,
+          String? category,
+          double? minRating,
+          String? capability,
+          String? sort,
+          bool? myApps,
+          bool? installedApps,
+          int offset = 0,
+          int limit = 50,
+        }) {
+          requestCount++;
+          return inFlight.future;
+        };
+
+        if (reset) {
+          provider.filters = {'Apps': 'My Apps'};
+          unawaited(provider.applyFilters());
+        } else {
+          provider.searchApps('adhd');
+        }
+        await Future<void>.delayed(Duration.zero);
+
+        if (reset) {
+          provider.filters = {};
+          await provider.applyFilters();
+        } else {
+          provider.searchApps('');
+        }
+        await Future<void>.delayed(Duration.zero);
+
+        inFlight.complete(_response([_app('late', 'Late Result')]));
+        await Future<void>.delayed(Duration.zero);
+
+        expect(provider.filteredApps, isEmpty, reason: 'results for a query the user has cleared must not land');
+        expect(requestCount, 1, reason: 'an empty box with no filters has nothing to ask the server');
+      });
+    }
+
+    test('search and server-filtered results use the selected sort', () async {
       provider.searchAppsOverride = ({
         String? query,
         String? category,
@@ -197,22 +238,17 @@ void main() {
         bool? installedApps,
         int offset = 0,
         int limit = 50,
-      }) {
-        requestCount++;
-        return inFlight.future;
-      };
+      }) async =>
+          _response([_app('b', 'Beta'), _app('a', 'Alpha')]);
 
-      provider.searchApps('adhd');
-      await Future<void>.delayed(Duration.zero);
-
-      provider.searchApps('');
-      await Future<void>.delayed(Duration.zero);
-
-      inFlight.complete(_response([_app('late', 'Late Result')]));
-      await Future<void>.delayed(Duration.zero);
-
-      expect(provider.filteredApps, isEmpty, reason: 'results for a query the user has cleared must not land');
-      expect(requestCount, 1, reason: 'an empty box with no filters has nothing to ask the server');
+      provider.searchQuery = 'a';
+      provider.filters = {'Sort': 'A-Z'};
+      await provider.applyFilters();
+      expect(provider.filteredApps.map((app) => app.name), ['Alpha', 'Beta']);
+      provider.searchQuery = '';
+      provider.filters = {'Apps': 'My Apps', 'Sort': 'Z-A'};
+      await provider.applyFilters();
+      expect(provider.filteredApps.map((app) => app.name), ['Beta', 'Alpha']);
     });
 
     test('a single search still settles out of the searching state', () async {

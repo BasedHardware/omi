@@ -19,6 +19,8 @@ from utils.api_key_families import (
 from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, run_blocking
 from utils.ladder_v1 import enforce_daily_cap
 from utils.mcp_key_telemetry import schedule_mcp_key_first_used
+from utils import feature_activity
+from config.on_demand_gates import MCP
 from config import ladder_v1 as ladder_policy
 from utils.log_sanitizer import sanitize
 from utils.observability.api_keys import record_api_key_repairs
@@ -171,6 +173,8 @@ async def get_mcp_api_key_auth(
             db_executor, auth_endpoints._resolve_request_plane_or_503, user_data["user_id"], request=request
         )
     await _enforce_ladder_api(user_data["user_id"], response)
+    # Every REST /v1/mcp/* route authenticates here; the memory gate's MCP marker (config.on_demand_gates).
+    feature_activity.note(user_data["user_id"], MCP)
 
     return ApiKeyAuth(
         uid=user_data["user_id"],

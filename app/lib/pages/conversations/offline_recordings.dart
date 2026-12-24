@@ -66,6 +66,10 @@ List<OfflineRecording> groupOfflineRecordings(List<Wal> newestFirst, {required i
 bool offlineRecordingAwaitsServer(OfflineRecording row) =>
     row.first.status == WalStatus.uploaded && !row.first.serverHeld && walsAwaitServerConfirmation(row.members);
 
+/// The classic row reads "Waiting to process": the server holds its upload for the monthly allowance.
+bool offlineRecordingAllowanceHeld(OfflineRecording row) =>
+    row.first.status == WalStatus.uploaded && row.first.allowanceHeldByServer;
+
 /// One cache per tab. WalDerivedViews replaces its list on membership, clock
 /// or grouping changes and preserves its identity across progress ticks.
 class OfflineRecordingCache {
@@ -100,6 +104,11 @@ class PendingAudio {
       if (w.status == WalStatus.uploaded) {
         hasUploads = true;
         processingSeconds += max<int>(0, w.seconds);
+        if (w.allowanceHeldByServer) {
+          allowanceHeldSeconds += max<int>(0, w.seconds);
+        } else {
+          hasTranscribing = true;
+        }
       } else if (w.status == WalStatus.miss && !walIsConversationCopy(w)) {
         hasWaiting = true;
         waitingSeconds += max<int>(0, w.seconds);
@@ -113,6 +122,12 @@ class PendingAudio {
   bool hasWaiting = false;
   int processingSeconds = 0;
   int waitingSeconds = 0;
+
+  /// Uploads the server holds for the monthly allowance wait; they are not transcribing.
+  /// [processingSeconds] still counts them.
+  int allowanceHeldSeconds = 0;
+  bool hasTranscribing = false;
+  int get transcribingSeconds => processingSeconds - allowanceHeldSeconds;
 
   /// The recordings [waitingSeconds] counts, for a count when their length is unknown.
   final waiting = <Wal>[];

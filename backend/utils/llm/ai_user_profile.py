@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 from utils.llm.byok_errors import classify_byok_llm_error
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.ai_profile import INSUFFICIENT_CREDITS
+from config.llm_spend import memory_model_call_reuse_enabled
+from utils.observability import memory_call_reuse
 from .clients import get_llm
 import logging
 
@@ -115,6 +117,8 @@ _STAGE2_USER_PREAMBLE = """Merge the following into one holistic user profile. U
 
 
 class ProfileSources(BaseModel):
+    # Aligned with nonempty backend memory lines. Never include IDs in the prompt.
+    source_memory_ids: List[str] = Field(default_factory=list, exclude=True)
     memories: List[str] = Field(default_factory=list)
     tasks: List[str] = Field(default_factory=list)
     goals: List[str] = Field(default_factory=list)
@@ -147,6 +151,7 @@ class ProfileSynthesis(BaseModel):
     profile_text: str
     data_sources_used: List[str]
     item_count: int
+    memory_count: int = Field(default=0, exclude=True)
 
 
 class ProfileSynthesisInsufficientCredits(Exception):
@@ -179,7 +184,7 @@ def _is_insufficient_credits_error(error: Exception) -> bool:
     return classify_byok_llm_error(error) == 'quota'
 
 
-def _stage1_user_prompt(sources: ProfileSources, max_chars: int = MAX_PROMPT_CHARS) -> str:
+def _stage1_user_prompt(sources: ProfileSources, max_chars: int = MAX_PROMPT_CHARS) -> tuple[str, int]:
     """Assemble stage 1 within ``max_chars``, sharing the budget across used sources.
 
     A per-source budget keeps one source with 500 long lines from crowding out every
@@ -188,12 +193,13 @@ def _stage1_user_prompt(sources: ProfileSources, max_chars: int = MAX_PROMPT_CHA
     used = [source for source in SOURCE_ORDER if sources.lines_for(source)]
     preamble = f"{_STAGE1_USER_PREAMBLE}\n\n"
     if not used:
-        return preamble.rstrip()
+        return preamble.rstrip(), 0
 
     headers = sum(len(f"## {_SOURCE_HEADERS[source]}\n") for source in used)
     separators = 2 * (len(used) - 1)
     per_source = max(0, (max_chars - len(preamble) - headers - separators) // len(used))
 
+    memory_count = 0
     sections = []
     for source in used:
         kept: List[str] = []
@@ -203,9 +209,11 @@ def _stage1_user_prompt(sources: ProfileSources, max_chars: int = MAX_PROMPT_CHA
                 break
             kept.append(line)
             used_chars += len(line) + 1
+        if source == 'memories':
+            memory_count = len(kept)
         if kept:
             sections.append(f"## {_SOURCE_HEADERS[source]}\n" + "\n".join(kept))
-    return preamble + "\n\n".join(sections)
+    return preamble + "\n\n".join(sections), memory_count
 
 
 def _stage2_user_prompt(fresh_profile: str, past_profiles: List[str], *, latest_past_user_edited: bool = False) -> str:
@@ -282,7 +290,8 @@ def synthesize_ai_user_profile(
     past = [_bounded_past_profile(p) for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
 
     try:
-        profile_text = _invoke(uid, _STAGE1_SYSTEM_PROMPT, _stage1_user_prompt(cleaned))
+        prompt, memory_count = _stage1_user_prompt(cleaned, MAX_PROMPT_CHARS - len(_STAGE1_SYSTEM_PROMPT))
+        profile_text = _invoke(uid, _STAGE1_SYSTEM_PROMPT, prompt)
     except ProfileSynthesisInsufficientCredits:
         raise
     except Exception:
@@ -294,7 +303,21 @@ def synthesize_ai_user_profile(
     # Bound the text the stage-2 merge receives; the stored profile is capped the
     # same way, so this only trims a wild stage-1 overshoot.
     profile_text = enforce_char_cap(profile_text)
-    if past:
+    # The daily refresh supplies a single previous profile. When today's
+    # entire short profile reproduces it exactly there is no history to add.
+    # Never infer equality from a truncated profile or skip an edit merge.
+    if not past:
+        outcome = 'no_history'
+    elif latest_past_user_edited or len(past) != 1:
+        outcome = 'edited_or_multiple'
+    elif past[0] != profile_text:
+        outcome = 'different_profile'
+    elif len(profile_text) >= 2000 or not all(line.startswith('- ') for line in profile_text.splitlines()):
+        outcome = 'ineligible_format'
+    else:
+        outcome = 'reused' if memory_model_call_reuse_enabled() else 'disabled'
+    memory_call_reuse.record('memories', outcome)
+    if past and outcome != 'reused':
         try:
             consolidated = _invoke(
                 uid,
@@ -319,4 +342,5 @@ def synthesize_ai_user_profile(
         profile_text=enforce_char_cap(profile_text),
         data_sources_used=cleaned.used_source_names(),
         item_count=item_count,
+        memory_count=memory_count,
     )

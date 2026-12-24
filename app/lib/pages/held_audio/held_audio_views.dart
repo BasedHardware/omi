@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/on_device/on_device_setup_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -14,21 +14,6 @@ import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
-
-/// Contract v5 §5 (David 2026-12-01): cloud-held audio is processed free once its capture month has
-/// closed, that is from the 1st of the next UTC month, when the monthly minutes renew.
-DateTime _heldFreeProcessingDate(DateTime capturedAt) {
-  final utc = capturedAt.toUtc();
-  return DateTime.utc(utc.year, utc.month + 1);
-}
-
-/// Whether audio captured at [capturedAt] already waits in the free idle lane at [now].
-bool heldFreeProcessingStarted(DateTime capturedAt, DateTime now) =>
-    !now.toUtc().isBefore(_heldFreeProcessingDate(capturedAt));
-
-/// Short status for a held recording, without promising a processing date.
-String heldRecordingStatus(AppLocalizations l, DateTime capturedAt, DateTime now) =>
-    heldFreeProcessingStarted(capturedAt, now) ? l.cloudHeldAudioProcessing : l.heldAudioWaitingStatus;
 
 /// Same eligibility as the on-device overflow offer: this phone can run the engine.
 bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
@@ -173,9 +158,8 @@ class SaveLiveHoursRow extends StatelessWidget {
                 key: const Key('held_audio_usage_toggle'),
                 title: l10n.onDeviceSaveLiveHours,
                 subtitle: l10n.onDeviceSaveLiveHoursSubtitle,
-                value: resolved.settings.saveLiveHours,
-                onChanged: onChanged ??
-                    (value) => unawaited(resolved.updateSettings(resolved.settings.copyWith(saveLiveHours: value))),
+                value: resolved.settings.enabled && resolved.settings.saveLiveHours,
+                onChanged: onChanged ?? (value) => unawaited(setSaveLiveHours(context, resolved, value)),
               ),
             ],
           ),

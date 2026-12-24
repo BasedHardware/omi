@@ -1,4 +1,4 @@
-// Command listend relays listen WebSockets to the Python session service.
+// Command listend owns admitted batch reconnects and relays other listen sockets.
 package main
 
 import (
@@ -69,6 +69,10 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if s.directPercent > 0 && s.verifier != nil && s.model != nil {
+		stopDirect := s.installDirect(ctx, cfg, registry)
+		defer stopDirect()
+	}
 	httpServer := &http.Server{
 		Addr: ":8080", Handler: s.routes(registry), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 	}
@@ -126,7 +130,7 @@ func (s *server) serve(ctx context.Context, httpServer *http.Server, drain chan 
 
 func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry, error) {
 	registry := prometheus.NewRegistry()
-	s := &server{upstream: cfg.upstream, percent: cfg.percent, wall: clock.System{}, drain: drain, drainJitter: drainJitter}
+	s := &server{directPercent: cfg.directPercent, upstream: cfg.upstream, percent: cfg.percent, wall: clock.System{}, drain: drain, directDrain: make(chan struct{}), drainJitter: drainJitter}
 	s.active = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "omi_listend_active_sessions", Help: "Active listen relays by admission outcome.",
 	}, []string{"admission"})
@@ -150,14 +154,20 @@ func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry
 			return nil, nil, err
 		}
 	}
-	if cfg.percent > 0 {
+	if cfg.percent > 0 || (cfg.directPercent > 0 && cfg.modelPath != "") {
 		data, err := os.ReadFile(cfg.modelPath)
-		if err != nil {
-			return nil, nil, err
+		if err == nil {
+			model, openErr := silero.Open(data)
+			if openErr == nil {
+				s.model = model
+			}
+			err = openErr
 		}
-		s.model, err = silero.Open(data)
 		if err != nil {
-			return nil, nil, err
+			if cfg.percent > 0 {
+				return nil, nil, err
+			}
+			slog.Warn("listend direct VAD unavailable, retaining proxy admission")
 		}
 	}
 	// An idle replica must expose zero sessions so a missing scrape still blocks teardown.
@@ -165,5 +175,6 @@ func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry
 		s.active.WithLabelValues(admission.String()).Set(0)
 	}
 	s.active.WithLabelValues("edge_refused").Set(0)
+	s.registerCensus(registry)
 	return s, registry, nil
 }

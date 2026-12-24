@@ -102,3 +102,225 @@ operator must CAS-write the remote value to zero and verify it after the TTL
 (or use the existing master kill switch). Restore verified fallback env when
 rolling back to an artifact that lacks the remote reader. Already admitted
 obligations drain under their persisted policies.
+
+## External Go Batch hold for #29267
+
+Keep [the incident file](../../config/incident-29267.txt) on HOLD. Both the
+operator and controller must use a checkout containing the guard. Older writers
+and direct Firestore access bypass it. The guard changes no serving defaults.
+
+Record the evidence required in the incident file before asking for release
+approval. Keep the notes prefixed with `# ` and replace only the last line
+in a reviewed change. The final line must end in LF. Use the current document revision, the target as a Python
+float (for example `1.0`), the writer's actor and the full audit reason including
+any preflight override. The template is
+
+```text
+#29267 prod go-batch-bucket-percent revision=<revision> percent=<target> actor=<actor> reason=<reason>
+```
+
+Every production increase requires a match, including the initial grant. Any
+ramp write consumes that revision. Use the regular preflight and verify the
+result in history. Restore HOLD after use. Decreases, including rollback to
+zero, do not require an entry.
+
+## Go intake pause (`rollout_cohorts/go-batch-intake`)
+
+`go-batch-bucket-percent` now decides only an owner's first move to Go. An
+owner already `to_go` or `go` keeps new uploads on Go whatever the percent says,
+and no percent change seals an epoch, copies receipts or parks anyone.
+Zero percent therefore no longer stops Go for enrolled owners. The pause does.
+
+The pause is the separate document `rollout_cohorts/go-batch-intake`, never a
+name inside `_ramp` (older readers reject the whole `_ramp` document on an
+unknown name):
+
+```json
+{"schema_version": 1, "environment": "prod", "open": true,
+ "updated_at": "<UTC>", "updated_by": "<actor>", "reason": "<ticket>"}
+```
+
+Intake is open only while an exact production document has `open: true`. A
+missing, malformed, mistyped or other-environment document, an unbound process
+and a cold start are all paused. A read error serves the last observed value for
+at most 120 seconds, then pauses. A pause or an open takes effect within about
+30 seconds. While paused, Python and apid return the retryable 503 and the phone
+keeps its audio; custody never moves. Owners already `to_python` keep today's
+operator-driven path. The protected Step 0 owner is outside this control.
+
+Merge this change LAST, then open at once. Today, at percent 0, a waiting owner's
+retry is handed back to Python and the upload lands. After this change that retry
+gets a 503 until an operator opens intake, so the gap between deploy and open is a
+service gap for every enrolled owner (about 1,798 `to_go` or `go` owners were
+enrolled at 2026-12-22 20:28Z). Sequence: the other three conditions for opening (#29738,
+#29742, #29700) are live first; merge this change last; deploy the Python services with `backend-sync` last, then `apid`; prove all five
+upload services below; open. Target 30 minutes from merge to open. The longest pause is 48 hours, by any route: newer app builds stop
+retrying a file after 72 hours of refusals, so past 48 hours either open (at percent 0) or revert the deploy.
+
+Release steps and the 2-hour limit. Deploying this change with intake paused answers every upload from an owner
+already pinned `to_go` or `go` with a retryable 503 until intake opens (about 1,782 owners at 2026-12-22 21:40Z), so
+the deploy is the last step and opening follows its readback at once:
+1. The other three conditions for opening (#29738, #29742, #29700) are live and this change merges last. David approved
+   this shorter list at about 23:52Z on 2026-12-22. He still approves the exact one-way change and is asked again before
+   the lock is lifted: opening needs his recorded yes. Coalescing stays off and the five services are proven.
+2. Deploy, then read the serving revisions (`SERVING:` receipts) of all five upload services. Also check by hand that
+   workerd serves the revision with the required fixes: `go_batch_intake.py` proves only the five upload services
+   (`UPLOAD_SERVICES`, `go_batch_intake.py:36-38`) and does not read workerd. Read workerd's serving revision (ready pod
+   imageIDs) and confirm the merge commit is in it; write that `SERVING:` line on the issue before opening.
+3. Open with `go_batch_intake.py` as soon as that readback is done. Target: opened within 30 minutes of the deploy.
+4. If intake is still paused 2 hours after the deploy, do not wait longer. Opening at the live percent (0) is the
+   fallback that keeps the one-way rule: owners already in Go continue whatever the percent says, and nobody new moves
+   to Go because a first move needs the bucket. Uploads that Go still refuses (the follow-ups below) get a counted 503
+   and stay on the phone. Opening still needs David's yes: if it has not come by then, ask again and, until he
+   answers, have Release revert this deploy to the previous revision. A revert restores the old automatic handback at
+   percent 0, so owners upload again through Python and none moves to Go; it is a revert, not a new move.
+5. Never pause for more than this to "wait for a fix" with owners locked out: pausing is for stopping harm, not scheduling.
+
+Conditions for opening: #29738, #29742 and #29700 live, then this change merged last (David, 2026-12-22 23:52Z).
+Nothing else below is a condition: the items marked follow-up are watched after opening, not before. #29714, #29717,
+#29720, #29753, #29743 (which absorbs #29728), #29751, the bounds fix, #29741, #29755 and #29734 are follow-ups.
+Checks that still hold, besides the proofs below:
+- Follow-up, not a condition: the Go sync-target parity change (agent a102e78926da5ffa8, branch
+  `lane/go-sync-target-parity`). Until it is live `go_record_target` refuses uploads from owners already on Go, and
+  because serving no longer starts a handback, percent 0 no longer gives them a way out. It makes Go accept
+  `batch_sync_v1` conversations (any lane, language, partial, failed or `server_batch_only`). Still refused,
+  by a counted cause (`omi_batch_pipeline_go_target_refusals_total{cause}`, log `event=go_target_refused`):
+  gone, discarded, privacy, custom_stt, custody, source, device, session, lock, desktop, end_checkpoint,
+  clock, outside_time, untrusted_clock, changed, unnamed_record, ineligible, byok, route_closed, other_owner.
+  Watch `caller_owner` answers (about 20,000 in the 8 hours to 14:00Z) as well as `go_record_target`.
+- Python upload coalescing stays off (`BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED` false or unset, and
+  `BATCH_PIPELINE_PYTHON_INTAKE_REFUSE=true`; read at ro-prod 2026-12-22 about 21:50Z on `backend`,
+  `backend-sync` and `backend-integration`) until a held group is checked by every first-move writer:
+  `enqueue` declines for a non-Python pin, and `_claim` (Python) and `Enroll` (apid) refuse a first move
+  while the owner's quota count is nonzero.
+- Operator handbacks (`go_handback_start.py`, `go_handback_continue.py`) refuse unless Go intake is paused or
+  the owner is outside the percent bucket.
+- Follow-up, not a condition: Go saves playable audio for the uploads it transcribes. It never has; the fix is owned by
+  agent a33e718bc05352265.
+- Follow-up: before apid takes the sync-upload wave, it must accept `batch_sync_v1` targets for owners already on
+  Go, with the same source, device, session, lock and time checks as Python's `sync_target_refusal`.
+  Until then apid refuses those uploads (`backend-go/internal/adapters/syncintake/policy.go:330`).
+  The load balancer sends `POST /v2/sync-local-files` to `backend-sync` today, so this is not a
+  condition for opening intake now.
+- Follow-up: the seal is not failing for a reason nobody has named. At 2026-12-22 21:30Z workerd's
+  publication failures ran at about 2,300 an hour (causes `unknown`, `rejected`, `timeout`) and a
+  privacy purge had been failing on `staging_delete` for about 3.4 days. Both stop an owner from
+  sealing; see "Held audio and other seal blockers" below.
+
+No older Python or apid revision may serve uploads: an older Python parks enrolled
+owners at percent 0, and an older apid starts a handback. The upload services are Cloud
+Run `backend`, `backend-integration` and `backend-sync`, GKE `backend-listen` (the same
+Python image) and the Go `apid` workload. `backend-sync-backfill` is not listed: it
+served 0 requests on 2026-12-22 and is being retired (SCA-9923). The script proves
+each service itself with `backend/scripts/serving_has.py <sha> <service>` (add `--gke`
+for `apid` and `backend-listen`) at the `ro-prod` tier; it must print `SERVING_HAS yes`
+from the serving revisions' image digests, never from a build or the spec.
+
+Owner pin check, after the last old revision has stopped and before opening (`ro-prod`,
+aggregates only, no owner id): `python -m scripts.go_owner_pin_counts` from `backend/`. It
+prints the count of `batch_pipeline_prod_owners` by `batch_engine` (`python`, `to_go`, `go`,
+`to_python`) and the age of each `to_python` owner's last write in buckets, with how many hold
+a receipt cursor. It never fails on `to_python`: a parked owner whose phone never returns is
+harmless and finishes on its next retry, and serving never starts a handback. What must not
+exist is an owner that retries and cannot finish. No counter carries an owner id, so the honest
+signal is a trend over the last hour, read from Cloud Monitoring PromQL at `ro-prod` after the
+last old revision stops: `omi_batch_rollout_failures_total{reason="custody_conflict"}` and
+`{reason="handback_error"}`, `omi_batch_pipeline_go_handback_total{outcome="complete"}` against
+`{outcome="pending"}`, and `omi_sync_upload_responses_total` for the branches `go_epoch_draining`,
+`go_receipt_page`, `go_handback_unavailable` and `go_pin_changed`. Open when `handback_error` is
+near zero, `custody_conflict` is flat at the level of owners already explained on the issue (a
+conflict repeats at about one per retry, so a flat rate is a few owners, not many), and `complete`
+is above zero or `pending` is falling. A rising `custody_conflict`, any steady `handback_error`,
+or `pending` with no `complete` is an owner that retries and cannot finish: stop and explain it.
+At about 21:16Z on 2026-12-22 (old revisions still serving) the count read python 1491, to_go
+1782, go 0, to_python 477 (all external); ages <1h 58, 1-6h 78, 6-24h 97, 1-3d 129, >3d 115, 53
+with a cursor. Over the day `custody_conflict` was flat near 29 an hour, `handback_error` 97 to
+250 an hour since 14Z, `complete` 27 to 40 an hour, `go_epoch_draining` 3,400 to 5,000 an hour.
+
+Before the deploy, read `GO_BATCH_RECORD_WAL_ROUTE` from each serving revision of every service that
+serves uploads (Cloud Run `backend`, `backend-integration`, `backend-sync` by `status.traffic`
+revision, and the GKE `backend-listen` deployment and its config map). An old revision with the
+flag off lets coalescing accept an upload behind a Go pin (the Dec 17 and 21 custody conflicts).
+At about 21:20Z on 2026-12-22 the three Cloud Run revisions (`...-pae4bd8e-70892`, `-71072` and
+`-71055`, 100% each) had it `on` and `GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED=true`;
+`prod-omi-backend-listen` had neither in its spec or config map, so the route is off there.
+The new code checks the pin whatever the flag says. Roll every flag-off service before the others
+or confirm it serves no sync upload routes.
+
+Held audio and other seal blockers. An owner in `to_python` finishes only when its epoch seals,
+and workerd seals only when the owner has no chunk in state `pending` or `reserved`, no session
+with an unflushed publish or a missing summary, and no unfinished privacy purge
+(`backend-go/internal/adapters/sessionstore/engine_seal.go:44-50`). A held chunk is
+`state='pending'` with `ready_at='infinity'` (`allowance.go:24-28`): it counts. It leaves only when
+the owner's plan is paid and the hold is released, or when its deadline passes, which is 6 days
+after it was parked or 6 days after the staged object was created, whichever is earlier
+(`allowance.go:25`, expiry at `compute.go:60`). So an owner in `to_python` with held chunks can
+take up to 6 days to finish. That is expected, not stuck: do not count it against the opening rule
+and do not repair it. What is stuck is a seal blocked by something that never clears (a purge or a
+publish that fails every pass). Read those by their counters, not by owner:
+`omi_session_privacy_oldest_pending_purge_age_seconds` (should not grow for days),
+`omi_session_privacy_purge_failures_total` and `omi_go_batch_publication_failures_total` by `cause`.
+Reading at 2026-12-22 21:33Z (SELECT-only login, so session_engine_seals and
+session_privacy_purges were not readable and unfinished purges are not counted): of 3,706 owners with
+an external receipt, 883 hold audio and 14 have a chunk still moving, 12 have an unflushed session (the
+only 12 such sessions, one per owner; two pods retrying each every 30 seconds is about 2,900 tries an
+hour, which accounts for the publication failures), and 2,759 have none of these and should seal on
+their next retry (50 are blocked only by an unflushed or unsummarized session, an over-count that
+includes native records). Held audio is the main blocker. A hold parked at that time clears by
+2026-12-28 at the latest. A steady `handback_error` or `custody_conflict` among the 2,759 clear owners
+is a real bug, not a wait. Counts only, no ids: run the aggregate query with the SELECT-only login.
+
+While intake is open the drain no longer decides. Each upload retry of a `to_python` owner that Go would take
+as a first move copies its receipts and returns it to Go at the next epoch (`settle_parked_go_owner` in
+`backend/database/batch_engine_pin.py`); held and unpublished audio finishes in the old epoch
+([why this is safe](../listen_pusher_pipeline/changes/2026-12-23-go-parked-return.md)). An owner with
+cloud sync off, whom Go refuses, goes to Python the same way. Owners on BYOK, outside the percent, with a held
+coalescing group, or with any other privacy refusal still wait for the drain, and an unfinished purge still
+blocks everyone but `restore` waits. workerd must serve the early seal first: until then Python falls back to
+the old form. Watch it with:
+- `to_python` from `python -m scripts.go_owner_pin_counts`: the owners still parked. No metric holds this count.
+- `omi_batch_pipeline_go_handback_total{outcome="returned_to_go"}`: owners returned, and `complete` for Python.
+- `omi_sync_upload_responses_total{branch="go_epoch_draining"}`: the refusals this removes; it should fall close to zero.
+- `omi_batch_rollout_failures_total{reason="handback_error"}`: falls by the share that is cloud sync off.
+
+An owner moves only when their phone retries, so an idle one stays counted.
+
+`backend-listen` likely serves no upload route. Evidence: at 2026-12-22 21:20Z
+`omi_sync_upload_responses_total` existed only for Cloud Run `backend` and `backend-sync`, none from
+the GKE `backend-listen` pods, and its `omi_batch_rollout_failures_total` was 0 over 6 hours. Read
+that again before the deploy (the same query over 6 hours); if it shows upload responses, treat
+`backend-listen` as an upload service whose route flag is off and roll it first.
+
+To open or pause use `backend/scripts/go_batch_intake.py` (prod-operator tier,
+dry run by default, compare-and-set on the current document, prints before and
+after). Opening requires `--confirmed-revisions` with a proven source SHA for each
+of the five services above, and the script re-reads what is serving and refuses if any differs. It also refuses unless the last non-empty line of `backend/config/incident-29267.txt` is the reviewed opening entry below, written by the same actor. The confirmed revisions are recorded in the document. The script targets Firestore database `omi-uc1` and prints it. Pausing never needs it.
+
+The opening entry is a line of its own, separate from the percent-increase entry and from HOLD
+(trailing text, a missing final newline, a different actor or an unreadable file all refuse):
+
+```text
+#29267 prod go-batch-intake OPEN actor=<actor> ramp-revision=<live revision of rollout_cohorts/_ramp> date=<UTC YYYY-MM-DD> reason=<ticket and why>
+```
+
+The line is good for one opening: the script refuses it unless the revision equals the live ramp revision and
+the date is today (UTC), and it records the line's hash in the document, so the same line cannot reopen intake after
+a pause. Write a new reviewed line for every opening. Replace the last line of the file; never add below it. The line
+starts `#29267`, not `# `, so if it stays above a later percent-increase entry the increase is refused (the
+percent guard requires every earlier line to start with `# `). Remove it when you write that entry.
+
+Before opening, re-read the `backend-sync-backfill` request count (Cloud Monitoring
+`run.googleapis.com/request_count`, `ro-prod`): it must still be 0, because the deploy
+action still deploys that service and it is not in the proven list. The script also
+refuses any SHA that does not contain this change (`backend/scripts/go_batch_intake.py`
+must exist at that commit), so an older build that serves everywhere cannot pass.
+
+```text
+go_batch_intake.py --state open --actor <actor> --reason "<ticket> <why>" \
+  --confirmed-revisions apid=<sha>,backend=<sha>,backend-integration=<sha>,backend-listen=<sha>,backend-sync=<sha> [--apply]
+go_batch_intake.py --state paused --actor <actor> --reason "<ticket> <why>" [--apply]
+```
+
+An operator handback (`go_handback_start.py`, `go_handback_continue.py`) works at any
+percent and ramp revision: the signed request names the revision, which must equal
+the live one, and the lock is the authority.

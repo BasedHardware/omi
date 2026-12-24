@@ -1,4 +1,9 @@
-import { startTranscription, type TranscriptionHandle } from '../lib/transcriptionClient'
+import {
+  LISTEN_CLOSED_ERROR,
+  LISTEN_TRANSPORT_ERROR,
+  startTranscription,
+  type TranscriptionHandle
+} from '../lib/transcriptionClient'
 import { isConversationBoundary, onFinalizeRequest } from '../lib/liveConversation'
 import { transcriptWordCount } from '../lib/retentionRules'
 import { isInjectedLineId } from '../lib/voice/injectedTranscript'
@@ -149,6 +154,9 @@ export function startLiveMicSession(): LiveMicController {
   // When the current socket reached OPEN (null until it does). A drop resets the
   // reconnect budget only if this socket stayed up long enough to count as healthy.
   let connectedAt: number | null = null
+  // A reconnect is scheduled and has not fired yet. A failed reopen handshake
+  // reports both its error and its close; together they are one failure.
+  let retryPending = false
   let retainer = createSegmentRetainer()
 
   const clearSilence = (): void => {
@@ -215,6 +223,13 @@ export function startLiveMicSession(): LiveMicController {
   // stores it), then restart. No-op if nothing was said since the last finalize.
   const finalize = (): void => {
     if (cancelled || !hasSpeech) return
+    // The socket is down, so the quiet is the outage, not the room. Ending the session
+    // now would discard the audio held for replay; wait until that has been transcribed.
+    // With no handle (reconnects exhausted) nothing is held, so end it and start afresh.
+    if (connectedAt === null && handle?.longReconnectBuffer) {
+      armSilence()
+      return
+    }
     // Don't make a conversation out of a trivial blip (< 5 words) — keep
     // listening so it merges into the next real one.
     if (liveWordCount() < MIN_WORDS) {
@@ -257,6 +272,8 @@ export function startLiveMicSession(): LiveMicController {
           // Opening is not proof of health; don't reset the backoff here. A drop
           // resets it only after a stable connection (or a delivered line).
           connectedAt = Date.now()
+          // Give replayed audio a full window to produce text before calling it silence.
+          if (hasSpeech && handle?.longReconnectBuffer) armSilence()
           setControllerHealth(controllerId, 'ready')
           captureLiveStore.setStatus('live')
         },
@@ -278,12 +295,27 @@ export function startLiveMicSession(): LiveMicController {
         },
         onError: (e) => {
           if (cancelled) return
-          try {
-            handle?.stop()
-          } catch {
-            /* ignore */
+          const stopHandle = (): void => {
+            try {
+              handle?.stop()
+            } catch {
+              /* ignore */
+            }
+            handle = null
           }
-          handle = null
+          // WIN-AUDIO-002: a retryable close of a live socket reopens the SAME
+          // session in place, so the capture graph keeps feeding and the main
+          // process buffers that PCM across the backoff. Anything else (a source
+          // failure, a startup failure) restarts the lane as before.
+          // A transport error includes a reopen whose handshake failed: retry it in
+          // place too, so the buffered PCM survives a longer outage.
+          if (retryPending && isRetryableDropError((e as Error).message, (e as Error).name)) return
+          const reopenInPlace =
+            ((e as Error).name === LISTEN_CLOSED_ERROR ||
+              (e as Error).name === LISTEN_TRANSPORT_ERROR) &&
+            handle !== null &&
+            isRetryableDropError((e as Error).message, (e as Error).name)
+          if (!reopenInPlace) stopHandle()
           if (!isRetryableDropError((e as Error).message, (e as Error).name)) {
             // Quota/entitlement/sign-in error — reconnecting can't help. Surface it
             // now (no rescue: a quota-blocked account can't create conversations).
@@ -304,19 +336,29 @@ export function startLiveMicSession(): LiveMicController {
             // 429 handshake rejection backs off from a longer floor (don't hammer a
             // server that just rate-limited us); jitter decorrelates lanes in a storm.
             reconnectAttempt++
+            retryPending = true
             setControllerHealth(controllerId, 'connecting')
             const rateLimited = isRateLimitedDropError((e as Error).message)
             captureLiveStore.setStatus('connecting')
+            const reopen = reopenInPlace ? handle : null
             timers.push(
               setTimeout(
                 () => {
-                  if (!cancelled) connect()
+                  retryPending = false
+                  if (cancelled) return
+                  // A handle replaced meanwhile (finalize) already has its own socket.
+                  if (reopen) {
+                    if (reopen === handle) reopen.reconnect()
+                    return
+                  }
+                  connect()
                 },
                 reconnectDelayJitteredMs(reconnectAttempt, { rateLimited })
               )
             )
           } else {
             // Exhausted — rescue the recording via from-segments, then surface the error.
+            stopHandle()
             rescue()
             setControllerHealth(controllerId, 'failed')
             captureLiveStore.setStatus('error', (e as Error).message)

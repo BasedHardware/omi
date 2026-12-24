@@ -51,6 +51,10 @@ _request_deadline_spec = _importlib_util.spec_from_file_location(
 )
 request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
 _request_deadline_spec.loader.exec_module(request_deadline_real)
+_raise_site_path = _BACKEND / "utils" / "other" / "raise_site.py"
+_raise_site_spec = _importlib_util.spec_from_file_location("_omi_real_raise_site_action_item", str(_raise_site_path))
+raise_site_real = _importlib_util.module_from_spec(_raise_site_spec)
+_raise_site_spec.loader.exec_module(raise_site_real)
 
 
 def _pkg(name):
@@ -118,6 +122,7 @@ def router():
         "database.conversations_v3_fence": v3_fence,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.account_deletion_marker": _pkg("database.account_deletion_marker"),
         "database.legal_holds": _pkg("database.legal_holds"),
@@ -162,6 +167,7 @@ def router():
         "utils.other.endpoints": endpoints,
         "utils.other.list_budget": list_budget_real,
         "utils.other.request_deadline": request_deadline_real,
+        "utils.other.raise_site": raise_site_real,
         "utils.other.storage": _pkg("utils.other.storage"),
         **package_submodule_stubs("utils.conversations"),
         "utils.llm": _pkg("utils.llm"),

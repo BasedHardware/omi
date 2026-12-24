@@ -32,8 +32,8 @@ type Results struct {
 	Vectors, Keyword bool
 }
 
-// Pinecone combines vector and optional keyword hits and owns vector cleanup.
-type Pinecone interface {
+// SearchIndex combines vector and optional keyword hits and owns vector cleanup.
+type SearchIndex interface {
 	Search(context.Context, apix.Call, string, devtail.Search) (Results, error)
 	DeleteConversation(ctx context.Context, call apix.Call, operation, id string) error
 	DeleteTranscriptChunks(ctx context.Context, call apix.Call, operation, id string) error
@@ -63,7 +63,7 @@ type Store struct {
 	Redis         *redisx.Client
 	Clock         clock.Clock
 	Objects       GCS
-	Index         Pinecone
+	Index         SearchIndex
 	Notifications FCM
 	Memories      MemoryHooks
 }

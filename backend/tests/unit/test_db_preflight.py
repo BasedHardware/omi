@@ -37,6 +37,7 @@ async def test_starved_db_retries_before_claim_or_dispatch_then_recovers(monkeyp
     ):
         app.dependency_overrides[dependency] = lambda: 0
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('MCP_AUTH_EXECUTOR', 'db')  # Exercise the shared-pool rollback.
     service = Mock()
     monkeypatch.setattr(batch_pipeline, 'serving_for_stage', lambda stage: service)
     monkeypatch.setattr(outbox, 'owns_runtime', lambda: True)

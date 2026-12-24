@@ -1,3 +1,6 @@
+{{- if ne (toJson .Values.directPercent) "0" }}
+  {{- fail "directPercent must be integer zero until direct runtime access and a protected canary are provisioned" }}
+{{- end }}
 {{- $route := .Values.route }}
 {{- range $percent := list $route.canaryPercent .Values.edgePercent }}
   {{- if not (regexMatch "^(0|[1-9][0-9]?|100)$" (toJson $percent)) }}
@@ -76,6 +79,9 @@ metadata:
     cloud.google.com/neg: {{ dict "exposed_ports" (dict "8080" (dict "name" .Values.negName)) | toJson | quote }}
   {{- end }}
 spec:
+  {{- with .Values.trafficDistribution }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   selector: {{ toYaml $labels | nindent 4 }}
   ports:
     - {name: http, port: 8080, targetPort: http}

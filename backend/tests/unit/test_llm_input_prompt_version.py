@@ -114,7 +114,13 @@ PINNED: dict[str, dict[str, str]] = {
         # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
         # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
         # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
-        'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
+        # SCA-9633 / SCA-4247 re-pins notes-17 in place. agent_window and background_flex scope Flex
+        # transport budgets for notes/action-items/app-results without changing notes prompt inputs,
+        # turn budget, or output schema, so completed notes-17 checkpoints remain reusable.
+        # Removing unused app selection and learnings code also leaves notes inputs and output unchanged.
+        'notes-17': '1aa328875ac1cda2ab7bdabede041af5272f3d5c8bc9ab095ba6165a1cec0e9a',
+        # notes-18 adds the task ownership and implicit-commitment rules (SCA-10325).
+        'notes-18': 'eec55c1ccbb4630426153c3749973a43e8f206d3b7f92609abe9c31e0f950959',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -122,7 +128,19 @@ PINNED: dict[str, dict[str, str]] = {
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
     # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
     # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
-    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
+    # Removed unused model classes, learnings extractor and prompt. L1 prompt inputs and output schema are unchanged.
+    # The background Flex scope extends only the gateway request timeout in extract_memories_from_text.
+    # It leaves the prompt and output schema unchanged, so existing l1-1 checkpoints remain reusable.
+    'l1': {
+        'l1-1': '84d962a4d0ab218e59050764774a595d4b4b930125f8a608800e6c2d005c5164',
+        # l1-2 adds the joke, self-introduction, insurance and name rules (SCA-10325).
+        # SCA-10324 adds internal `Evidence.source_usable` (`exclude=True`) in models/memories.py for AI user-profile
+        # read gating; L1 prompt inputs and output schema are unchanged, so existing l1-2 checkpoints remain reusable.
+        'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
+        # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
+        # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
+        'l1-3': 'de6ad27e977725c1899f9ce74a44929f0db9d0f86b6b80d7932dfe8b34912e0b',
+    },
 }
 
 

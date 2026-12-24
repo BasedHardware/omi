@@ -133,7 +133,10 @@ Request counters also expose bounded `upstream_http_status` (common rejection/er
 long static prompt lanes use `explicit`; short or unique prompts use `implicit`
 or `off`. Existing caller opt-outs win. OpenAI-compatible routes retain
 `prompt_cache_options` and part breakpoints. Keys are additionally hashed with
-the authenticated owner at the provider boundary. BYOK does not acquire a
+the authenticated owner at the provider boundary. The optional Python
+[outline experiment](../../docs/runbooks/conversation-flex-replay.md#outline-cache-controls)
+replaces that key only for a verified public first block and removes every later
+breakpoint. The outline kill switch overrides even caller markings. BYOK does not acquire a
 Vertex cache; requests without an authenticated owner never create one.
 Provider-scoped entries override lane and prefix defaults when a provider
 fallback shares a lane ID, such as the OpenAI attempt on a desktop-Vertex lane.

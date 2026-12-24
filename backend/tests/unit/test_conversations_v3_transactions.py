@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import importlib
+import zlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -30,7 +31,7 @@ from database import conversations_v3 as store
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils import cloud_tasks
 from utils.other import storage
-from utils.conversations.v3 import bind_request_log_trace, metrics, service, summary
+from utils.conversations.v3 import bind_request_log_trace, metrics, policy, service, summary
 from utils.conversations import (
     lifecycle,
 )  # noqa: F401 -- the commit path's import graph is paid at collection, not in a test's CPU budget
@@ -79,6 +80,62 @@ def speaker_evidence_import():
     # Hydration's real lazy dependency is setup work; import failures still
     # fail this suite and its cost stays inside the whole-file wall limit.
     return importlib.import_module('utils.speakers.evidence')
+
+
+def test_end_record_cannot_publish_notes_or_claim_completion_without_stored_speech(strict, monkeypatch):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_process_pending': True,
+        policy.END_RECORD: True,
+        'transcript_segments': [],
+    }
+    strict.rows[path] = row.copy()
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert not summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    with pytest.raises(service.Conflict, match='summary_transcript_pending'):
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Draft notes'}, AT, firestore_client=strict)
+    assert not lifecycle.complete(uid, cid)
+    assert strict.rows[path] == row
+
+
+@pytest.mark.parametrize('writer', ['on_open', 'completion'])
+def test_stored_speech_repairs_a_stale_end_record(strict, monkeypatch, writer):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_unlocked': True,
+        'v3_process_pending': True,
+        'v3_process_retry_after': AT + timedelta(hours=1),
+        policy.END_RECORD: True,
+        'transcript_segments': [{'text': 'Stored speech'}],
+    }
+    blob = zlib.compress(b'[{"text": "Stored speech"}]')
+    strict.rows[path] = {**row, 'transcript_segments': blob, 'transcript_segments_compressed': True}
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, firestore_client=strict)
+    assert writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    if writer == 'on_open':
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Notes on stored speech'}, AT, firestore_client=strict)
+    else:
+        assert lifecycle.complete(uid, cid)
+    assert strict.rows[path]['status'] == 'completed'
+    assert strict.rows[path][policy.END_RECORD] is False
+    assert strict.rows[path]['transcript_segments'] == blob
 
 
 def test_two_workers_get_one_lease(strict):
@@ -1667,8 +1724,9 @@ def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_preempted_notes_pass_refunds_only_its_attempt(strict, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from utils.conversations.v3 import models
+
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: True)  # a bounded Cloud Tasks pass (outline Flex on)
 
     uid, cid = 'synthetic', 'conversation'
     key = 'summary-' + cid
@@ -1710,6 +1768,49 @@ async def test_notes_drain_reloads_foreground_coverage_after_acquiring_lease(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('flex', [False, True])
+async def test_historical_append_before_outline_attempt_stops_both_routes(strict, monkeypatch, flex):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    # The builder saw an ordinary recording. Its tier changed before the paid attempt.
+    group = {'lines': [{'conversation_id': 'r'}] * 3, 'finished': True, 'manual_end': False, 'end': AT}
+    strict.rows[R] = {'recording': True, 'processing_tier': 'historical'}
+    read = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', read)
+    model = Mock(side_effect=AssertionError('standard model'))
+    monkeypatch.setattr(service.models, 'outline', model)
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(service, 'outline_cache_prefix_enabled', lambda: False)
+
+    async def background(*args, claim):
+        await claim()
+        pytest.fail('flex model')
+
+    monkeypatch.setattr(service.models, 'background_outline', background)
+    with pytest.raises(store.Conflict, match='source_changed'):
+        await service._derive_outline(
+            uid,
+            key,
+            token,
+            group,
+            [],
+            'fp',
+            {},
+            cohesion=False,
+            silence_gap=timedelta(minutes=5),
+            preview_key=None,
+            flex_owner_deadline=service.time.monotonic() + 120 if flex else None,
+        )
+    read.assert_called_once()
+    assert [ref.path for ref in read.call_args.args[0]] == [R]
+    assert read.call_args.kwargs['field_paths'] == ['processing_tier']
+    assert read.call_args.kwargs['transaction'] is not None
+    assert not strict.transactions[-1].has_written
+    model.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(strict, monkeypatch):
     from utils.conversations.v3 import models
 
@@ -1730,6 +1831,7 @@ async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(stri
         async def ainvoke(self, *_args, **_kwargs):
             calls.append('dispatch')
 
+    monkeypatch.setenv('OMI_OUTLINE_CACHE_PREFIX', 'off')  # a bare group: keep the legacy prompt path
     monkeypatch.setattr(leases, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(store, 'outline_attempt', promote_after_claim)
     monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)
@@ -1871,3 +1973,80 @@ def test_projection_stamps_only_rows_it_moves_onto_completed(strict, prior, live
     store.commit_projection('synthetic', token, {}, existing, [row], [], firestore_client=strict)
     written = strict.rows[cid_path]['terminal_family_at']
     assert written == AT if prior == 'completed' else written != AT
+
+
+def test_projection_cannot_absorb_a_card_with_an_original(strict, monkeypatch):
+    from config.record_wal_duplicate import PROJECTED_ORIGINAL_IDS_FIELD
+
+    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *a, **kw: False)
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    existing, recordings, claims = {}, {}, {}
+    for index, cid in enumerate(('older', 'later')):
+        rid = f'r{index}'
+        span = dict(start=AT + timedelta(seconds=10 * index), end=AT + timedelta(seconds=10 * (index + 1)))
+        claims[rid] = [span]
+        strict.rows[_row(rid)] = dict(recording=True, claims=[dict(span, conversation_id=cid)], v3_pending=True)
+        recordings[rid] = dict(strict.rows[_row(rid)], id=rid, _v3_revision=1)
+        strict.rows[_row(cid)] = dict(id=cid, status='completed', v3_derived=True, v3_recording_ids=[rid])
+        existing[cid] = dict(strict.rows[_row(cid)], _v3_revision=1)
+    survivor = dict(
+        existing['older'],
+        started_at=AT,
+        finished_at=AT + timedelta(seconds=20),
+        v3_recording_ids=list(recordings),
+        _v3_absorbed=['later'],
+        _v3_claims=claims,
+    )
+    strict.rows[_row('later')][PROJECTED_ORIGINAL_IDS_FIELD] = ['bp_wh_' + 'a' * 64]
+    with pytest.raises(store.Conflict, match='source_changed'):
+        store.commit_projection('synthetic', token, recordings, existing, [survivor], [], firestore_client=strict)
+    assert not strict.rows[_row('later')].get('deleted')
+    assert strict.rows[_row('r1')]['claims'][0]['conversation_id'] == 'later'
+
+
+@pytest.mark.parametrize('change', ['same', 'lost_piece', 'reassigned', 'new_claim'])
+def test_same_card_projection_preserves_original_playback(strict, change):
+    from config.record_wal_duplicate import ORIGINAL_FIELD, ORIGINAL_IDS_FIELD, PROJECTED_ORIGINAL_IDS_FIELD
+    from database.record_wal_handoff import published_ids
+
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    end = AT + timedelta(seconds=10)
+    job = 'bp_wh_' + 'a' * 64
+    claim = dict(conversation_id='c', start=AT, end=end)
+    row = dict(
+        id='c',
+        status='completed',
+        started_at=AT,
+        finished_at=end,
+        v3_derived=True,
+        v3_recording_ids=['r'],
+        recording_pieces=[dict(recording_id='r')],
+    )
+    strict.rows[R] = dict(
+        recording=True, claims=[claim], v3_pending=True, **{ORIGINAL_FIELD: 1, ORIGINAL_IDS_FIELD: [job]}
+    )
+    strict.rows[_row('c')] = {**row, PROJECTED_ORIGINAL_IDS_FIELD: [job]}
+    existing = {'c': dict(strict.rows[_row('c')], _v3_revision=1)}
+    source = dict(strict.rows[R], id='r', _v3_revision=1)
+    planned = dict(row, structured={'title': 'Revised'})
+    rows = [planned]
+    if change == 'lost_piece':
+        planned['recording_pieces'] = []
+    elif change == 'reassigned':
+        planned['v3_recording_ids'] = []
+    elif change == 'new_claim':
+        rows.append(dict(row, id='other'))
+
+    def commit():
+        store.commit_projection('synthetic', token, {'r': source}, existing, rows, [], firestore_client=strict)
+
+    if change == 'same':
+        commit()
+        assert strict.rows[_row('c')]['structured']['title'] == 'Revised'
+        assert strict.rows[R]['v3_pending'] is False
+    else:
+        with pytest.raises(store.Conflict, match='source_changed'):
+            commit()
+        assert _row('other') not in strict.rows
+    assert published_ids(strict.rows[_row('c')]) == [job]
+    assert strict.rows[R]['claims'] == [claim]

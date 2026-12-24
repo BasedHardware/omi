@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-live-drift-never-removed-by-upgrade",
+  "family": "state-single-owner",
+  "violated_contract": "A controller that reconciles a provider object from a stored snapshot can only remove a field its snapshot recorded. A field written to the live object outside the release (a rollout undo, a manual edit, a restored cluster) survives every later apply, so the apply carries the stale field next to the declared one and the provider rejects the whole object. The declaration is correct, the release is stuck, and every retry fails the same way: on 2026-12-17 the dev backend-listen Deployment kept a tcpSocket readiness probe after its drain change, and every upgrade was refused with 'may not specify more than 1 handler type'.",
+  "canonical_prevention": "Before an apply that can change the field, reconcile the fields whose stale copy makes the object invalid from the current render, instead of assuming the stored snapshot describes the live object. Match the workload by name, patch only the drifted field, and send the removal and the replacement as one atomic patch.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_reconcile_listen_probe.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/",
+    ".github/workflows/",
+    "backend/charts/"
+  ],
+  "status": "open"
+}

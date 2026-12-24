@@ -203,10 +203,11 @@ func serveCase(t *testing.T, c corpusCase) corpusReply {
 	store := New(metered, crypt.New(corpusSecret)).WithList(ListConfig{
 		Cursor: pagecursor.New([]byte(corpusSecret), time.Hour), CursorEnabled: corpusCursorLever(c.Given.Env),
 		MaxDocuments: corpusMaxDocuments(c.Given.Env), ReadBudget: corpusReadBudget(c.Given.Env), Home: home, Zones: rowfacts.NewZoneCache(16),
-		LiveRecapCohort: c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
-		LiveRecapSet:    hasKey(c.Given.Env, "CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
-		LeanSkip:        !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(c.Given.Env["OMI_LIST_LEAN_SKIP_ENABLED"]))),
-		Redis:           homemode.RedisExists(rc), Caches: homemode.NewCaches(),
+		LiveRecapCohort:  c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
+		LiveRecapSet:     hasKey(c.Given.Env, "CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
+		LeanSkip:         !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(c.Given.Env["OMI_LIST_LEAN_SKIP_ENABLED"]))),
+		IndexedListReads: slices.Contains([]string{"1", "true", "on", "yes"}, strings.ToLower(strings.TrimSpace(c.Given.Env["OMI_INDEXED_LIST_READS_ENABLED"]))),
+		Redis:            homemode.RedisExists(rc), Caches: homemode.NewCaches(),
 		Env: func(key string) (string, bool) {
 			value, set := c.Given.Env[key]
 			return value, set

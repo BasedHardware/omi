@@ -62,7 +62,7 @@ const _allowanceEvent = 'Allowance Block Shown';
 const _heldAudioEventProperties = {'current_plan': 'basic', 'reason': 'plan_allowance_exhausted'};
 final _boundary = GlobalKey();
 
-/// Dec 2, 2026, 9:00 UTC: this month's over-limit audio processes free after Jan 1.
+/// Dec 2, 2026, 9:00 UTC: over-limit audio waits until minutes or a plan process it.
 final _now = DateTime.utc(2026, 12, 2, 9);
 
 class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {

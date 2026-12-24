@@ -58,8 +58,11 @@ func decodeRows(t *testing.T, c oracleCase) []readmodel.Served {
 }
 
 func run(c oracleCase, rows []readmodel.Served) (json.RawMessage, error) {
-	if c.Kind == "list" {
+	switch c.Kind {
+	case "list":
 		return EncodeList(rows)
+	case "compact-list":
+		return EncodeCompactList(rows)
 	}
 	return Encode(rows[0])
 }

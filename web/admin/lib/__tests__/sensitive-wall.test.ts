@@ -54,6 +54,7 @@ const SENTINEL: Record<SensitiveFieldClass["id"], string> = {
   financial: "FINANCIAL-SENTINEL",
   credentials: "CREDENTIAL-SENTINEL",
   "user-content": "USER-CONTENT-SENTINEL",
+  "user-conversation-content": "USER-CONVERSATION-SENTINEL",
 };
 
 /** An object carrying every classified field of every class, plus prefix matches. */
@@ -156,6 +157,15 @@ function seedEverything() {
     email: "nouser@example.com",
     accessRole: "deputy",
     scopeOverrides: { deny: ["users:read"] },
+  });
+  state.db.table("adminData").set("no-user-content", {
+    email: "nocontent@example.com",
+    accessRole: "deputy",
+    scopeOverrides: { deny: ["users:content:read"] },
+  });
+  state.db.table("adminData").set("support", {
+    email: "support@example.com",
+    accessRole: "support",
   });
   state.db.table("adminData").set("owner", { owner: true });
 
@@ -306,6 +316,7 @@ describe("the sensitive field wall over every scoped GET handler", () => {
   it.each([
     ["financial", "member", "finance:read"],
     ["user-content", "no-user-data", "users:read"],
+    ["user-conversation-content", "no-user-content", "users:content:read"],
   ] as const)(
     "leaks no %s field to a member who holds every scope except %s",
     async (classId, uid) => {
@@ -436,37 +447,69 @@ describe("the sensitive field wall over every scoped GET handler", () => {
     });
   });
 
-  it("samples chat-lab questions only for callers who hold users:read", async () => {
+  it("samples chat-lab questions only for callers who hold users:content:read", async () => {
     const questions = route("GET /api/omi/chat-lab/questions");
     const bodyOf = async (uid: string) =>
       JSON.stringify(await (await call(questions, uid)).json());
 
-    // content:read without users:read: curated questions only — no sampled
-    // user message appears anywhere in the response.
-    const withoutUserData = await bodyOf("no-user-data");
-    expect(withoutUserData).toContain(CURATED_QUESTION);
-    expect(withoutUserData).not.toContain(SAMPLED_QUESTION);
-    expect(JSON.parse(withoutUserData)).toMatchObject({
-      questions: [{ text: CURATED_QUESTION }],
-    });
+    // content:read without users:content:read (a deputy denied it, and
+    // support, which holds users:read): curated questions only — no
+    // sampled user message appears anywhere in the response.
+    for (const uid of ["no-user-content", "support"]) {
+      const withoutContent = await bodyOf(uid);
+      expect(withoutContent, uid).toContain(CURATED_QUESTION);
+      expect(withoutContent, uid).not.toContain(SAMPLED_QUESTION);
+      expect(JSON.parse(withoutContent), uid).toMatchObject({
+        questions: [{ text: CURATED_QUESTION }],
+      });
+    }
 
-    // users:read (support) still sees the sampled questions.
+    // users:content:read still sees the sampled questions.
     const member = JSON.parse(await bodyOf("member"));
     const texts = JSON.stringify(member);
     expect(texts).toContain(SAMPLED_QUESTION);
   });
 
-  it("serves no sampled chat-lab questions without users:read even when none are curated", async () => {
+  it("follows an existing users:read denial to conversation content", async () => {
+    // "no-user-data" is a deputy with deny: ["users:read"] and nothing else:
+    // it must lose users:content:read with it.
+    const questions = route("GET /api/omi/chat-lab/questions");
+    const sampled = JSON.stringify(
+      await (await call(questions, "no-user-data")).json()
+    );
+    expect(sampled).toContain(CURATED_QUESTION);
+    expect(sampled).not.toContain(SAMPLED_QUESTION);
+
+    const notifications = route(
+      "GET /api/omi/notifications/user-notifications"
+    );
+    expect((await call(notifications, "no-user-data")).status).toBe(403);
+  });
+
+  it("denies conversation content alone while keeping users:read", async () => {
+    // "no-user-content" is a deputy with deny: ["users:content:read"].
+    const notifications = route(
+      "GET /api/omi/notifications/user-notifications"
+    );
+    expect((await call(notifications, "no-user-content")).status).toBe(403);
+
+    const csat = route("GET /api/omi/csat/stats");
+    const comments = (await (await call(csat, "no-user-content")).json())
+      .comments;
+    expect(comments[0]).toMatchObject({ comment: "USER-CONTENT-SENTINEL" });
+  });
+
+  it("serves no sampled chat-lab questions without users:content:read even when none are curated", async () => {
     // With no curated questions the route would fold sampled user messages
     // into `questions` under `text` — a field name too generic for the
     // wall — so the sampling itself must not run for a content-only caller.
     state.db.table("admin/chat_lab/questions").delete("c1");
     const questions = route("GET /api/omi/chat-lab/questions");
 
-    const withoutUserData = await (
-      await call(questions, "no-user-data")
+    const withoutContent = await (
+      await call(questions, "no-user-content")
     ).json();
-    expect(withoutUserData.questions).toEqual([]);
+    expect(withoutContent.questions).toEqual([]);
 
     const member = await (await call(questions, "member")).json();
     expect(JSON.stringify(member.questions)).toContain(SAMPLED_QUESTION);

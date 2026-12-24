@@ -139,7 +139,6 @@ MONITORING_CONTRACT_SOURCES = (
     'backend/charts/pusher/',
     'backend/charts/vad/',
     'backend/charts/diarizer/',
-    'backend/charts/nllb-translation/',
     'backend/charts/batch-pipeline-worker/',
     'backend/scripts/alert_backtest.py',
     'backend/charts/monitoring/metric-inventory.prod.json',
@@ -326,6 +325,10 @@ LIFECYCLE_INVARIANT_TESTS = (
     'tests/unit/test_lifecycle_invariants.py',
 )
 LIFECYCLE_SOURCE_REGRESSION_TESTS = {
+    # Area and workflow mappings already cover these sources, so their import
+    # dependents are not consulted. Keep these queue regressions additive.
+    'backend/utils/batch_pipeline/pump.py': ('tests/unit/test_batch_read_origin_thread_hops.py',),
+    'backend/utils/conversations/search.py': ('tests/unit/test_paid_user_conversation_unlock_recovery.py',),
     'backend/utils/batch_pipeline/scheduler.py': ('tests/unit/test_batch_pipeline_scheduler.py',),
     'backend/utils/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),
     'backend/database/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),
@@ -965,6 +968,8 @@ def tests_for_changed_paths(
         selected.update(test for test in CENSUS_EXPORT_TESTS if test in all_tests)
     if any(path.startswith(BATCH_STAGE_ENV_RATCHET_PREFIXES) for path in changed_paths):
         selected.update(test for test in BATCH_STAGE_ENV_RATCHET_TESTS if test in all_tests)
+    if 'backend/database/batch_pipeline_quarantine_recovery.py' in changed_paths:
+        selected.update(test for test in all_tests if test == 'tests/unit/test_hot_path_cost_budget.py')
     if any(path.startswith(FLAG_BUDGET_PREFIXES) for path in changed_paths):
         selected.update(test for test in FLAG_BUDGET_TESTS if test in all_tests)
     if any(path.startswith(GO_RUNTIME_CONTRACT_PREFIXES) for path in changed_paths):

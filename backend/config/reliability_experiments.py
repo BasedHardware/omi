@@ -58,6 +58,7 @@ PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
+PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -404,6 +405,13 @@ EXPERIMENTS = {
         'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
         'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
         'unparks history, appends or v3 recordings.'
+    ),
+    PARAKEET_PHRASE_BOOST_FLAG_KEY: (
+        'Batch GPU Parakeet phrase boosting per owner (SCA-9157; utils/batch_pipeline/admission_vocabulary.py). A worker '
+        'with BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED armed asks /authorize-compute for vocabularies; an owner '
+        'the rule admits gets up to 100 of their explicit, learned and People spellings (about 3 document reads per '
+        '15 minutes fleet-wide) and that owner\'s windows decode boosted. Off, the owner gets the empty entry with no '
+        'read, so the worker forgets any phrases it held and decodes that owner exactly as before.'
     ),
 }
 

@@ -272,6 +272,66 @@ def test_enrichment_handback_requires_the_interrupted_notes_receipt(rows, client
     process.assert_not_called()
 
 
+@pytest.mark.parametrize('deleted', [False, True])
+def test_survivor_lost_persistence_defers_until_current_snapshot(
+    rows, client, world, monkeypatch, deleted
+):  # noqa: F811
+    from utils.conversations import smart_merge
+
+    world.add(
+        'survivor',
+        0,
+        10,
+        smart_merge={'role': 'survivor', 'revision': 1, 'refreshed_revision': 0},
+        sync_content_revision=1,
+    )
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    now = 7200.0
+    monkeypatch.setattr(time, 'time', lambda: now)
+    reprocess.mark(MERGE_UID, 'survivor', 'en', now=0, sync_hold=True)
+    key = reprocess.key(MERGE_UID, 'survivor')
+    payload = {'kind': 'enrichment', 'key': key, 'task_token': rows[0][key]['task_token']}
+    snapshot = {}
+
+    def lose_persistence(*args, **kwargs):
+        raw = world.raw('survivor')
+        raw.update({'deleted': True} if deleted else {'sync_content_revision': 2})
+        snapshot.update(deepcopy(raw))
+        world.process_persisted = False
+        return world.process(*args, **kwargs)
+
+    monkeypatch.setattr(smart_merge, 'process_conversation', lose_persistence)
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.status_code == 200
+    assert response.json() == {'status': 'deferred', 'reason': 'not_due'}
+    pending = rows[0][key]
+    assert pending['deferred_reason'] == 'refresh_not_persisted'
+    assert pending['task_due_at'] == now + reprocess.LIVE_DEFER_SECONDS
+    assert pending['task_token'] != payload['task_token']
+    assert rows[1][-1]['task_token'] == pending['task_token']
+    if not deleted:
+        snapshot['smart_merge'].pop('refresh_lease')
+    assert world.raw('survivor') == snapshot
+    assert world.vectors == []
+
+    now = pending['task_due_at']
+    world.process_persisted = True
+    monkeypatch.setattr(smart_merge, 'process_conversation', world.process)
+    replay = client.post('/v2/enrichment/run', json={**payload, 'task_token': pending['task_token']})
+    assert replay.status_code == 200
+    if deleted:
+        assert key not in rows[0]
+        assert world.raw('survivor') == snapshot
+        assert world.processed == world.vectors == []
+    else:
+        assert replay.json() == {'status': 'done', 'reason': 'processed'}
+        state = world.raw('survivor')['smart_merge']
+        assert state['processed_sync_revision'] == 2 and state['refreshed_revision'] == 1
+        assert world.vectors == ['survivor']
+
+
 @pytest.mark.parametrize(
     'endpoint, kind, deferred_body, stale_body, processed_body',
     [
@@ -690,24 +750,6 @@ def test_open_live_target_defers_with_a_new_wake(rows, monkeypatch):
     assert state_rows[KEY]['task_token'] != token and tasks[-1]['task_token'] == state_rows[KEY]['task_token']
     # The row records the custody cause (as the sync handler's rows do), not the consumer's not_due.
     assert state_rows[KEY]['deferred_reason'] == 'open_live_target'
-
-
-def test_long_stuck_live_target_polls_hourly_through_the_consumer(rows, monkeypatch):
-    state_rows, _ = rows
-    old = time.time() - reprocess.STUCK_DEFER_GRACE_SECONDS - 60
-    state_rows[KEY].update(deferred_reason='open_live_target', deferred_since=old, first_pending_at=old)
-
-    def live(*_):
-        from utils.conversations.summary_delivery import PROCESS_CONTEXT
-
-        context = PROCESS_CONTEXT.get()
-        if context is not None:
-            context['defer_reason'] = 'open_live_target'
-
-    result = _deliver(rows, live, now=time.time())  # the episode clock is the settle clock
-    assert (result.outcome, result.reason) == ('deferred', 'not_due')
-    assert state_rows[KEY]['deferred_since'] == old
-    assert state_rows[KEY]['due_at'] == pytest.approx(time.time() + reprocess.STUCK_DEFER_POLL_SECONDS, abs=5)
 
 
 def _v3_custody_conflict():

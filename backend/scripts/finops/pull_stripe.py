@@ -78,6 +78,13 @@ TRIAL_COHORT_LOOKBACK_DAYS = 60
 TRIAL_FOLLOW_UP_DAYS = 7
 TRIAL_CREATION_LOOKBACK_DAYS = 120
 TRIAL_DAYS_PER_MONTH = 30.44
+# Profit basis 2026-12-18.1 (David Zhang 2026-12-18; omi-workspace infra/finops/margin/prepaid_basis.py
+# is the reference): prepaid terms are revenue and trial conversion is organic.
+# Stripe coupon ids of the Shopify prepaid year (config/prepaid_year.py COUPON_IDS).
+SHOPIFY_YEAR_COUPONS = frozenset({"omi_shopify_pro_year_20261102"})
+# A term paid in the shop or a Support prepaid-term restoration (utils/cancel_grace.py rule 3).
+PREPAID_MARKERS = ("shopify_order", "prepaid_days")
+PREPAID_CODE_MARKER = "prepaid_code_redemption"  # config/prepaid_code_redeem.py SUBSCRIPTION_MARKER
 # A subscription fee is recognized over the billing period its charge paid for
 # (David 2026-12-04: the same basis as MRR, so an annual plan's upfront fee is
 # not booked against one day of revenue). An annual period that started up to a
@@ -703,6 +710,121 @@ def subscription_usd_monthly(sub: dict) -> float:
     return total
 
 
+def _ts(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _discount_dicts(sub: dict) -> list[dict]:
+    """Expanded discounts (``discount`` and ``discounts``); a bare id names no coupon."""
+    return [d for d in [sub.get("discount"), *(sub.get("discounts") or [])] if isinstance(d, dict)]
+
+
+def _coupon_of(discount: dict) -> dict:
+    coupon = discount.get("coupon") or (discount.get("source") or {}).get("coupon")
+    return coupon if isinstance(coupon, dict) else {"id": coupon}
+
+
+def subscription_class(sub: dict) -> str:
+    """`prepaid_term`, `shopify_year`, `full_coupon` or `organic` (profit basis 2026-12-18.1)."""
+    meta = sub.get("metadata") or {}
+    if meta.get(PREPAID_CODE_MARKER) == "1" or any(str(meta.get(k) or "").strip() for k in PREPAID_MARKERS):
+        return "prepaid_term"
+    discounts = _discount_dicts(sub)
+    if any(_coupon_of(d).get("id") in SHOPIFY_YEAR_COUPONS for d in discounts):
+        return "shopify_year"
+    items = (sub.get("items") or {}).get("data") or []
+    for d in discounts:
+        coupon = _coupon_of(d)
+        if (coupon.get("percent_off") or 0) >= 100:
+            return "full_coupon"
+        if coupon.get("amount_off"):
+            currency = (coupon.get("currency") or "usd").lower()
+            owed = sum(
+                (it.get("price") or {}).get("unit_amount") or 0
+                for it in items
+                if ((it.get("price") or {}).get("currency") or "usd").lower() == currency
+            )
+            if owed and coupon["amount_off"] >= owed:
+                return "full_coupon"
+    return "organic"
+
+
+def prepaid_term(sub: dict, book_paying: bool = False) -> dict | None:
+    """The prepaid term recognized as revenue at list price over its days, or None.
+
+    A `prepaid_days` trial is the term (its last `prepaid_days` days); another marked trial is its
+    trial window; a marked term with no trial (a prepaid code: 100%-off discount and `cancel_at`)
+    runs from its start for `prepaid_days`, else to `cancel_at`; a Shopify year code is its
+    discount's start..end. `book_paying`: the same snapshot's book counts it as paying, so its trial
+    window is never also recognized (the trial credit's point-in-time rule). Stops at `ended_at` or an
+    earlier `cancel_at`, never `canceled_at` (set at creation on scheduled no-card grants). USD only.
+    """
+    if (sub.get("metadata") or {}).get("app_id") or sub.get("status") in ("incomplete", "incomplete_expired"):
+        return None
+    kind = subscription_class(sub)
+    if kind not in ("prepaid_term", "shopify_year"):
+        return None
+    ts, te = _ts(sub.get("trial_start")), _ts(sub.get("trial_end"))
+    trial = (ts, te) if ts and te and te > ts else None
+    if kind == "prepaid_term":
+        try:
+            days = max(0, int(str((sub.get("metadata") or {}).get("prepaid_days") or "").strip()))
+        except ValueError:
+            days = 0
+        if trial:
+            start, end = trial
+            if days:
+                start = max(start, end - days * 86400)
+        else:
+            start = _ts(sub.get("start_date")) or _ts(sub.get("created"))
+            end = (start + days * 86400) if start and days else _ts(sub.get("cancel_at"))
+            if not start or not end:
+                return None
+    else:
+        windows = [
+            (_ts(d.get("start")), _ts(d.get("end")))
+            for d in _discount_dicts(sub)
+            if _coupon_of(d).get("id") in SHOPIFY_YEAR_COUPONS
+        ]
+        windows = [(a, b) for a, b in windows if a and b and b > a]
+        if not windows:
+            return None
+        start, end = max(windows, key=lambda w: w[1])
+    for stop in (_ts(sub.get("ended_at")), _ts(sub.get("cancel_at"))):
+        if stop and stop < end:
+            end = stop
+    usd_list = sum(
+        monthly_amount(it["price"], it.get("quantity") or 1)
+        for it in (sub.get("items") or {}).get("data") or []
+        if ((it.get("price") or {}).get("currency") or "usd").lower() == "usd"
+    )
+    if end <= start or usd_list <= 0:
+        return None
+    return {
+        "customer": str(sub.get("customer") or sub.get("id")),
+        "start": start,
+        "end": end,
+        "usd_day": usd_list / TRIAL_DAYS_PER_MONTH,
+        "trial": None if book_paying else trial,
+        # The cash book carries it at $0 outside a trial only when its coupon makes it $0 there.
+        "book_zero": subscription_usd_monthly(sub) <= 0,
+    }
+
+
+def prepaid_revenue_day(terms: list[dict], day_end: int) -> float:
+    """Prepaid-term revenue $/day at `day_end`: inside the term and carried at $0 by the cash book
+    (trialing, or its 100%-off coupon); one customer once (the largest term)."""
+    by_customer: dict[str, float] = {}
+    for t in terms:
+        if not t["start"] <= day_end < t["end"]:
+            continue
+        trial = t["trial"]
+        if not ((trial and trial[0] <= day_end < trial[1]) or t["book_zero"]):
+            continue
+        by_customer[t["customer"]] = max(by_customer.get(t["customer"], 0.0), t["usd_day"])
+    return sum(by_customer.values())
+
+
 def compute_trial_conversion_daily(
     subscriptions: list[dict],
     paid_invoices: list[dict],
@@ -778,8 +900,16 @@ def compute_trial_conversion_daily(
                 subscription_interval(s),
                 subscription_usd_monthly(s),
                 exclude_paying_book and counted(s) and s["status"] != "trialing",
+                subscription_class(s) == "organic",
             )
         )
+    terms = [
+        t
+        for t in (
+            prepaid_term(s, exclude_paying_book and counted(s) and s.get("status") != "trialing") for s in subscriptions
+        )
+        if t
+    ]
 
     rows = []
     day = start_day
@@ -794,8 +924,13 @@ def compute_trial_conversion_daily(
         long_trialing = 0
         cohort_counts = {"month": 0, "year": 0, "other": 0}
         conv_counts = {"month": 0, "year": 0, "other": 0}
+        # Profit basis 2026-12-18.1: the organic subset (no prepaid, Shopify-coupon or 100%-off).
+        org_counts = {"month": 0, "year": 0, "other": 0}
+        org_mrr = {"month": 0.0, "year": 0.0, "other": 0.0}
+        org_cohort = {"month": 0, "year": 0, "other": 0}
+        org_conv = {"month": 0, "year": 0, "other": 0}
 
-        for sub_id, created, ts, te, canceled_at, ended_at, interval, usd_mrr, in_book_mrr in parsed:
+        for sub_id, created, ts, te, canceled_at, ended_at, interval, usd_mrr, in_book_mrr, organic in parsed:
             is_standard = (te - ts) <= max_std_sec
 
             # 1. Active trial at end of UTC day D (not yet canceled/ended), and not already
@@ -805,6 +940,9 @@ def compute_trial_conversion_daily(
                     if is_standard:
                         std_counts[interval] += 1
                         std_mrr[interval] += usd_mrr
+                        if organic:
+                            org_counts[interval] += 1
+                            org_mrr[interval] += usd_mrr
                     else:
                         long_trialing += 1
 
@@ -812,8 +950,13 @@ def compute_trial_conversion_daily(
             if is_standard and creation_lo <= created <= day_end and cohort_lo <= te <= cohort_hi:
                 cohort_counts[interval] += 1
                 paid_times = paid_by_sub.get(sub_id)
-                if paid_times and any(te < pt <= te + follow_up_sec and pt <= day_end for pt in paid_times):
-                    conv_counts[interval] += 1
+                converted = bool(paid_times) and any(
+                    te < pt <= te + follow_up_sec and pt <= day_end for pt in paid_times
+                )
+                conv_counts[interval] += converted
+                if organic:
+                    org_cohort[interval] += 1
+                    org_conv[interval] += converted
 
         cohort_total = sum(cohort_counts.values())
         cohort_conv = sum(conv_counts.values())
@@ -831,6 +974,20 @@ def compute_trial_conversion_daily(
                 std_mrr["month"] * rate_month + std_mrr["year"] * rate_year + std_mrr["other"] * blended_cohort
             )
             credit_day = expected_mrr_usd / TRIAL_DAYS_PER_MONTH
+            org_total = sum(org_cohort.values())
+            org_blended = (sum(org_conv.values()) / org_total) if org_total else None
+            if org_blended is not None:
+                org_month = (org_conv["month"] / org_cohort["month"]) if org_cohort["month"] else org_blended
+                org_year = (org_conv["year"] / org_cohort["year"]) if org_cohort["year"] else org_blended
+                org_std = sum(org_counts.values())
+                org_rate = (
+                    ((org_counts["month"] * org_month + org_counts["year"] * org_year) / org_std)
+                    if org_std
+                    else org_blended
+                )
+                org_credit = (
+                    org_mrr["month"] * org_month + org_mrr["year"] * org_year + org_mrr["other"] * org_blended
+                ) / TRIAL_DAYS_PER_MONTH
             rows.append(
                 {
                     "date": day.isoformat(),
@@ -846,6 +1003,13 @@ def compute_trial_conversion_daily(
                     "trial_credit_usd_day": round(credit_day, 4),
                     "cohort_trials": cohort_total,
                     "cohort_converted": cohort_conv,
+                    # Profit basis 2026-12-18.1. The delta is organic credit minus this run's credit,
+                    # so the view adds only the cohort change to the published credit.
+                    "prepaid_revenue_usd_day": round(prepaid_revenue_day(terms, day_end), 4),
+                    "trial_credit_organic_delta_usd_day": (
+                        round(org_credit - credit_day, 4) if org_blended is not None else None
+                    ),
+                    "trial_conversion_rate_organic": round(org_rate, 6) if org_blended is not None else None,
                 }
             )
         day += dt.timedelta(days=1)
@@ -946,7 +1110,7 @@ def pull_trial_conversion(
     if rows:
         last = rows[-1]
         sys.stderr.write(
-            "Stripe trial conversion %s..%s (%d days, %d paid invoices): latest std=%d long=%d conv=%.1f%% credit=$%.2f/d\n"
+            "Stripe trial conversion %s..%s (%d days, %d paid invoices): latest std=%d long=%d blended_conv=%.1f%% credit=$%.2f/d\n"
             % (
                 rows[0]["date"],
                 last["date"],

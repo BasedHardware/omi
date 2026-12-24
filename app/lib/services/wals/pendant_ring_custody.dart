@@ -17,6 +17,7 @@ export 'package:omi/services/wals/ring_drain_policy.dart' show ringDrainRecovery
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/wals/ring_metadata.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -596,6 +597,7 @@ class PendantRingCustody with RingCustodyProgress {
         ..epoch = epoch
         ..sessionToken = token;
       _devices[deviceId] = state;
+      if (existing != null) notifyLiveChanged(deviceId);
     }
     state.batchSessionId = const Uuid().v4();
     state.connected = true;
@@ -642,6 +644,7 @@ class PendantRingCustody with RingCustodyProgress {
     }
     state.checkpoint.reportedReadSeq = info.readSeq;
     state.checkpoint.reportedWriteSeq = info.writeSeq;
+    if (state.liveEnabled) notifyLiveChanged(deviceId);
     if (ringDrainRecoveryEnabled) state.checkpoint.lastAdvancedSeq = info.readSeq;
     if (info.readSeq > state.checkpoint.durableSeq) state.checkpoint.durableSeq = info.readSeq;
 
@@ -681,20 +684,29 @@ class PendantRingCustody with RingCustodyProgress {
     if (sessionToken != null && !identical(state.sessionToken, sessionToken)) return;
     state.connected = false;
     _devices.remove(deviceId);
+    notifyLiveChanged(deviceId);
     // Disconnect is a session boundary: deferred progress reaches disk now.
     unawaited(_queueDeferred(deviceId));
   }
 
   void setLivePersistEnabled(String deviceId, int epoch, bool enabled) {
     final state = _state(deviceId, epoch);
-    state?.liveEnabled = enabled;
+    if (state == null || state.liveEnabled == enabled) return;
+    state.liveEnabled = enabled;
+    notifyLiveChanged(deviceId);
+  }
+
+  void _breakEvidence(_DeviceCustody state) {
+    if (state.evidenceBroken) return;
+    state.evidenceBroken = true;
+    notifyLiveChanged(state.checkpoint.deviceId);
   }
 
   LiveFrameObservation observeLiveFrame(String deviceId, int epoch, int packetCounter, int fragmentIndex) {
     final state = _state(deviceId, epoch);
     if (state == null || !state.liveEnabled) return null;
     final ordinal = state.ordinals.observe(packetCounter, fragmentIndex);
-    if (ordinal == null) state.evidenceBroken = true;
+    if (ordinal == null) _breakEvidence(state);
     return ordinal;
   }
 
@@ -702,7 +714,7 @@ class PendantRingCustody with RingCustodyProgress {
     final state = _state(deviceId, epoch);
     if (state == null || !state.liveEnabled || state.incarnationInvalid || state.evidenceBroken) return;
     if (state.checkpoint.ringId != mark.ringId) {
-      state.evidenceBroken = true;
+      _breakEvidence(state);
       return;
     }
     if (mark.ringSeq > state.checkpoint.reportedWriteSeq) {
@@ -733,7 +745,7 @@ class PendantRingCustody with RingCustodyProgress {
       }
     }
     if (boundary == null) {
-      state.evidenceBroken = true;
+      _breakEvidence(state);
       return;
     }
     if (WalSourcePositions.enabled && state.marks.isNotEmpty) {
@@ -1343,6 +1355,20 @@ class PendantRingCustody with RingCustodyProgress {
     return info.readSeq >= state.liveAnchorSeq! && liveMarksReach(deviceId, epoch, info.writeSeq);
   }
 
+  /// The latest INFO and marks agree that there is no older or unmarked audio.
+  /// A new INFO ahead of the last mark immediately makes this false.
+  bool liveTailOnly(String deviceId) {
+    final state = _devices[deviceId];
+    if (state == null ||
+        !state.connected ||
+        state.checkpoint.ringId == null ||
+        state.sourceInfo?.ringId != state.checkpoint.ringId) return false;
+    final anchor = liveProofStartSeq(deviceId, state.epoch);
+    return anchor != null &&
+        state.checkpoint.reportedReadSeq >= anchor &&
+        liveMarksReach(deviceId, state.epoch, state.checkpoint.reportedWriteSeq);
+  }
+
   /// Whether native locked-park may intercept live BLE frames without risking
   /// ring overwrite of unproven unread audio (`INV-CAP-1`).
   ///
@@ -1381,7 +1407,7 @@ class PendantRingCustody with RingCustodyProgress {
     final state = _state(deviceId, epoch);
     if (state == null) return;
     state.liveEnabled = false;
-    state.evidenceBroken = true;
+    _breakEvidence(state);
     state.incarnationInvalid = true;
     state.durableLiveChunks.clear();
     state.marks.clear();
@@ -1422,6 +1448,7 @@ class PendantRingCustody with RingCustodyProgress {
       ncp.reportedReadSeq = info.readSeq;
       ncp.reportedWriteSeq = info.writeSeq;
       ncp.durableSeq = info.readSeq;
+      notifyLiveChanged(deviceId);
       unawaited(
         _persist(ncp).catchError((e) {
           Logger.debug('PendantRingCustody: reincarnation persist failed for $deviceId: $e');
@@ -1448,7 +1475,7 @@ class PendantRingCustody with RingCustodyProgress {
         final prev = state.marks[i - 1];
         final cur = state.marks[i];
         if (cur.ringSeq <= prev.ringSeq || cur.ordinalBoundary <= prev.ordinalBoundary) {
-          state.evidenceBroken = true;
+          _breakEvidence(state);
           break;
         }
         final already = cur.ringSeq <= state.checkpoint.reportedReadSeq ||
@@ -1707,8 +1734,15 @@ class PendantCustodyStore {
       try {
         final dir = await _directory();
         final file = File(_filePath(dir, deviceId)), stored = await loadPendantCheckpointFromSqlite(dir, deviceId);
-        if (stored == null && !await file.exists()) return;
-        final decoded = stored != null ? stored.payload : jsonDecode(await file.readAsString());
+        Object? decoded = stored?.payload;
+        if (decoded == null && await file.exists()) {
+          final legacy = await readRingMetadata(
+            file,
+            () => {'version': pendantCustodyFileVersion, ...RingCustodyCheckpoint(deviceId: deviceId).toJson()},
+          );
+          // SQLite owns import decisions, even when its read returned no row.
+          if (stored == null) decoded = legacy;
+        }
         if (decoded is! Map<String, dynamic> || decoded['version'] != pendantCustodyFileVersion) return;
         final cp = RingCustodyCheckpoint.fromJson(decoded);
         if (cp == null || cp.deviceId != deviceId) return;
@@ -1748,7 +1782,7 @@ class PendantCustodyStore {
       final target = File('${_filePath(dir, deviceId)}.downloads.$ringId');
       if (await target.exists()) {
         try {
-          final json = jsonDecode(await target.readAsString());
+          final json = await readRingMetadata(target, () => {'device': deviceId, 'ring': ringId, 'ranges': []});
           if (json is Map && json['device'] == deviceId && json['ring'] == ringId && json['ranges'] is List) {
             for (final raw in json['ranges']) {
               final range = RingRangeProof.fromJson(raw);
@@ -1757,6 +1791,7 @@ class PendantCustodyStore {
           }
         } catch (error) {
           Logger.debug('PendantCustodyStore: unreadable download receipts: $error');
+          if (update != null) rethrow;
         }
       }
       if (update == null) return;

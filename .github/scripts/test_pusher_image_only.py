@@ -821,10 +821,10 @@ class ImageOnlyTest(unittest.TestCase):
         one, two = sorted(SERVING_PODS)
 
         def target(pod, span):
-            return {"metric": {"pod": pod}, "values": [[5 + i * 15, "1"] for i in span]}
+            return {"metric": {"pod": pod}, "values": [[5 + i * 60, "1"] for i in span]}
 
-        departed = target(one, range(30))
-        replacement = target(two, range(30, 60))
+        departed = target(one, range(7))
+        replacement = target(two, range(7, 15))
         def cohort(rows, survivors):
             counters = {row["metric"]["pod"]: [t for t, _ in row["values"]] for row in rows}
             return guard.candidate_scrapes(rows, 0, {one}, survivors, counters)
@@ -832,11 +832,11 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual(cohort([departed, replacement], {two}), {one, two})
         for rows, survivors in (
             ([departed, replacement], {one, two}),
-            ([target(two, range(60))], {one, two}),
-            ([target(two, range(60)), target(one, range(59, 60))], {one, two}),
+            ([target(two, range(15))], {one, two}),
+            ([target(two, range(15)), target(one, range(14, 15))], {one, two}),
             ([replacement], {two}),
-            ([departed, target(two, range(35, 60))], {two}),
-            ([departed, target(two, range(30, 55))], {two}),
+            ([departed, target(two, range(9, 15))], {two}),
+            ([departed, target(two, range(7, 13))], {two}),
         ):
             with self.assertRaises(guard.IncompletePodTelemetry):
                 cohort(rows, survivors)
@@ -1909,19 +1909,25 @@ class ServingReceiptTest(unittest.TestCase):
 
     def test_next_source_reaches_qualification_after_readback(self):
         live, _ = self.held_reverse()
-        result = {"run_id": 102, "workflow_sha": WORKFLOW_SHA}
-        packet = packet_for("auto-promote") | {"source_sha": "f" * 40}
-        with (
-            patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
-            self.assertRaisesRegex(helper.Refused, "qualification_stop"),
-        ):
-            control.execute("auto-promote", packet, live, result, writer=object())
-        self.assertEqual(result["stage"], "verify_qualified_candidate")
-        self.assertEqual(result["hold_recovery"]["serving_image"], BASELINE)
+        for reason in ("UNCERTAIN_AFTER_WRITE", "PRODUCTION_REQUEST_GUARD_UNPROVEN", "PRODUCTION_REQUEST_GUARD_TRIP"):
+            with self.subTest(reason=reason), patch.dict(self.receipt, reason=reason):
+                result = {"run_id": 102, "workflow_sha": WORKFLOW_SHA}
+                packet = packet_for("auto-promote") | {"source_sha": "f" * 40}
+                with (
+                    patch.object(control, "check_qualification", side_effect=helper.Refused("qualification_stop")),
+                    self.assertRaisesRegex(helper.Refused, "qualification_stop"),
+                ):
+                    control.execute("auto-promote", packet, live, result, writer=object())
+                self.assertEqual(result["stage"], "verify_qualified_candidate")
+                self.assertEqual(result["hold_recovery"]["serving_image"], BASELINE)
+                self.assertEqual(result["hold_recovery"]["status"], "REVERSED")
 
     def test_auto_readback_rejects_unconfirmed_reverse_or_wrong_evidence(self):
         live, baseline = self.held_reverse()
         for obj, field, value in (
+            (self.receipt, "reason", "REFUSED_INVERSE"),
+            (self.receipt, "deployment_uid_observed", "replaced"),
+            (self.receipt, "serving_image_observed", CANDIDATE),
             (self.receipt, "reverse_patch", "unconfirmed"),
             (self.receipt, "hold_stage", "reverse_patch_failed"),
             (self.receipt, "reverse_patched_deployment_uid", "replaced"),
@@ -2289,9 +2295,10 @@ class CanaryOnlyWorkflowTest(unittest.TestCase):
         offsets = [self.job.index(name) for name in order]
         self.assertEqual(offsets, sorted(offsets))
 
-    def test_canary_inverse_runs_only_on_the_canary_only_producer(self):
+    def test_canary_inverse_runs_only_on_the_canary_only_producer_or_protected_rollback(self):
         # A regular deploy can redeploy the serving image (baseline == candidate);
-        # the inverse must not run, fail or gate that path.
+        # the inverse must not run, fail or gate an ordinary full deploy. Protected
+        # rollback is the only other admitted producer and is explicitly gated.
         for name in (
             "Stage the canary inverse helper from workflow controls",
             "Snapshot canary dependency versions before the canary starts",
@@ -2301,7 +2308,18 @@ class CanaryOnlyWorkflowTest(unittest.TestCase):
         ):
             with self.subTest(step=name):
                 condition = re.search(r"(?m)^        if: (.*)$", self.blocks[name]).group(1)
-                self.assertTrue(condition.endswith("&& inputs.pusher_canary_only"), condition)
+                self.assertTrue(
+                    condition.endswith("&& inputs.pusher_canary_only")
+                    or condition.endswith("&& (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')"),
+                    condition,
+                )
+                self.assertNotIn("|| true", condition)
+                self.assertNotIn("always()", condition)
+        # A normal full deploy has both producer flags false, so it cannot enter the inverse steps.
+        self.assertIn("PUSHER_ROLLBACK: ${{ github.event.inputs.pusher_rollback_packet != '' }}", self.job)
+        self.assertIn("CANARY_ONLY: ${{ inputs.pusher_canary_only }}", self.job)
+        # Rollback explicitly copies the preserved live ConfigMap into its isolated canary.
+        self.assertIn('|| "${PUSHER_ROLLBACK:-false}" == \'true\'', self.job)
         inverse = self.blocks["Prove the canary inverse admission at one replica"]
         self.assertIn('python3 "$PUSHER_CANARY_INVERSE"', inverse)
         self.assertNotIn("python3 .github/scripts/pusher_canary_inverse.py", self.job)

@@ -165,11 +165,31 @@ class PostHogAnalyticsAdapter
     for (final key in _interactionContextKeys) {
       await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
     }
+    // Experiment arms from the last launch: a launch that keeps the SDK identity (see
+    // settleIdentity) must start without them, as one that reset it did. Builds predating
+    // this ledger could leave unrecorded `$feature/*` super properties in the SDK, so
+    // force one reset on the first launch after upgrade before activating the skip.
+    if (preferences.containsKey(_featureSuperKeysPref)) {
+      for (final key in preferences.getStringList(_featureSuperKeysPref) ?? const <String>[]) {
+        await _serialize(() => Posthog().unregister(key)).catchError((Object _) {});
+      }
+      await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      _needsLegacySuperPropReset = false;
+    } else {
+      _needsLegacySuperPropReset = true;
+    }
     _initialized = true;
   }
 
   /// Super properties set only by [setInteractionContext].
   static const _interactionContextKeys = [r'$screen_name', 'screen', 'target'];
+
+  /// `$feature/<key>` super properties registered this launch, cleared at the next [init].
+  static const _featureSuperKeysPref = 'posthog_feature_super_keys';
+
+  /// True on the first launch after upgrading from a build without [_featureSuperKeysPref],
+  /// ensuring one reset clears any unrecorded legacy `$feature/*` super properties.
+  bool _needsLegacySuperPropReset = false;
 
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
@@ -321,9 +341,21 @@ class PostHogAnalyticsAdapter
     _identityChanged(identity, reset: reset);
     String? distinctId;
     await _serialize(() async {
-      if (reset) {
+      // SCA-5516: the manager asks for a reset on the first bind of every launch. When the SDK
+      // already holds this account, reset() mints a new anonymous id and the identify after it a
+      // billed `$identify` on every cold start, to arrive back at the same identity. Keep it
+      // once the `$feature/*` super-property ledger has been initialized by a post-upgrade reset.
+      final sameAccount =
+          reset && !_needsLegacySuperPropReset && identity != null && await Posthog().getDistinctId() == identity;
+      if (sameAccount) {
+        _lastIdentifiedUserId = identity;
+      } else if (reset) {
         await Posthog().reset();
         _lastIdentifiedUserId = null;
+        if (_needsLegacySuperPropReset) {
+          _needsLegacySuperPropReset = false;
+          await _activateFeatureSuperKeysLedger();
+        }
       }
       if (identity != null && identity != _lastIdentifiedUserId) {
         await Posthog().identify(userId: identity);
@@ -338,8 +370,40 @@ class PostHogAnalyticsAdapter
   @override
   void registerSuperProperties(Map<String, Object> properties) {
     if (!_initialized) return;
+    final features = properties.keys.where((k) => k.startsWith(r'$feature/')).toList();
+    if (features.isNotEmpty) {
+      // Write-ahead ledger: persist `$feature/*` keys before calling SDK register()
+      // so a crash between registration and persistence can never leave an untracked key.
+      _background(() async {
+        final persisted = await _rememberFeatureSuperKeys(features);
+        for (final entry in properties.entries) {
+          if (!persisted && entry.key.startsWith(r'$feature/')) continue;
+          await Posthog().register(entry.key, entry.value);
+        }
+      });
+      return;
+    }
     for (final entry in properties.entries) {
       _background(() => Posthog().register(entry.key, entry.value));
+    }
+  }
+
+  Future<void> _activateFeatureSuperKeysLedger() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!preferences.containsKey(_featureSuperKeysPref)) {
+        await preferences.setStringList(_featureSuperKeysPref, const <String>[]);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _rememberFeatureSuperKeys(Iterable<String> keys) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = {...?preferences.getStringList(_featureSuperKeysPref), ...keys};
+      return await preferences.setStringList(_featureSuperKeysPref, saved.toList());
+    } catch (_) {
+      return false;
     }
   }
 

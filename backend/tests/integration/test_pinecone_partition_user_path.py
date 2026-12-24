@@ -67,6 +67,8 @@ def test_real_action_item_user_path(monkeypatch):
         'REDIS_DB_PORT': '6379',
         'ACTION_ITEMS_LIST_CACHE_TTL_SECONDS': '0',
         'PINECONE_INDEX_NAME': index_name,
+        # Off by default (SCA-8262); this proof opts in to exercise a post-cutoff new owner.
+        'PINECONE_NEW_OWNER_PARTITION_FAMILIES': 'ns2,ns4',
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -267,6 +269,8 @@ def test_real_action_item_user_path(monkeypatch):
                 )
                 search(uid, 'cobalt observatory invoice', required_id=seeded[uid])
 
+            # Only an account created at or after the new-owner cutoff may start partitioned.
+            db.collection('users').document(fresh).set({'created_at': datetime.now(timezone.utc)})
             fresh_title = f'Synthetic {run_id}: file the first cobalt observatory invoice'
             fresh_id = request('POST', '/v1/action-items', fresh, json={'description': fresh_title}).json()['id']
             fresh_route = state.get_route(state.PartitionKey(index_name, 'ns4', fresh), firestore_client=db)

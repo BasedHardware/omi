@@ -1,6 +1,7 @@
 package firebaseauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -310,4 +311,30 @@ func TestConcurrentVerifyCoalescesFetches(t *testing.T) {
 		return ok && rej.Reason == ReasonKeyUnknown
 	})
 	wantHits(t, srv, 3)
+}
+
+type jwksCloseFailure struct {
+	*bytes.Reader
+	closed bool
+}
+
+func (b *jwksCloseFailure) Close() error {
+	b.closed = true
+	return errors.New("late close failure")
+}
+
+func (b *jwksCloseFailure) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: b}, nil
+}
+
+func TestFetchAcceptsCompleteKeysDespiteCloseFailure(t *testing.T) {
+	t.Parallel()
+	var set jwksServer
+	set.setKeys(t, map[string]*rsa.PrivateKey{"good": keyA()})
+	body := &jwksCloseFailure{Reader: bytes.NewReader(set.body)}
+	cache := keyCache{url: "https://keys.test", http: &http.Client{Transport: body}, maxBytes: int64(len(set.body))}
+	keys, _, err := cache.fetch(t.Context())
+	if err != nil || keys["good"] == nil || !body.closed {
+		t.Fatalf("keys=%d closed=%v err=%v", len(keys), body.closed, err)
+	}
 }

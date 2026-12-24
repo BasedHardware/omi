@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -18,6 +19,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 import '../support/capture/capture_replay_world.dart';
+import '../support/live_preview_fakes.dart';
 import '../support/capture/scripted_device_connection.dart';
 
 class _Vad implements MobileBatchVad {
@@ -28,7 +30,7 @@ class _Vad implements MobileBatchVad {
   Future<void> close() async {}
 }
 
-const _batchOnly = '{"type":"service_status","status":"ready","mobile_standard_batch":true}';
+const _previewGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}';
 
 /// The fill byte of every frame in a batch file (each test frame is one repeated byte).
 Set<int> _fills(File file) {
@@ -68,6 +70,7 @@ void main() {
   late List<Wal> published;
   late List<String> nativeCalls;
   late int publishedAtNativeEntry;
+  Future<void> Function()? onPublication;
   var nextSeq = 0;
 
   void emit(int count, int fill) {
@@ -96,7 +99,13 @@ void main() {
       if (call.method == 'exitLockedPark') return <dynamic>[];
       return null;
     });
-    buffer = MobileBatchBuffer(directory: batchDir, publish: (wal) async => published.add(wal));
+    onPublication = null;
+    buffer = MobileBatchBuffer(
+        directory: batchDir,
+        publish: (wal) async {
+          await onPublication?.call();
+          published.add(wal);
+        });
     lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: () async => _Vad(),
@@ -118,6 +127,7 @@ void main() {
     );
     PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
     world.controller.installMobileStandardBatch(lane);
+    world.controller.installLivePreview(fakeLocalPreview());
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
   });
@@ -128,7 +138,8 @@ void main() {
       emit(20, 0);
       await world.settle();
     }
-    world.socket!.emitServerMessage(_batchOnly);
+    expect(world.localPreviewRequests.last, isTrue);
+    world.socket!.emitServerMessage(_previewGrant);
     await world.settle();
     await lane.pendingInitialization;
   }
@@ -188,6 +199,33 @@ void main() {
       expect(fills.containsAll({1, 3}), isFalse, reason: '${file.path} holds audio from both sides of native park');
     }
   }
+
+  test('battery-RC4 a new unproved write during batch publication prevents native dispatch', () async {
+    await grant();
+    emit(20, 1);
+    await world.settle();
+    _mark(pendant.id, 10, nextSeq - 1);
+    final publishing = Completer<void>();
+    final release = Completer<void>();
+    onPublication = () {
+      if (!publishing.isCompleted) publishing.complete();
+      return release.future;
+    };
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    await publishing.future;
+    PendantRingCustody.shared.noteInfo(pendant.id, 1,
+        RingInfo(readSeq: 10, writeSeq: 12, capacityPackets: 1000, droppedPackets: 0, packetSize: 444, ringId: 42));
+    release.complete();
+    await buffer.pending;
+    await world.settle();
+    expect(nativeCalls, isEmpty);
+    expect(published, hasLength(1));
+    expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+    world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+    await world.settle();
+    expect(nativeCalls, isEmpty);
+  });
 
   test('native park entry ends the open Standard batch file; later audio never joins it', () async {
     await grant();

@@ -19,10 +19,11 @@ enum PlayPurchaseOutcome { purchased, pending, cancelled, failed }
 /// Result of one purchase or restore, with the server refusal code when there is one.
 @immutable
 class PlayPurchaseResult {
-  const PlayPurchaseResult(this.outcome, {this.code});
+  const PlayPurchaseResult(this.outcome, {this.code, this.entitledElsewhere = false});
 
   final PlayPurchaseOutcome outcome;
   final String? code;
+  final bool entitledElsewhere;
 }
 
 /// How long Play may take to say whether billing is available or to list the product's offers.
@@ -272,11 +273,17 @@ class PlayBilling {
     if (results.any((r) => r.outcome == PlayPurchaseOutcome.pending)) {
       return const PlayPurchaseResult(PlayPurchaseOutcome.pending);
     }
+    if (results.length == 1 && results.single.entitledElsewhere) return results.single;
+    if (results.any((r) => r.outcome == PlayPurchaseOutcome.failed && r.code == null)) {
+      return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
+    }
     final refused = results.map((r) => r.code).whereType<String>();
     return PlayPurchaseResult(PlayPurchaseOutcome.cancelled, code: refused.isEmpty ? null : refused.first);
   }
 
   Future<void> _onPurchases(List<PurchaseDetails> purchases) async {
+    // Register the full batch before restore snapshots it. Serialize token-store mutations.
+    Future<PlayPurchaseResult>? previous;
     for (final purchase in purchases) {
       switch (purchase.status) {
         case PurchaseStatus.pending:
@@ -299,10 +306,12 @@ class PlayBilling {
         case PurchaseStatus.purchased:
         case PurchaseStatus.restored:
           // Every owned subscription goes to the server, which refuses (and logs) retired products.
-          final delivery = _deliver(purchase.verificationData.serverVerificationData, purchase.productID);
+          Future<PlayPurchaseResult> deliver() =>
+              _deliver(purchase.verificationData.serverVerificationData, purchase.productID);
+          final delivery = previous == null ? deliver() : previous.then((_) => deliver());
+          previous = delivery;
           _deliveries.add(delivery);
-          final result = await delivery;
-          if (purchase.status == PurchaseStatus.purchased) _finish(result);
+          if (purchase.status == PurchaseStatus.purchased) unawaited(delivery.then(_finish));
       }
     }
   }
@@ -329,7 +338,8 @@ class PlayBilling {
       return switch (result.status) {
         'active' => const PlayPurchaseResult(PlayPurchaseOutcome.purchased),
         'pending' => const PlayPurchaseResult(PlayPurchaseOutcome.pending),
-        _ => PlayPurchaseResult(PlayPurchaseOutcome.failed, code: result.code),
+        _ => PlayPurchaseResult(PlayPurchaseOutcome.failed,
+            code: result.code, entitledElsewhere: result.entitledElsewhere),
       };
     } catch (error) {
       // A token store error ends as a failed purchase, so the purchase never stays open for the session.

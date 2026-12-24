@@ -361,22 +361,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/conversations/transcription_shadow.py",
-      "function": "_record_comparison_metrics",
-      "label": "outcome",
-      "shape": "name",
-      "count": 4,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/conversations/transcription_shadow.py",
-      "function": "_run_shadow",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "utils/external_list_reads.py",
       "function": "_Entry.event",
       "label": "outcome",
@@ -549,7 +533,7 @@
       "function": "<module>",
       "label": "outcome",
       "shape": "name",
-      "count": 3,
+      "count": 2,
       "why": "pre-existing; unreviewed"
     },
     {
@@ -558,14 +542,6 @@
       "label": "provider",
       "shape": "name",
       "count": 2,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/observability/demand_cohort.py",
-      "function": "<module>",
-      "label": "reason",
-      "shape": "name",
-      "count": 1,
       "why": "pre-existing; unreviewed"
     },
     {
@@ -1223,14 +1199,6 @@
       "shape": "attribute",
       "count": 2,
       "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/provider_resilience.py",
-      "function": "initialize_stt_circuit_trip_children",
-      "label": "provider",
-      "shape": "name",
-      "count": 1,
-      "why": "main #23074 breaker trip causes (M3 final main merge); provider label from the breaker config, owner lane 14"
     },
     {
       "path": "utils/stt/provider_stream_end.py",

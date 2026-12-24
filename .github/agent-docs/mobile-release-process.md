@@ -7,6 +7,8 @@ replace the Codemagic/App Store Connect/Google Play owner runbooks.
 ## Linear mobile release conveyor (SCA-6956)
 
 Changes touching recording, sync, deletion or payments must ship behind a server-side off-switch.
+Dart-only fixes to existing behavior can also ship over the air; see
+[Signed Shorebird fixes](#signed-shorebird-fixes).
 
 GitHub Actions coordinates mobile releases with `omi-control-01` (Release
 Owner) as the read-only backstop. Codemagic builds the binaries. The train and
@@ -48,8 +50,12 @@ Use positive whole hours. Removing overrides restores the defaults.
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. The exact build supersedes
-an unfinished phase on Apple approval (`AFTER_APPROVAL`, no new phase).
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
+the submission receipt can hide the paywall after the urgent precheck. The
+approved build needs normal soak, health, phase and paywall admission.
+On a paywall hold, Release checks the exact ASC version/build against
+`omi-uc1` before release and again at first live observation. Preserve active
+review hides. Clear only a confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 
@@ -465,6 +471,9 @@ existing releases:
   10% can reach 10% after the same window under the thin-sample admission
   gate. Each later hop requires at least 20 distinct Play Vitals users for
   the staged build in either the daily or hourly window, regardless of stage age.
+  Play rounds hourly users to tens, so a 10% cohort can stay below 20 for good:
+  when Play is readable and only thin, 20 Firebase installs of the build in 24
+  hours with no fatal or ANR install meet the minimum instead.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -525,7 +534,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Crashlytics or Play Vitals read error or fewer than 20 Play Vitals users on an Android hop (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or fewer than 20 observed users (Play Vitals, or clean Firebase installs) on an Android hop (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.
@@ -724,6 +733,13 @@ Run the Codemagic `mobile-shorebird-check` before enabling a platform. The
 signed dev release, patch activation and rollback. Unset means ordinary
 Flutter. A failed enabled release stops the build. The first compatible
 binary for each platform still goes through its usual store process.
+
+Both switches are on. Every store build since iOS 1.0.612 (1792) and Android
+1.0.614 (1815) is a Shorebird release, so a qualifying Dart fix reaches live
+installs without store review: about 1.5 h from merge to staging, applied on
+the next cold launch. Prefer this path over waiting for a store train. List the
+bases with `shorebird releases list --flavor prod` and patch every build the
+App Store or Play production track still serves.
 
 Use OTA for reviewed Dart fixes to existing behavior. Route features,
 permissions, native code, plugins, assets and migrations through the stores.

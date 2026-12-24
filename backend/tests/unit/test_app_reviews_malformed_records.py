@@ -69,6 +69,23 @@ class TestAppReviewSafeDeserialization:
         assert App.deserialize_safe(non_string_key_doc) is None
         assert routers_apps._safe_app_from_dict(non_string_key_doc) is None
 
+    def test_app_reviews_skips_malformed_and_projects_reviewer_uids(self):
+        raw_reviews = {
+            'u1': _valid_review_dict('u1'),
+            'bad': {'uid': 'bad', 'review': 'missing required fields'},
+        }
+        app_doc = {'id': 'app_1', 'uid': 'owner_1', 'private': False, 'approved': True}
+        with (
+            patch.object(routers_apps, 'get_app_by_id_db', return_value=app_doc),
+            patch.object(routers_apps, 'get_app_reviews', return_value=raw_reviews),
+        ):
+            result = routers_apps.app_reviews('app_1')
+
+        assert len(result) == 1
+        assert isinstance(result[0], AppReview)
+        assert result[0].uid.startswith('anon_')
+        assert result[0].uid != 'u1'
+
 
 class TestRatingAggregationSafety:
     def test_extract_rating_stats_clamping(self):
@@ -153,8 +170,8 @@ class TestPersonaCorruptCleanupSafety:
                 return {'display_name': 'Grace Hopper', 'email': 'grace@example.com'}
             if func is routers_apps.increment_username:
                 return 'gracehopper'
-            if func is routers_apps.save_username:
-                events.append(('save_username', args[0]))
+            if func is routers_apps.claim_username:
+                events.append(('claim_username', args[0]))
                 return None
             if func is routers_apps.add_app_to_db:
                 events.append(('add_app_to_db', args[0]['id']))

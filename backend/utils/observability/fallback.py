@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from utils.metrics import OMI_FALLBACK_TOTAL
-from utils.observability.demand_cohort import record_metric
+from utils.observability.demand_cohort import initialize_metric, record_metric
 from utils.observability.demand_cohort import DEMAND_COHORTS, FAILURE_DETAIL, current_demand
 from utils.observability.routing_cohort import current_routing_cohort
 from utils.observability.reasons import FallbackReason, LiveSttReason, reason_values
@@ -459,5 +459,9 @@ def stt_zero_baseline_enabled() -> bool:
 
 
 if stt_zero_baseline_enabled():
+    # The admitted gate alert needs a scrape before the first degraded session.
+    initialize_metric(
+        FAILURE_DETAIL, demand_cohort='admitted', reason='gate_unavailable', capacity_subtype='none', outcome='degraded'
+    )
     initialize_live_stt_exhausted_children()
 initialize_cache_write_fail_open_children()

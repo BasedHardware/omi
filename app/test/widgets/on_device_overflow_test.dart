@@ -388,6 +388,18 @@ void main() {
       expect(find.text(l10n.onDeviceMegabytes('180')), findsOneWidget);
     });
 
+    testWidgets('Always enables transcription and disabling transcription clears Always', (tester) async {
+      final controller = await pumpSettings(tester, settings: const OnDeviceSettings());
+      await _tap(tester, find.byKey(const Key('on_device_settings_save_hours')));
+      await tester.pumpAndSettle();
+      expect(controller.settings.enabled, isTrue);
+      expect(controller.settings.saveLiveHours, isTrue);
+      await _tap(tester, find.byKey(const Key('on_device_settings_enabled')));
+      await tester.pumpAndSettle();
+      expect(controller.settings.enabled, isFalse);
+      expect(controller.settings.saveLiveHours, isFalse);
+    });
+
     testWidgets('schedule rows hide while the feature is off', (tester) async {
       final controller = await pumpSettings(tester, settings: const OnDeviceSettings());
       expect(find.byKey(const Key('on_device_settings_when')), findsNothing);

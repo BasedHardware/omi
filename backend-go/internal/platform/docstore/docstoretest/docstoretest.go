@@ -42,7 +42,14 @@ func Open(tb testing.TB) Bench {
 	return open(tb)
 }
 
-func open(tb testing.TB) Bench {
+// OpenAccounted is Open with accounting on the fenced store, so a test can
+// count the reads and writes one operation bills. The raw client is not counted.
+func OpenAccounted(tb testing.TB, accounting docstore.Accounting) Bench {
+	tb.Helper()
+	return open(tb, accounting)
+}
+
+func open(tb testing.TB, accounting ...docstore.Accounting) Bench {
 	tb.Helper()
 	host := os.Getenv(HostEnv)
 	if host == "" {
@@ -57,7 +64,12 @@ func open(tb testing.TB) Bench {
 	}
 	project := "demo-" + hex.EncodeToString(suffix)
 	ctx := context.Background()
-	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host})
+	if len(accounting) > 0 {
+		// The client dials the emulator variable itself and drops the accounting
+		// interceptors; an explicit endpoint keeps them.
+		tb.Setenv(HostEnv, "")
+	}
+	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, accounting...)
 	if err != nil {
 		tb.Fatal(err)
 	}

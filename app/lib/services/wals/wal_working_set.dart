@@ -26,6 +26,7 @@ extension _WalWorkingSet on LocalWalSyncImpl {
   /// before the boundary (hydrated, or old rows that turned terminal this session).
   /// Rebuilt only when a row joins or leaves the ledger or changes; each row keeps
   /// its key ([walRowKey]), so a rebuild encodes only changed rows. Read-only.
+  @hotPath
   Set<String> _coldShadowKeys(int before) {
     final key = (
       before,

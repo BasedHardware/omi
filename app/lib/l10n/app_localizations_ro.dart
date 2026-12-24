@@ -34,6 +34,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deleteConversationTitle => 'Ștergi conversația?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Copiile din cloud se șterg din contul tău și de pe toate dispozitivele sincronizate. Ștergerea este definitivă după expirarea perioadei de anulare.';
+
+  @override
   String get deleteConversationMessage => 'Aceasta va șterge și amintirile, sarcinile și fișierele audio asociate.';
 
   @override
@@ -974,10 +978,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get showShortConversationsDesc => 'Afișează conversații mai scurte decât pragul';
 
   @override
-  String get showDiscardedConversations => 'Afișează conversații eliminate';
+  String get showDiscardedConversations => 'Afișează conversațiile filtrate';
 
   @override
-  String get showDiscardedConversationsDesc => 'Include conversații marcate ca eliminate';
+  String get showDiscardedConversationsDesc =>
+      'Include conversațiile filtrate și cele cu zgomot de fundal pe ecranul principal';
 
   @override
   String get shortConversationThreshold => 'Prag conversații scurte';
@@ -14155,16 +14160,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Ai atins limita acestei luni. Înregistrările tale sunt salvate și vor fi transcrise după resetarea limitei pe $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Înregistrările noi vor fi transcrise pe acest telefon. Înregistrările în așteptare vor fi transcrise după resetarea limitei pe $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Înregistrare, $time';
   }
@@ -14186,18 +14181,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Se transcrie după resetarea limitei pe $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration în așteptare';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transcris după resetarea limitei pe $date';
   }
 
   @override
@@ -15674,6 +15659,19 @@ class AppLocalizationsRo extends AppLocalizations {
   String get playPurchasePending => 'Plata este în așteptare. Omi Pro începe imediat ce Google Play o confirmă.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro este pe alt cont. Conectează-te cu contul folosit la cumpărare sau contactează asistența.';
+
+  @override
+  String get playRestoreUnavailable => 'Nu am putut verifica achiziția. Încearcă din nou sau contactează asistența.';
+
+  @override
+  String get playRestoreSwitch => 'Schimbă contul';
+
+  @override
+  String get playRestoreSupport => 'Contactează asistența';
+
+  @override
   String get playPurchaseOtherAccount => 'Această achiziție Google Play aparține altui cont Omi.';
 
   @override
@@ -15773,19 +15771,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Repornește Omi pentru a actualiza valoarea';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Vor fi procesate pe $date când se reînnoiesc minutele tale';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Sau procesează-le imediat cu un upgrade de plan';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Se procesează $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Ține apăsat pe un rând pentru a numi cine vorbește.';
@@ -16579,21 +16564,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Nu există nimic în așteptare pentru procesare';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Se procesează gratuit după reînnoirea minutelor pe $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Se procesează gratuit după reînnoirea minutelor pe $date. Procesează acum folosind minutele din această lună sau fă upgrade.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Procesare gratuită după $date sau fă upgrade pentru a procesa acum';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Descarcă doar în timpul încărcării';
@@ -17653,4 +17623,209 @@ class AppLocalizationsRo extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Șterge și copiile de rezervă salvate ale conversațiilor ($duration). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Istoricul conexiunii nu este disponibil';
+
+  @override
+  String get beeAudioKeyTitle => 'Cheie audio Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Firmware-ul Bee 0.6.1 și versiunile ulterioare criptează audio. Omi îl decriptează pe acest telefon cu cheia brățării tale. O brățară care are deja o cheie nu acceptă una nouă, așa că Omi are nevoie de cheia pe care o folosește deja. Obține-o cu datele tale de conectare Bee sau lipește-o dacă o ai. Cheia trebuie obținută o singură dată și apoi este refolosită.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Nicio cheie salvată pentru această brățară';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Salvat: token complet al cheii Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Salvat: cheie audio de 16 octeți';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Ultima conexiune: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Obține cheia cu contul tău Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi trimite aceleași cereri ca aplicația Bee. Lipește tokenul de sesiune (antetul x-bee-token dintr-o cerere a aplicației Bee) și fraza de recuperare, sau valorile x-bee-proof și x-bee-secret din aceeași cerere. Ele ajung doar la serverele Bee și nu sunt salvate. Se păstrează doar cheia obținută, în stocarea securizată a acestui telefon.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Conectează mai întâi brățara ca Omi să poată citi ID-ul dispozitivului.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token de sesiune (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Frază de recuperare';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Sau, în locul frazei de recuperare:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Dovadă (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Secret (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Obține cheia';
+
+  @override
+  String get beeAudioKeyFetching => 'Se obține...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Lipește o cheie pe care o ai deja';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Lipește cheia audio de 16 octeți sau tokenul complet al cheii Bee de 108 octeți, în format hex sau base64. Funcționează și un cadru complet de instalare a cheii, prefixul 18 C0 este eliminat automat.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Cheie sau token de cheie';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Se aștepta o cheie de 16 octeți sau un token de cheie Bee de 108 octeți, în format hex sau base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Acest token de cheie a fost emis pentru altă brățară.';
+
+  @override
+  String get beeAudioKeySave => 'Salvează cheia';
+
+  @override
+  String get beeAudioKeyReplace => 'Înlocuiește cheia';
+
+  @override
+  String get beeAudioKeyCopy => 'Copiază cheia';
+
+  @override
+  String get beeAudioKeyRemove => 'Elimină cheia';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Elimini cheia audio Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi nu va putea decripta audio de la această brățară până nu adaugi din nou cheia. Cheia de pe brățară nu se schimbă. Copiază mai întâi cheia dacă vrei să o păstrezi.';
+
+  @override
+  String get beeAudioKeySaved => 'Cheie salvată. Deconectează și reconectează brățara pentru a o folosi.';
+
+  @override
+  String get beeAudioKeyCopied => 'Cheie copiată. Păstreaz-o într-un loc privat.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Cheia nu a putut fi salvată.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Cheia nu a putut fi obținută. Încearcă din nou.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee nu a acceptat tokenul de sesiune. Copiază unul nou și încearcă din nou.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee nu a returnat o cheie de recuperare pentru acest cont.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Fraza de recuperare nu se potrivește. Verifică cuvintele și încearcă din nou.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee nu a acceptat dovada și secretul.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Răspunsul Bee nu conținea un token de cheie pentru această brățară.';
+
+  @override
+  String get beeFetchNetwork => 'Serverele Bee nu au putut fi contactate. Verifică conexiunea și încearcă din nou.';
+
+  @override
+  String get beeFetchServerError => 'Serverul Bee a returnat o eroare. Încearcă din nou mai târziu.';
+
+  @override
+  String get beeEncryptionReady => 'Audio criptat funcționează.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Cheia este setată. Se așteaptă audio de la brățară pentru confirmare.';
+
+  @override
+  String get beeEncryptionOpus => 'Brățara trimite audio Opus, pe care Omi încă nu îl decodează de la Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Brățara nu a răspuns la cererea de ID securizat.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'Brățara are deja o cheie. Obține-o sau lipește-o aici, apoi reconectează-te.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Brățara nu are încă o cheie și are nevoie de tokenul complet al cheii Bee de 108 octeți. Obține-l cu contul tău Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Brățara nu a răspuns la instalarea cheii.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Brățara a refuzat tokenul de cheie.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Brățara nu a trimis un nonce de sesiune.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Audio ajunge, dar nu se decriptează. Probabil cheia salvată nu este a acestei brățări.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Configurarea audio criptat a eșuat. Reconectează-te pentru a încerca din nou.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Dispozitivul tău $name rulează firmware-ul v$version, care criptează audio.\n\nOmi îl poate decoda după ce are cheia audio a brățării: deschide Setări dispozitiv, atinge Cheie audio Bee, obține cheia cu contul tău Bee sau lipește una pe care o ai deja, apoi reconectează-te.\n\nPână când se adaugă o cheie, înregistrarea audio nu va funcționa cu acest firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Copiezi cheia?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Oricine are această cheie poate decripta audio de la brățara ta, iar alte aplicații pot citi clipboardul. Lipește-o imediat într-un loc privat. Omi golește clipboardul după 1 minut.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nu s-a găsit niciun plan activ. Achiziția ta include Pro? Verifică e-mailul comenzii pentru un link sau un cod.';
+
+  @override
+  String get restoreEnterCode => 'Introdu codul';
+
+  @override
+  String get shopifyClaimUsed => 'Această ofertă a fost deja folosită.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Ai deja un plan activ.';
+
+  @override
+  String get shopifyClaimRevoked => 'Această ofertă nu mai este disponibilă.';
+
+  @override
+  String get shopifyClaimInvalid => 'Acest link este invalid. Verifică e-mailul comenzii pentru linkul original.';
+
+  @override
+  String get shopifyClaimFailed => 'Nu s-a putut activa Omi Pro. Te rugăm să încerci din nou.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro este activ până pe $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Am găsit Omi Pro-ul tău';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Restaurarea nu s-a finalizat';
 }

@@ -4,6 +4,7 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from google.api_core.exceptions import AlreadyExists
 
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
@@ -67,6 +68,24 @@ class TestNormalizeReleaseManifest:
 
 
 class TestReleaseManifestPersistence:
+    @pytest.mark.parametrize("same_manifest", [True, False])
+    def test_concurrent_registration_uses_the_committed_manifest(self, same_manifest):
+        manifest = _manifest()
+        winner = manifest if same_manifest else _manifest(changelog=["Different metadata"])
+        client = MagicMock()
+        ref = client.collection.return_value.document.return_value
+        ref.get.side_effect = [MagicMock(exists=False), MagicMock(exists=True, **{"to_dict.return_value": winner})]
+        ref.create.side_effect = AlreadyExists("immutable manifest exists")
+
+        if same_manifest:
+            assert register_release_manifest(manifest, firestore_client=client) == winner
+        else:
+            with pytest.raises(ValueError, match="different immutable metadata"):
+                register_release_manifest(manifest, firestore_client=client)
+
+        ref.create.assert_called_once_with(manifest)
+        assert ref.get.call_count == 2
+
     def test_registered_manifest_round_trips_through_retry_retained_read_and_promotion(self):
         """A Firestore snapshot preserves the canonical manifest bytes exactly."""
         client = StrictFirestore()
@@ -806,8 +825,9 @@ class TestBetaBreakglass:
                 },
             }
         )
+        request = self._request(broken["release_id"], known_good["release_id"], 4, operation="rollback")
         receipt = rollback_beta(
-            self._request(broken["release_id"], known_good["release_id"], 4, operation="rollback"),
+            request,
             firestore_client=client,
             now=datetime(2026, 7, 22, 12, 5, tzinfo=timezone.utc),
         )
@@ -819,6 +839,10 @@ class TestBetaBreakglass:
         audit = client.rows[(BETA_BREAKGLASS_AUDITS_COLLECTION, audit_id)]
         assert audit["operation"] == "rollback"
         assert audit["resulting_generation"] == 5
+        assert receipt["manifest"] == known_good
+
+        assert rollback_beta(request, firestore_client=client) == receipt
+        assert not client.transactions[-1].has_written
 
     def test_rollback_accepts_signed_smoke_known_good(self):
         broken = self._stored(12084)

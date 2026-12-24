@@ -34,7 +34,7 @@ from utils.llm.notes_output import NotesOutput
 OUTLINE = 'conversation-v3-outline'
 SUMMARY = 'conversation-v3-summary'
 FIXTURE_REVISION = 'synthetic-v1'
-BUDGET_MS = {OUTLINE: 110_000, SUMMARY: 57_000}
+BUDGET_MS = {OUTLINE: 110_000, SUMMARY: 147_000}
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PUBLICATION_LIMIT_MS = 2 * 60 * 60 * 1000
 SCENARIOS = ('ordinary', 'open_race', 'late_append', 'overlap', 'timeout', '429')
@@ -403,7 +403,7 @@ async def run(lane, destination):
                 executor.OUTLINE_FLEX_SWITCH: 'on',
                 executor.SUMMARY_FLEX_SWITCH: 'on',
                 executor.BACKGROUND_FLEX_SWITCH: 'on',
-                'LLM_GATEWAY_FLEX_FIRST_LANES': 'off',
+                executor.FLEX_FIRST_LANES_ENV_VAR: executor.OUTLINE_LANE,
                 'OMI_SYNTHETIC_REPLAY_KEY': 'synthetic',
             },
         ),

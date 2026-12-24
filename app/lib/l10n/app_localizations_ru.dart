@@ -34,6 +34,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deleteConversationTitle => 'Удалить разговор?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Облачные копии удаляются из вашего аккаунта и со всех синхронизированных устройств. Когда истечёт время на отмену, восстановить их будет нельзя.';
+
+  @override
   String get deleteConversationMessage => 'Это также удалит связанные воспоминания, задачи и аудиофайлы.';
 
   @override
@@ -972,10 +976,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get showShortConversationsDesc => 'Показывать разговоры короче порогового значения';
 
   @override
-  String get showDiscardedConversations => 'Показывать отброшенные разговоры';
+  String get showDiscardedConversations => 'Показать отфильтрованные разговоры';
 
   @override
-  String get showDiscardedConversationsDesc => 'Включать разговоры, отмеченные как отброшенные';
+  String get showDiscardedConversationsDesc =>
+      'Включить отфильтрованные разговоры и разговоры с фоновым шумом на главном экране';
 
   @override
   String get shortConversationThreshold => 'Порог коротких разговоров';
@@ -14139,16 +14144,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Вы достигли лимита этого месяца. Записи сохранены и будут расшифрованы после сброса лимита $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Новые записи будут расшифрованы на этом телефоне. Ожидающие записи будут расшифрованы после сброса лимита $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Запись, $time';
   }
@@ -14170,18 +14165,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Расшифровка после сброса лимита $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration в ожидании';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Расшифровывается после сброса лимита $date';
   }
 
   @override
@@ -15658,6 +15643,19 @@ class AppLocalizationsRu extends AppLocalizations {
       'Платёж ожидает подтверждения. Omi Pro начнётся, как только Google Play его подтвердит.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Ваш Omi Pro привязан к другому аккаунту. Войдите в аккаунт, с которого совершили покупку, или обратитесь в поддержку.';
+
+  @override
+  String get playRestoreUnavailable => 'Не удалось проверить покупку. Попробуйте ещё раз или обратитесь в поддержку.';
+
+  @override
+  String get playRestoreSwitch => 'Сменить аккаунт';
+
+  @override
+  String get playRestoreSupport => 'Связаться с поддержкой';
+
+  @override
   String get playPurchaseOtherAccount => 'Эта покупка в Google Play принадлежит другому аккаунту Omi.';
 
   @override
@@ -15757,19 +15755,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Перезапустите Omi, чтобы обновить данные';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Будут обработаны $date, когда обновятся ваши минуты';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Или обработайте их сразу, улучшив тариф';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Будут обработаны $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Нажмите и удерживайте строку, чтобы указать, кто говорит.';
@@ -16560,21 +16545,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Нет ожидающих записей для обработки';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Бесплатная обработка после обновления минут $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Бесплатная обработка после обновления минут $date. Обработайте запись сейчас за минуты этого месяца или перейдите на платный план.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Бесплатная обработка после $date или перейдите на платный план, чтобы обработать сейчас';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Скачивать только во время зарядки';
@@ -17628,4 +17598,210 @@ class AppLocalizationsRu extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Также будут удалены сохранённые копии разговоров ($duration). Короткие пропуски, которые упустила расшифровка на устройстве, потом нельзя будет восстановить.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'История подключений недоступна';
+
+  @override
+  String get beeAudioKeyTitle => 'Аудиоключ Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Прошивка Bee 0.6.1 и новее шифрует аудио. Omi расшифровывает его на этом телефоне ключом вашего браслета. Браслет, у которого уже есть ключ, не примет новый, поэтому Omi нужен ключ, который он уже использует. Получите его через вход в Bee или вставьте, если он у вас есть. Ключ достаточно получить один раз, затем он используется повторно.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Для этого браслета ключ не сохранён';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Сохранено: полный токен ключа Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Сохранено: 16-байтовый аудиоключ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Последнее подключение: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Получить ключ через вход в Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi отправляет те же запросы, что и приложение Bee. Вставьте токен сеанса (заголовок x-bee-token из запроса приложения Bee) и фразу восстановления или значения x-bee-proof и x-bee-secret из того же запроса. Они отправляются только на серверы Bee и не сохраняются. Сохраняется только полученный ключ, в защищённом хранилище этого телефона.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Сначала подключите браслет, чтобы Omi мог прочитать его ID устройства.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Токен сеанса (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Фраза восстановления';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Или вместо фразы восстановления:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Доказательство (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Секрет (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Получить ключ';
+
+  @override
+  String get beeAudioKeyFetching => 'Получение...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Вставьте ключ, который у вас уже есть';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Вставьте 16-байтовый аудиоключ или полный 108-байтовый токен ключа Bee в формате hex или base64. Подойдёт и целый кадр установки ключа: начальные 18 C0 будут удалены автоматически.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Ключ или токен ключа';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Ожидается 16-байтовый ключ или 108-байтовый токен ключа Bee в формате hex или base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Этот токен ключа выдан для другого браслета.';
+
+  @override
+  String get beeAudioKeySave => 'Сохранить ключ';
+
+  @override
+  String get beeAudioKeyReplace => 'Заменить ключ';
+
+  @override
+  String get beeAudioKeyCopy => 'Копировать ключ';
+
+  @override
+  String get beeAudioKeyRemove => 'Удалить ключ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Удалить аудиоключ Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi не сможет расшифровывать аудио с этого браслета, пока вы снова не добавите ключ. Ключ на браслете не меняется. Если хотите сохранить ключ, сначала скопируйте его.';
+
+  @override
+  String get beeAudioKeySaved => 'Ключ сохранён. Отключите и снова подключите браслет, чтобы использовать его.';
+
+  @override
+  String get beeAudioKeyCopied => 'Ключ скопирован. Храните его в надёжном месте.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Не удалось сохранить ключ.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Не удалось получить ключ. Попробуйте ещё раз.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee не принял токен сеанса. Скопируйте новый и попробуйте ещё раз.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee не вернул ключ восстановления для этой учётной записи.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Фраза восстановления не совпала. Проверьте слова и попробуйте ещё раз.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee не принял доказательство и секрет.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Ответ Bee не содержал токен ключа для этого браслета.';
+
+  @override
+  String get beeFetchNetwork => 'Не удалось связаться с серверами Bee. Проверьте подключение и попробуйте ещё раз.';
+
+  @override
+  String get beeFetchServerError => 'Сервер Bee вернул ошибку. Попробуйте позже.';
+
+  @override
+  String get beeEncryptionReady => 'Зашифрованное аудио работает.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Ключ установлен. Ожидание звука от браслета для подтверждения.';
+
+  @override
+  String get beeEncryptionOpus => 'Браслет отправляет аудио Opus, которое Omi пока не декодирует с Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Браслет не ответил на запрос защищённого ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'У браслета уже есть ключ. Получите или вставьте его здесь, затем подключитесь снова.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'У браслета ещё нет ключа, и ему нужен полный 108-байтовый токен ключа Bee. Получите его через вход в Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Браслет не ответил на установку ключа.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Браслет отклонил токен ключа.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Браслет не отправил nonce сеанса.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Аудио поступает, но не расшифровывается. Вероятно, сохранённый ключ не от этого браслета.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Не удалось настроить зашифрованное аудио. Подключитесь снова, чтобы повторить попытку.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Ваш $name работает на прошивке v$version, которая шифрует аудио.\n\nOmi сможет декодировать его, когда получит аудиоключ браслета: откройте Настройки устройства, нажмите Аудиоключ Bee, получите ключ через вход в Bee или вставьте уже имеющийся ключ, затем подключитесь снова.\n\nПока ключ не добавлен, запись аудио с этой прошивкой работать не будет.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Скопировать ключ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Любой, у кого есть этот ключ, может расшифровать аудио с вашего браслета, а другие приложения могут читать буфер обмена. Сразу вставьте его в место, доступное только вам. Omi очистит буфер обмена через 1 минуту.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Активный план не найден. Ваша покупка включает Pro? Ссылку или код можно найти в письме с заказом.';
+
+  @override
+  String get restoreEnterCode => 'Введите код';
+
+  @override
+  String get shopifyClaimUsed => 'Это предложение уже использовано.';
+
+  @override
+  String get shopifyClaimHasPlan => 'У вас уже есть активный план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Это предложение больше недоступно.';
+
+  @override
+  String get shopifyClaimInvalid => 'Эта ссылка недействительна. Оригинальную ссылку можно найти в письме с заказом.';
+
+  @override
+  String get shopifyClaimFailed => 'Не удалось активировать Omi Pro. Пожалуйста, попробуйте снова.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro активен до $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Мы нашли ваш Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Восстановление не завершено';
 }

@@ -5,6 +5,14 @@ Only a worker whose Parakeet phrase boosting is armed asks for them, with the
 read at all, so ``BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED=false`` on the
 worker pool also means zero Firestore cost here.
 
+Owner cohort: only owners the flag store rule ``batch_parakeet_phrase_boost`` admits
+are loaded. Every other allowed owner gets the empty entry at once, with no read and
+whatever the remaining budget, so the worker forgets any phrases it held: arming the
+worker pool boosts nobody until the rule admits someone, and deactivating the rule
+unboosts everyone at the flag store refresh (15 s answer, store snapshot up to 60 s).
+No rule, an inactive rule, an unreadable store, or an owner this process has not yet
+learned (the first check on the event loop) reads as outside.
+
 Spend decisions never wait on a vocabulary:
 - Loads run on ``batch_vocabulary_executor`` (4 workers), never on ``db_executor``.
 - Each owner is loaded at most once at a time per process, and at most
@@ -33,6 +41,7 @@ from typing import Any, Iterable
 
 from prometheus_client import Counter
 
+from config import reliability_experiments
 from database import redis_db
 from utils.executors import batch_vocabulary_executor
 from utils.llm.known_spellings import user_vocabulary
@@ -54,7 +63,8 @@ _SHARED_PREFIX = 'batch_phrase_vocabulary:v1:'
 
 VOCABULARY = Counter(
     'omi_batch_pipeline_admission_vocabulary_total',
-    'Phrase-boost vocabularies on /authorize-compute: served, pending, skipped; loads: shared (Redis), loaded (Firestore), failed',
+    'Phrase-boost vocabularies on /authorize-compute: outside_cohort (empty, no read), served, pending, skipped; '
+    'loads: shared (Redis), loaded (Firestore), failed',
     ['outcome'],
 )
 
@@ -78,6 +88,11 @@ def _valid(value: object) -> bool:
     )
 
 
+def admitted(uid: str) -> bool:
+    """Whether the cohort rule admits ``uid``; never reads inline on the event loop and never raises."""
+    return reliability_experiments.enabled(reliability_experiments.PARAKEET_PHRASE_BOOST_FLAG_KEY, uid)
+
+
 def load(uid: str) -> dict[str, Any]:
     """Blocking: the shared Redis entry, else one vocabulary read stored for every pod."""
     path = _SHARED_PREFIX + uid
@@ -98,8 +113,9 @@ def load(uid: str) -> dict[str, Any]:
 class VocabularyCache:
     """Process-local, bounded, TTL cache of wire entries with deduplicated background loads."""
 
-    def __init__(self, loader=load, *, executor=None, clock=time.monotonic):
+    def __init__(self, loader=load, *, executor=None, clock=time.monotonic, admits=admitted):
         self._loader = loader
+        self._admits = admits
         self._executor = executor or batch_vocabulary_executor
         self._clock = clock
         # uid -> (expires_at, entry or None for a recent failure)
@@ -124,11 +140,11 @@ class VocabularyCache:
             self._local.popitem(last=False)
 
     def prefetch(self, owners: Iterable[str]) -> None:
-        """Start loads for owners not cached; never blocks and never raises."""
+        """Start loads for cohort owners not cached; never blocks and never raises."""
         try:
             loop = asyncio.get_running_loop()
             for uid in owners:
-                if uid in self._inflight or self._cached(uid)[0]:
+                if uid in self._inflight or not self._admits(uid) or self._cached(uid)[0]:
                     continue
                 if len(self._inflight) >= MAX_INFLIGHT:
                     VOCABULARY.labels('skipped').inc()
@@ -151,15 +167,23 @@ class VocabularyCache:
         self._store(uid, value)
 
     async def lookup(self, owners: Iterable[str], *, budget: float) -> dict[str, dict[str, Any]]:
-        """Entries for ``owners`` cached or loaded within min(WAIT_SECONDS, budget); never raises."""
+        """The empty entry for owners outside the cohort, else entries cached or loaded within
+        min(WAIT_SECONDS, budget); never raises."""
+        out: dict[str, dict[str, Any]] = {}
         try:
             wait = min(WAIT_SECONDS, budget)
-            wanted = list(dict.fromkeys(owners))[:MAX_OWNERS]
+            wanted = []
+            for uid in list(dict.fromkeys(owners))[:MAX_OWNERS]:
+                if self._admits(uid):
+                    wanted.append(uid)
+                else:
+                    # Sent, never omitted: an omitted owner keeps the phrases the worker last had.
+                    VOCABULARY.labels('outside_cohort').inc()
+                    out[uid] = entry(())
             self.prefetch(wanted)
             pending = [self._inflight[uid] for uid in wanted if uid in self._inflight]
             if pending and wait > 0:
                 await asyncio.wait(pending, timeout=wait)
-            out = {}
             for uid in wanted:
                 hit, value = self._cached(uid)
                 if hit and value is not None:
@@ -170,7 +194,7 @@ class VocabularyCache:
             return out
         except Exception as error:
             logger.warning('event=batch_admission_vocabulary_lookup_failed exception_type=%s', type(error).__name__)
-            return {}
+            return {uid: value for uid, value in out.items() if not value['phrases']}
 
 
 CACHE = VocabularyCache()

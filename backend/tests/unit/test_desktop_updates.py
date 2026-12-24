@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 import xml.etree.ElementTree as ET
-from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
+from unittest.mock import ANY, AsyncMock, call, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -30,11 +30,67 @@ from desktop_download_page import (
     install_steps_html,
     product_hunt_badge_html,
 )
-from database.desktop_update_policy import get_desktop_update_policy
+from database.desktop_update_channels import normalize_release_manifest
+from tests.unit.fixtures.desktop_release_manifest import make_desktop_release_manifest
 
 # Minimal test app mounting only the updates router
 _test_app = FastAPI()
 _test_app.include_router(updates_router)
+
+
+@pytest.mark.asyncio
+async def test_stable_appcast_renders_manifest_without_publish_date():
+    manifest = make_desktop_release_manifest(created_at="2026-07-10T12:00:00Z")
+    del manifest["published_at"]
+    manifest = normalize_release_manifest(manifest)
+
+    def resolve(platform, channel):
+        if channel == "stable":
+            return {"manifest": manifest}, "pointer", None
+        return None, "none", "pointer_missing"
+
+    with (
+        patch("routers.updates.resolve_pointer_release", side_effect=resolve),
+        patch("routers.updates._get_legacy_live_desktop_releases", new_callable=AsyncMock, return_value=[]),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+            response = await client.get("/v2/desktop/appcast.xml")
+
+    assert response.status_code == 200
+    item = ET.fromstring(response.text).find("./channel/item")
+    assert item is not None
+    assert item.findtext("pubDate") == manifest["created_at"]
+
+
+@pytest.mark.asyncio
+async def test_beta_admin_rollback_waits_for_cache_publication(monkeypatch):
+    key = "test-admin-key-value-0123456789"
+    monkeypatch.setenv("ADMIN_KEY", key)
+    manifest = make_desktop_release_manifest()
+    pointer = {"release_id": manifest["release_id"], "generation": 4}
+    payload = {
+        "operation": "rollback",
+        "current_release_id": "v0.12.65+12065-macos",
+        "target_release_id": manifest["release_id"],
+        "expected_generation": 3,
+        "actor": "release-operator",
+        "reason": "Example rollback",
+        "incident_url": "https://github.com/BasedHardware/omi/issues/12345",
+        "request_id": "https://github.com/BasedHardware/omi/actions/runs/12345/attempts/1",
+    }
+    release = {"pointer": pointer, "manifest": manifest}
+    with (
+        patch("routers.updates.rollback_beta", return_value=release),
+        patch("routers.updates.publish_beta_pointer_release", side_effect=[None, release]) as publish,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+            pending = await client.post("/v2/desktop/beta/breakglass", json=payload, headers={"secret-key": key})
+            applied = await client.post("/v2/desktop/beta/breakglass", json=payload, headers={"secret-key": key})
+
+    assert pending.status_code == 503
+    assert applied.status_code == 200
+    assert applied.json()["release_id"] == manifest["release_id"]
+    assert publish.call_args_list == [call(release), call(release)]
 
 
 PREVIEW_SLUG = "new-onboarding"
@@ -1631,138 +1687,6 @@ class TestDesktopUpdateAdminEndpoints:
 
 
 # --- Update policy endpoint ---
-
-
-class TestDesktopUpdatePolicyEndpoint:
-    @pytest.mark.asyncio
-    async def test_returns_policy_for_current_build(self):
-        policy = {
-            "id": "force-legacy-4xx",
-            "active": True,
-            "severity": "required",
-            "maximum_build_number": 11507,
-            "latest_build_number": 11590,
-            "title": "Update required",
-            "message": "Install the latest Omi desktop app.",
-            "cta_text": "Download latest",
-            "download_url": "https://example.com/Omi.dmg",
-            "can_dismiss": False,
-        }
-        with patch("routers.updates.get_desktop_update_policy", return_value=policy) as mock_policy:
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/update-policy?platform=macos&current_build=11400")
-
-        assert resp.status_code == 200
-        assert resp.json()["id"] == "force-legacy-4xx"
-        mock_policy.assert_called_once_with(current_build=11400, platform="macos")
-
-    @pytest.mark.asyncio
-    async def test_rejects_invalid_platform(self):
-        async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-            resp = await client.get("/v2/desktop/update-policy?platform=ios")
-        assert resp.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_firestore_failure_returns_inactive_policy_and_records_fallback(self):
-        with (
-            patch("routers.updates.get_desktop_update_policy", side_effect=RuntimeError("unavailable")),
-            patch("routers.updates.record_fallback") as fallback,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/update-policy?platform=macos&current_build=11400")
-
-        assert resp.status_code == 200
-        assert resp.json()["active"] is False
-        assert resp.json()["download_url"].endswith("/v2/desktop/download/latest?channel=stable")
-        fallback.assert_called_once_with(
-            component="other",
-            from_mode="desktop_update_policy",
-            to_mode="desktop_update_appcast",
-            reason="other",
-            outcome="recovered",
-            log=ANY,
-        )
-
-
-class TestDesktopUpdatePolicyDatabase:
-    def _mock_doc(self, exists=True, data=None):
-        doc = MagicMock()
-        doc.exists = exists
-        doc.to_dict.return_value = data or {}
-        return doc
-
-    def test_missing_doc_returns_inactive_default(self):
-        doc = self._mock_doc(exists=False)
-        mock_db = MagicMock()
-        mock_db.collection.return_value.document.return_value.get.return_value = doc
-        policy = get_desktop_update_policy(current_build=11400, firestore_client=mock_db)
-
-        assert policy["active"] is False
-        assert policy["severity"] == "none"
-        assert policy["download_url"].endswith("/v2/desktop/download/latest?channel=stable")
-
-    def test_invalid_policy_download_url_uses_stable_manual_download_path(self):
-        doc = self._mock_doc(
-            data={
-                "active": True,
-                "severity": "required",
-                "download_url": "file:///Applications/Omi.app",
-            }
-        )
-        mock_db = MagicMock()
-        mock_db.collection.return_value.document.return_value.get.return_value = doc
-
-        policy = get_desktop_update_policy(current_build=11400, firestore_client=mock_db)
-
-        assert policy["active"] is True
-        assert policy["download_url"].endswith("/v2/desktop/download/latest?channel=stable")
-
-    def test_required_policy_applies_through_maximum_build(self):
-        doc = self._mock_doc(
-            data={
-                "id": "force-old-desktop",
-                "active": True,
-                "severity": "required",
-                "maximum_build_number": 11507,
-                "title": "Update required",
-                "can_dismiss": False,
-            }
-        )
-        mock_db = MagicMock()
-        mock_db.collection.return_value.document.return_value.get.return_value = doc
-        policy = get_desktop_update_policy(current_build=11507, firestore_client=mock_db)
-
-        assert policy["id"] == "force-old-desktop"
-        assert policy["active"] is True
-        assert policy["severity"] == "required"
-        assert policy["can_dismiss"] is False
-
-    def test_policy_suppressed_above_maximum_build(self):
-        doc = self._mock_doc(data={"active": True, "severity": "required", "maximum_build_number": 11507})
-        mock_db = MagicMock()
-        mock_db.collection.return_value.document.return_value.get.return_value = doc
-        policy = get_desktop_update_policy(current_build=11508, firestore_client=mock_db)
-
-        assert policy["active"] is False
-        assert policy["severity"] == "none"
-
-    def test_policy_accepts_legacy_minimum_build_alias(self):
-        doc = self._mock_doc(data={"active": True, "severity": "required", "minimum_build_number": 11507})
-        mock_db = MagicMock()
-        mock_db.collection.return_value.document.return_value.get.return_value = doc
-        policy = get_desktop_update_policy(current_build=11507, firestore_client=mock_db)
-
-        assert policy["active"] is True
-        assert policy["maximum_build_number"] == 11507
-        assert "minimum_build_number" not in policy
-
-    def test_policy_suppressed_for_other_platforms(self):
-        doc = self._mock_doc(data={"active": True, "severity": "banner", "platforms": ["windows"]})
-        mock_db = MagicMock()
-        mock_db.collection.return_value.document.return_value.get.return_value = doc
-        policy = get_desktop_update_policy(current_build=11400, platform="macos", firestore_client=mock_db)
-
-        assert policy["active"] is False
 
 
 class TestDesktopPreviewEndpoints:

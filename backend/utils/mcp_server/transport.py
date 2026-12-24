@@ -8,18 +8,21 @@ surface as model-visible ``isError`` results rather than JSON-RPC errors.
 
 import json
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
+from database import mcp_auth_read
+from database.mcp_auth_read import mcp_auth_budget
 from database.ladder_v1 import claim_cap_nudge
 from database.redis_db import bounded_redis
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
-from utils.executors import critical_executor, db_executor, run_blocking
+from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, mcp_auth_executor, run_blocking
 from utils.mcp_analytics import (
     authorization_outcome_for_code,
     error_category_for_code,
@@ -951,6 +954,7 @@ def _emit_request_observability(
     tool_name: Optional[str],
     duration_ms: float,
     auth_ms: float,
+    auth_queue_ms: float,
     admission_ms: float,
     dispatch_ms: float,
 ) -> None:
@@ -966,6 +970,7 @@ def _emit_request_observability(
         path=path_kind,
         duration_ms=duration_ms,
         auth_ms=auth_ms,
+        auth_queue_ms=auth_queue_ms,
         admission_ms=admission_ms,
         dispatch_ms=dispatch_ms,
         tool_name=tool_name,
@@ -997,11 +1002,21 @@ async def handle_post_request(
     tool_name: Optional[str] = None
     is_batch = False
     auth_ms = admission_ms = dispatch_ms = 0.0
+    auth_queue_ms: Optional[float] = None
+
+    def authenticate() -> Optional[MCPAuthContext]:
+        nonlocal auth_queue_ms
+        auth_queue_ms = (time.monotonic() - started_at) * 1_000
+        return authenticate_mcp_request(authorization, request)
+
     try:
         try:
-            async with db_preflight_budget():
-                auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
-        except DbPreflightExpired as error:
+            # Include saturation retries and queue time in the worker's Firestore budget.
+            with mcp_auth_budget():
+                async with db_preflight_budget(timeout=mcp_auth_read.MCP_AUTH_DB_TIMEOUT_SECONDS):
+                    executor = db_executor if os.getenv("MCP_AUTH_EXECUTOR") == "db" else mcp_auth_executor
+                    auth_context = await run_blocking(executor, authenticate)
+        except (DbPreflightExpired, ExecutorSaturatedError) as error:
             raise mcp_auth_store_unavailable_exception() from error
         finally:
             auth_ms = (time.monotonic() - started_at) * 1_000
@@ -1123,24 +1138,21 @@ async def handle_post_request(
             tool_name=tool_name,
             duration_ms=duration_ms,
             auth_ms=auth_ms,
+            # If no worker started, the entire auth interval was spent waiting.
+            auth_queue_ms=auth_ms if auth_queue_ms is None else auth_queue_ms,
             admission_ms=admission_ms,
             dispatch_ms=dispatch_ms,
         )
 
 
-def _sse_response(responses: List[Dict[str, Any]]) -> StreamingResponse:
-    """Wrap JSON-RPC payloads as ``event: message`` SSE frames."""
-
-    async def event_generator():
-        for resp in responses:
-            yield f"event: message\ndata: {json.dumps(resp, default=str)}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
+def _sse_response(responses: List[Dict[str, Any]]) -> Response:
+    """Return buffered ``event: message`` SSE frames with an explicit Content-Length."""
+    body = "".join(f"event: message\ndata: {json.dumps(resp, default=str)}\n\n" for resp in responses).encode("utf-8")
+    return Response(
+        content=body,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
     )

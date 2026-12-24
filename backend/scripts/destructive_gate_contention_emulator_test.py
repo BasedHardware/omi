@@ -19,6 +19,9 @@ memory-deletion 409-storm lane):
    gate ownership and a legal hold: while the sweep holds the gate, a legal
    hold is refused and a second memory deletion is refused; after the sweep
    finishes, both proceed.
+5. A Go session erase and a legal hold contend for ``go_session_erase_gates``:
+   exactly one wins each round. The Go side is the transaction of
+   ``AcquireEraseGate`` (backend-go docstore/erase_gate.go) in the same shape.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -176,17 +180,66 @@ def pytest_raises_context(expected: type[BaseException], label: str) -> "_Raises
     return _Raises(expected, label)
 
 
+@firestore.transactional
+def _go_erase_gate_transaction(transaction: Any, db_client: Any, uid: str) -> bool:
+    hold = db_client.document(f"{legal_holds.LEGAL_HOLDS_COLLECTION}/{uid}").get(transaction=transaction)
+    gate_ref = db_client.document(f"{legal_holds.GO_SESSION_ERASE_GATES_COLLECTION}/{uid}")
+    gate_ref.get(transaction=transaction)
+    if hold.exists and (hold.to_dict() or {}).get("active") is not False:
+        return False
+    now = datetime.now(timezone.utc)
+    transaction.set(
+        gate_ref,
+        {
+            "schema_version": legal_holds.LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION,
+            "uid": uid,
+            "kind": "go_session_erase",
+            "token": "go",
+            "state": "running",
+            "started_at": now,
+            "finished_at": None,
+            "expires_at": now + timedelta(seconds=20),
+        },
+    )
+    return True
+
+
+def _prove_go_erase_and_hold_have_one_winner(db_client: Any, uid: str) -> None:
+    def place() -> bool:
+        try:
+            legal_holds.place_legal_hold(uid, issuer="admin", active=True, firestore_client=db_client)
+        except DestructiveOperationInProgress:
+            return False
+        return True
+
+    erases = 0
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for _ in range(10):
+            erase = pool.submit(_go_erase_gate_transaction, db_client.transaction(), db_client, uid)
+            hold = pool.submit(place)
+            assert erase.result() != hold.result(), "an erase and a hold both won, or both lost"
+            erases += erase.result()
+            _clear(db_client, uid)
+    print(f"PASS: Go session erase and legal hold have one winner (erase won {erases} of 10)")
+
+
+def _clear(db_client: Any, uid: str) -> None:
+    db_client.document(f"{legal_holds.LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").delete()
+    db_client.document(f"{legal_holds.GO_SESSION_ERASE_GATES_COLLECTION}/{uid}").delete()
+    db_client.document(f"{legal_holds.LEGAL_HOLDS_COLLECTION}/{uid}").delete()
+
+
 def main() -> int:
     _assert_emulator_only()
     db_client = firestore.Client(project=PROJECT_ID)
-    proof_uids = [f"gate-contention-proof-{suffix}" for suffix in ("fresh-block", "stale-takeover")]
+    proof_uids = [f"gate-contention-proof-{suffix}" for suffix in ("fresh-block", "stale-takeover", "go-erase")]
     try:
         _prove_fresh_same_kind_holders_block(db_client, proof_uids[0])
         _prove_stale_takeover_fence(db_client, proof_uids[1])
+        _prove_go_erase_and_hold_have_one_winner(db_client, proof_uids[2])
     finally:
         for uid in proof_uids:
-            db_client.document(f"{legal_holds.LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").delete()
-            db_client.document(f"{legal_holds.LEGAL_HOLDS_COLLECTION}/{uid}").delete()
+            _clear(db_client, uid)
     print("PASS: destructive gate contention proofs complete")
     return 0
 

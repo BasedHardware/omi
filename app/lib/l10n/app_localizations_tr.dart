@@ -34,6 +34,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deleteConversationTitle => 'Konuşma Silinsin mi?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Bulut kopyaları hesabınızdan ve senkronize edilen tüm cihazlardan silinir. Geri alma süresi dolduğunda silme işlemi kalıcı olur.';
+
+  @override
   String get deleteConversationMessage => 'Bu işlem ilişkili anıları, görevleri ve ses dosyalarını da silecektir.';
 
   @override
@@ -972,10 +976,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get showShortConversationsDesc => 'Eşik değerinden kısa konuşmaları göster';
 
   @override
-  String get showDiscardedConversations => 'Atılan Konuşmaları Göster';
+  String get showDiscardedConversations => 'Filtrelenen Konuşmaları Göster';
 
   @override
-  String get showDiscardedConversationsDesc => 'Atılanmış olarak işaretlenmiş konuşmaları dahil et';
+  String get showDiscardedConversationsDesc =>
+      'Filtrelenen ve arka plan gürültüsü içeren konuşmaları Ana Ekran\'a dahil et';
 
   @override
   String get shortConversationThreshold => 'Kısa Konuşma Eşiği';
@@ -14110,16 +14115,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Bu ayın sınırına ulaştınız. Kayıtlarınız saklandı ve limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Yeni kayıtlar bu telefonda yazıya dökülecek. Bekleyen kayıtlar, limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Kayıt, $time';
   }
@@ -14141,18 +14136,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration bekliyor';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
   }
 
   @override
@@ -15626,6 +15611,20 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playPurchasePending => 'Ödemeniz beklemede. Google Play onayladığında Omi Pro başlar.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro başka bir hesapta. Satın aldığınız hesapla oturum açın veya destek ekibiyle iletişime geçin.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Satın alma işleminizi doğrulayamadık. Tekrar deneyin veya destek ekibiyle iletişime geçin.';
+
+  @override
+  String get playRestoreSwitch => 'Hesap değiştir';
+
+  @override
+  String get playRestoreSupport => 'Destekle İletişime Geç';
+
+  @override
   String get playPurchaseOtherAccount => 'Bu Google Play satın alımı başka bir Omi hesabına ait.';
 
   @override
@@ -15724,19 +15723,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Yenilemek için Omi\'yi yeniden başlatın';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Dakikalarınız yenilendiğinde $date tarihinde işlenecek';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ya da plan yükseltmesiyle bunları hemen işleme alın';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date tarihinde işlenecek';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
@@ -16520,21 +16506,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir. Şimdi işlemek için bu ayın dakikalarını kullanın veya planınızı yükseltin.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return '$date sonrasında ücretsiz işlenir veya şimdi işlemek için planınızı yükseltin';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Yalnızca şarj olurken indir';
@@ -17592,4 +17563,209 @@ class AppLocalizationsTr extends AppLocalizations {
   String storageDeleteAllBackupsNote(String duration) {
     return 'Ayrıca kaydedilmiş konuşma yedeklerinin $duration kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.';
   }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Bağlantı geçmişi kullanılamıyor';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee ses anahtarı';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee 0.6.1 ve sonraki ürün yazılımları sesi şifreler. Omi, sesi bu telefonda bilekliğinizin anahtarıyla çözer. Zaten anahtarı olan bir bileklik yenisini kabul etmez, bu yüzden Omi bilekliğin hâlihazırda kullandığı anahtara ihtiyaç duyar. Anahtarı Bee girişinizle alın veya elinizdeyse yapıştırın. Anahtarın yalnızca bir kez alınması gerekir, sonra yeniden kullanılır.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Bu bileklik için kayıtlı anahtar yok';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Kayıtlı: tam Bee anahtar belirteci';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Kayıtlı: 16 baytlık ses anahtarı';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Son bağlantı: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Anahtarı Bee girişinizle alın';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi, Bee uygulamasının yaptığı isteklerin aynısını yapar. Oturum belirtecinizi (bir Bee uygulaması isteğindeki x-bee-token başlığı) ve kurtarma parolanızı ya da aynı istekteki x-bee-proof ve x-bee-secret değerlerini yapıştırın. Bunlar yalnızca Bee sunucularına gider ve kaydedilmez. Yalnızca alınan anahtar, bu telefonun güvenli depolama alanında saklanır.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi\'nin cihaz kimliğini okuyabilmesi için önce bilekliği bağlayın.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Oturum belirteci (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Kurtarma parolası';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Veya kurtarma parolası yerine:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Kanıt (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Gizli anahtar (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Anahtarı al';
+
+  @override
+  String get beeAudioKeyFetching => 'Alınıyor...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Elinizdeki bir anahtarı yapıştırın';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16 baytlık ses anahtarını veya 108 baytlık tam Bee anahtar belirtecini hex ya da base64 olarak yapıştırın. Tam bir anahtar yükleme çerçevesi de olur, baştaki 18 C0 otomatik olarak kaldırılır.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Anahtar veya anahtar belirteci';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'hex veya base64 biçiminde 16 baytlık bir anahtar ya da 108 baytlık bir Bee anahtar belirteci bekleniyor.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Bu anahtar belirteci başka bir bileklik için verilmiş.';
+
+  @override
+  String get beeAudioKeySave => 'Anahtarı kaydet';
+
+  @override
+  String get beeAudioKeyReplace => 'Anahtarı değiştir';
+
+  @override
+  String get beeAudioKeyCopy => 'Anahtarı kopyala';
+
+  @override
+  String get beeAudioKeyRemove => 'Anahtarı kaldır';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ses anahtarı kaldırılsın mı?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Anahtarı yeniden ekleyene kadar Omi bu bileklikten gelen sesi çözemez. Bileklikteki anahtar değişmez. Anahtarı saklamak istiyorsanız önce kopyalayın.';
+
+  @override
+  String get beeAudioKeySaved => 'Anahtar kaydedildi. Kullanmak için bilekliğin bağlantısını kesip yeniden bağlayın.';
+
+  @override
+  String get beeAudioKeyCopied => 'Anahtar kopyalandı. Gizli bir yerde saklayın.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Anahtar kaydedilemedi.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Anahtar alınamadı. Tekrar deneyin.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee oturum belirtecini kabul etmedi. Yeni bir tane kopyalayıp tekrar deneyin.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee bu hesap için bir kurtarma anahtarı döndürmedi.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Kurtarma parolası eşleşmedi. Sözcükleri kontrol edip tekrar deneyin.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee kanıtı ve gizli anahtarı kabul etmedi.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee yanıtında bu bileklik için anahtar belirteci yoktu.';
+
+  @override
+  String get beeFetchNetwork => 'Bee sunucularına ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.';
+
+  @override
+  String get beeFetchServerError => 'Bee sunucusu bir hata döndürdü. Daha sonra tekrar deneyin.';
+
+  @override
+  String get beeEncryptionReady => 'Şifreli ses çalışıyor.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Anahtar ayarlandı. Doğrulamak için bilezikten ses bekleniyor.';
+
+  @override
+  String get beeEncryptionOpus => 'Bileklik Opus ses gönderiyor, Omi bunu Bee için henüz çözemiyor.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Bileklik güvenli kimlik isteğine yanıt vermedi.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Bilekliğin zaten bir anahtarı var. Anahtarı burada alın veya yapıştırın, ardından yeniden bağlanın.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Bilekliğin henüz anahtarı yok ve 108 baytlık tam Bee anahtar belirtecine ihtiyacı var. Bee girişinizle alın.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Bileklik anahtar yüklemesine yanıt vermedi.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Bileklik anahtar belirtecini reddetti.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Bileklik oturum nonce değeri göndermedi.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Ses geliyor ancak çözülemiyor. Kayıtlı anahtar büyük olasılıkla bu bilekliğe ait değil.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Şifreli ses kurulumu başarısız oldu. Tekrar denemek için yeniden bağlanın.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name cihazınız sesi şifreleyen v$version ürün yazılımını çalıştırıyor.\n\nOmi, bilekliğin ses anahtarına sahip olduğunda sesi çözebilir: Cihaz Ayarları bölümünü açın, Bee ses anahtarı seçeneğine dokunun, anahtarı Bee girişinizle alın veya elinizdeki anahtarı yapıştırın, ardından yeniden bağlanın.\n\nBir anahtar eklenene kadar bu ürün yazılımıyla ses kaydı çalışmaz.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Anahtar kopyalansın mı?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bu anahtara sahip olan herkes bilekliğinizin sesini çözebilir ve diğer uygulamalar panoyu okuyabilir. Anahtarı hemen gizli bir yere yapıştırın. Omi panoyu 1 dakika sonra temizler.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktif plan bulunamadı. Satın alımınız Pro içeriyor mu? Bağlantı veya kod için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get restoreEnterCode => 'Kod girin';
+
+  @override
+  String get shopifyClaimUsed => 'Bu teklif zaten kullanıldı.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Zaten aktif bir planınız var.';
+
+  @override
+  String get shopifyClaimRevoked => 'Bu teklif artık mevcut değil.';
+
+  @override
+  String get shopifyClaimInvalid => 'Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date tarihine kadar aktif.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Omi Pro’nuzu bulduk';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
 import * as Dialog from '@radix-ui/react-dialog';
@@ -9,7 +10,6 @@ import { cn } from '@/lib/utils';
 import { useState, useEffect, useRef } from 'react';
 import {
   getAvailablePlans,
-  createCheckoutSession,
   upgradeSubscription,
   cancelSubscription,
   getCustomerPortal,
@@ -76,6 +76,7 @@ export function PlansSheet({
     : null;
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
   const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
+  const checkout = useCheckoutCode(isLoading);
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
     : 'Plan unavailable';
@@ -203,7 +204,7 @@ export function PlansSheet({
       } else {
         // New subscription or reactivation
         purchaseRoute = 'checkout';
-        const result = await createCheckoutSession(priceId);
+        const result = await checkout.startCheckout(priceId);
         if (result?.url) {
           // Stripe Checkout opens in a new tab. The parent page never sees the
           // cancel URL Stripe returns to, so Upgrade Cancelled is not emitted
@@ -476,6 +477,8 @@ export function PlansSheet({
                             ))}
                           </ul>
                         </div>
+
+                        {!hasStripeSubscription && !isCanceling_ && checkout.field}
 
                         {/* Error Message */}
                         {error && (

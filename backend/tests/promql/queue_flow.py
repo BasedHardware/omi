@@ -52,7 +52,12 @@ def fixture():
     snapshot = next(r for r in rules() if r['uid'] == 'omi-census-snapshot-blind')
     snapshot_expr = snapshot['data'][0]['model']['expr']
     snapshot_threshold = snapshot['data'][1]['model']['expression'].removeprefix('$A > ')
-    alerts.append({'alert': 'CensusSnapshotBlind', 'expr': f'({snapshot_expr}) > {snapshot_threshold}'})
+    snapshot_alert = {
+        'alert': 'CensusSnapshotBlind',
+        'expr': f'({snapshot_expr}) > {snapshot_threshold}',
+        'for': snapshot['for'],
+    }
+    alerts.append(snapshot_alert)
     # Parse every generated Grafana expression as well as executing the replay.
     other = [{'alert': 'Check' + str(i), 'expr': r['data'][0]['model']['expr']} for i, r in enumerate(rules())]
     groups = recording_rules()['spec']['groups'] + [{'name': 'grafana', 'rules': alerts + other}]
@@ -131,6 +136,36 @@ def fixture():
             'input_series': [],
             'alert_rule_test': [
                 {'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': [{'exp_labels': {}}]}
+            ],
+        },
+        {
+            # One-second samples let the expression test inspect both sides
+            # of the exact 900-second comparison boundary.
+            'interval': '1s',
+            'input_series': [
+                {
+                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'values': '0+0x901',
+                }
+            ],
+            'alert_rule_test': [
+                {
+                    'eval_time': '16m',
+                    'alertname': 'CensusSnapshotBlind',
+                    'exp_alerts': [{'exp_labels': {}}],
+                },
+            ],
+            'promql_expr_test': [
+                {
+                    'eval_time': '15m',
+                    'expr': f'(({snapshot_expr}) > {snapshot_threshold})',
+                    'exp_samples': [],
+                },
+                {
+                    'eval_time': '15m1s',
+                    'expr': f'(({snapshot_expr}) > {snapshot_threshold})',
+                    'exp_samples': [{'labels': '{}', 'value': 901}],
+                },
             ],
         },
     ]

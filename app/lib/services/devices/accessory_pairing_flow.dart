@@ -174,6 +174,11 @@ class AccessoryPairingFlow extends ChangeNotifier {
   bool get choicesLoaded => _choicesLoaded;
   bool _choicesLoaded = false;
 
+  /// The last closed picker listed nothing (iOS 26.1+, where the app lists the sheet's finds). False
+  /// when it listed a device or the sheet's finds are not observed (below 26.1).
+  bool get nothingFound => _nothingFound;
+  bool _nothingFound = false;
+
   /// A picked device did not connect: it can be tried again without the picker.
   bool get canRetrySame => _phase == AccessoryPairingPhase.failed && _device != null;
 
@@ -193,12 +198,15 @@ class AccessoryPairingFlow extends ChangeNotifier {
     final found = await devices();
     if (_disposed || generation != _loadGeneration) return;
     _choicesLoaded = true;
+    final wasListing = _choices.isNotEmpty;
     final previous = {for (final choice in _choices) choice.device.id: choice.rssi};
     _choices = [
       for (final device in found)
         AccessoryChoice(device, saved: _saved.contains(device.id.toUpperCase()), rssi: previous[device.id]),
     ];
     _sortChoices();
+    // The last listed device went (removed in Settings): a sheet closed under the list is old news.
+    if (wasListing) _leaveClosedIfUnlisted();
     final nearby = _nearby;
     _checkingNearby = nearby != null && _choices.isNotEmpty;
     notifyListeners();
@@ -269,6 +277,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
         _device = null;
         if (_phase == AccessoryPairingPhase.failed) _set(AccessoryPairingPhase.idle);
       }
+      _leaveClosedIfUnlisted();
       notifyListeners();
     }
     unawaited(loadChoices());
@@ -305,6 +314,8 @@ class AccessoryPairingFlow extends ChangeNotifier {
     onPick?.call(pick);
     switch (pick.outcome) {
       case AccessoryPickOutcome.cancelled:
+        final discovery = pick.discovery;
+        _nothingFound = discovery != null && discovery.filtered && discovery.rows == 0;
         _set(AccessoryPairingPhase.cancelled);
         // Apple's sheet hides every device already set up for this app, so a person looking for one of
         // those finds nothing there and closes it: check what is set up and nearby again at once, so a
@@ -451,9 +462,16 @@ class AccessoryPairingFlow extends ChangeNotifier {
     }
   }
 
+  /// A sheet closed while devices were listed belongs to that list: once the list is empty, start
+  /// over (Add Device) instead of showing that close as if it were the first.
+  void _leaveClosedIfUnlisted() {
+    if (_choices.isEmpty && _phase == AccessoryPairingPhase.cancelled) _set(AccessoryPairingPhase.idle);
+  }
+
   void _set(AccessoryPairingPhase phase, {AccessoryPairingFailure? failure}) {
     _phase = phase;
     _failure = failure;
+    if (phase != AccessoryPairingPhase.cancelled) _nothingFound = false;
     if (phase != AccessoryPairingPhase.connecting) _slow = false;
     if (!_disposed) notifyListeners();
   }

@@ -52,6 +52,20 @@ func Encode(s readmodel.Served) (json.RawMessage, error) {
 // EncodeList writes rows as the response_model=List[Conversation] body. One bad row fails the
 // whole page, as it does in Python.
 func EncodeList(rows []readmodel.Served) (json.RawMessage, error) {
+	return encodeList(rows, false)
+}
+
+// EncodeCompactList writes rows as get_conversations answers X-Omi-Home-List-Transcript: 1
+// while OMI_INDEXED_LIST_READS_ENABLED is on (routers/conversations.py, preserve_unknown):
+// JSONResponse([ConversationListRow(**row).model_dump(mode='json')]). An unlocked row served
+// without transcript_segments omits transcript_segments and transcript_segments_compressed,
+// and floats are written as json.dumps writes them. It refuses a row carrying
+// home_list_transcript_evidence, which only Python's certified-owner read attaches.
+func EncodeCompactList(rows []readmodel.Served) (json.RawMessage, error) {
+	return encodeList(rows, true)
+}
+
+func encodeList(rows []readmodel.Served, compact bool) (json.RawMessage, error) {
 	var b strings.Builder
 	e := newEncoder()
 	b.WriteByte('[')
@@ -59,7 +73,7 @@ func EncodeList(rows []readmodel.Served) (json.RawMessage, error) {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		if err := e.encodeRow(&b, row); err != nil {
+		if err := e.encode(&b, row, compact); err != nil {
 			return nil, fmt.Errorf("row %d: %w", i, err)
 		}
 	}
@@ -101,8 +115,16 @@ func (e *encoder) schema(name string) *model {
 }
 
 func (e *encoder) encodeRow(b *strings.Builder, s readmodel.Served) error {
+	return e.encode(b, s, false)
+}
+
+func (e *encoder) encode(b *strings.Builder, s readmodel.Served, compact bool) error {
 	if s == nil {
 		return invalid("row is None")
+	}
+	_, evidence := s["home_list_transcript_evidence"]
+	if compact && evidence {
+		return unproven("home_list_transcript_evidence")
 	}
 	o, err := e.validateModel("Conversation", map[string]any(s))
 	if err != nil {
@@ -112,7 +134,16 @@ func (e *encoder) encodeRow(b *strings.Builder, s readmodel.Served) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(b, tree)
+	if !compact {
+		return writeJSON(b, tree)
+	}
+	// ConversationListRow._serialize_list_row: the router marks a row whose transcript is
+	// unloaded (not is_locked and no transcript_segments key), and the serializer drops both.
+	if _, loaded := s["transcript_segments"]; !loaded && o.vals["is_locked"] != true {
+		tree.pop("transcript_segments")
+		tree.pop("transcript_segments_compressed")
+	}
+	return writeJSON(b, pyFloats(tree))
 }
 
 // kind is a Pydantic core type.

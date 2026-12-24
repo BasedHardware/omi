@@ -133,6 +133,7 @@ class World:
     pace_seconds: float | None = None
     # Rule batch_followup_recent_read: on for every account or off.
     recent: bool = False
+    transaction_lock: str | None = None
 
     @property
     def spec(self) -> dict:
@@ -145,6 +146,7 @@ class World:
             'pace_seconds': self.pace_seconds,
             'recent': self.recent,
             'settings': self.settings,
+            'transaction_lock': self.transaction_lock,
         }
 
     def start_instance(self, *, faults: dict | None = None, port: int | None = None) -> Instance:

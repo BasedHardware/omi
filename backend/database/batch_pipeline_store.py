@@ -4,6 +4,7 @@ Writes are buffered until the body returns so all Firestore reads precede writes
 The transaction callback must be pure; it may be retried by Firestore.
 """
 
+from contextlib import nullcontext
 from copy import deepcopy
 import hashlib
 import logging
@@ -16,7 +17,8 @@ from typing import Any, Callable, Protocol, TypeVar
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
-from config.firestore_read_levers import lever_enabled
+from config.firestore_read_levers import lever_enabled, lever_percent
+from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
 from config import batch_pipeline_packing as batch_packing
 from config.batch_pipeline_protected_share import (
@@ -39,7 +41,7 @@ from database.batch_pipeline_projection_finish_backfill import backfill_complete
 from database.batch_pipeline_projection_followup_clock import DUE_FIELD as FOLLOWUP_DUE_FIELD
 from database.batch_pipeline_projection_followup_backfill import backfill_complete as followup_backfill_complete
 from database import batch_pipeline_projection_outbox as outbox
-from database.firestore_read_origin import read_origin
+from database.firestore_read_origin import current_read_origin, read_origin
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
@@ -47,8 +49,10 @@ from database import batch_privacy_cert
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
+from database.batch_privacy_attempt import batch_transaction_reads, transaction_snapshot
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import retire_deleted_conversation_head as retire_deleted_head
 from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.guarded_scan import GuardedScan
 from database.firestore_transaction_retry import (
@@ -81,6 +85,10 @@ PROJECTION_ASSIGNMENT_STATES = ('pending',)
 
 T = TypeVar('T')
 logger = logging.getLogger(__name__)
+_SYNC_READ_LEVERS = {
+    'http:/v2/sync-local-files': 'sync_upload_transaction_reads',
+    'http:/v2/sync-local-files/{job_id}': 'sync_status_transaction_reads',
+}
 
 
 class Transaction(Protocol):
@@ -91,7 +99,7 @@ class Transaction(Protocol):
     def first_pending(self, owner_key: str) -> dict | None: ...
     def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]: ...
     def first_ready_pending(self, owner_key: str) -> dict | None: ...
-    def fresh_first_pending(self, owner_key: str) -> dict | None: ...
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None: ...
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None: ...
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None: ...
     def protected_ready(self, owner_key: str, priority: int, now: float, *, after=None) -> list[dict]: ...
@@ -121,6 +129,7 @@ class Store(Protocol):
     ) -> list[str]: ...
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
     def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
@@ -179,6 +188,10 @@ class FirestoreTransaction:
         return cls(client, namespace, None)._ref('intakes', key)
 
     def _ref(self, table: str, key: str):
+        if table == 'go_custody':
+            return self.client.collection(PRIVACY_COLLECTION).document(key)
+        if table == 'users':
+            return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
             return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
@@ -213,7 +226,10 @@ class FirestoreTransaction:
             if self.read_budget is not None:
                 deadline = getattr(self.read_budget, 'point', self.read_budget.timeout)
                 options = dict(timeout=deadline(10), retry=None)
-            snapshot = self._ref(table, key).get(transaction=self.transaction, **options)
+            ref = self._ref(table, key)
+            snapshot = transaction_snapshot(
+                ref, self.transaction, lambda: ref.get(transaction=self.transaction, **options)
+            )
             self.exists[address] = snapshot.exists
             self.cache[address] = (snapshot.to_dict() or {}) if snapshot.exists else {}
         return deepcopy({**self.writes.get(address, self.cache[address]), **self.patches.get(address, {})})
@@ -254,8 +270,10 @@ class FirestoreTransaction:
     def first_ready_pending(self, owner_key: str) -> dict | None:
         return first_ready_pending(self.client, self.namespace, owner_key, transaction=self.transaction)
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return fresh_first_pending(self.client, self.namespace, owner_key, ready=False, transaction=self.transaction)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return fresh_first_pending(
+            self.client, self.namespace, owner_key, ready=False, transaction=self.transaction, after=after
+        )
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return fresh_first_pending(self.client, self.namespace, owner_key, ready=True, transaction=self.transaction)
@@ -365,7 +383,11 @@ class FirestoreTransaction:
         authorize_buffered_writes(self)
         self._recertify_expired_leases()
         for (table, key), value in self.writes.items():
-            self.transaction.set(self._ref(table, key), value)
+            # The shared privacy document also owns revocation and deletion state.
+            if table == 'go_custody':
+                self.transaction.set(self._ref(table, key), value, merge=True)
+            else:
+                self.transaction.set(self._ref(table, key), value)
         for (table, key), fields in self.patches.items():
             self.transaction.update(self._ref(table, key), fields)
         for ref, value in self.external.values():
@@ -441,15 +463,20 @@ class FirestoreStore:
     def run(self, body, *, before_attempt=None):
         client = self.client
         last_view: list[FirestoreTransaction] = []
+        lever = _SYNC_READ_LEVERS.get(current_read_origin())
+        # The shadow comparison measures independent authority reads.
+        reuse_reads = bool(lever and lever_enabled(lever) and lever_percent('privacy_checks_shadow') == 0)
 
         @firestore.transactional
         def commit(transaction):
             view = FirestoreTransaction(client, self.namespace, transaction)
             _note_direct_reads(view)
             last_view[:] = [view]
-            result = body(view)
-            view.flush()
-            return result
+            scope = batch_transaction_reads(client, transaction) if reuse_reads else nullcontext()
+            with scope:
+                result = body(view)
+                view.flush()
+                return result
 
         if before_attempt is None:
             result = self._run_committed(client, commit, last_view)
@@ -558,6 +585,9 @@ class FirestoreStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         return quarantine_fenced(self.client, self.namespace, segment_id, now)
+
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        return retire_deleted_head(self.client, self.namespace, segment_id, now)
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
@@ -948,7 +978,9 @@ def held_merge_owners(
     return owners
 
 
-def fresh_first_pending(client: Any, namespace: str, owner_key: str, *, ready: bool, transaction: Any) -> dict | None:
+def fresh_first_pending(
+    client: Any, namespace: str, owner_key: str, *, ready: bool, transaction: Any, after=None
+) -> dict | None:
     query = (
         client.collection(f'{namespace}_jobs')
         .where('owner_key', '==', owner_key)
@@ -957,13 +989,10 @@ def fresh_first_pending(client: Any, namespace: str, owner_key: str, *, ready: b
     )
     if ready:
         query = query.where('state', '==', 'result_ready')
-    return next(
-        (
-            doc.to_dict()
-            for doc in query.order_by('capture_at').order_by('segment_id').limit(1).stream(transaction=transaction)
-        ),
-        None,
-    )
+    query = query.order_by('capture_at').order_by('segment_id')
+    if after is not None:
+        query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
+    return next((doc.to_dict() for doc in query.limit(1).stream(transaction=transaction)), None)
 
 
 def fresh_pending(client: Any, namespace: str, owner_key: str, limit: int) -> list[dict]:

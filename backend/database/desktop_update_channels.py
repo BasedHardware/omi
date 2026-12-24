@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import re
 from typing import Any, cast
 
+from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore import transactional
 
 from database._client import get_firestore_client
@@ -289,18 +290,20 @@ def register_release_manifest(data: dict[str, Any], *, firestore_client: Any = N
     manifest = normalize_release_manifest(data)
     ref = client.collection(MANIFESTS_COLLECTION).document(manifest["release_id"])
     snapshot = ref.get()
-    if getattr(snapshot, "exists", False):
-        existing_raw: object = snapshot.to_dict()
-        existing_data = cast(dict[str, Any], existing_raw) if isinstance(existing_raw, dict) else {}
-        existing = normalize_release_manifest(existing_data)
-        if existing != manifest:
-            raise ValueError("release_id already exists with different immutable metadata")
-        return existing
+    if not snapshot.exists:
+        try:
+            # Keep the canonical RFC3339 bytes intact for the immutable digest.
+            ref.create(manifest)
+            return manifest
+        except AlreadyExists:
+            snapshot = ref.get()
 
-    # ``created_at`` is part of the canonical manifest and its RFC3339 bytes
-    # participate in the immutable digest. Firestore must retain it unchanged.
-    ref.create(manifest)
-    return manifest
+    existing_raw: object = snapshot.to_dict()
+    existing_data = cast(dict[str, Any], existing_raw) if isinstance(existing_raw, dict) else {}
+    existing = normalize_release_manifest(existing_data)
+    if existing != manifest:
+        raise ValueError("release_id already exists with different immutable metadata")
+    return existing
 
 
 #: Pointer transitions differ only in which preconditions they enforce, so the

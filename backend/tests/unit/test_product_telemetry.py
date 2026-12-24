@@ -202,6 +202,8 @@ def test_capture_mark_token_enables_only_the_mark_and_sends_synchronously(monkey
         'First Week Recording Days',
         'Skip Day Silence Day Recorded',
         'Skip Day Recording Days',
+        'Wear Reactivation Push Result',
+        'Wear Reactivation Recorded',
     ],
 )
 def test_experiment_events_admission_key(monkeypatch, configured, key, event):

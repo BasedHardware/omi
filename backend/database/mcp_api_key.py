@@ -9,7 +9,7 @@ from google.cloud import firestore
 
 import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
-from database.mcp_auth_read import mcp_auth_stream
+from database.mcp_auth_read import mcp_auth_client, mcp_auth_rpc_options, mcp_auth_stream
 from database._client import get_firestore_client
 from database.api_key_metadata import (
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
@@ -37,6 +37,8 @@ from utils.mcp_scopes import (
     MCP_SUPPORTED_SCOPES,
     MCP_MEMORY_CONTROL_COLLECTION,
     MCP_MEMORY_GRANT_SCOPES,
+    LEGACY_READ_SCOPES,
+    effective_mcp_key_scopes,
     normalize_mcp_scopes,
     validate_mcp_scopes,
 )
@@ -124,7 +126,7 @@ def _ensure_mcp_memory_grant(
         .collection(MCP_MEMORY_CONTROL_COLLECTION)
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
-    snapshot = grant_ref.get()
+    snapshot = grant_ref.get(**mcp_auth_rpc_options())
     raw = snapshot.to_dict() if getattr(snapshot, "exists", False) else {}
     grant: object = raw
     for field in ("grants", "mcp", "apps", app_id, "keys", key_id):
@@ -290,11 +292,10 @@ def get_mcp_keys_for_user_with_repair_info(
         projected["app_id"] = normalize_api_key_app_id(data.get("app_id"), default=MCP_DEFAULT_APP_ID)
         if data.get("app_id") != projected["app_id"]:
             repairs.add(ApiKeyMetadataRepair.APP_ID)
-        explicit_scopes = _has_explicit_mcp_scopes(data)
-        projected["scopes"] = normalize_mcp_scopes(data.get("scopes"), explicit_scopes=explicit_scopes)
+        projected["scopes"] = effective_mcp_key_scopes(data)
         if api_key_scopes_need_repair(
             data.get("scopes"),
-            projected["scopes"],
+            normalize_mcp_scopes(data.get("scopes"), explicit_scopes=_has_explicit_mcp_scopes(data)),
             allowed_scopes=MCP_SUPPORTED_SCOPES,
             missing_is_valid=False,
         ):
@@ -416,7 +417,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         cache_available = False
         repairs.add(ApiKeyAuthRepair.CACHE_READ)
 
-    firestore_client = _db()
+    firestore_client = mcp_auth_client(data_plane=False) or _db()
     keys_ref = firestore_client.collection("mcp_api_keys").where("hashed_key", "==", hashed_key).limit(1)
     # Bounded deadline: this lookup gates the request and runs on a shared thread
     # pool, so a Firestore outage must not park a worker for the client's default
@@ -452,7 +453,9 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         if app_id is None:
             return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
     explicit_scopes = _has_explicit_mcp_scopes(key_data)
+    # Keep the original preset in storage so rollback restores its exact grants.
     scopes = normalize_mcp_scopes(key_data.get("scopes"), explicit_scopes=explicit_scopes)
+    effective_scopes = effective_mcp_key_scopes(key_data)
     if api_key_scopes_need_repair(
         key_data.get("scopes"),
         scopes,
@@ -480,20 +483,23 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         "app_id": app_id,
         "scopes": scopes,
     }
+    if frozenset(scopes) == LEGACY_READ_SCOPES:
+        # Never repair malformed scopes into the eligible four-scope preset.
+        update_payload.pop("scopes")
     if explicit_scopes:
         update_payload[MCP_EXPLICIT_SCOPES_FIELD] = True
     batch.update(key_ref, update_payload)
     if _ensure_mcp_memory_grant(user_id, key_id, app_id, firestore_client, batch, key_scopes=scopes):
         repairs.add(ApiKeyAuthRepair.MEMORY_GRANT)
     try:
-        batch.commit()
+        batch.commit(**mcp_auth_rpc_options())
     except NotFound:
         return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
     if cache_available:
         cache_written = redis_db.cache_mcp_api_key_auth_context(
             hashed_key,
             user_id,
-            scopes,
+            effective_scopes,
             key_id=key_id,
             app_id=app_id,
             auth_context_version=MCP_API_KEY_AUTH_CONTEXT_VERSION,
@@ -512,7 +518,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     return ApiKeyAuthLookupResult(
         context={
             "user_id": user_id,
-            "scopes": scopes,
+            "scopes": effective_scopes,
             "key_id": key_id,
             "app_id": app_id,
             "agent": agent,

@@ -230,9 +230,10 @@ def test_preflight_makes_no_credit_or_plan_read(rows, on):  # noqa: F811
 
 
 def test_demand_parks_expired_marker_before_it_can_schedule_another_wake(rows, held, monkeypatch):  # noqa: F811
-    monkeypatch.setattr('config.demand_processing.enabled', lambda *args: True)
     admit = Mock(return_value=False)
+    # Imports the module, which must bind the real ``enabled``: under the next patch it would keep the stub for good.
     monkeypatch.setattr('utils.conversations.demand_processing.admit', admit)
+    monkeypatch.setattr('config.demand_processing.enabled', lambda *args: True)
     reserve = Mock(side_effect=AssertionError('demand must not charge'))
     monkeypatch.setattr(held_backlog, 'reserve', reserve)
     row = _old_marked(rows, NOW, due_at=NOW + 60, **{policy.FIELD: True})
@@ -326,7 +327,7 @@ def test_current_source_can_veto_the_charge(held, bad, reason):
     assert not _writes(db)
 
 
-def test_a_historical_stand_in_title_is_eligible(held):
+def test_historical_stand_in_cannot_consume_a_paid_attempt(held):
     stand_in = {'title': 'Afternoon conversation', 'title_provenance': 'historical_minimum'}
     source = _source(
         processing_tier='historical',
@@ -334,7 +335,10 @@ def test_a_historical_stand_in_title_is_eligible(held):
         summary_blocked_reason='historical_on_open',
         structured=stand_in,
     )
-    assert isinstance(_reserve(_db(source=source)), held_backlog.Grant)
+    assert 'processing_tier' in held_backlog.SOURCE_FIELDS
+    db = _db(source=source)
+    assert _reserve(db) == 'source'
+    assert not _writes(db)
 
 
 def test_a_missing_source_admits_nothing(held):

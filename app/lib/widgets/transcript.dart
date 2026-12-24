@@ -412,17 +412,62 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
 
   void _rebuildMatchKeys() {
     _matchKeys.clear();
-    if (widget.searchQuery.isEmpty) return;
-
-    final searchQuery = widget.searchQuery.toLowerCase();
-
-    for (var segment in widget.segments) {
-      final text = _getDecodedText(segment.text).toLowerCase();
-      final matches = RegExp(RegExp.escape(searchQuery), caseSensitive: false).allMatches(text);
-      for (final _ in matches) {
-        _matchKeys.add(GlobalKey());
-      }
+    if (widget.searchQuery.isEmpty) {
+      _matchOffsetKey = null;
+      _matchOffsetCache = const [0];
+      _matchedTexts = const [];
+      return;
     }
+    final offsets = _matchOffsets();
+    for (var i = 0; i < offsets.last; i++) {
+      _matchKeys.add(GlobalKey());
+    }
+  }
+
+  // The first search result index of each segment (plus the total), so a row
+  // finds its results without counting every line above it.
+  List<int> _matchOffsetCache = const [0];
+  ({List<TranscriptSegment> segments, int length, int version, int edits, String query})? _matchOffsetKey;
+
+  // A line edited in place (an optimistic text edit or its rollback) keeps the list, its length and
+  // the caller's version, so the offsets also key on this revision, bumped when [_matchedTexts] no
+  // longer match the lines. Stale offsets let two rows claim the same result index and GlobalKey.
+  int _segmentEditRevision = 0;
+  List<String> _matchedTexts = const [];
+
+  bool _segmentTextsEditedInPlace() {
+    final segments = widget.segments;
+    if (!identical(_matchOffsetKey?.segments, segments) || _matchedTexts.length != segments.length) return false;
+    for (var i = 0; i < segments.length; i++) {
+      final text = segments[i].text;
+      if (!identical(text, _matchedTexts[i]) && text != _matchedTexts[i]) return true;
+    }
+    return false;
+  }
+
+  List<int> _matchOffsets() {
+    final key = (
+      segments: widget.segments,
+      length: widget.segments.length,
+      version: widget.contentVersion,
+      edits: _segmentEditRevision,
+      query: widget.searchQuery,
+    );
+    final previous = _matchOffsetKey;
+    if (previous != null &&
+        identical(previous.segments, key.segments) &&
+        previous.length == key.length &&
+        previous.version == key.version &&
+        previous.edits == key.edits &&
+        previous.query == key.query) {
+      return _matchOffsetCache;
+    }
+    _matchOffsetKey = key;
+    _matchedTexts = [for (final segment in widget.segments) segment.text];
+    return _matchOffsetCache = transcriptMatchOffsets(
+      widget.segments.map((s) => _getDecodedText(s.text)),
+      widget.searchQuery,
+    );
   }
 
   @override
@@ -458,6 +503,14 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _followPlaybackTarget();
       });
+    }
+
+    if (widget.searchQuery.isNotEmpty) {
+      if (_segmentTextsEditedInPlace()) _segmentEditRevision++;
+      if (widget.searchQuery == oldWidget.searchQuery) {
+        // New lines or an edited line move the results: one key per result, never one shared by two.
+        if (_matchOffsets().last != _matchKeys.length) _rebuildMatchKeys();
+      }
     }
 
     if (widget.searchQuery != oldWidget.searchQuery) {
@@ -896,12 +949,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final lowerText = text.toLowerCase();
     final lowerQuery = searchQuery.toLowerCase();
 
-    int globalMatchIndex = 0;
-    for (int i = 0; i < segmentIndex; i++) {
-      final segmentText = _getDecodedText(widget.segments[i].text).toLowerCase();
-      final matches = RegExp(RegExp.escape(lowerQuery), caseSensitive: false).allMatches(segmentText);
-      globalMatchIndex += matches.length;
-    }
+    final offsets = _matchOffsets();
+    int globalMatchIndex = segmentIndex < offsets.length ? offsets[segmentIndex] : offsets.last;
 
     int start = 0;
     final matches = RegExp(RegExp.escape(lowerQuery), caseSensitive: false).allMatches(lowerText);
@@ -1716,6 +1765,25 @@ String getLastTranscript(
 
 // Cache for decoded text
 final Map<String, String> _decodedTextCache = {};
+
+/// Cumulative search-result offsets: entry `i` is the global index of segment
+/// `i`'s first match of [query] (case-insensitive); the last entry is the total.
+List<int> transcriptMatchOffsets(Iterable<String> texts, String query) {
+  final offsets = <int>[0];
+  if (query.isEmpty) {
+    for (final _ in texts) {
+      offsets.add(0);
+    }
+    return offsets;
+  }
+  final pattern = RegExp(RegExp.escape(query.toLowerCase()), caseSensitive: false);
+  var total = 0;
+  for (final text in texts) {
+    total += pattern.allMatches(text.toLowerCase()).length;
+    offsets.add(total);
+  }
+  return offsets;
+}
 
 String tryDecodingText(String text) {
   if (!_decodedTextCache.containsKey(text)) {

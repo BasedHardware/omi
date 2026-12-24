@@ -42,7 +42,7 @@ def run_created_webhook(uid: str, conversation: Conversation) -> None:
 
     A held-backlog summary (the context is copied into this worker) announces nothing: it is not a new conversation.
     """
-    if held_summary_active():
+    if held_summary_active() or getattr(conversation, 'processing_tier', None) == 'historical':
         return
     from utils.webhooks import conversation_created_webhook
 

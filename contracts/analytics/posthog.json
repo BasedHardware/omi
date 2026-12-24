@@ -134,6 +134,14 @@
    ]
   },
   {
+   "id": "01a147f6-23e1-0000-c5aa-3f3e5d74817e",
+   "name": "Anonymous ingestion for ops events (cost cut 2026-10-17)",
+   "execution_order": 4,
+   "enabled": false,
+   "kind": "unmanaged",
+   "note": "Disabled. Intended to skip person processing for ops events by setting $process_person_profile=false outside the keep list, $-prefixed events and onboarding, account and purchase flows. No billing savings assumed."
+  },
+  {
    "id": "01a147fe-0748-0000-6dd2-c23e39cf9a3a",
    "hog_file": "contracts/analytics/posthog/keep-list.hog",
    "hog_sha256": "ed429a91290ed0f1970472ecd65a6aa7d048b332dd7ef01e1bde808a531841d5",
@@ -500,6 +508,7 @@
     "Native Custody Observed",
     "Orphan Audio Reclaim",
     "Orphan Reclaim Dry Run",
+    "WAL Index Migration",
     "WAL Index Mix",
     "Orphan Audio Recovery",
     "Pendant Frames Dropped",
@@ -2471,6 +2480,15 @@
    "est_events_per_day": 5,
    "identified": true
   },
+  "On Device Queue Outcome": {
+   "est_events_per_day": 500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/on-device-queue-outcomes.sql"
+   ],
+   "note": "Emitted only for a retried, refused or deleted on-device upload. Pre-launch upper estimate; replace with a 7-day count after release."
+  },
   "On Device Transcription Used": {
    "est_events_per_day": 16050,
    "identified": true
@@ -2793,6 +2811,12 @@
     "contracts/analytics/consumers/wal-speech-retention-outcomes.sql"
    ],
    "note": "Pre-release sizing estimate. A phone reports when a retention sweep observes flagged WALs or has removed unproven copies under storage pressure, at most once per day within one app process unless it detects an early age removal."
+  },
+  "WAL Index Migration": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug",
+   "note": "Estimate based on one initial import per installation and a bounded read failure report per launch."
   },
   "WAL Index Mix": {
    "est_events_per_day": 2050,
@@ -4539,6 +4563,36 @@
     "contracts/analytics/consumers/home-discovery-prompts.sql"
    ],
    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Remote Card Shown": {
+   "est_events_per_day": 700,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Server-defined Home card (mobile-home-cards rule), off until a card is listed. Pre-launch upper estimate from the Home Mac and tasks cards; replace with a 7-day count once a card has run.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Remote Card Tapped": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Server-defined Home card (mobile-home-cards rule), off until a card is listed. Pre-launch upper estimate from the Home Mac and tasks cards; replace with a 7-day count once a card has run.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Remote Card Dismissed": {
+   "est_events_per_day": 120,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Server-defined Home card (mobile-home-cards rule), off until a card is listed. Pre-launch upper estimate from the Home Mac and tasks cards; replace with a 7-day count once a card has run.",
    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "Home Sample Conversation Shown": {

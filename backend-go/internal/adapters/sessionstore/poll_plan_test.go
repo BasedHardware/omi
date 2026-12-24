@@ -49,9 +49,9 @@ func TestSessionPollPlans(t *testing.T) {
      CASE WHEN n%10>=6 THEN now() END
  FROM generate_series(1,12500) n;
  INSERT INTO session_chunks(uid,session_id,chunk_key,kind,capture_start_s,capture_end_s,
-     received_at,metadata,route,state,reservation,reserved_at,lease_until,authorized_at,result,settled_at)
+     object_uri,object_generation,received_at,metadata,route,state,reservation,reserved_at,lease_until,authorized_at,result,settled_at)
  SELECT 1+n%2500,n,n||'-'||k,'native_record',100+k*10,110+k*10,
-     to_timestamp(110+k*10+CASE WHEN n%3=0 THEN 3600 ELSE 0 END),
+     'gs://fixture/audio',1,to_timestamp(110+k*10+CASE WHEN n%3=0 THEN 3600 ELSE 0 END),
      jsonb_build_object('fresh',k%2=0),CASE WHEN n%7=0 THEN 'soniox' ELSE 'gpu' END,
      CASE WHEN n%10<3 THEN 'pending' WHEN n%10=3 THEN 'reserved' ELSE 'complete' END,
      CASE WHEN n%10=3 THEN '1' END,CASE WHEN n%10=3 THEN now()-interval '1 minute' END,
@@ -60,6 +60,9 @@ func TestSessionPollPlans(t *testing.T) {
      CASE WHEN n%10=3 AND n%7=0 AND k=0 THEN '{}'::jsonb END,
      CASE WHEN n%10>=4 THEN now() END
  FROM generate_series(1,12500) n CROSS JOIN generate_series(0,3) k;
+ UPDATE sessions SET target_conversation_id=session_id;
+ INSERT INTO session_record_retention(uid,conversation_id,blocked) SELECT uid,session_id,false FROM sessions;
+ ANALYZE session_record_retention;
  ANALYZE session_chunks; ANALYZE sessions; ANALYZE queue_tenants;`)
 	if err != nil {
 		t.Fatal(err)
@@ -73,11 +76,12 @@ func TestSessionPollPlans(t *testing.T) {
 	}
 	pgtest.CheckPlan(t, s.pool, "vendor", claimSQL(false, 1, 0), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
 	pgtest.CheckPlan(t, s.pool, "agedVendor", claimSQL(false, 1, agedClassCount), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
+	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts)
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
-	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false)
-	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL)
+	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false, "")
+	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL, DefaultMaxAttempts, true)
 	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32)
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
 	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)

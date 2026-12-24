@@ -1067,7 +1067,7 @@ def assign_in_transaction(
             # A late append must not replace the admission clock for newer speech.
             clocks = [ambient.source_clock(r) for r in [incoming, *records]]
             result[ambient.CLOCK] = max((c for c in clocks if c), key=lambda clock: clock['end'], default=None)
-        if processing_hold.enabled():
+        if processing_hold.enabled() and result.get('processing_tier') != 'historical':
             result[processing_hold.FIELD] = processing_hold.activity_patch(
                 result,
                 time.time(),

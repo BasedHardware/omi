@@ -158,7 +158,13 @@ def projected_stream_list(query: Any, budget: Any = None, *, surface: str, _sour
         raise ValueError('unregistered released memory projection surface')
     metric = EVENTS.labels(surface=surface, outcome='bypass', origin=current_read_origin())
     # Do not spend the last source-row allowance on an incomplete head pair.
-    if not enabled() or (budget is not None and budget.remaining_documents < 2):
+    if not enabled() or (
+        budget is not None
+        and (
+            budget.remaining_documents < 2
+            or (budget.available_scan_rows is not None and budget.available_scan_rows < 2)
+        )
+    ):
         metric.inc()
         return source(query, budget)
     try:

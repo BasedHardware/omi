@@ -135,7 +135,6 @@ def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests,
         ".github/workflows/gcp_llm_gateway.yml": "tests/unit/test_preflight_cloud_run_deploy.py",
         ".github/workflows/gcp_diarizer.yml": "tests/unit/test_record_seal_cluster_repair_deploy.py",
         "backend/jobs/short_term_lifecycle_worker.py": "tests/unit/test_ws_b_short_term_lifecycle.py",
-        "backend/utils/memory_ingestion/export_runner.py": "tests/unit/test_memory_ingestion_pipeline.py",
     }
 
     for source_path, expected_test in selected_cases.items():
@@ -560,6 +559,8 @@ def test_backend_unit_ci_runner_stays_in_ci_while_pre_push_keeps_its_budget():
     assert "pre-push is intentionally a bounded local-feedback gate" in pre_push
     assert 'BACKEND_FAST_UNIT_WARN_SECONDS="0.1"' in runner
     assert 'BACKEND_FAST_UNIT_FAIL_SECONDS="1.0"' in runner
+    # Timing guards fail only pull_request runs; merge_group, main push and nightly report them.
+    assert "BACKEND_UNIT_TIMING_ENFORCE: ${{ github.event_name == 'pull_request' && '1' || '0' }}" in workflow_text
 
 
 def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
@@ -596,8 +597,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
     measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
-    the smallest shard count with a 40% cushion under the existing wall budget;
-    full-CI paths keep eight. The weighted partitions still cover the selected
+    the smallest shard count with a 40% cushion under the existing wall budget,
+    for a full run too; main pushes keep eight. The weighted partitions still cover the selected
     file list exactly, and the literal-named gate preserves the required check.
     """
     repo = BACKEND_DIR.parent
@@ -628,8 +629,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "name: Backend unit suite" in workflow
     assert "needs: [ci-tier, backend-unit-shard, backend-unit-guardrails]" in workflow
     assert 'if [ "$SHARD_RESULT" != "success" ]' in workflow
-    # Guardrails are required on internal PRs, main, and ci:full forks; an
-    # unlabeled fork must report them skipped, never silently green.
+    # Guardrails are required on merge groups, main and nightly; a pull request
+    # must report them skipped, never silently green.
     assert 'guardrails_required=success' in workflow
     assert 'if [ "$GUARDRAILS_RESULT" != "$guardrails_required" ]' in workflow
     assert '::notice title=Heavy CI deferred::' in workflow
@@ -709,6 +710,40 @@ def test_backend_unit_pr_shards_follow_the_selection_on_every_tier(
     assert f"shards={expected_shards}" in outputs
     assert f"history_required={expected_history}" in outputs
     assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (changed_path)
+
+
+def test_backend_unit_full_suite_uses_the_planned_shard_count(tmp_path):
+    output = tmp_path / "github-output"
+    one_core = tmp_path / "bin"
+    one_core.mkdir()
+    (one_core / "getconf").write_text("#!/bin/sh\necho 1\n", encoding="utf-8")
+    (one_core / "getconf").chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(BACKEND_DIR / "scripts/prepare_backend_unit_shards.sh")],
+        cwd=BACKEND_DIR.parent,
+        env={
+            **os.environ,
+            "GITHUB_OUTPUT": str(output),
+            "PATH": f"{one_core}{os.pathsep}{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "UNIT_MODE": "all",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    assert outputs["mode"] == "all"
+    assert outputs["has_changed_files"] == "false"
+    assert outputs["history_required"] == "true"
+    count = int(outputs["shard_count"])
+    assert outputs["shards"] == "[" + ",".join(str(index) for index in range(1, count + 1)) + "]"
+    # The planner runs on a one-core runner and once planned with its own core count, which always asked for
+    # all eight.
+    assert 2 <= count < 8
+    assert '"target_met":true' in result.stdout
 
 
 def test_backend_unit_merge_group_uses_exact_head_diff_and_dynamic_matrix(tmp_path):
@@ -981,6 +1016,128 @@ def test_backend_hermetic_fork_deferral_stays_neutral_and_requires_skipped_jobs(
     assert '[[ "$SYNC_CLOUD_TASKS_RESULT" == "$sync_required" ]]' in gate
 
 
+def test_backend_hermetic_gate_requires_gauntlets_everywhere_but_pull_requests(tmp_path):
+    workflow = yaml.safe_load(
+        (BACKEND_DIR.parent / ".github/workflows/backend-hermetic-e2e.yml").read_text(encoding="utf-8")
+    )
+    for job_id in ("listen-pusher-stack-gauntlet", "sync-cloud-tasks-stack-gauntlet"):
+        assert workflow["jobs"][job_id]["if"].startswith("${{ github.event_name != 'pull_request' &&")
+    run = "set -e\n" + workflow["jobs"]["merge-gate"]["steps"][0]["run"]
+
+    def gate(event: str, e2e: str, listen: str, sync: str) -> bool:
+        env = {
+            "EVENT_NAME": event,
+            "SCOPE_RESULT": "success",
+            "SCOPE_APPLIES": "true",
+            "FULL_CI": "true",
+            "RUN_LISTEN": "true",
+            "RUN_SYNC": "true",
+            "HERMETIC_E2E_RESULT": e2e,
+            "LISTEN_PUSHER_RESULT": listen,
+            "SYNC_CLOUD_TASKS_RESULT": sync,
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        }
+        return _run_step(run, env, {}, tmp_path)[0].returncode == 0
+
+    assert gate("pull_request", "success", "skipped", "skipped")
+    assert not gate("pull_request", "failure", "skipped", "skipped")
+    assert not gate("pull_request", "skipped", "skipped", "skipped")
+    assert gate("schedule", "success", "success", "success")
+    assert not gate("schedule", "success", "skipped", "success")
+    assert not gate("schedule", "success", "success", "skipped")
+
+
+def test_backend_unit_inline_merge_group_runs_the_same_work_as_the_matrix():
+    """A one-shard merge group may finish in ci-tier only by doing the shard's and the guardrails' work."""
+    jobs = yaml.safe_load(
+        (BACKEND_DIR.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
+    )["jobs"]
+    tier = jobs["ci-tier"]
+    start = next(index for index, step in enumerate(tier["steps"]) if step.get("id") == "inline")
+    decision, inline = tier["steps"][start], tier["steps"][start + 1 :]
+    for clause in (
+        "github.event_name == 'merge_group'",
+        "outputs.mode == 'merge_group'",
+        "outputs.shard_count == '1'",
+        "outputs.has_changed_files == 'true'",
+        "outputs.history_required == 'false'",
+    ):
+        assert clause in decision["if"]
+    assert "||" not in decision["if"]
+    assert {step["if"] for step in inline} == {"steps.inline.outputs.run == 'true'"}
+    assert not any(step.get("continue-on-error") for step in inline)
+
+    def work(steps):
+        # Checkout and artifact transfer are the matrix's own; its cache save runs on main only.
+        ours = ("actions/checkout@", "actions/download-artifact@", "actions/cache/save@")
+        return [
+            (step["name"], step.get("uses"), step.get("with"), step.get("run"), step.get("working-directory"))
+            for step in steps
+            if not str(step.get("uses", "")).startswith(ours)
+        ]
+
+    guardrails = work(jobs["backend-unit-guardrails"]["steps"])
+    shard = work(jobs["backend-unit-shard"]["steps"])
+    done = work(inline)
+    assert [item for item in shard + guardrails if item not in done] == []
+    assert len(done) == len(shard) + 1  # the shard's steps plus the guardrail run
+
+    unit = next(step for step in inline if step.get("id") == "inline-unit")
+    matrix_unit = next(step for step in jobs["backend-unit-shard"]["steps"] if step["name"] == unit["name"])
+    assert unit["env"].keys() == matrix_unit["env"].keys()
+    assert unit["env"]["BACKEND_UNIT_STEP_BUDGET_SECONDS"] == matrix_unit["env"]["BACKEND_UNIT_STEP_BUDGET_SECONDS"]
+    assert (unit["env"]["UNIT_SHARD_COUNT"], unit["env"]["UNIT_SHARD"]) == ("1", "1")
+
+    # Only passed steps suppress the other jobs; anything else leaves them required.
+    assert tier["outputs"]["unit_inline"] == (
+        "${{ steps.inline-guardrails.outcome == 'success' && steps.inline-unit.outcome == 'success' }}"
+    )
+    for job_id in ("backend-unit-shard", "backend-unit-guardrails"):
+        assert "needs.ci-tier.outputs.unit_inline != 'true'" in jobs[job_id]["if"]
+
+
+@pytest.mark.parametrize(
+    "event, tier, applies, inline, shards, guardrails, passes",
+    [
+        # Pull requests skip the guardrails and still need every shard.
+        ("pull_request", "success", "true", "false", "success", "skipped", True),
+        ("pull_request", "success", "true", "false", "failure", "skipped", False),
+        ("pull_request", "success", "true", "false", "skipped", "skipped", False),
+        ("pull_request", "success", "false", "false", "skipped", "skipped", True),
+        # The matrix path keeps the guardrails required outside pull requests.
+        ("merge_group", "success", "true", "false", "success", "success", True),
+        ("merge_group", "success", "true", "false", "success", "skipped", False),
+        ("merge_group", "success", "true", "false", "skipped", "skipped", False),
+        ("merge_group", "success", "true", "", "skipped", "skipped", False),
+        ("push", "success", "true", "false", "success", "success", True),
+        ("push", "success", "true", "false", "success", "skipped", False),
+        ("schedule", "success", "true", "false", "success", "failure", False),
+        # The inline path needs a green ci-tier job and an in-scope merge group.
+        ("merge_group", "success", "true", "true", "skipped", "skipped", True),
+        ("merge_group", "failure", "true", "true", "skipped", "skipped", False),
+        ("merge_group", "failure", "true", "false", "skipped", "skipped", False),
+        ("merge_group", "success", "false", "true", "skipped", "skipped", False),
+        ("merge_group", "success", "true", "true", "failure", "skipped", False),
+        ("pull_request", "success", "true", "true", "skipped", "skipped", False),
+        ("push", "success", "true", "true", "skipped", "skipped", False),
+    ],
+)
+def test_backend_unit_suite_gate_fails_closed(event, tier, applies, inline, shards, guardrails, passes, tmp_path):
+    step = _workflow_run_step("backend-unit-tests.yml", "Require every shard and the guardrails to pass")
+    env = {
+        "EVENT_NAME": event,
+        "TIER_RESULT": tier,
+        "APPLIES": applies,
+        "UNIT_INLINE": inline,
+        "SHARD_RESULT": shards,
+        "GUARDRAILS_RESULT": guardrails,
+        "FULL_CI": "true",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
+    proc, _ = _run_step("set -e\n" + step["run"], env, {}, tmp_path)
+    assert (proc.returncode == 0) is passes, proc.stdout + proc.stderr
+
+
 def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
     repo = BACKEND_DIR.parent
     workflow_path = repo / ".github/workflows/backend-hermetic-e2e.yml"
@@ -988,7 +1145,10 @@ def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
     if "on" not in workflow and True in workflow:
         workflow["on"] = workflow.pop(True)
     jobs = workflow["jobs"]
-    assert jobs["scope"]["if"] == "github.event_name != 'merge_group'"
+    assert jobs["scope"]["if"] == (
+        "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft)"
+        " && github.event_name != 'merge_group' }}"
+    )
 
     merge_group_jobs = (
         "hermetic-e2e-merge-group",
@@ -1422,9 +1582,11 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "ready_for_review" in pull_request.get("types", [])
     assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
     assert "pull_request:" not in header
-    assert "push:" not in header
-    assert "merge_group:" in header
-    assert "workflow_dispatch:" in header
+    # SCA-9202: main pushes, not the merge queue, mint mobile release evidence.
+    triggers = yaml.safe_load(mobile_checks)[True]
+    assert triggers["push"] == {"branches": "main"}
+    assert "merge_group" not in triggers
+    assert "workflow_dispatch" in triggers
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():
@@ -1702,11 +1864,13 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert 'if [[ "$DEPLOY_ENV" == "prod" ]]; then' in helm_script
     assert ".github/scripts/deploy_diarizer_batch.py" in helm_script
     assert '--drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml' in helm_script
+    # SCA-8387: prod is held at zero by the last steady overlay; dropping it restores the HPA floor.
+    assert '--steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_zero_values.yaml' in helm_script
     assert helm_step["timeout-minutes"] >= 45
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
     assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
-    assert "rollout_timeout=900s" in verify_step["run"]
+    assert "rollout_budget=900" in verify_step["run"]
     assert "hpa/$TARGET_RELEASE" not in verify_step["run"]
     assert "/apis/external.metrics.k8s.io/" not in verify_step["run"]
     deploy_helper = (BACKEND_DIR.parent / ".github/scripts/deploy_diarizer_batch.py").read_text(encoding="utf-8")
@@ -1754,6 +1918,39 @@ def test_firestore_readiness_gate_covers_every_backend_image_shipment():
     policy = _workflow_policy()
     assert policy.repository_gate_violations(BACKEND_DIR.parent, validate_unrelated_workflows=False) == []
     assert policy._yaml_document.cache_info().hits > 0
+
+
+def _firestore_local_actions(repo):
+    actions_dir = repo / '.github/actions'
+    return {
+        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
+        for pattern in ('action.yml', 'action.yaml')
+        for path in actions_dir.rglob(pattern)
+    }
+
+
+def test_pushd_route_stop_cannot_authorize_an_image_shipment():
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    name = 'gcp_backend.yml'
+    original = (repo / '.github/workflows' / name).read_text()
+    dockerfiles = policy._runtime_images(repo)
+    actions = _firestore_local_actions(repo)
+
+    def violations(text, workflow=name):
+        return policy.workflow_gate_violations(text, name=workflow, local_actions=actions, dockerfiles=dockerfiles)
+
+    assert not violations(original)
+    assert any('only valid in the manual backend' in error for error in violations(original, 'other.yml'))
+    assert violations(original.replace(policy.PUSHD_ROUTE_STOP_GUARD, "inputs.mode != 'pushd-serve'", 1))
+    prefix, deploy = original.split('\n  deploy:\n', 1)
+    for mode_check in (
+        "github.event.inputs.mode == 'pushd-python'",
+        'true',
+        "(inputs.mode == 'pushd-python' || github.event.inputs.mode == 'deploy')",
+    ):
+        changed = prefix + '\n  deploy:\n' + deploy.replace("github.event.inputs.mode == 'deploy'", mode_check, 1)
+        assert any(':deploy: image shipment' in error for error in violations(changed))
 
 
 def test_mobile_priority_call_cannot_forward_deployment_credentials():
@@ -2649,12 +2846,7 @@ def test_no_customer_data_gate_for_central_or_qa():
     policy = _workflow_policy()
     repo = BACKEND_DIR.parent
     dockerfiles = policy._runtime_images(repo)
-    actions_dir = repo / '.github/actions'
-    local_actions = {
-        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
-        for pattern in ('action.yml', 'action.yaml')
-        for path in actions_dir.rglob(pattern)
-    }
+    local_actions = _firestore_local_actions(repo)
     for workflow_name in (
         'gcp_backend.yml',
         'gcp_backend_auto_dev.yml',
@@ -3423,6 +3615,15 @@ def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
 
 BLOBLESS_CHECKOUT_JOBS = ("changes", "main-push-manifest", "hygiene", "formatting")
 
+# Run 50377370449 attempt 1 (job 155422385641, Priority / Detect Changes) died
+# with "Failed to connect to github.com port 443 ... Couldn't connect to
+# server" and "Connection reset by peer" across actions/checkout's three ref
+# fetches and the recovery's three 20s-spaced attempts (~90s total); attempt 2
+# of the same commit passed. The recovery must wait out a connectivity outage
+# inside its step ceiling instead of stopping at a fixed short attempt count.
+MIN_CHECKOUT_RETRY_SECONDS = 240
+MIN_CHECKOUT_RETRY_MARGIN_SECONDS = 60
+
 
 def _blobless_workflow_documents(workflows: list[Path]) -> dict[str, dict]:
     """Parse only the workflows whose text can declare a blobless checkout.
@@ -3493,6 +3694,25 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             workdir = str(recovery.get("working-directory", ""))
             if workdir and "${{ github.workspace }}" not in workdir:
                 gaps.append(f"{where} recovery runs in {workdir!r}, not the checkout root")
+            deadline = re.search(r"retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)", script)
+            if deadline is None:
+                gaps.append(f"{where} recovery has no wall-clock retry deadline")
+            else:
+                retry_seconds = int(deadline.group(1))
+                if retry_seconds < MIN_CHECKOUT_RETRY_SECONDS:
+                    gaps.append(
+                        f"{where} recovery retries for only {retry_seconds}s, shorter than {MIN_CHECKOUT_RETRY_SECONDS}s"
+                    )
+                if "while :; do" not in script:
+                    gaps.append(f"{where} recovery defines a deadline it never enforces")
+                if "sleep_for=$(( remaining / 2 ))" not in script:
+                    gaps.append(f"{where} recovery can sleep its remaining budget away instead of retrying")
+                ceiling = recovery.get("timeout-minutes")
+                if not isinstance(ceiling, int) or ceiling * 60 - retry_seconds < MIN_CHECKOUT_RETRY_MARGIN_SECONDS:
+                    gaps.append(
+                        f"{where} recovery ceiling {ceiling!r} leaves under "
+                        f"{MIN_CHECKOUT_RETRY_MARGIN_SECONDS}s beyond its {retry_seconds}s deadline"
+                    )
             for needed, reason in (
                 ("--filter=blob:none", "re-fetches without the blobless filter"),
                 ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
@@ -3590,11 +3810,55 @@ def test_adversarial_blobless_checkout_recovery_removal_detected():
         ("fetch-depth: 0", "fetch-depth: 1"),
         ("SPARSE_PATTERNS: /", "SPARSE_IGNORED: /"),
         ("git sparse-checkout set --no-cone", "true"),
+        ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 60 ))"),
+        ("while :; do", "for attempt in 1 2 3; do"),
+        ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
         ("exit 1", "exit 0"),
     ):
         assert tamper in text, tamper
         with_gap = yaml.safe_load(text.replace(tamper, replacement))
         assert _blobless_checkout_recovery_gaps(with_gap), tamper
+
+
+def test_checkout_recovery_uses_its_deadline_instead_of_sleeping_it_away(tmp_path):
+    """A final partial backoff must not consume the last attempts.
+
+    Panel review-20261218t204917-9652 F1: with 50s left and a 60s backoff the
+    loop slept all 50s and exited without another attempt, cutting the retry
+    window short. Run the real recovery script with a stubbed clock and git so
+    the last attempt lands at the deadline.
+    """
+    workflow = BACKEND_DIR.parent / ".github/workflows/repo-checks.yml"
+    document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    recovery = next(
+        step
+        for step in document["jobs"]["changes"]["steps"]
+        if step.get("name") == "Recover checkout after a truncated blob fetch"
+    )
+    script = recovery["run"]
+    deadline_match = re.search(r"retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)", script)
+    assert deadline_match is not None
+    deadline = int(deadline_match.group(1))
+    attempt_log = tmp_path / "attempts.log"
+    harness = (
+        "SECONDS=0\n"
+        'git() { printf "%s\\n" "$SECONDS" >> "$ATTEMPT_LOG"; return 1; }\n'
+        'sleep() { SECONDS=$(( SECONDS + $1 )); }\n'
+        f"{script}\n"
+    )
+    env = dict(os.environ, TARGET_SHA="0" * 40, SPARSE_PATTERNS=".github", ATTEMPT_LOG=str(attempt_log))
+    result = subprocess.run(
+        ["bash", "-e", "-c", harness],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1, result.stderr
+    attempts = [int(line) for line in attempt_log.read_text(encoding="utf-8").splitlines()]
+    assert len(attempts) > 3
+    assert deadline - 1 <= attempts[-1] <= deadline + 2, attempts
 
 
 def test_blobless_sweep_still_parses_a_workflow_that_declares_one(tmp_path):

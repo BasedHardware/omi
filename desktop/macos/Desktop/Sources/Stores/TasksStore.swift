@@ -2845,11 +2845,6 @@ class TasksStore: ObservableObject {
           )
         )
         guard isCurrent(lease) else { return false }
-        if isDirectUIOperation {
-          Task { @MainActor [weak self] in
-            await self?.syncScoresToBackend(lease: lease)
-          }
-        }
       }
 
       // Promote a staged task to fill the vacated slot
@@ -3219,11 +3214,6 @@ class TasksStore: ObservableObject {
         )
       )
       guard isCurrent(lease) else { return }
-      if isDirectUIOperation {
-        Task { @MainActor [weak self] in
-          await self?.syncScoresToBackend(lease: lease)
-        }
-      }
     }
 
     // Promote a staged task to fill the vacated slot
@@ -3661,36 +3651,6 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return }
       self.error = error.localizedDescription
       logError("TasksStore: Failed to update task tags on backend (local update preserved)", error: error)
-    }
-  }
-
-  // MARK: - Bulk Actions
-
-  /// Sync all scored tasks' relevance scores to backend
-  private func syncScoresToBackend(expectedOwnerID: String? = nil) async {
-    guard let lease = captureOwnerLease(expectedOwnerID: expectedOwnerID) else { return }
-    await syncScoresToBackend(lease: lease)
-  }
-
-  func syncScoresToBackend(lease: OwnerOperationLease) async {
-    guard isCurrent(lease) else { return }
-    do {
-      let tasks = try await ActionItemStorage.shared.getAllScoredTasks()
-      guard isCurrent(lease) else { return }
-      let scores = tasks.compactMap { t -> (id: String, score: Int)? in
-        guard let s = t.relevanceScore, !t.id.hasPrefix("local_") else { return nil }
-        return (id: t.id, score: s)
-      }
-      guard !scores.isEmpty else { return }
-      try await APIClient.shared.batchUpdateScores(
-        scores,
-        expectedOwnerId: lease.ownerID,
-        authorizationSnapshot: lease.authorizationSnapshot
-      )
-      guard isCurrent(lease) else { return }
-    } catch {
-      guard isCurrent(lease) else { return }
-      logError("TasksStore: Failed to sync scores to backend", error: error)
     }
   }
 }

@@ -1,5 +1,13 @@
 # Morning reminder and first week email
 
+**Superseded on 2026-12-17 (Nik).** The morning reminder is now the always-on trial education
+sequence, [`wear-trial-edu-v1`](wear-trial-edu-v1.md): the roster is rolling since 2026-12-17
+18:55 UTC (every current eligible trial, not the frozen 566), the copy changed to day-indexed
+lessons when that change was deployed, the 515 a day limit became 4,000, and the 28 days of
+missed-day pushes after the trial are gone. Owners whose trial started before 2026-12-18 00:00 UTC
+keep this key and their arm; read this cohort only up to the copy change. The text below is the
+original registration and is kept for that readout.
+
 Nik approved these two independent experiments on 2026-12-15. Neither changes a subscription.
 Before the first push, Nik requested 90% test and 10% control for both channels.
 Assignments are independent and stable. The controls keep existing messages.

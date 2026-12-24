@@ -42,7 +42,7 @@ from config.summary_guarantee import (
     preserves_admitted,
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
-from config.sync_reprocess import settle_seconds, stuck_defer_wait_seconds
+from config.sync_reprocess import settle_seconds
 from utils.enrichment import age_gate
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
@@ -72,13 +72,10 @@ WAKE_CHECK_SECONDS = 300
 LIVE_DEFER_SECONDS = 120
 OWNERSHIP_PROBE_SECONDS = 3600
 # Custody deferrals whose cause can outlive the obligation: a merge redirect that
-# never resolves, a missing row, or a live target/bridge that never settles. On
-# 2026-11-01 about 1.7k such rows, most of them days old, were re-polled every
-# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. A reason's episode (``deferred_since``)
-# polls hourly past the grace, or backs off sooner for live custody: ``stuck_defer_wait_seconds``.
-STUCK_DEFER_REASONS = frozenset(
-    {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
-)
+# never resolves or a missing row. Past the grace a reason's episode
+# (``deferred_since``) polls hourly. Live captures are not polled: they wake their
+# waiters on completion and end at one deadline (``utils/sync/capture_deadline``).
+STUCK_DEFER_REASONS = frozenset({'redirect_unresolved', 'conversation_missing'})
 STUCK_DEFER_GRACE_SECONDS = 6 * 3600
 STUCK_DEFER_POLL_SECONDS = 3600
 # Both bindings stay valid so rows created before the C3 switch drain on their stored handler.
@@ -120,9 +117,8 @@ def custody_deferred_since(row: Row, reason: str, now: float) -> float:
 def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
     """Next wake for a callback custody deferral; long-stuck causes back off, never before ``defer_until``."""
     due, reason = context.get('defer_until', now + LIVE_DEFER_SECONDS), context.get('defer_reason')
-    grace, poll = STUCK_DEFER_GRACE_SECONDS, STUCK_DEFER_POLL_SECONDS
-    wait = reason in STUCK_DEFER_REASONS and stuck_defer_wait_seconds(reason, now - deferred_since, grace, poll)
-    return max(due, now + wait) if wait else due
+    stuck = reason in STUCK_DEFER_REASONS and now - deferred_since >= STUCK_DEFER_GRACE_SECONDS
+    return max(due, now + STUCK_DEFER_POLL_SECONDS) if stuck else due
 
 
 def _is_document_size_limit(error: BaseException) -> bool:
@@ -150,6 +146,17 @@ def owns_runtime() -> bool:
     from utils.sync.stage import production_stage
 
     return bool(os.getenv('FIRESTORE_EMULATOR_HOST')) or production_stage()
+
+
+def batch_notes_reserved(row: Row) -> bool:
+    # The native worker can recover an ambiguous POST by key. Lease expiry
+    # alone cannot give Python permission to regenerate the same paid turn.
+    return bool(
+        row.get('go_batch_notes_key')
+        and row.get('go_session_summary')
+        and row.get('go_batch_version') == row.get('version')
+        and not row.get('effects_only')
+    )
 
 
 def ownership_parked(row: Row) -> bool:
@@ -259,14 +266,20 @@ def wake_row(row: Row) -> None:
     _enqueue(row)
 
 
-def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
-    """A binding belongs to the receiving sync handler, including its audience."""
+def _valid_dispatch_fields(dispatch: object) -> TypeGuard[dict[str, str]]:
     if not isinstance(dispatch, dict):
         return False
     for field in ('queue', 'handler', 'audience', 'invoker_sa'):
         value = dispatch.get(field)
         if not isinstance(value, str) or not value or value != value.strip():
             return False
+    return '/' not in dispatch['queue']
+
+
+def valid_dispatch_binding(dispatch: object) -> TypeGuard[dict[str, str]]:
+    """A binding belongs to the receiving sync handler, including its audience."""
+    if not _valid_dispatch_fields(dispatch):
+        return False
     try:
         url = urlsplit(dispatch['handler'])
     except ValueError:
@@ -285,12 +298,7 @@ def valid_effects_binding(row: dict[str, Any]) -> bool:
     dispatch = row.get('dispatch')
     if valid_dispatch_binding(dispatch):
         return True
-    if not row.get('effects_only') or not isinstance(dispatch, dict):
-        return False
-    if not all(
-        isinstance(dispatch.get(field), str) and dispatch[field].strip() == dispatch[field] and dispatch[field]
-        for field in ('queue', 'handler', 'audience', 'invoker_sa')
-    ):
+    if not row.get('effects_only') or not _valid_dispatch_fields(dispatch):
         return False
     try:
         handler, audience = urlsplit(dispatch['handler']), urlsplit(dispatch['audience'])
@@ -402,6 +410,8 @@ def _task_name(row: Row) -> str:
 def _wake_exists(row: Row) -> bool:
     from utils.cloud_tasks import named_task_exists
 
+    if not valid_effects_binding(row):
+        raise RuntimeError('sync reprocessing requires a complete worker binding')
     return named_task_exists(row['dispatch']['queue'], _task_name(row))
 
 
@@ -579,7 +589,9 @@ def mark_update(
         from utils.enrichment.age_gate import parked
 
         if old and parked(old):
-            return old, ({**old, '_wake': False}, True)
+            # Parking is reversible custody: new content reopens the obligation
+            # with fresh clocks. Clear by value because the CAS write merges.
+            old = {**old, **age_gate.reopened_fields(current)}
         nonlocal candidate, recent
         if stamps is not None:
             stamps.clear()  # A CAS or transaction retry re-runs this operation.
@@ -861,7 +873,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         claim_owner.clear()
         if old is None or old.get('dormant') or old['task_token'] != task_token:
             return old, ('stale', None)
-        if old.get('lease_until', 0) > current:
+        if old.get('lease_until', 0) > current or batch_notes_reserved(old):
             return old, ('busy', None)
         # This legacy runner has no transactional pilot budget.
         if old.get(age_gate.held_backlog.FIELD) is True:
@@ -942,6 +954,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             else None
         )
         if process_context is not None:
+            if row.get('deferred_reason') == 'open_live_target':
+                process_context['deferred_since'] = row.get('deferred_since')
             process_context.update(
                 sync_hold=bool(row.get('sync_hold')),
                 merge_hold=bool(row.get('merge_hold')),
@@ -1109,11 +1123,16 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 return old, None
             if process_context['defer_reason'] == FINALIZATION_OWNER_REFUSAL:
                 return park_for_ownership(old, current), None
+            reason = process_context['defer_reason']
+            if reason == age_gate.UNCLOSABLE:
+                if old.get('version') == row.get('version'):
+                    return age_gate.park_row(old, now=current), None
+                reason = 'open_live_target'  # Speech landed during the callback; keep it armed.
             pending = dict(old)
-            since = custody_deferred_since(old, process_context['defer_reason'], current)
+            since = custody_deferred_since(old, reason, current)
             due = custody_defer_until(process_context, since, current)
             pending.update(
-                deferred_reason=process_context['defer_reason'],
+                deferred_reason=reason,
                 deferred_since=since,
                 due_at=due,
                 task_due_at=due,
@@ -1521,7 +1540,8 @@ def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bo
         language=language,
         effects_only=True,
         summary_lane=summary_delivery.lane({}),
-        deferred_reason=None,
+        **age_gate.reopened_fields(current),
+        dormant=False,
         immediate=immediate,
         task_token=uuid.uuid4().hex,
         due_at=current + quiet_seconds,

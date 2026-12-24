@@ -24,10 +24,10 @@ a rule). Critical: wait 30s, group interval 5m, repeat 4h. Warning **and ticket*
 wait 5m, group interval 1h, repeat 24h. This is a per-rule digest, not a global
 hourly report: changing groups can notify hourly, a new alertname gets its own
 initial notification, and resolved-before-wait groups may never notify. Critical
-severity changes retain immediate paging. No severity or evaluation is changed.
-The shared contact remains audible: batching reduces interruptions but does not
-promise silent warnings. A separate silent contact needs an operator decision
-and a secret-bearing contact clone; it is outside this slice.
+severity retains immediate paging. The shared contact remains audible: batching
+reduces interruptions but does not promise silent warnings. The only severity and
+receiver exception is the approved census exporter-loss route described below;
+it leaves the shared contact untouched.
 
 `telegram.tmpl` is a Grafana Go notification template group. Apply
 `telegram-settings.json` to the existing Telegram receiver settings, preserving
@@ -68,6 +68,56 @@ Recovered: 3 instance(s).
 Rule: https://monitor.omi.me/alerting/grafana/test/view
 ```
 
+## Census exporter-loss info
+
+`omi-census-snapshot-blind` uses the existing `Omi - Services Alerting (Telegram)` receiver
+with the `omi-tier-silent` mute interval. It remains active and evaluates at `for: 0s` with
+`$A > 900`; the mute interval controls notification delivery without pausing evaluation.
+The alert provisioner validates the shared Services receiver and does not require a
+dedicated census contact point.
+
+Pipeline owns the Multica record when this receiver sends a firing. This is an explicit
+owner step, not an automated Grafana-to-Multica bridge. From the repository root in an
+authenticated Multica workspace, record only the UID, snapshot state, age when known, and
+firing window:
+
+The recorder always posts to SCA-2119, so `--parent` must be a comment on SCA-2119.
+When running from a comment-triggered task on SCA-2119, pass that task's triggering
+comment ID. A trigger comment on SCA-9464 or another issue cannot parent a comment on
+SCA-2119. From another issue, run the recorder from an SCA-2119 task or use a standalone
+owner shell or untriggered run without `--parent` (which posts top-level). Agent runs use
+`MULTICA_CLI_PATH` as supplied by the runtime; a standalone shell may resolve `multica`
+from `PATH`. If Multica rejects an invalid parent, the error explains this issue-scope
+requirement; other rejections include the final CLI error line with credential-like
+values redacted.
+
+```bash
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state missing \
+  --window-start 2026-12-17T06:00:00Z \
+  --window-end ongoing
+
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state stale \
+  --age-seconds 901 \
+  --window-start 2026-12-17T06:15:00Z \
+  --window-end ongoing
+
+# Set TRIGGER_COMMENT_ID to a triggering comment ID on SCA-2119.
+python3 backend/scripts/record_census_snapshot_incident.py \
+  --state missing \
+  --window-start 2026-12-17T06:00:00Z \
+  --window-end ongoing \
+  --parent "$TRIGGER_COMMENT_ID"
+```
+
+Use the alert's `startsAt` for `--window-start` and its firing `endsAt`, or
+`ongoing` while it is firing. Preserve that start on every repeat notification; the CLI
+uses Multica's `--idempotency-key` so repeats for one `startsAt` reuse one record. A new
+firing start produces a new record. Do not copy labels, user identifiers, transcripts,
+payloads, chat destinations, or secrets into the record. The CLI test replays missing,
+stale, and a repeat notification and asserts exactly two records.
+
 ## Supervisor rollout (not executed by this lane)
 
 Use the already-authorized provisioning identity through the documented protected
@@ -103,6 +153,10 @@ all secret/destination fields, paste the three settings in `telegram-settings.js
 and leave resolved messages enabled. Preview and send synthetic critical, warning,
 multi-instance and resolved tests to an approved test destination first. Do not
 send a synthetic page to the prod room without the operator's approval.
+
+Agent-tier census and Goal Pipeline rules use the shared Services receiver with
+`omi-tier-silent`. Leave the shared receiver configuration unchanged; only the alert rules'
+notification settings are updated.
 
 Update **existing live rules only** via provisioning PUT; do not activate the
 committed-but-absent/pending Soniox rules. Compare the fleet export first and

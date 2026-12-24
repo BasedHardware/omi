@@ -1,6 +1,10 @@
 package rules
 
-import "strings"
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
 
 // Device is a firmware target. The set is closed.
 type Device uint8
@@ -92,11 +96,18 @@ const (
 	keyMinFirmware     = "minimum_firmware_required"
 )
 
-// candidates returns the published releases of one device that the caller may receive.
-// With current set, only releases strictly newer than it whose minimum firmware it meets.
-func candidates(releases []Release, d Device, c Caller, explicit bool, current *Version) []Release {
+// candidate is a release the caller may receive, with the firmware version it advertises.
+type candidate struct {
+	release Release
+	version Version
+}
+
+// candidates returns the published releases of one device that the caller may receive, in
+// list order. With current set, only releases strictly newer than it whose minimum firmware
+// it meets.
+func candidates(releases []Release, d Device, c Caller, explicit bool, current *Version) []candidate {
 	prefix := ReleasePrefix(d)
-	var out []Release
+	var out []candidate
 	for _, release := range releases {
 		if release.Draft || release.Prerelease || release.PublishedAt == "" || release.Tag == "" {
 			continue
@@ -112,9 +123,8 @@ func candidates(releases []Release, d Device, c Caller, explicit bool, current *
 		if !ok || (current != nil && !upgradeFrom(*current, version, kv)) {
 			continue
 		}
-		out = append(out, release)
+		out = append(out, candidate{release: release, version: version})
 	}
-	NewestFirst(out)
 	return out
 }
 
@@ -128,34 +138,42 @@ func upgradeFrom(current, release Version, kv KeyValues) bool {
 	return !ok || current.Compare(minimum) >= 0
 }
 
-// LatestFirmware picks the newest eligible release strictly newer than current.
+// LatestFirmware picks the highest eligible version strictly newer than current.
 func LatestFirmware(releases []Release, d Device, current Version, c Caller) (Release, bool) {
-	return first(candidates(releases, d, c, false, &current))
+	return highest(candidates(releases, d, c, false, &current))
 }
 
-// StableFirmware picks the newest eligible release whatever the device runs: the way back
+// StableFirmware picks the highest eligible version whatever the device runs: the way back
 // to official firmware. It carries no caller identity, so audience releases are not offered.
 func StableFirmware(releases []Release, d Device, bootloader string) (Release, bool) {
-	return first(candidates(releases, d, Caller{Bootloader: bootloader}, false, nil))
+	return highest(candidates(releases, d, Caller{Bootloader: bootloader}, false, nil))
 }
 
-// FirmwareByVersion picks the newest release that advertises exactly target. Naming a
-// version ignores rollout_percent (support and reverts); a blocked release stays hidden.
+// FirmwareByVersion picks the latest published release that advertises exactly target. Naming
+// a version ignores rollout_percent (support and reverts); a blocked release stays hidden.
 func FirmwareByVersion(releases []Release, d Device, target Version, bootloader string) (Release, bool) {
-	for _, release := range candidates(releases, d, Caller{Bootloader: bootloader}, true, nil) {
-		version, ok := ParseFirmwareVersion(ParseKeyValues(release.Body).TextOr(keyFirmwareVersion, ""))
-		if ok && version.Compare(target) == 0 {
-			return release, true
+	var matching []Release
+	for _, c := range candidates(releases, d, Caller{Bootloader: bootloader}, true, nil) {
+		if c.version.Compare(target) == 0 {
+			matching = append(matching, c.release)
 		}
 	}
-	return Release{}, false
-}
-
-func first(releases []Release) (Release, bool) {
-	if len(releases) == 0 {
+	if len(matching) == 0 {
 		return Release{}, false
 	}
-	return releases[0], true
+	NewestFirst(matching)
+	return matching[0], true
+}
+
+// highest is the candidate with the highest firmware version. Publish time only breaks ties,
+// so a backport published later never beats it; full ties keep the first in the list.
+func highest(found []candidate) (Release, bool) {
+	if len(found) == 0 {
+		return Release{}, false
+	}
+	return slices.MaxFunc(found, func(a, b candidate) int {
+		return cmp.Or(a.version.Compare(b.version), strings.Compare(a.release.PublishedAt, b.release.PublishedAt))
+	}).release, true
 }
 
 // NeedsUID reports whether any release could use the caller's account: a uid allowlist on

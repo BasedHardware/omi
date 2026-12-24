@@ -6,12 +6,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
 import database.action_items as action_items_db
+from config.llm_spend import pinecone_enabled
 from database.action_item_dedup import probe_recent_dedup_ids, read_dedup_probe_items
 from database.pinecone_provider_errors import ActionItemQueryThrottled
 from database.vector_db import find_similar_action_items
 from utils.observability.fallback import record_fallback
+from utils.retrieval.token_overlap import rank_by_overlap
 
 logger = logging.getLogger(__name__)
+
+# Pinecone Exit dedup: newest open tasks read (projected) and the ranked share kept.
+_LEXICAL_DEDUP_SCAN = 50
+_LEXICAL_DEDUP_LIMIT = 10
 
 
 def _dedup_excluded_conversation_ids(conversation: Any) -> set[str]:
@@ -58,6 +64,34 @@ def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -
     return matches
 
 
+def _lexically_related_tasks(uid: str, query: str, excluded: set[str]) -> list[dict[str, Any]]:
+    """Rank the newest open tasks by how much of each title the transcript repeats."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    # created_at >= cutoff gives the indexed newest-first order; legacy rows without
+    # `completed` are harvested and completed rows are dropped by _eligible.
+    items = action_items_db.get_action_items(
+        uid, start_date=cutoff, limit=_LEXICAL_DEDUP_SCAN, probe_filtered_legacy=True
+    )
+    eligible = [
+        item
+        for item in items
+        if not item.get('deleted')
+        and not item.get('is_locked')
+        and item.get('status', 'active') == 'active'
+        and _eligible(item, excluded, cutoff)
+    ]
+    ranked = rank_by_overlap(
+        query,
+        eligible,
+        lambda item: item.get('description'),
+        limit=_LEXICAL_DEDUP_LIMIT,
+        min_score=0.5,
+        min_shared=2,
+        coverage='row',
+    )
+    return [item for item, _score in ranked]
+
+
 def fetch_dedup_candidates_for_query(uid: str, query: str, conversation: Any = None) -> List[Dict[str, Any]]:
     if not query.strip():
         return []
@@ -81,6 +115,8 @@ def fetch_dedup_candidates_for_query(uid: str, query: str, conversation: Any = N
                 reason='unavailable',
                 outcome='recovered',
             )
+        if not pinecone_enabled():
+            return _lexically_related_tasks(uid, query, excluded_conversation_ids)
         try:
             similar = find_similar_action_items(uid, query, threshold=0.6, limit=10)
         except ActionItemQueryThrottled:

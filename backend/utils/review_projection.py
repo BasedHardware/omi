@@ -3,6 +3,7 @@
 import logging
 from asyncio import sleep
 
+from config.llm_spend import pinecone_enabled
 from database import conversation_tombstones, review_store, transcript_multipart
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.legal_holds import DestructiveOperationInProgress, external_write_fence
@@ -33,7 +34,7 @@ def sync_transcript_chunks(uid, conversation_id, *, firestore_client, repair=Fal
     from database import vector_db, conversations
     from utils.conversations.transcript_chunks import build_transcript_chunks
 
-    if vector_db.index is None:
+    if vector_db.index is None or not pinecone_enabled():
         return
     if repair:
         if account_deletion_blocks_user_work(uid, firestore_client=vector_db.default_db_client, fresh=True):

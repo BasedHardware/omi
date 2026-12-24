@@ -250,7 +250,8 @@ async def test_language_fingerprint_miss_reuses_outline_only_for_settled_rows(bu
         assert prompts[0][-1] == ('human', 'Preceding conversation: A plan\nYou made a plan.')
     else:
         assert len(prompts) == 1 and rekeyed['entries'] != cached['entries']
-        assert 'Afrikaans (language code af)' in prompts[0][0][1]
+        # The cache prefix (default on) carries the language rule in the second system message.
+        assert 'Afrikaans (language code af)' in '\n'.join(text for _, text in prompts[0])
     if unsettled == 'overview':
         assert row['structured']['overview'] == 'Die plan is vir Vrydag.'
     if unsettled == 'summary_coverage':

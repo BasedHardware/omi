@@ -42,9 +42,99 @@ export no_proxy="$NO_PROXY"
 
 failures=()
 
+# Sharding (SCA-9202): EMULATOR_PROOF_SHARD=K/N runs only the proofs dealt to
+# shard K of N; unset runs every proof. The proof list below is walked twice:
+# a plan pass that only collects labels, then the run pass. Proofs are dealt
+# longest-first to the lightest shard (LPT) by the measured seconds in
+# proof_weight, so every shard computes the same deal and each proof runs on
+# exactly one shard. An unlisted proof weighs 5s; re-measure from the
+# "Proof timing:" lines when a shard's wall drifts.
+# Shards share one runner, so proofs that assert elapsed time belong to no
+# shard: EMULATOR_PROOF_SHARD=timing runs those, after the shards have ended.
+EMULATOR_PROOF_SHARD="${EMULATOR_PROOF_SHARD:-}"
+shard_index=1
+shard_count=1
+if [[ "$EMULATOR_PROOF_SHARD" == timing ]]; then
+  shard_index=timing
+elif [[ -n "$EMULATOR_PROOF_SHARD" ]]; then
+  if [[ ! "$EMULATOR_PROOF_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
+     (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
+    echo "EMULATOR_PROOF_SHARD must be timing or K/N with 1 <= K <= N, got '$EMULATOR_PROOF_SHARD'" >&2
+    exit 2
+  fi
+  shard_index="${BASH_REMATCH[1]}"
+  shard_count="${BASH_REMATCH[2]}"
+fi
+
+# These assert elapsed time (a 5 s delete, one arm no slower than another, a
+# delivery deadline). All three failed beside other proofs on a loaded host.
+is_timing_proof() {
+  case "$1" in
+    "conversation purge"* | "batch push wakes"* | "v3 user End"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Mean of merge-group runs 51151122896 to 51155285719 (2026-12-22); everything else <15s.
+proof_weight() {
+  case "$1" in
+    "privacy cache replay"*) echo 212 ;;
+    "v3 locked-closure allowance"*) echo 198 ;;
+    "v3 locked-closure save stopped"*) echo 77 ;;
+    "job-store conformance"*) echo 66 ;;
+    "batch projection follow-up"*) echo 52 ;;
+    "record replay"*) echo 51 ;;
+    "lifecycle properties"*) echo 40 ;;
+    "v3 multipart transcripts"*) echo 27 ;;
+    "v3 outline_keep_stored"*) echo 21 ;;
+    "summary task recovery"*) echo 18 ;;
+    "pull batch parity"*) echo 17 ;;
+    "LLM gateway idempotency"*) echo 17 ;;
+    *) echo 5 ;;
+  esac
+}
+
+phase=run
+planned_weights=()
+proof_shard=()
+proof_ordinal=0
+
+# Indexed arrays only (no declare -A), so macOS /bin/bash 3.2 still runs it.
+deal_proofs() {
+  local loads=() shard ordinal weight best
+  for (( shard = 1; shard <= shard_count; shard++ )); do loads[shard]=0; done
+  # Heaviest first; ties keep script order (sort -s), so the deal is stable.
+  while IFS=$'\t' read -r weight ordinal; do
+    best=1
+    for (( shard = 2; shard <= shard_count; shard++ )); do
+      if (( loads[shard] < loads[best] )); then best=$shard; fi
+    done
+    proof_shard[ordinal]=$best
+    loads[best]=$(( loads[best] + weight ))
+  done < <(for ordinal in "${!planned_weights[@]}"; do
+             printf '%s\t%s\n' "${planned_weights[ordinal]}" "$ordinal"
+           done | sort -s -t $'\t' -k1,1nr)
+  for (( shard = 1; shard <= shard_count; shard++ )); do
+    printf 'Emulator proof shard %s/%s: planned %ss\n' "$shard" "$shard_count" "${loads[shard]}"
+  done
+}
+
 run_proof() {
   local label="$1"
   shift
+  local ordinal=$proof_ordinal
+  proof_ordinal=$(( proof_ordinal + 1 ))
+  if [[ "$phase" == plan ]]; then
+    if [[ -n "$EMULATOR_PROOF_SHARD" ]] && is_timing_proof "$label"; then
+      proof_shard[ordinal]=timing
+    else
+      planned_weights[ordinal]="$(proof_weight "$label")"
+    fi
+    return 0
+  fi
+  if [[ "${proof_shard[ordinal]}" != "$shard_index" ]]; then
+    return 0
+  fi
   echo "::group::${label}"
   local started_at=$SECONDS
   if "$@"; then
@@ -57,6 +147,7 @@ run_proof() {
   echo "::endgroup::"
 }
 
+all_proofs() {
 # These require real transaction retries and the lifecycle network guard;
 # ordinary unit shards intentionally do not stand up emulator services.
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
@@ -85,6 +176,8 @@ run_proof "lifecycle properties (real Firestore, named producer exits)" \
 
 run_proof "sync/live overlap admission race (coarse hint, contention retry, no twin)" \
   "$PYTHON" scripts/sync_live_overlap_contention_emulator_test.py
+run_proof "recording-session transactions (expired and contended retries, single effect)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_recording_session_transactions_emulator.py
 run_proof "canonical apply-control read retry (transient / exhausted / wipe race)" \
   "$PYTHON" scripts/canonical_apply_control_retry_emulator_test.py
 run_proof "memory visibility contention (materialization, fresh transactions and commit readback)" \
@@ -109,13 +202,16 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
+  run_proof "record retry write (concurrent deletion and privacy fences)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
+    tests/integration/test_owner_data_registry_emulator.py \
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
     tests/unit/test_record_wal_handoff_emulator.py
-else
+elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
   failures+=("account and conversation erasure proofs: loopback emulator required")
 fi
@@ -303,6 +399,15 @@ run_proof "Firestore read budget: idle projection and pending-work backlog" \
 run_proof "record dead-letter and retry conformance (PL-487/482)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" OMI_ENV_STAGE=offline \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
+
+}
+
+phase=plan
+all_proofs
+deal_proofs
+phase=run
+proof_ordinal=0
+all_proofs
 
 if (( ${#failures[@]} )); then
   echo

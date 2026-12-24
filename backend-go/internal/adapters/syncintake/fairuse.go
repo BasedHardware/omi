@@ -5,7 +5,7 @@ import (
 	"time"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 // Speech holds rolling daily, three-day and weekly speech milliseconds.
@@ -29,12 +29,12 @@ func restriction(state row) time.Time {
 	return time.Time{}
 }
 
-func (s *Store) checkSpeech(ctx context.Context, c apix.Call, now time.Time, auth authority, p *api.Admission) error {
+func (s *Store) checkSpeech(ctx context.Context, a queue.Admitting, now time.Time, auth authority, p *api.Admission) error {
 	active := !auth.restrictUntil.Before(now)
 	if !active && s.DailyLimit <= 0 {
 		return nil
 	}
-	usage, err := s.Usage(ctx, c, now)
+	usage, err := s.Usage(ctx, a, now)
 	if err != nil {
 		return api.ErrUnavailable
 	}

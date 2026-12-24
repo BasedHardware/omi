@@ -128,6 +128,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     handles a suite layers extra attributes onto.
     """
     sys.modules.pop('utils.chat_turn', None)
+    # Rebind the session resolver to this harness's database.chat stub.
+    sys.modules.pop('utils.chat_session_target', None)
     # These suites exercise chat responses, not the real billing observer.
     allowance = install('utils.stt.allowance_session', ModuleType('utils.stt.allowance_session'))
     allowance.operation = lambda *a, **kw: lambda endpoint: endpoint
@@ -255,6 +257,10 @@ def wire_common_stubs(install) -> SimpleNamespace:
         BACKEND_DIR / 'utils' / 'sync' / 'upload_response_attribution.py',
         'RESPONSES',
     )
+    # utils.multipart also imports upload_retry_mark, which registers its own counter and binds the
+    # product_metrics stub, so a double replaces it. These suites never upload a sync file.
+    retry_mark = install('utils.sync.upload_retry_mark', ModuleType('utils.sync.upload_retry_mark'))
+    retry_mark.settle = lambda answer, headers, names: answer
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 

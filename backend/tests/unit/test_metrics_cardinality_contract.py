@@ -7,6 +7,10 @@ Prometheus-head and churn cost. These tests pin the products to what their
 consumers read; extending a product here needs the consumer that reads it.
 """
 
+import os
+import subprocess
+import sys
+
 from utils.metrics import CONVERSATION_DURATION_BUCKETS, JOURNEY_LATENCY_BUCKETS
 from utils.observability import fallback
 from utils.observability.sync_phases import CALLS, DURATION
@@ -101,3 +105,31 @@ def test_capture_transport_admission_series_budget():
     }
     # Per pair: nine finite buckets, +Inf, sum and count.
     assert len(_UPLOAD_PROVENANCE) * (len(ADMISSION_LATENCY_BUCKETS) + 3) == 84
+
+
+def test_only_alert_emitters_seed_stt_and_vertex_children():
+    # Import-time registration needs fresh registries for each service.
+    probe = """
+import os
+from types import SimpleNamespace
+from config.live_stt_registry import DEFAULT_TARGETS
+from config.vertex_reservations import INACTIVE_DESTINATIONS
+from utils.llm.vertex_policy_metrics import NON_DREAM_FLASH_AFTER_CUTOVER
+from utils.observability.demand_cohort import FAILURE_DETAIL
+from utils.stt.live_cost_health import CostHealthMixin, COST_SETTLEMENTS, LIVE_STT_REASONS
+
+listen = os.environ['OMI_FALLBACK_STT_ZERO_BASELINE'] == '1'
+CostHealthMixin._init_cost_metrics(SimpleNamespace(_cost_metrics_targets=set()), DEFAULT_TARGETS)
+assert len(COST_SETTLEMENTS._metrics) == (len(DEFAULT_TARGETS) * len(LIVE_STT_REASONS) * 3 if listen else 0)
+detail = [s.labels for f in FAILURE_DETAIL.collect() for s in f.samples if s.name.endswith('_total')]
+assert detail == ([dict(demand_cohort='admitted', reason='gate_unavailable', capacity_subtype='none',
+                        outcome='degraded')] if listen else [])
+from llm_gateway.gateway.providers import VertexAccessTokenSupplier
+assert not NON_DREAM_FLASH_AFTER_CUTOVER._metrics
+from llm_gateway import main
+assert len(NON_DREAM_FLASH_AFTER_CUTOVER._metrics) == len(INACTIVE_DESTINATIONS) * 6
+"""
+    for enabled in ('0', '1'):
+        subprocess.run(
+            [sys.executable, '-c', probe], env={**os.environ, fallback.STT_ZERO_BASELINE_ENV: enabled}, check=True
+        )
