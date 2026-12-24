@@ -4,15 +4,20 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import Request
+from google.api_core.exceptions import DeadlineExceeded
 
 from config import pro_referral as program, summary_guarantee
 from config.subscription_promo import effective_promo_subscription_payload
 from database import go_paid_release, shopify_prepaid_grants as shop, stripe_checkout, users
+from database.firestore_read_scope import budget_firestore_rpc, request_read_budget
 from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import Subscription
 from routers import payment, users as user_routes
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
 from tests.unit.test_referrals import env  # noqa: F401
 from utils import play_billing as play, referrals, subscription_state_machine
 
@@ -306,3 +311,41 @@ def test_purchase_cannot_replace_trial_during_referral(env, bob, monkeypatch):
     assert outcome == shop.HAS_PLAN
     assert env.db.rows[shop.COLLECTION, 'order']['status'] == 'unclaimed'
     assert bob['subscription_promo']['source'] == program.PROGRAM
+
+
+async def test_pending_read_deadline_preserves_subscription_refresh_budget(env, monkeypatch):
+    request = Request({'type': 'http', 'headers': []})
+    budget = user_routes.billing_read_budget(request, 'user_subscription')
+    monkeypatch.setattr(user_routes, 'billing_read_budget', lambda *args: budget)
+    monkeypatch.setattr(user_routes.users_db, 'is_byok_active', lambda uid: False)
+    monkeypatch.setattr(user_routes, 'is_marketplace_reviewer', lambda uid: False)
+    monkeypatch.setattr(user_routes, 'get_user_subscription', lambda uid: Subscription())
+    monkeypatch.setattr(user_routes, 'reconcile_basic_plan_with_stripe', AsyncMock())
+    monkeypatch.setattr(user_routes, 'get_user_valid_subscription', lambda uid: Subscription())
+    monkeypatch.setattr(user_routes, '_read_subscription_usage', lambda *args: {'words_transcribed': 42})
+    monkeypatch.setattr(user_routes, 'get_paid_plan_definitions', lambda: [])
+    monkeypatch.setattr(user_routes, 'should_hide_subscription_ui', lambda *args: False)
+    monkeypatch.setattr(user_routes, '_never_subscribed', lambda uid: True)
+    phone = SimpleNamespace(to_client_dict=lambda: {'has_access': False, 'is_paid': False})
+    monkeypatch.setattr(user_routes, 'get_phone_call_quota_snapshot', lambda uid: phone)
+    chat = dict(limit=10, used=1, unit='questions', allowed=True, reset_at=None)
+    monkeypatch.setattr(user_routes, 'get_chat_quota_snapshot', lambda uid, platform: chat)
+    monkeypatch.setattr(user_routes.shopify_grant_config, 'mode', lambda: 'off')
+    monkeypatch.setattr(user_routes, '_attach_subscription_allowance', lambda *args: None)
+    monkeypatch.setattr(user_routes, '_subscription_screen_vectors', AsyncMock(return_value=False))
+    monkeypatch.setattr(user_routes, 'attach_subscription_batch_held_audio', AsyncMock())
+    seen = []
+
+    @budget_firestore_rpc
+    def deadline(ref, *, field_paths, timeout, retry):
+        seen.append((field_paths, request_read_budget.get(), timeout))
+        raise DeadlineExceeded('pending read')
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', deadline)
+    response = await user_routes.get_user_subscription_endpoint(request, 'alice', None, None, None)
+    assert response.subscription.plan == 'basic' and response.words_transcribed_used == 42
+    assert len(seen) == 1
+    fields, isolated, timeout = seen[0]
+    assert fields == ['referral_pending'] and 0 < timeout <= 2
+    assert isolated is not budget and isolated.exhaustion_reason == 'deadline'
+    assert not budget.truncated and budget.docs_scanned == 0

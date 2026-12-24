@@ -12,8 +12,10 @@ import firebase_admin.auth
 
 from config import pro_referral as program
 from database import referrals
+from database.firestore_read_scope import request_read_budget
 from utils.billing_reads import read_billing_db
 from utils.observability.fallback import record_fallback
+from utils.other.list_budget import ListReadBudget
 from utils.product_telemetry import emit_product_event
 
 logger = logging.getLogger(__name__)
@@ -82,9 +84,11 @@ def apply(uid: str, *, inviter: str | None = None, settled_stripe_id: str | None
 
 
 async def reconcile(uid: str, settled_stripe_id: str | None = None) -> None:
+    # Workers inherit the context. A failed or late RPC must never exhaust the caller's budget.
+    budget = ListReadBudget.for_request(None, route='referral_reconciliation', seconds=2, strict_documents=True)
+    token = request_read_budget.set(budget)
     try:
-        # Do not spend the normal GET deadline waiting for an optional benefit.
-        async with asyncio.timeout(2):
+        async with asyncio.timeout(budget.remaining_seconds):
             await read_billing_db(apply, uid, settled_stripe_id=settled_stripe_id)
     except Exception:
         # A referral outage must not block subscription reads.
@@ -96,3 +100,5 @@ async def reconcile(uid: str, settled_stripe_id: str | None = None) -> None:
             outcome='degraded',
             log=logger,
         )
+    finally:
+        request_read_budget.reset(token)
