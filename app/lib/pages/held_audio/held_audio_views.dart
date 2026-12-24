@@ -28,12 +28,13 @@ bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
 void openHeldAudioPlans(BuildContext context) => unawaited(openHeldAudioPlansAsync(context));
 
 /// Async variant of [openHeldAudioPlans] for callers that await completion (e.g. double-tap guards).
-Future<void> openHeldAudioPlansAsync(BuildContext context) => FreemiumSwitchHandler.runGuardedUpgradeFlow(
+Future<void> openHeldAudioPlansAsync(BuildContext context, {String source = 'held_audio'}) =>
+    FreemiumSwitchHandler.runGuardedUpgradeFlow(
       context,
       () async {
-        if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
+        if (await PaywallRouter.openVariant(context, source: source)) return;
         if (!context.mounted) return;
-        await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
+        await openContextualPlans(context, source: source, trigger: 'usage_budget');
       },
     );
 

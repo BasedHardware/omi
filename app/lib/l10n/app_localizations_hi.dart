@@ -16436,7 +16436,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'इस महीने के क्लाउड मिनटों से अधिक। चार्ज होते समय आपका फ़ोन इसे मुफ़्त में ट्रांसक्राइब करेगा।';
+      'Omi ने इसे आपके फ़ोन पर रखा है। चार्ज होते समय आपका फ़ोन इसका मुफ़्त में प्रतिलेख बनाता है।';
 
   @override
   String get phoneKeptAudioTranscribing => 'इस फ़ोन पर ट्रांसक्राइब हो रहा है…';
@@ -16449,10 +16449,10 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'यह फ़ोन इसे ट्रांसक्राइब नहीं कर सकता। इस महीने के मिनट इस्तेमाल करें या अपग्रेड करें।';
+      'यह फ़ोन डिवाइस पर प्रतिलेख नहीं बना सकता। क्लाउड प्रतिलेखन के लिए Omi Pro में अपग्रेड करें।';
 
   @override
-  String get processOnPhoneNow => 'अभी फ़ोन पर ट्रांसक्राइब करें';
+  String get processOnPhoneNow => 'इस फ़ोन पर प्रतिलेख बनाएं';
 
   @override
   String get useThisMonthsMinutes => 'इस महीने के मिनट इस्तेमाल करें';
@@ -17758,6 +17758,92 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'रीस्टोर पूरा नहीं हुआ';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'आपका मुफ़्त प्लान आपके फ़ोन पर प्रतिलेख बनाता है। क्लाउड में प्रतिलेख के लिए अपग्रेड करें।';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'हर टैप, इस महीने के मिनट का उपयोग करके, एक रिकॉर्डिंग को बिना सारांश के प्रतिलेख में बदल देता है।';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'यह ऑडियो सहेजी गई बातचीत से संबंधित है, इसलिए आपका फ़ोन इसका प्रतिलेख नहीं बना सकता। क्लाउड प्रतिलेखन के लिए Omi Pro में अपग्रेड करें।';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'चार्ज होते समय आपका फ़ोन $freeAmount का मुफ़्त में प्रतिलेख बनाता है। बाकी $linkedAmount सहेजी गई बातचीत से संबंधित है और उसके लिए Omi Pro चाहिए।';
+  }
+
+  @override
+  String get continueOnThisPhone => 'इस फ़ोन पर जारी रखें';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'क्लाउड प्रतिलेखन $date को समाप्त हो जाएगा';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'क्लाउड प्रतिलेखन $date तक';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Omi Pro के साथ तुरंत क्लाउड प्रतिलेख पाएं। अन्यथा Omi डिवाइस पर असीमित मुफ़्त प्रतिलेखन पर स्विच हो जाएगा — रात में आपके फ़ोन के चार्ज होते समय स्वचालित रूप से, या कभी भी मांग पर (बैटरी का उपयोग होता है)।';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'यह फ़ोन डिवाइस पर प्रतिलेख नहीं बना सकता। $date के बाद प्रतिलेखन जारी रखने के लिए Omi Pro में अपग्रेड करें।';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'यह फ़ोन प्रतिलेख क्यों नहीं बना सकता';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Android 17 पर क्रैश रोकने के लिए ऑफ़लाइन प्रतिलेखन अस्थायी रूप से रोक दिया गया है। आपकी रिकॉर्डिंग सुरक्षित रूप से आपके फ़ोन पर रहती हैं — या तुरंत क्लाउड प्रतिलेखन के लिए Omi Pro में अपग्रेड करें।';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'डिवाइस पर प्रतिलेखन के लिए समर्थित 64-बिट फ़ोन प्रोसेसर चाहिए। आपकी रिकॉर्डिंग सुरक्षित रूप से आपके फ़ोन पर रहती हैं — या तुरंत क्लाउड प्रतिलेखन के लिए Omi Pro में अपग्रेड करें।';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'डिवाइस पर प्रतिलेखन अभी इस फ़ोन या भाषा के लिए उपलब्ध नहीं है। आपकी रिकॉर्डिंग सुरक्षित रूप से आपके फ़ोन पर रहती हैं — या तुरंत क्लाउड प्रतिलेखन के लिए Omi Pro में अपग्रेड करें।';
+
+  @override
+  String get phoneHelpLinkedTitle => 'आपका फ़ोन इसका प्रतिलेख क्यों नहीं बना सकता';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'यह ऑडियो क्लाउड में पहले से सहेजी गई बातचीत का अतिरिक्त बोल है। आपके फ़ोन पर इसका प्रतिलेख बनाने से डुप्लिकेट बातचीत बन जाएंगी। इसे स्वचालित रूप से अपनी सहेजी गई बातचीत में मिलाने के लिए Omi Pro में अपग्रेड करें।';
+
+  @override
+  String get phoneHelpHowTitle => 'फ़ोन प्रतिलेखन कैसे काम करता है';
+
+  @override
+  String get phoneHelpChargingTitle => 'चार्ज होते समय रातभर मुफ़्त';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'चार्जर पर लगे होने पर Omi रखी गई रिकॉर्डिंग का स्वचालित रूप से प्रतिलेख बनाता है (स्पीच मॉडल डाउनलोड करने के लिए एक बार Wi-Fi चाहिए)।';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'कभी भी मांग पर';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'तुरंत प्रोसेस करने के लिए $button टैप करें (बैटरी का उपयोग होता है)।';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Omi Pro के साथ तुरंत';
+
+  @override
+  String get phoneHelpProBody =>
+      'चार्जर का इंतज़ार किए बिना रीयल-टाइम क्लाउड प्रतिलेख और स्पीकर लेबल पाने के लिए अपग्रेड करें।';
 
   @override
   String get leadAgentTitle => 'लीड एजेंट';

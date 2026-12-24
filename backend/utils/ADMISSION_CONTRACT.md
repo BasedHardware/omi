@@ -48,6 +48,10 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
   time and answer `first_pairing_window`. That is one projected read per resolve
   for an enrolled, exhausted Free account, with or without support credit, and none
   for anyone else.
+  `transcription_allowance.pairing_cloud_window_ends_at` (Unix seconds) tells the
+  app when it ends or ended. It is omitted for paid and BYOK accounts, accounts with
+  no recorded pairing, and accounts the policy does not cover, so no client
+  announces an ending that will not happen.
 - BYOK requires enrollment and the request's provider key. It cannot fund an
   Omi-paid dispatch. Support grants fund only their unspent seconds.
 - Explicit user click is reserved and has no producer.
