@@ -293,6 +293,7 @@ class LiveConversationController:
                 conversation_id,
                 self.host.conversation_creation_timeout,
                 requires_byok=bool(get_byok_keys()),
+                **({'mobile_preview': True} if getattr(self.host, 'local_preview_batch', False) else {}),
             )
         return False
 

@@ -373,7 +373,7 @@ def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old
     accepted = set()
     deliveries = []
 
-    def send(_target, payload):
+    def send(_target, payload, *, read_timeout):
         identity = (payload['uid'], payload['conversation_id'])
         deliveries.append(identity)
         accepted.add(identity)

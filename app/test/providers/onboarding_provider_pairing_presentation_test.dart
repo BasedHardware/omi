@@ -15,6 +15,7 @@ import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
+import 'package:omi/services/devices/models.dart' show omiServiceUuid;
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
@@ -152,6 +153,66 @@ void main() {
     await tester.pump();
     await tester.pump();
   }
+
+  testWidgets('Connect and Scan Again discover a replacement without forgetting the saved pendant', (tester) async {
+    final saved = BtDevice(id: 'AA:00:00:00:00:01', name: 'Omi', type: DeviceType.omi, rssi: -50);
+    await SharedPreferencesUtil().btDeviceSet(saved);
+    provider
+      ..isConnected = true
+      ..deviceId = saved.id
+      ..deviceName = saved.name;
+    final devices = ServiceManager.instance().device..start();
+    const scan = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.omi_pigeon.BleHostApi.startScan',
+      BleHostApi.pigeonChannelCodec,
+    );
+    const stop = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.omi_pigeon.BleHostApi.stopScan',
+      BleHostApi.pigeonChannelCodec,
+    );
+    for (final method in ['isWatchSessionSupported', 'isWatchPaired', 'isWatchReachable']) {
+      final channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.omi_pigeon.WatchRecorderHostAPI.$method',
+        WatchRecorderHostAPI.pigeonChannelCodec,
+      );
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(channel, (_) async => [false]);
+      addTearDown(() => binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(channel, null));
+    }
+    var requests = 0;
+    binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(scan, (_) async {
+      requests++;
+      if (requests == 2) {
+        for (final id in ['BB:00:00:00:00:02', 'CC:00:00:00:00:03']) {
+          BleBridge.instance.onPeripheralDiscovered(
+            BlePeripheral(uuid: id, name: 'Omi', rssi: -40, serviceUuids: [omiServiceUuid]),
+          );
+        }
+      }
+      return [null];
+    });
+    binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(stop, (_) async => [null]);
+    addTearDown(() {
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(scan, null);
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(stop, null);
+    });
+    addTearDown(devices.stop);
+    await pumpConnect(tester, platform: TargetPlatform.android);
+    await tester.pump(const Duration(seconds: 12));
+    expect(requests, 1);
+    await tester.ensureVisible(find.text('Scan Again'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Scan Again'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(requests, 2);
+    expect(find.text('Omi (BB0000)'), findsOneWidget);
+    expect(find.text('Omi (CC0000)'), findsOneWidget);
+    expect(provider.visibleDeviceList.map((d) => d.id), unorderedEquals(['BB:00:00:00:00:02', 'CC:00:00:00:00:03']));
+    expect(SharedPreferencesUtil().btDevice.id, saved.id);
+    expect(devices.connections, isEmpty);
+  });
 
   testWidgets('Omi pairing shows one live status and skips the stale percentage', (tester) async {
     final device = BtDevice(id: 'omi-first-charge', name: 'Omi', type: DeviceType.omi, rssi: -50);

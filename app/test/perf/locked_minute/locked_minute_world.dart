@@ -290,6 +290,9 @@ Future<LockedMinuteRun> _run(
           // Even the first state reply can start the journal's disk scan.
           await batch.pendingInitialization;
         }
+        // The custody timer queues a SQLite write without returning its Future.
+        // Finish it before virtual time can reach the next pendant drain.
+        await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
         afterSecond(second + 1);
       }
     }
@@ -317,6 +320,7 @@ Future<LockedMinuteRun> _run(
     visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
     // Pause enqueues a tail seal outside the timer and coordinator queues.
     await phone.testWalIoQuiescent;
+    await PendantRingCustody.shared.pendingCheckpointWritesForTesting;
     final framesBefore = await _walFrames(world);
     int? parkedAt;
     await stream(locked, (second) {
@@ -350,9 +354,9 @@ Future<LockedMinuteRun> _run(
     router.scheduler = null;
     // Finish the last batch publication while the WAL is still available.
     await batch.close();
-    await world.dispose();
-    // Disconnect queues a deferred SQLite checkpoint, even after the last frame.
+    // The disconnect checkpoint needs the path provider that dispose removes.
     await PendantRingCustody.shared.flush();
+    await world.dispose();
     await WalFileManager.resetIndexStoreForTesting();
     AnalyticsManager.resetForTesting();
   }

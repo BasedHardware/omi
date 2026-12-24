@@ -80,6 +80,11 @@ def reopened_fields(now: float) -> dict:
     return {'age_gate_parked': None, 'deferred_reason': None, 'deferred_since': None, 'age_gate_reopened_at': now}
 
 
+def text_expired(row, written_at: float, *, now: float) -> bool:
+    """Whether text written at ``written_at`` is itself too old to reopen this parked row."""
+    return expired({**row, **reopened_fields(written_at), 'first_pending_at': written_at}, now=now)
+
+
 def needs_park_repair(row) -> bool:
     return row.get('dormant') is not True or row.get('due_at') is not None
 

@@ -1,0 +1,537 @@
+"""Lead Agent selection, the agent-facing voice inbox, and signed webhook delivery."""
+
+import hashlib
+import hmac
+import json
+import socket
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from google.api_core.exceptions import NotFound
+
+import database.lead_agent as lead_agent_db
+import database.mcp_api_key as mcp_api_key_db
+import database.voice_inbox as voice_inbox_db
+import dependencies
+from database.voice_chat_wake import WaitUnavailable
+from routers import api_key_management, voice_inbox as routes
+from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
+from utils import http_client, voice_inbox
+from utils.other import endpoints as auth_endpoints
+from utils.voice_inbox_guide import LONG_POLL_LISTENER
+
+UID = 'user-a'
+KEY = 'key-1'
+OTHER_KEY = 'key-2'
+FOREIGN_KEY = 'key-foreign'
+BETA = {'X-Omi-App-Channel': 'beta'}
+STORE = {'X-Omi-App-Channel': 'store'}
+
+
+class _Document(FakeDocumentReference):
+    def get(self, field_paths=None, transaction=None, **_options):
+        return super().get()
+
+    def update(self, patch):
+        if self.path not in self._db.docs:
+            raise NotFound('missing document')
+        for dotted, value in patch.items():
+            *parents, leaf = dotted.split('.')
+            target = self._db.docs[self.path]
+            for parent in parents:
+                target = target.setdefault(parent, {})
+            target[leaf] = value
+
+
+class _Query(FakeQuery):
+    """Adds newest-first ordering, projection-tolerant reads and dotted updates."""
+
+    def document(self, document_id):
+        return _Document(f'{self._collection_path}/{document_id}', self._db)
+
+    def where(self, *args, **kwargs):
+        return self._as_query(super().where(*args, **kwargs))
+
+    def order_by(self, field, direction=None):
+        assert (field, direction) == ('created_at', 'DESCENDING')
+        return self._as_query(super().order_by(field))
+
+    def limit(self, count):
+        return self._as_query(super().limit(count))
+
+    def stream(self, **_options):
+        if not self._order_field:
+            return super().stream()
+        rows = FakeQuery(self._db, self._collection_path, self._filters, None, self._order_field).stream()
+        self._db.rows_read += len(rows[::-1][: self._limit_count])
+        return rows[::-1][: self._limit_count]
+
+    def _as_query(self, query):
+        return _Query(self._db, query._collection_path, query._filters, query._limit_count, query._order_field)
+
+
+class _Firestore(FakeFirestore):
+    rows_read = 0
+
+    def collection(self, path):
+        return _Query(self, path)
+
+
+_Document.collection = lambda self, name: _Query(self._db, f'{self.path}/{name}')
+
+
+def _key_doc(key_id, uid=UID, name='Hermes (Omi app)'):
+    return {
+        'id': key_id,
+        'user_id': uid,
+        'name': name,
+        'hashed_key': 'a' * 64,
+        'key_prefix': 'omi_mcp_abcd...1234',
+        'created_at': datetime(2026, 12, 20, tzinfo=timezone.utc),
+        'app_id': 'mcp-api',
+    }
+
+
+@pytest.fixture
+def db(monkeypatch):
+    fake = _Firestore(
+        {
+            f'users/{UID}': {'language': 'en'},
+            f'mcp_api_keys/{KEY}': _key_doc(KEY),
+            f'mcp_api_keys/{OTHER_KEY}': _key_doc(OTHER_KEY, name='Codex'),
+            f'mcp_api_keys/{FOREIGN_KEY}': _key_doc(FOREIGN_KEY, uid='user-b'),
+        }
+    )
+    for module in (lead_agent_db, voice_inbox_db, mcp_api_key_db):
+        monkeypatch.setattr(module, 'get_firestore_client', lambda: fake)
+    return fake
+
+
+def _add_prompt(db, message_id, *, key_id=KEY, age_seconds=10, status='pending', **extra):
+    db.docs[f'users/{UID}/messages/{message_id}'] = {
+        'id': message_id,
+        'text': f'text {message_id}',
+        'created_at': datetime.now(timezone.utc) - timedelta(seconds=age_seconds),
+        'sender': 'human',
+        'routed_to_agent_key_id': key_id,
+        'delivery_status': status,
+        **extra,
+    }
+
+
+@pytest.fixture
+def public_dns(monkeypatch):
+    answers = {'agent.example.com': ['93.184.216.34']}
+
+    def getaddrinfo(host, *_args, **_kwargs):
+        try:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 0)) for ip in answers.get(host, [host])]
+        except KeyError:
+            raise socket.gaierror('unknown host')
+
+    monkeypatch.setattr(http_client.socket, 'getaddrinfo', getaddrinfo)
+    return answers
+
+
+@pytest.fixture
+def agent_key():
+    return {'key_id': KEY, 'scopes': ['chat.read']}
+
+
+@pytest.fixture
+def client(db, public_dns, agent_key, monkeypatch):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.include_router(api_key_management.mcp_router)
+    app.dependency_overrides[auth_endpoints.get_current_user_uid] = lambda: UID
+    app.dependency_overrides[dependencies.get_current_user_id] = lambda: UID
+
+    def verified_auth():
+        return dependencies.ApiKeyAuth(UID, agent_key['scopes'], 'mcp-api', agent_key['key_id'])
+
+    app.dependency_overrides[dependencies.get_mcp_api_key_auth] = verified_auth
+    monkeypatch.setattr(routes, 'get_mcp_api_key_auth', AsyncMock(side_effect=lambda *_: verified_auth()))
+    monkeypatch.setattr(dependencies, '_check_api_key_rate_limit_async', AsyncMock())
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def webhook_server(monkeypatch):
+    """Record requests at the transport, below URL checks and address pinning."""
+    server = type('Server', (), {'requests': [], 'statuses': []})()
+
+    async def respond(request):
+        server.requests.append(request)
+        return httpx.Response(server.statuses.pop(0) if server.statuses else 200)
+
+    monkeypatch.setattr(
+        voice_inbox, 'get_pinned_delivery_client', lambda: httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    )
+    monkeypatch.setattr(http_client, '_webhook_circuit_breakers', {})
+    return server
+
+
+def _configure_webhook(client):
+    response = client.put(
+        '/v1/mcp/voice-inbox/config', json={'mode': 'webhook', 'webhook_url': 'https://agent.example.com/omi'}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _assert_signed(request, secret):
+    parts = dict(part.split('=', 1) for part in request.headers['X-Omi-Signature'].split(','))
+    assert parts['t'] == request.headers['X-Omi-Timestamp']
+    signed = parts['t'].encode() + b'.' + request.content
+    assert parts['v1'] == hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+
+
+# --- URL checks and signature ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        '',
+        'http://agent.example.com/omi',
+        'ftp://agent.example.com',
+        'https://',
+        'https://localhost/omi',
+        'https://127.0.0.1/omi',
+        'https://169.254.169.254/latest/meta-data',
+        'https://10.0.0.1',
+        'https://[::1]/omi',
+        'https://[::ffff:10.0.0.1]/omi',
+        'https://0.0.0.0',
+        'https://224.0.0.1',
+        'https://100.64.0.1',
+        'https://user:pass@agent.example.com/omi',
+        'https://agent.example.com:notaport/omi',
+        'https://split.example.com/omi',
+    ],
+)
+def test_unsafe_webhook_urls_are_rejected(client, db, public_dns, url):
+    public_dns['localhost'] = ['127.0.0.1']
+    public_dns['split.example.com'] = ['93.184.216.34', '10.0.0.8']
+    with pytest.raises(http_client.UnsafeWebhookURLError):
+        voice_inbox.assert_webhook_url_allowed(url)
+    response = client.put('/v1/mcp/voice-inbox/config', json={'mode': 'webhook', 'webhook_url': url})
+    assert response.status_code == 400
+    assert '10.0.0' not in response.text
+    assert 'voice_inbox' not in db.docs[f'mcp_api_keys/{KEY}']
+
+
+def test_public_https_url_is_allowed(public_dns):
+    voice_inbox.assert_webhook_url_allowed('https://agent.example.com:8443/omi?tenant=1')
+
+
+def test_signature_matches_a_known_vector():
+    assert voice_inbox.sign_webhook('whsec_test', 1700000000, b'{"a":1}') == (
+        't=1700000000,v1=' + hmac.new(b'whsec_test', b'1700000000.{"a":1}', hashlib.sha256).hexdigest()
+    )
+
+
+# --- Lead agent selection -------------------------------------------------------------------------
+
+
+def test_lead_agent_is_beta_only_and_must_be_the_users_own_key(client, db):
+    assert client.get('/v1/users/lead-agent').json() == {'lead_agent_key_id': None}
+    for headers in ({}, STORE):
+        denied = client.put('/v1/users/lead-agent', json={'key_id': KEY}, headers=headers)
+        assert denied.status_code == 403
+        assert denied.json()['detail'] == 'Lead agent is currently available on TestFlight beta only'
+    for key_id in ('missing', FOREIGN_KEY):
+        assert client.put('/v1/users/lead-agent', json={'key_id': key_id}, headers=BETA).status_code == 404
+    assert 'lead_agent_key_id' not in db.docs[f'users/{UID}']
+
+    assert client.put('/v1/users/lead-agent', json={'key_id': KEY}, headers=BETA).json() == {'lead_agent_key_id': KEY}
+    assert client.get('/v1/users/lead-agent').json() == {'lead_agent_key_id': KEY}
+    assert db.docs[f'users/{UID}']['language'] == 'en'
+
+    cleared = client.put('/v1/users/lead-agent', json={'key_id': None}, headers=BETA)
+    assert cleared.json() == {'lead_agent_key_id': None}
+    assert client.get('/v1/users/lead-agent').json() == {'lead_agent_key_id': None}
+
+
+def test_deleting_a_key_clears_it_as_lead_agent_only(client, db, monkeypatch):
+    monkeypatch.setattr(mcp_api_key_db.redis_db, 'delete_cached_mcp_api_key_strict', lambda _hash: True)
+    monkeypatch.setattr(mcp_api_key_db, '_delete_mcp_memory_grant', lambda *_a, **_k: None)
+    client.put('/v1/users/lead-agent', json={'key_id': KEY}, headers=BETA)
+
+    assert client.delete(f'/v1/mcp/keys/{OTHER_KEY}').status_code == 204
+    assert db.docs[f'users/{UID}']['lead_agent_key_id'] == KEY
+    assert client.delete(f'/v1/mcp/keys/{KEY}').status_code == 204
+    assert db.docs[f'users/{UID}']['lead_agent_key_id'] is None
+
+
+def test_lead_agent_pointing_at_a_deleted_key_reads_as_unset(client, db):
+    db.docs[f'users/{UID}']['lead_agent_key_id'] = 'gone'
+    assert client.get('/v1/users/lead-agent').json() == {'lead_agent_key_id': None}
+    assert voice_inbox.resolve_lead_agent(UID) is None
+
+
+def test_resolved_agent_uses_the_display_name(db):
+    db.docs[f'users/{UID}']['lead_agent_key_id'] = KEY
+    assert voice_inbox.resolve_lead_agent(UID) == voice_inbox.LeadAgent(key_id=KEY, name='Hermes')
+
+
+# --- Agent endpoints ------------------------------------------------------------------------------
+
+
+def test_guide_is_public_markdown_with_a_listener_that_compiles(db):
+    app = FastAPI()
+    app.include_router(routes.router)
+    response = TestClient(app).get('/v1/mcp/voice-inbox/guide')
+    assert response.status_code == 200
+    assert response.headers['content-type'] == 'text/markdown; charset=utf-8'
+    assert LONG_POLL_LISTENER in response.text
+    compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec')
+
+
+@pytest.mark.parametrize(
+    'method, path',
+    [
+        ('PUT', '/config'),
+        ('GET', '/wait'),
+        ('GET', ''),
+        ('POST', '/m1/ack'),
+        ('POST', '/test'),
+    ],
+)
+def test_agent_routes_need_an_api_key_with_chat_scope(client, agent_key, method, path):
+    url = '/v1/mcp/voice-inbox' + path
+    body = {'mode': 'long_poll'} if method == 'PUT' else None
+    oauth = client.request(method, url, json=body, headers={'Authorization': 'Bearer omi_oat_abc'})
+    assert oauth.status_code == 403
+    assert 'API key' in oauth.json()['detail']
+    agent_key['scopes'] = ['memories.read']
+    assert client.request(method, url, json=body).status_code == 403
+    client.app.dependency_overrides.pop(dependencies.get_mcp_api_key_auth)
+    assert client.request(method, url, json=body).status_code == 401
+
+
+def test_webhook_secret_is_shown_once_and_encrypted_at_rest(client, db):
+    config = _configure_webhook(client)
+    secret = config.pop('webhook_secret')
+    assert config == {'mode': 'webhook', 'webhook_url': 'https://agent.example.com/omi', 'ready': True}
+    assert len(bytes.fromhex(secret.removeprefix('whsec_'))) == 32
+    assert secret not in str(db.docs)
+    assert lead_agent_db.webhook_secret(UID, db.docs[f'mcp_api_keys/{KEY}']) == secret
+
+    listing = client.get('/v1/mcp/keys')
+    stored = db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']['webhook_secret']
+    assert secret not in listing.text and stored not in listing.text and 'webhook_secret' not in listing.text
+    status = {key['id']: key['voice_inbox'] for key in listing.json()}
+    assert status == {
+        KEY: {'mode': 'webhook', 'ready': True, 'listening': True, 'last_seen_at': None},
+        OTHER_KEY: None,
+    }
+
+    assert client.put('/v1/mcp/voice-inbox/config', json={'mode': 'long_poll'}).json() == {
+        'mode': 'long_poll',
+        'ready': True,
+    }
+    inbox = db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']
+    assert inbox['webhook_url'] is None and inbox['webhook_secret'] is None
+
+
+def test_long_poll_status_follows_the_last_pull(client, db, monkeypatch):
+    monkeypatch.setattr(routes, 'wait_for_voice_inbox', AsyncMock(return_value=('0-1', [])))
+    client.get('/v1/mcp/voice-inbox/wait?wait_seconds=1')
+    inbox = db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']
+    assert inbox['mode'] == 'long_poll'
+    summary = lead_agent_db.voice_inbox_summary(db.docs[f'mcp_api_keys/{KEY}'])
+    assert summary['ready'] and summary['listening']
+    inbox['last_seen_at'] -= timedelta(seconds=120)
+    summary = lead_agent_db.voice_inbox_summary(db.docs[f'mcp_api_keys/{KEY}'])
+    assert summary['ready'] and not summary['listening']
+
+
+def test_wait_returns_prompts_missed_while_offline_once_per_cursor(client, db, monkeypatch):
+    redis_wait = AsyncMock(side_effect=lambda uid, key_id, after, seconds: (after, []))
+    monkeypatch.setattr(routes, 'wait_for_voice_inbox', redis_wait)
+    _add_prompt(db, 'old', age_seconds=3600)
+    _add_prompt(db, 'new', age_seconds=5)
+    _add_prompt(db, 'done', age_seconds=1, status='delivered')
+    _add_prompt(db, 'other', age_seconds=1, key_id=OTHER_KEY)
+
+    first = client.get('/v1/mcp/voice-inbox/wait').json()
+    assert first['message_ids'] == ['old', 'new']
+    assert first['pending_count'] == 2
+    redis_wait.assert_not_awaited()
+
+    second = client.get('/v1/mcp/voice-inbox/wait', params={'after': first['cursor']})
+    assert second.json() == {'cursor': first['cursor'], 'message_ids': []}
+    redis_wait.assert_awaited_once_with(UID, KEY, first['cursor'], 20)
+
+    _add_prompt(db, 'newest', age_seconds=0)
+    assert client.get('/v1/mcp/voice-inbox/wait', params={'after': first['cursor']}).json()['message_ids'] == ['newest']
+
+
+def test_idle_wait_advances_the_cursor_so_it_stops_rereading_old_chat(client, db, monkeypatch):
+    monkeypatch.setattr(
+        routes, 'wait_for_voice_inbox', AsyncMock(side_effect=lambda uid, key_id, after, seconds: (after, []))
+    )
+    for index in range(150):
+        _add_prompt(db, f'chat-{index}', age_seconds=1000 + index, key_id=None)
+    cursor = client.get('/v1/mcp/voice-inbox/wait').json()['cursor']
+    assert db.rows_read == voice_inbox_db.SCAN_LIMIT
+    assert client.get('/v1/mcp/voice-inbox/wait', params={'after': cursor}).json()['message_ids'] == []
+    assert db.rows_read == voice_inbox_db.SCAN_LIMIT
+
+
+def test_wait_reports_live_wakes_capacity_and_lost_access(client, agent_key, monkeypatch):
+    wait = AsyncMock(return_value=('200-0', ['m1']))
+    monkeypatch.setattr(routes, 'wait_for_voice_inbox', wait)
+    response = client.get('/v1/mcp/voice-inbox/wait')
+    assert response.json() == {'cursor': '200-0', 'message_ids': ['m1']}
+    assert response.headers['cache-control'] == 'private, no-store'
+
+    revoked = AsyncMock(return_value=dependencies.ApiKeyAuth(UID, ['memories.read'], 'mcp-api', KEY))
+    with monkeypatch.context() as patch:
+        patch.setattr(routes, 'get_mcp_api_key_auth', revoked)
+        assert client.get('/v1/mcp/voice-inbox/wait').status_code == 403
+
+    wait.side_effect = WaitUnavailable
+    busy = client.get('/v1/mcp/voice-inbox/wait')
+    assert (busy.status_code, busy.headers['retry-after']) == (503, '5')
+    assert client.get('/v1/mcp/voice-inbox/wait?wait_seconds=51').status_code == 422
+    assert client.get('/v1/mcp/voice-inbox/wait?after=nope').status_code == 422
+
+
+def test_list_is_scoped_to_the_key_and_decrypts(client, db, agent_key):
+    from utils import encryption
+
+    _add_prompt(db, 'm1', age_seconds=30, text=encryption.encrypt('call mum', UID), data_protection_level='enhanced')
+    _add_prompt(db, 'm2', age_seconds=20, status='delivered', delivered_at=datetime.now(timezone.utc))
+    _add_prompt(db, 'm3', age_seconds=10, key_id=OTHER_KEY)
+
+    def ids(**params):
+        return [item['id'] for item in client.get('/v1/mcp/voice-inbox', params=params).json()['items']]
+
+    [item] = client.get('/v1/mcp/voice-inbox').json()['items']
+    assert set(item) == {'id', 'text', 'created_at', 'source', 'delivery_status', 'delivered_at'}
+    assert (item['id'], item['text'], item['source']) == ('m1', 'call mum', 'pendant')
+    assert ids(status='delivered') == ['m2']
+    assert ids(status='all') == ['m2', 'm1']
+    assert ids(status='all', limit=1) == ['m2']
+    assert ids(status='all', limit=0) == ['m2']
+    assert client.get('/v1/mcp/voice-inbox?status=bogus').status_code == 422
+    assert db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']['last_seen_at']
+    agent_key['key_id'] = OTHER_KEY
+    assert ids(status='all') == ['m3']
+
+
+def test_ack_is_idempotent_and_hidden_from_other_keys(client, db, agent_key):
+    _add_prompt(db, 'm1')
+    row = db.docs[f'users/{UID}/messages/m1']
+    agent_key['key_id'] = OTHER_KEY
+    assert client.post('/v1/mcp/voice-inbox/m1/ack').status_code == 404
+    assert row['delivery_status'] == 'pending'
+
+    agent_key['key_id'] = KEY
+    assert client.post('/v1/mcp/voice-inbox/missing/ack').status_code == 404
+    for _ in range(2):
+        response = client.post('/v1/mcp/voice-inbox/m1/ack')
+        assert response.json() == {'id': 'm1', 'delivery_status': 'delivered'}
+        delivered_at = row.setdefault('first_delivered_at', row['delivered_at'])
+    assert row['delivered_at'] == delivered_at
+
+
+def test_long_poll_self_test_wakes_only_this_key(client, db, monkeypatch):
+    publish = AsyncMock(return_value=True)
+    monkeypatch.setattr(routes, 'publish_voice_inbox_message', publish)
+    result = client.post('/v1/mcp/voice-inbox/test').json()
+    assert result == {'ok': True, 'mode': 'long_poll', 'test_id': result['test_id']}
+    assert result['test_id'].startswith('test_')
+    publish.assert_awaited_once_with(UID, KEY, result['test_id'])
+    assert not [path for path in db.docs if '/messages/' in path]
+
+
+def test_webhook_self_test_is_signed_and_reports_failure(client, db, public_dns, webhook_server):
+    secret = _configure_webhook(client)['webhook_secret']
+    assert client.post('/v1/mcp/voice-inbox/test').json() == {
+        'ok': True,
+        'mode': 'webhook',
+        'status_code': 200,
+        'error': None,
+    }
+    [request] = webhook_server.requests
+    _assert_signed(request, secret)
+    assert request.headers['X-Omi-Event'] == 'voice_prompt.test'
+    body = json.loads(request.content)
+    assert (body['event'], body['is_test'], body['id']) == (
+        'voice_prompt.test',
+        True,
+        request.headers['X-Omi-Delivery-Id'],
+    )
+
+    webhook_server.statuses = [302]
+    redirected = client.post('/v1/mcp/voice-inbox/test').json()
+    assert redirected == {'ok': False, 'mode': 'webhook', 'status_code': 302, 'error': 'HTTP 302'}
+    assert len(webhook_server.requests) == 2
+
+    public_dns['agent.example.com'] = ['127.0.0.1']  # DNS rebinding after the config was accepted.
+    rebound = client.post('/v1/mcp/voice-inbox/test').json()
+    assert rebound == {'ok': False, 'mode': 'webhook', 'status_code': None, 'error': 'webhook_url_rejected'}
+    assert len(webhook_server.requests) == 2
+    assert not [path for path in db.docs if '/messages/' in path]
+
+
+# --- Webhook delivery -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def delays(monkeypatch):
+    recorded = []
+
+    async def sleep(seconds):
+        recorded.append(seconds)
+
+    monkeypatch.setattr(voice_inbox.asyncio, 'sleep', sleep)
+    return recorded
+
+
+def _deliver(client):
+    agent = voice_inbox.resolve_agent(UID, KEY)
+    created_at = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
+    client.portal.call(voice_inbox.deliver_voice_prompt, UID, agent, 'm1', 'buy café milk', created_at)
+
+
+def test_webhook_delivery_retries_then_marks_delivered(client, db, webhook_server, delays):
+    secret = _configure_webhook(client)['webhook_secret']
+    _add_prompt(db, 'm1')
+    webhook_server.statuses = [500, 200]
+    _deliver(client)
+    assert delays == [2]
+    assert [request.headers['X-Omi-Delivery-Id'] for request in webhook_server.requests] == ['m1', 'm1']
+    request = webhook_server.requests[-1]
+    _assert_signed(request, secret)
+    assert (request.url.host, request.headers['host']) == ('93.184.216.34', 'agent.example.com')
+    assert request.extensions['sni_hostname'] == 'agent.example.com'
+    assert json.loads(request.content) == {
+        'event': 'voice_prompt',
+        'id': 'm1',
+        'is_test': False,
+        'text': 'buy café milk',
+        'created_at': '2026-12-22T12:00:00+00:00',
+        'source': 'pendant',
+    }
+    row = db.docs[f'users/{UID}/messages/m1']
+    assert row['delivery_status'] == 'delivered' and row['delivered_at']
+
+
+def test_failed_webhook_leaves_the_prompt_pending_for_pull(client, db, webhook_server, delays):
+    _configure_webhook(client)
+    _add_prompt(db, 'm1')
+    webhook_server.statuses = [500, 500, 503]
+    _deliver(client)
+    assert delays == [2, 5]
+    assert len(webhook_server.requests) == 3
+    assert db.docs[f'users/{UID}/messages/m1']['delivery_status'] == 'pending'
+    assert db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']['last_delivery_error'] == 'HTTP 503'

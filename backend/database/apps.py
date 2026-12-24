@@ -10,7 +10,15 @@ from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 from pydantic import TypeAdapter, ValidationError
 
-from models.app import App, ChatTool, UsageHistoryType, has_mcp_integration, redact_app_credentials
+from models.app import (
+    App,
+    ChatTool,
+    UsageHistoryType,
+    has_mcp_integration,
+    is_persona,
+    redact_app_credentials,
+    sent_app_fields,
+)
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
     delete_public_approved_apps_cache,
@@ -531,16 +539,8 @@ def update_app_in_db(app_data: Dict[str, Any]) -> None:
     app_id = app_data.get('id')
     if not app_id:
         raise ValueError("app_data must include 'id'")
-    # Released clients serialize an omitted field as null, not absent. The App/AppBaseModel requires
-    # name, category, author, description, image, and capabilities, so writing a null over the stored
-    # value would make every App(**doc) read raise ValidationError (breaking GET /v1/apps and detail endpoints)
-    # with no un-poisoning path. A null for these required fields means "not sent".
-    sanitized = dict(app_data)
-    for field in ('name', 'category', 'author', 'description', 'image', 'capabilities'):
-        if sanitized.get(field) is None and field in sanitized:
-            sanitized.pop(field)
     app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.update(sanitized)
+    app_ref.update(sent_app_fields(app_data))
 
 
 def delete_app_from_db(app_id: str) -> None:
@@ -841,7 +841,7 @@ def save_verified_twitter_persona(uid: str, persona_id: str, fields: Dict[str, A
         persona = _typed_doc(snapshot)
         if not uid or persona.get('uid') != uid:
             return False
-        if persona.get('category') != 'personality-emulation' and 'persona' not in (persona.get('capabilities') or []):
+        if not is_persona(persona):
             return False
         accounts = persona.get('connected_accounts') or []
         if 'twitter' not in accounts:
@@ -909,14 +909,22 @@ def get_persona_by_username_twitter_handle_db(username: str, handle: str) -> Opt
     return {**_typed_doc(doc), 'id': doc.id}
 
 
-def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
+def get_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
     filters = [FieldFilter('uid', '==', uid), FieldFilter('capabilities', 'array_contains', 'persona')]
     persona_ref = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters))
     docs = persona_ref.get()
     if not docs:
         return []
-    typed_docs = [_typed_doc(doc) for doc in docs]
-    return [d for d in typed_docs if 'omi' in (d.get('connected_accounts') or [])]
+    return [_typed_doc(doc) for doc in docs]
+
+
+def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
+    # A persona still waiting for a rebuild is retried by the daily refresh whatever its accounts are.
+    return [
+        persona
+        for persona in get_personas_by_uid_db(uid)
+        if 'omi' in (persona.get('connected_accounts') or []) or persona.get('persona_rebuild')
+    ]
 
 
 def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
@@ -926,14 +934,6 @@ def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
     if not docs:
         return []
     return [_typed_doc(doc) for doc in docs]
-
-
-def update_persona_in_db(persona_data: Dict[str, Any]) -> None:
-    persona_id = persona_data.get('id')
-    if not persona_id:
-        raise ValueError("persona_data must include 'id'")
-    persona_ref = db.collection(apps_collection).document(persona_id)
-    persona_ref.set(persona_data, merge=True)
 
 
 def migrate_app_owner_id_db(new_id: str, old_id: str) -> None:

@@ -18,7 +18,12 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
-from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database import (
+    conversations as conversations_db,
+    mobile_batch_guard,
+    record_projection_rebuild,
+    transcript_pointer,
+)
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
@@ -71,6 +76,9 @@ def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
     return bool(
         conversation.get('audio_files')
         or conversation.get(GO_SESSION_BINDING)
+        or conversation.get('mobile_batch_archived')
+        or any(str(k).startswith('custody:') for k in conversation.get('record_upload_sessions') or {})
+        or mobile_batch_guard.waiting(conversation, _now())
         or conversation.get('server_batch_audio_received') is True
         or conversation.get('server_batch_audio_start') is not None
         or conversation.get('server_batch_audio_end') is not None
@@ -396,6 +404,8 @@ def tombstone_and_delete_empty_conversation(
                     and session.get('recording_session_id') == recording_session_id
                     and session.get('conversation_id') == conversation_id
                 ):
+                    if mobile_batch_guard.pending(session):
+                        return False
                     phase = str(session.get('lifecycle_phase') or 'in_progress')
                     if phase not in _TERMINAL_PHASES:
                         transaction.update(

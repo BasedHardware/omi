@@ -22,9 +22,9 @@ vi.mock('../recordingRecovery', () => ({
   trackRecordingRecovery: recovery.track
 }))
 
+import * as gate from '../../../../main/ipc/uploadGate'
 import {
   __resetRetryThrottle,
-  cancelUploads,
   resyncConversation,
   retryUnsyncedConversations,
   syncLocalConversation
@@ -72,7 +72,10 @@ beforeEach(() => {
         const r = store.get(id)
         if (r) store.set(id, { ...r, ...patch, syncState: patch.syncState })
       }),
-      claimConversationForPosting: claim
+      claimConversationForPosting: claim,
+      beginUpload: async () => gate.beginUpload(),
+      mayUpload: async (ticket: number | null) => gate.mayUpload(ticket),
+      endUpload: async () => gate.endUpload()
     }
   })
 })
@@ -226,27 +229,40 @@ describe('uploads and the account', () => {
     store.set(pending.id, pending)
     await syncLocalConversation(pending)
     const { __canSend } = post.mock.calls[0][2]
-    expect(__canSend()).toBe(true)
+    expect(await __canSend()).toBe(true)
     firebase.auth.currentUser = { uid: 'b' }
-    expect(__canSend()).toBe(false)
+    expect(await __canSend()).toBe(false)
     firebase.auth.currentUser = null
-    expect(__canSend()).toBe(false)
+    expect(await __canSend()).toBe(false)
   })
 
-  it('cancelUploads aborts the upload in flight and leaves later ones alone', async () => {
+  it('sends nothing while sign-out has paused uploads, then uploads the untouched row', async () => {
     const pending = row({})
     store.set(pending.id, pending)
-    post.mockImplementationOnce(
-      (_path, _body, { signal }) =>
-        new Promise((_resolve, reject) =>
-          signal.addEventListener('abort', () => reject(new Error('canceled')))
-        )
-    )
-    const first = syncLocalConversation(pending)
-    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
-    cancelUploads()
-    expect((await first)?.status).toBe('unconfirmed') // the server may already have it
+    await gate.pauseUploads()
+    expect((await syncLocalConversation(pending))?.status).toBe('skipped')
+    expect((await resyncConversation(pending.id))?.status).toBe('skipped')
+    expect(post).not.toHaveBeenCalled()
+    expect(store.get(pending.id)).toEqual(pending)
+    gate.resumeUploads()
     expect((await syncLocalConversation(pending))?.status).toBe('done')
+  })
+
+  it('never retries an upload that was waiting when sign-out paused', async () => {
+    const pending = row({})
+    store.set(pending.id, pending)
+    let fail!: (e: unknown) => void
+    post.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)))
+    const upload = syncLocalConversation(pending)
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
+    const { __canSend } = post.mock.calls[0][2]
+    const paused = gate.pauseUploads()
+    expect(await __canSend()).toBe(false)
+    fail(new Error('Request owner changed'))
+    expect((await upload)?.status).toBe('unconfirmed')
+    await paused
+    gate.resumeUploads()
+    expect(await __canSend()).toBe(false)
   })
 })
 

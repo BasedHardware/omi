@@ -1622,13 +1622,9 @@ class PendantRingCustody with RingCustodyProgress {
     return true;
   }
 
-  /// Completes once every checkpoint write queued so far has settled (written or
-  /// failed), including deferred progress (written now), writes queued while
-  /// waiting and the persists that open
-  /// sessions' live-mark chains still owe. Mismatch invalidation, ring
-  /// reincarnation and live marks persist without awaiting, so this is the
-  /// completion a caller waits on before tearing the custody directory down
-  /// (#20500). It also waits for any advance callback a mark chain is running.
+  /// Before teardown (#20500), write deferred progress and wait for all saves
+  /// to settle (success or failure), including saves queued while draining
+  /// live marks and their advance callbacks.
   Future<void> flush() async {
     while (true) {
       unawaited(flushDeferred());
@@ -1663,6 +1659,10 @@ class PendantRingCustody with RingCustodyProgress {
     _deferredTimer = null;
     return Future.wait([for (final id in _deferred.keys.toList()) _queueDeferred(id)]);
   }
+
+  /// Wait for saves already queued without firing the deferred checkpoint early.
+  @visibleForTesting
+  Future<void> get pendingCheckpointWritesForTesting => _saveQueue;
 
   @visibleForTesting
   bool get hasDeferredCheckpoint => _deferred.isNotEmpty;

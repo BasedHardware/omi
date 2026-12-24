@@ -1543,6 +1543,11 @@
       "review_by": "2027-01-31",
       "reason": "Per-owner Parakeet GPU phrase boosting kill switch: default off until vocabularies flow (PR 2) and a canary qualifies it; delete the switch once it is on at 100%"
     },
+    "BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-31",
+      "reason": "SCA-10327 fixes the four-hour phrase boost cutoff across worker restarts. Remove the timestamp with the canary after two hours at 100%."
+    },
     "BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
