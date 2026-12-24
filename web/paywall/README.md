@@ -1,7 +1,7 @@
 # Mobile paywall and onboarding web pages
 
-Static pages rendered inside the mobile app's webview when PostHog puts a reader in the `web`
-paywall arm (`paywall-variant`) or turns on `onboarding-webview`. Editing and redeploying these
+Static pages rendered inside the mobile app's webview by older app builds: the `web` paywall arm
+(`paywall-variant`, deleted from the app on 2026-12-22) and `onboarding-webview`. Editing and redeploying these
 files changes what those readers see with no app release and no store review.
 
 - `index.html` — paywall. The app opens it with `source`, `platform`, `locale`, `name`,

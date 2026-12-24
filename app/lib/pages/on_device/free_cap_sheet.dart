@@ -12,7 +12,6 @@ import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
-import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/services/experiments/superwall_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -123,12 +122,7 @@ FreeCapOffer? freeCapUpgradeOffer(
           readCached: readSuperwallCached,
           identity: settledIdentity,
         );
-    trialDays = !routesToSuperwall &&
-            eligible &&
-            price.interval == 'year' &&
-            PaywallExperiment.current.variant == PaywallVariant.trial
-        ? TrialPaywallPage.trialDays
-        : null;
+    trialDays = !routesToSuperwall && eligible && price.interval == 'year' ? TrialPaywallPage.trialDays : null;
   }
   return (price: price, trialDays: trialDays);
 }

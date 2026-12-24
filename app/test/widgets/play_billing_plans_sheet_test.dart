@@ -8,10 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
 import 'package:provider/provider.dart';
-import 'package:webview_flutter/webview_flutter.dart' show NavigationDecision;
-// The pinned webview_flutter plugin provides its public testing interface.
-// ignore: depend_on_referenced_packages
-import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart' as w;
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -35,10 +31,6 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
-import 'package:omi/pages/paywall/outline_paywall_page.dart';
-import 'package:omi/pages/paywall/paywall_router.dart';
-import 'package:omi/pages/paywall/web_paywall_page.dart';
-import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -91,11 +83,8 @@ class _Usage extends UsageProvider {
   Future<void> Function()? whileCheckoutInFlight;
   Map<String, dynamic>? checkoutAnswer = {'url': 'https://checkout.stripe.com/session'};
 
-  /// Holds the catalog read open until completed (the hosted paywall awaits it).
-  Completer<void>? catalogReady;
-
   @override
-  Future<void> loadAvailablePlans() async => await catalogReady?.future;
+  Future<void> loadAvailablePlans() async {}
 
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession({
@@ -163,64 +152,6 @@ class _StorefrontHarnessState extends State<_StorefrontHarness> with TickerProvi
         arrowAnimation: _animation,
         readStorefrontGate: () async => true,
       );
-}
-
-Widget _openHosted() => Builder(
-      builder: (context) => TextButton(
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => WebPaywallPage(source: 'test', url: Uri.parse('https://example.invalid/p')))),
-        child: const Text('open'),
-      ),
-    );
-
-/// A webview platform that records page loads and keeps the navigation callback the page registered.
-class _FakeWeb extends w.WebViewPlatform {
-  final loaded = <Uri>[];
-  late _FakeNavigation navigation;
-
-  @override
-  w.PlatformWebViewController createPlatformWebViewController(w.PlatformWebViewControllerCreationParams params) =>
-      _FakeWebController(params, loaded);
-
-  @override
-  w.PlatformNavigationDelegate createPlatformNavigationDelegate(w.PlatformNavigationDelegateCreationParams params) =>
-      navigation = _FakeNavigation(params);
-
-  @override
-  w.PlatformWebViewWidget createPlatformWebViewWidget(w.PlatformWebViewWidgetCreationParams params) =>
-      _FakeWebView(params);
-}
-
-class _FakeWebController extends w.PlatformWebViewController {
-  _FakeWebController(super.params, this.loaded) : super.implementation();
-  final List<Uri> loaded;
-  @override
-  Future<void> setJavaScriptMode(w.JavaScriptMode mode) async {}
-  @override
-  Future<void> setBackgroundColor(Color color) async {}
-  @override
-  Future<void> addJavaScriptChannel(w.JavaScriptChannelParams params) async {}
-  @override
-  Future<void> setPlatformNavigationDelegate(w.PlatformNavigationDelegate handler) async {}
-  @override
-  Future<void> loadRequest(w.LoadRequestParams params) async => loaded.add(params.uri);
-}
-
-class _FakeNavigation extends w.PlatformNavigationDelegate {
-  _FakeNavigation(super.params) : super.implementation();
-  late w.NavigationRequestCallback request;
-  @override
-  Future<void> setOnNavigationRequest(w.NavigationRequestCallback callback) async => request = callback;
-  @override
-  Future<void> setOnWebResourceError(w.WebResourceErrorCallback callback) async {}
-  @override
-  Future<void> setOnHttpError(w.HttpResponseErrorCallback callback) async {}
-}
-
-class _FakeWebView extends w.PlatformWebViewWidget {
-  _FakeWebView(super.params) : super.implementation();
-  @override
-  Widget build(BuildContext context) => const SizedBox();
 }
 
 class _PopCounter extends NavigatorObserver {
@@ -631,46 +562,8 @@ void main() {
       return outcome;
     }
 
-    testWidgets('an open Outline paywall starts no Stripe Checkout once the reader is paid on Stripe with Play',
-        (tester) async {
-      Object? closed = 'open';
-      final world = await _pump(
-        tester,
-        <UserSubscriptionResponse?>[_response(play: null)],
-        child: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => closed = await Navigator.of(context).push<Object?>(MaterialPageRoute(
-              builder: (_) => const OutlinePaywallPage(
-                source: 'test',
-                offer: PaywallOffer(
-                  tierId: 'unlimited_v2',
-                  monthly: null,
-                  yearly: PaywallPrice(priceId: 'price_year', interval: 'year', amountMinor: 26991, currency: 'usd'),
-                ),
-              ),
-            )),
-            child: const Text('open'),
-          ),
-        ),
-      );
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-      expect(find.byType(OutlinePaywallPage), findsOneWidget);
-      // While the paywall is open, the reader turns out to pay on Stripe and the server sends Play setup.
-      world.responses[0] = _response(plan: PlanType.unlimitedV2, stripeId: 'sub_1');
-      await world.usage.fetchSubscription(fresh: true);
-      await tester.pumpAndSettle();
-      // The page closes as soon as that is known: no Stripe price or CTA stays on screen, nothing is bought.
-      expect(find.byKey(const Key('outline_paywall_cta')), findsNothing);
-      expect(find.textContaining('269.91'), findsNothing);
-      expect(world.usage.checkoutSessions, 0);
-      expect(find.byType(PaymentWebViewPage), findsNothing);
-      expect(find.byType(OutlinePaywallPage), findsNothing);
-      expect(closed, isFalse);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    // Round 2: an already-open native paywall (catalog offer, no fixed offer) closes on the refresh.
-    for (final name in ['outline', 'trial', 'upsell']) {
+    // An already-open native paywall (catalog offer, no fixed offer) closes on the refresh.
+    for (final name in ['trial', 'upsell']) {
       testWidgets('an open $name paywall closes with no Stripe price or CTA once paid on Stripe with Play',
           (tester) async {
         Object? closed = 'open';
@@ -683,7 +576,6 @@ void main() {
                 final offer = PaywallOffer.forUsage(context.read<UsageProvider>())!;
                 closed = await Navigator.of(context).push<Object?>(MaterialPageRoute(
                   builder: (_) => switch (name) {
-                    'outline' => const OutlinePaywallPage(source: 'test'),
                     'trial' => TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 24)),
                     _ => Scaffold(body: TrialUpsellContent(offer: offer, price: offer.yearly!, source: 'test')),
                   },
@@ -700,7 +592,6 @@ void main() {
         await world.usage.fetchSubscription(fresh: true);
         await tester.pumpAndSettle();
         expect(find.textContaining('269.91'), findsNothing);
-        expect(find.byKey(const Key('outline_paywall_cta')), findsNothing);
         expect(find.byKey(const Key('trial_paywall_cta')), findsNothing);
         expect(find.byType(TrialUpsellContent), findsNothing);
         expect(find.byType(CircularProgressIndicator), findsNothing); // no endless skeleton
@@ -725,11 +616,6 @@ void main() {
             prepaid: true)
       ]);
       expect(prepaid.usage.paywallClosedForPlay, isTrue);
-      await _pump(tester,
-          [_response(plan: PlanType.unlimitedV2, stripeId: 'sub_1', cancelAtPeriodEnd: true, priceId: 'price_year')],
-          child: const OutlinePaywallPage(source: 'test'));
-      expect(find.byType(OutlinePaywallPage), findsOneWidget);
-      expect(find.byKey(const Key('outline_paywall_cta')), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('a paid Stripe reader with Play gets alreadyPaid and no Checkout request', (tester) async {
@@ -776,77 +662,6 @@ void main() {
       expect(await buy(tester, world), PaywallCheckoutOutcome.purchased);
       expect(find.byType(PaymentWebViewPage), findsNothing);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    testWidgets('the hosted paywall closes once Play is known and never builds its web page', (tester) async {
-      Object? closed = 'open';
-      final world = await _pump(
-        tester,
-        <UserSubscriptionResponse?>[_response(plan: PlanType.unlimitedV2, stripeId: 'sub_1')],
-        child: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => closed = await Navigator.of(context).push<Object?>(MaterialPageRoute(
-                builder: (_) => WebPaywallPage(source: 'test', url: Uri.parse('https://example.invalid/paywall')))),
-            child: const Text('open'),
-          ),
-        ),
-      );
-      expect(world.usage.buysThroughPlay, isTrue);
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.byType(WebPaywallPage), findsNothing);
-      expect(closed, isFalse);
-      expect(world.usage.checkoutSessions, 0);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    testWidgets('hosted paywall: Play setup arriving during the catalog wait loads no page', (tester) async {
-      final web = _FakeWeb();
-      w.WebViewPlatform.instance = web;
-      final world = await _pump(tester, [_response(play: null)], child: _openHosted());
-      world.usage.debugSetAvailablePlans(null);
-      final gate = Completer<void>();
-      world.usage.catalogReady = gate;
-      await tester.tap(find.text('open'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 30));
-      expect(web.loaded, isEmpty);
-      world.responses[0] = _response(plan: PlanType.unlimitedV2, stripeId: 'sub_1');
-      await world.usage.fetchSubscription(fresh: true);
-      gate.complete();
-      await tester.pumpAndSettle();
-      expect(find.byType(WebPaywallPage), findsNothing);
-      expect(web.loaded, isEmpty);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    testWidgets('hosted paywall: a navigation callback after the page closed navigates nowhere', (tester) async {
-      final web = _FakeWeb();
-      w.WebViewPlatform.instance = web;
-      await _pump(tester, [_response(play: null)], child: _openHosted());
-      await tester.tap(find.text('open'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(web.loaded.length, 1);
-      expect(find.byType(WebPaywallPage), findsOneWidget);
-      expect(find.byKey(const Key('trial_paywall_proof')), findsNothing,
-          reason: 'the hosted page has no in-app quotes');
-      const next = w.NavigationRequest(url: 'https://example.invalid/next', isMainFrame: true);
-      // While open and not on Play, the page may navigate.
-      expect(await web.navigation.request(next), w.NavigationDecision.navigate);
-      // Closed by the reader (Android back), still no Play: a URL the Play rule would allow is refused.
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(WebPaywallPage), findsNothing);
-      expect(await web.navigation.request(next), w.NavigationDecision.prevent);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    test('the hosted paywall loads no page at all once this client sells through Google Play', () {
-      expect(WebPaywallPage.navigationDecision('https://checkout.stripe.com/c/pay', buysThroughPlay: true),
-          NavigationDecision.prevent);
-      expect(WebPaywallPage.navigationDecision('https://checkout.stripe.com/c/pay', buysThroughPlay: false),
-          NavigationDecision.navigate);
-      expect(
-          WebPaywallPage.navigationDecision('http://example.com', buysThroughPlay: false), NavigationDecision.prevent);
-    });
   });
 
   // The backend's refusals (#26232): a top-level sentence and code.
@@ -1097,76 +912,68 @@ void main() {
     expect(find.text('Try for Free'), findsOneWidget); // Play's own trial-phase string
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  for (final page in ['outline', 'trial']) {
-    testWidgets('$page paywall: Play offers unavailable shows the plans-sheet Retry, which recovers', (tester) async {
-      final world = _World([_response()], platform: FakePlayPlatform(available: false));
-      addTearDown(world.usage.dispose);
-      await world.usage.fetchSubscription();
-      await tester.pump();
-      tester.view.physicalSize = const Size(430, 2400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
-        value: world.usage,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: const [Locale('en')],
-          home: page == 'outline'
-              ? const OutlinePaywallPage(source: 'test')
-              : TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('play_plans_error')), findsOneWidget);
-      expect(find.textContaining('US\$'), findsNothing);
-      // No trial length, date or timeline in the error state.
-      expect(find.byKey(const Key('trial_paywall_timeline')), findsNothing);
-      expect(find.text('In 7 days'), findsNothing);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-  }
+  testWidgets('trial paywall: Play offers unavailable shows the plans-sheet Retry, which recovers', (tester) async {
+    final world = _World([_response()], platform: FakePlayPlatform(available: false));
+    addTearDown(world.usage.dispose);
+    await world.usage.fetchSubscription();
+    await tester.pump();
+    tester.view.physicalSize = const Size(430, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: world.usage,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('play_plans_error')), findsOneWidget);
+    expect(find.textContaining('US\$'), findsNothing);
+    // No trial length, date or timeline in the error state.
+    expect(find.byKey(const Key('trial_paywall_timeline')), findsNothing);
+    expect(find.text('In 7 days'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  for (final page in ['outline', 'trial']) {
-    testWidgets('$page paywall: a failed subscription read stays failed after a usage read clears the shared error',
-        (tester) async {
-      var calls = 0;
-      final world = _World([_response()]);
-      final usage = _Usage(
-        subscriptionRequest: () async => ++calls == 1 ? null : _response(),
-        playBilling: world.billing,
-        usageRequest: ({required period, required timeZone}) async => UserUsageResponse(history: []),
-        deviceTimeZone: () async => 'UTC',
-      );
-      addTearDown(usage.dispose);
-      await usage.fetchSubscription();
-      await usage.fetchUsageStats(period: 'monthly');
-      expect(usage.error, isNull); // the usage read cleared the shared error...
-      expect(usage.billingProviderFailed, isTrue); // ...but the subscription read is still known to have failed
-      expect(usage.billingProviderPending, isFalse);
-      tester.view.physicalSize = const Size(430, 2400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
-        value: usage,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: const [Locale('en')],
-          home: page == 'outline'
-              ? const OutlinePaywallPage(source: 'test')
-              : TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('play_plans_error')), findsOneWidget);
-      expect(find.byKey(const Key('trial_paywall_timeline_pending')), findsNothing);
-      // A successful subscription read clears it.
-      await usage.fetchSubscription();
-      expect(calls, 2);
-      expect(usage.billingProviderFailed, isFalse);
-      expect(usage.billingProviderUnknown, isFalse);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-  }
+  testWidgets('trial paywall: a failed subscription read stays failed after a usage read clears the shared error',
+      (tester) async {
+    var calls = 0;
+    final world = _World([_response()]);
+    final usage = _Usage(
+      subscriptionRequest: () async => ++calls == 1 ? null : _response(),
+      playBilling: world.billing,
+      usageRequest: ({required period, required timeZone}) async => UserUsageResponse(history: []),
+      deviceTimeZone: () async => 'UTC',
+    );
+    addTearDown(usage.dispose);
+    await usage.fetchSubscription();
+    await usage.fetchUsageStats(period: 'monthly');
+    expect(usage.error, isNull); // the usage read cleared the shared error...
+    expect(usage.billingProviderFailed, isTrue); // ...but the subscription read is still known to have failed
+    expect(usage.billingProviderPending, isFalse);
+    tester.view.physicalSize = const Size(430, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('play_plans_error')), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_timeline_pending')), findsNothing);
+    // A successful subscription read clears it.
+    await usage.fetchSubscription();
+    expect(calls, 2);
+    expect(usage.billingProviderFailed, isFalse);
+    expect(usage.billingProviderUnknown, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('plans sheet: a failed subscription read keeps Retry after a usage read clears the shared error',
       (tester) async {
@@ -1197,7 +1004,7 @@ void main() {
     expect(find.byType(PlanOptionShimmer), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('outline paywall: a failed subscription read shows Retry instead of a skeleton forever', (tester) async {
+  testWidgets('trial paywall: a failed subscription read shows Retry instead of a skeleton forever', (tester) async {
     var calls = 0;
     final world = _World([_response()]);
     final usage = _Usage(
@@ -1213,10 +1020,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
       value: usage,
-      child: const MaterialApp(
+      child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: [Locale('en')],
-        home: OutlinePaywallPage(source: 'test'),
+        supportedLocales: const [Locale('en')],
+        home: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)),
       ),
     ));
     await tester.pumpAndSettle();
@@ -1319,29 +1126,6 @@ void main() {
     await tester.tap(find.byKey(const Key('play_terms')));
     await tester.tap(find.byKey(const Key('play_privacy')));
     expect(opened.map((u) => u.path), ['/pages/terms-of-service', '/pages/privacy']);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-  testWidgets('outline paywall shows the Play disclosure to a Play-billed reader', (tester) async {
-    await _pump(tester, [_response()], child: const OutlinePaywallPage(source: 'test'));
-    expect(find.byKey(const Key('play_renewal_terms')), findsOneWidget);
-    expect(find.byKey(const Key('play_terms')), findsOneWidget);
-    expect(find.textContaining('US\$'), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-  testWidgets('the hosted web paywall is never chosen for a Play-billed reader', (tester) async {
-    final world = await _pump(tester, [_response()], child: const SizedBox());
-    final context = tester.element(find.byType(SizedBox).first);
-    unawaited(PaywallRouter.openVariant(
-      context,
-      source: 'usage_page',
-      config: PaywallExperimentConfig(variant: PaywallVariant.web, webUrl: Uri.parse('https://example.com/p')),
-      record: (_, __) => true,
-    ));
-    await tester.pumpAndSettle();
-    expect(find.byType(WebPaywallPage), findsNothing);
-    expect(find.byType(OutlinePaywallPage), findsOneWidget);
-    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing);
-    expect(world.usage.playBilledPurchaser, isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('trial paywall with no Play trial offer sells the base plan without trial wording', (tester) async {
@@ -1669,8 +1453,6 @@ void main() {
     await _pump(tester, [_response()], child: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 23)));
     expect(find.byKey(const ValueKey('prepaid_code_entry')), findsNothing);
     expect(find.byKey(const Key('trial_paywall_code_hint')), findsNothing);
-    await _pump(tester, [_response()], child: const OutlinePaywallPage(source: 'test'));
-    expect(find.byKey(const ValueKey('prepaid_code_entry')), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('Play build: a redeemed code shows the plan end date and no Play purchase, then Play again at term end',
@@ -1790,7 +1572,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   // Outline and the trial downsell have no code entry; their auto-close must still never pop a route above them.
-  for (final name in ['outline', 'trial', 'upsell']) {
+  for (final name in ['trial', 'upsell']) {
     testWidgets('$name paywall: paid outside Play while covered closes once, after the cover is gone', (tester) async {
       final results = <Object?>[];
       var paywallPops = 0;
@@ -1833,7 +1615,6 @@ void main() {
           .push<Object?>(MaterialPageRoute(
             settings: const RouteSettings(name: 'paywall'),
             builder: (_) => switch (name) {
-              'outline' => const OutlinePaywallPage(source: 'test'),
               'trial' => TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 24)),
               _ => Scaffold(body: TrialUpsellContent(offer: offer, price: offer.yearly!, source: 'test')),
             },

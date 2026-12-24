@@ -273,7 +273,7 @@ def backlog(monkeypatch):
         written.append(row['id'])
         if isinstance(result, BaseException):
             raise result
-        if result is None or result is True:
+        if result is None:
             rows.remove(row)  # settled: no longer owed
         return result
 
@@ -321,7 +321,7 @@ async def test_a_backlog_on_the_user_lane_writes_the_end_first_and_hands_backgro
     backlog.rows.append(owed('z', v3_derived=True, manual_end=True))
 
     async def reconcile(uid, *, background=False, lane='background'):
-        await service.drain_processing(uid, lane=lane)
+        await service.drain_processing(uid)
         return 'committed'
 
     monkeypatch.setattr(service, 'reconcile', reconcile)
@@ -343,7 +343,7 @@ async def test_a_user_lane_backlog_with_another_manual_end_continues_on_user_que
     backlog.steps.extend([(125, None), (40, None)])
 
     async def reconcile(uid, *, background=False, lane='background'):
-        await service.drain_processing(uid, lane=lane)
+        await service.drain_processing(uid)
         return 'committed'
 
     monkeypatch.setattr(service, 'reconcile', reconcile)
@@ -362,7 +362,7 @@ async def test_a_user_lane_backlog_with_another_manual_end_continues_on_user_que
         seconds, result = backlog.steps.pop(0) if backlog.steps else (40, None)
         clock['now'] += seconds
         backlog.written.append(row['id'])
-        if result is None or result is True:
+        if result is None:
             backlog.rows.remove(row)
         return result
 
@@ -383,7 +383,7 @@ async def test_a_user_lane_yield_after_all_manual_ends_settled_hands_back_to_bui
     monkeypatch.setattr(service, '_after_summaries', AsyncMock(side_effect=pass_budget.PassBudgetSpent))
 
     async def reconcile(uid, *, lane='background'):
-        await service.drain_processing(uid, lane=lane)
+        await service.drain_processing(uid)
         return 'committed'
 
     monkeypatch.setattr(service, 'reconcile', reconcile)
@@ -405,7 +405,7 @@ async def test_a_user_lane_recursive_pass_yield_stays_on_user_queue(monkeypatch,
     monkeypatch.setattr(service, '_after_summaries', AsyncMock(return_value=None))
 
     async def reconcile_with_recursion(uid, *, lane='background', _pass=0):
-        await service.drain_processing(uid, lane=lane)
+        await service.drain_processing(uid)
         return await _REAL_RECONCILE(uid, lane=lane, _pass=_pass + 1)
 
     monkeypatch.setattr(service, 'reconcile', reconcile_with_recursion)
@@ -453,11 +453,4 @@ async def test_progress_before_a_summary_that_spends_the_budget_still_continues(
     backlog.steps.extend([(10, None), (130, pass_budget.PassBudgetSpent())])
     response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
     assert backlog.written == ['a', 'b']
-    assert response == {'outcome': 'continued'}
-
-
-@pytest.mark.asyncio
-async def test_a_summary_that_left_memory_owed_is_progress(tasks, backlog):
-    backlog.steps.append((40, True))
-    response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
     assert response == {'outcome': 'continued'}

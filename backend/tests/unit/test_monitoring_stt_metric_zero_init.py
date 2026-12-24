@@ -9,7 +9,10 @@ family availability, not completeness of every possible label selector.
 import ast
 import importlib
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -121,8 +124,8 @@ def startup_inventory():
     return _startup_inventory()
 
 
-def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup_inventory):
-    inventory = startup_inventory
+def _sparse_alert_metrics():
+    inventory = _startup_inventory()
     references = _alert_metric_references() & inventory.keys()
     assert 'omi_stt_stream_close_total' in references
     assert len(references) >= 25, 'registry scope unexpectedly shrank'
@@ -134,6 +137,21 @@ def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup_inv
             continue
         if not any(sample.name == name for family in metric.collect() for sample in family.samples):
             sparse.add(name)
+    return sparse
+
+
+def test_alert_metrics_have_startup_children_or_declared_sparse_debt():
+    # A fresh interpreter: other files in the same pytest process create traffic children.
+    child = subprocess.run(
+        [sys.executable, __file__],
+        cwd=BACKEND,
+        env={**os.environ, 'PYTHONPATH': str(BACKEND)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert child.returncode == 0, child.stderr
+    sparse = set(json.loads(child.stdout.splitlines()[-1]))
     assert sparse == DECLARED_SPARSE.keys(), (
         f'Undeclared sparse alert metrics: {sorted(sparse - DECLARED_SPARSE.keys())}; '
         f'remove obsolete sparse declarations: {sorted(DECLARED_SPARSE.keys() - sparse)}'
@@ -152,3 +170,7 @@ def test_queue_wait_starts_with_both_lanes_and_no_fabricated_observations(startu
     samples = [sample for family in metric.collect() for sample in family.samples]
     assert {sample.labels['lane'] for sample in samples} == {'fresh', 'backfill'}
     assert all(sample.value == 0 for sample in samples if sample.name.endswith(('_count', '_sum')))
+
+
+if __name__ == '__main__':
+    print(json.dumps(sorted(_sparse_alert_metrics())))

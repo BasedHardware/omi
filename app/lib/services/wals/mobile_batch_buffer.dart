@@ -40,21 +40,9 @@ class MobileBatchBuffer {
   static RandomAccessFile _openAppend(File file) => file.openSync(mode: FileMode.append);
   static Stream<List<int>> _read(File file, [int? start, int? end]) => file.openRead(start, end);
 
-  static const defaultMaxFileSeconds = 60;
+  /// Longest file this buffer writes before sealing it.
+  static const maxFileSeconds = 60;
   static const defaultRescanMinInterval = Duration(minutes: 2);
-
-  /// Longest file this buffer writes before sealing it. Applies from the next
-  /// frame, so an open file longer than a newly lowered cap seals at once.
-  int get maxFileSeconds => _maxFileSeconds;
-  int _maxFileSeconds = defaultMaxFileSeconds;
-  set maxFileSeconds(int seconds) {
-    if (seconds > 0 && seconds <= defaultMaxFileSeconds) _maxFileSeconds = seconds;
-  }
-
-  /// [maxFiles] counts files at the default length. A shorter cap writes
-  /// proportionally more files for the same audio, so the limit scales with it
-  /// and the buffer admits the same span of capture either way.
-  int get _fileLimit => maxFiles * defaultMaxFileSeconds ~/ _maxFileSeconds;
 
   // One process-wide revision also covers observers recreated for the same
   // directory. It invalidates disk snapshots, never supplies custody proof.
@@ -244,7 +232,7 @@ class MobileBatchBuffer {
   // [_usageVersion] when the counts were last measured from disk; equal means no write since.
   int? _measuredUsageVersion;
 
-  bool get _nearBudgetLimit => _retainedFiles * 2 >= _fileLimit || _retainedBytes * 2 >= maxBytes;
+  bool get _nearBudgetLimit => _retainedFiles * 2 >= maxFiles || _retainedBytes * 2 >= maxBytes;
 
   Future<void> _runCoalescedRescan(DateTime timestamp) async {
     _pendingRescans++;
@@ -331,7 +319,7 @@ class MobileBatchBuffer {
     if (indexed != null) {
       // Nobody else deletes the file being written or the sealed ones still being published.
       final own = _pendingSeals.length + (_wal == null ? 0 : 1);
-      if (_files <= own || indexed.files >= _fileLimit || indexed.bytes >= maxBytes) return;
+      if (_files <= own || indexed.files >= maxFiles || indexed.bytes >= maxBytes) return;
       final counts = (indexed, _files, _bytes);
       if (counts != _refusedCounts) {
         _refusedCounts = counts;
@@ -408,7 +396,7 @@ class MobileBatchBuffer {
     final enforceBudget = !preserveAccountChangeFrames || _pendingRescans == 0;
     // Account-change frames carry their capture time, not the clock's.
     final clock = preserveAccountChangeFrames ? _now() : now;
-    bool fileLimitReached() => _files + _publishedAt(clock).files >= _fileLimit;
+    bool fileLimitReached() => _files + _publishedAt(clock).files >= maxFiles;
     if (enforceBudget) {
       bool overBudget() =>
           (_writer == null && fileLimitReached()) || _bytes + _publishedAt(clock).bytes + payload.length + 4 > maxBytes;
@@ -502,7 +490,7 @@ class MobileBatchBuffer {
         _writer!.flushSync();
         if (liveContext != null) _checkpointJournal();
       }
-      if (_chunkFrames >= codec.getFramesPerSecond() * _maxFileSeconds) seal();
+      if (_chunkFrames >= codec.getFramesPerSecond() * maxFileSeconds) seal();
       return true;
     } on FileSystemException {
       failed = true;

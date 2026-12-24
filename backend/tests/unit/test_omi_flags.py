@@ -721,11 +721,9 @@ def registry_rows():
     return cli.load_registry()
 
 
-def test_registry_refuses_unknown_keys_and_experiments(registry_rows):
+def test_registry_refuses_unknown_keys(registry_rows):
     registry = registry_rows
     assert registry['proactivity_v2']['surfaces'] == ['backend', 'llm-gateway']
-    with pytest.raises(cli.FlagCliError):
-        cli.registry_entry(registry, 'paywall-variant')
     with pytest.raises(cli.FlagCliError):
         cli.registry_entry(registry, 'not-a-flag')
 

@@ -202,7 +202,7 @@ def test_every_production_wake_names_a_closed_source():
             bad.append((where, target, ast.dump(value) if isinstance(value, ast.AST) else value))
     assert not bad, bad
     assert 'unknown' not in wake_attribution.WAKE_SOURCES
-    # Sources set inside triggers.py by literal: batch_commit, native_ready, finish_landed (and late_follow_up and
+    # Sources set inside triggers.py by literal: batch_commit, native_ready (and late_follow_up and
     # budget_continuation through wake_attribution.wake). Every other enum value has a production caller.
     unused = wake_attribution.WAKE_SOURCES - used
     assert unused <= {'late_follow_up', 'budget_continuation'}, unused
@@ -370,13 +370,13 @@ def test_an_unlisted_presence_decision_is_bounded():
 
 
 def test_summary_stage_attempts_are_counted(tasks):
-    before = snapshot('summary_handoff')
+    before = snapshot('summary_open')
     row = {'id': 'c', 'sync_content_revision': 1}
-    assert triggers.enqueue_summary('u', row, source='summary_handoff') is True
-    assert triggers.enqueue_summary('u', row, source='summary_handoff') is False
+    assert triggers.enqueue_summary('u', row, source='summary_open') is True
+    assert triggers.enqueue_summary('u', row, source='summary_open') is False
     moved = delta(before)
-    assert moved[('summary_handoff', 'created')] == 1
-    assert moved[('summary_handoff', 'deduped')] == 1
+    assert moved[('summary_open', 'created')] == 1
+    assert moved[('summary_open', 'deduped')] == 1
 
 
 def test_an_unlisted_source_is_bounded():
@@ -400,11 +400,10 @@ def test_every_name_triggers_creates_has_its_class(tasks, monkeypatch):
         (dict(source='native_ready', native_manual_ready=('rec', 3), native_rearm=True), 'native'),
         (dict(source='self_settle', at=later, settlement=True), 'settle'),
         (dict(source='self_unvisited', at=later, wake_key='token'), 'wake'),
-        (dict(source='finish_landed', finish_wake=('cut', NOW)), 'finish'),
     ]
     for kwargs, _ in cases:
         triggers.enqueue('u', **kwargs)
-    triggers.enqueue_summary('u', {'id': 'c'}, source='summary_handoff')
+    triggers.enqueue_summary('u', {'id': 'c'}, source='summary_open')
     triggers.enqueue_continuation('u', {'uid': 'u'}, queue_name=triggers.queue(), task_name=MINUTE_NAME, retry=0)
     expected = [expected for _, expected in cases] + ['stage', 'continue']
     classes = [wake_attribution.name_class(name) for name in tasks.created]

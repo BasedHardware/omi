@@ -16,11 +16,9 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/models/user_usage.dart';
-import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
-import 'package:omi/pages/paywall/web_paywall_page.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_cards.dart';
 import 'package:omi/pages/settings/widgets/plans/storefront_plans_content.dart';
@@ -285,35 +283,6 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(find.textContaining('WRONG'), findsNothing);
-    });
-
-    testWidgets('$tag outline and hosted-web bridge use the identical USD strings', (tester) async {
-      PaywallPrice? selected;
-      await _pump(
-          tester,
-          locale,
-          _usage(),
-          OutlinePaywallPage(
-              source: 'usage_page',
-              offer: _offer,
-              checkout: (_, price, __) async {
-                selected = price;
-                return PaywallCheckoutOutcome.cancelled;
-              }));
-      expect(find.text(r'US$269.91'), findsOneWidget);
-      expect(find.text(r'US$29.99'), findsNWidgets(2));
-      await _capture(tester, '${tag}_outline');
-      await _tap(tester, find.byKey(const Key('outline_paywall_cta')));
-      expect(selected?.priceId, _offer.yearly!.priceId);
-      final url = WebPaywallPage.buildUrl(Uri.parse('https://example.invalid/paywall'),
-          source: 'usage_page',
-          platform: 'android',
-          locale: locale.toLanguageTag(),
-          name: '',
-          freeMinutes: 300,
-          offer: _offer);
-      expect(url.queryParameters['year_price'], r'US$269.91');
-      expect(url.queryParameters['month_price'], r'US$29.99');
     });
 
     testWidgets('$tag 30-day trial upsell discloses the checkout price', (tester) async {

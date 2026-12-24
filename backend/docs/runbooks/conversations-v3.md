@@ -37,66 +37,36 @@ worktree. Leave `CONVERSATIONS_V3_FIRST_APP_BUILD` unset in source. At rollout,
 lead2 sets it through the shared runtime source from the first TestFlight build
 containing this PR; unset/invalid yields unknown and cannot qualify deletion evidence.
 
-## Stage queues
+## Lanes and task queues
 
-Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
-`utils/conversations/v3/handoff.py`). It chooses whether background summaries and memories run in their own
-stage queues or inline; user-End wakes (`manual_end_id`, `native_manual_ready`, `finish_wake`) route onto
-`conversations-v3-user` regardless of `stage_queues` (falling back to `conversations-v3` on enqueue failure).
-Design and evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+A builder task groups an account and writes the summaries it owes, memory extraction included, in the same task.
+User-End wakes (`manual_end_id`, `native_manual_ready`) route onto `conversations-v3-user`, falling back to
+`conversations-v3` on enqueue failure. Code: `utils/conversations/v3/handoff.py`. The `stage_queues` rollout
+switch, which moved background summaries and memories to their own queues, was removed
+([note](../listen_pusher_pipeline/changes/2026-12-22-delete-dead-v3-builder-flags.md)); its queues and handlers stay.
 
 | Queue | Carries | Handler |
 |---|---|---|
-| `conversations-v3` | builder wakes: grouping, outline, title | `POST /v1/conversations-v3/reconcile` |
-| `conversations-v3-summary` | one conversation's first summary and derived effects | same route, payload `stage: summary`, `cid` |
-| `conversations-v3-memory` | the lowest priority, work nobody waits for: one conversation's memory extraction, and the rewrite of an automatic conversation's summary (`v3_rewrites` > 0, not user-ended) | `POST /v1/conversations-v3/memory`; a rewrite is a reconcile-route task with `stage: summary` |
-| `conversations-v3-user` | wakes that carry a user's End (grouping and that conversation's summary in one task), and the summary task, first or rewrite, of a user-ended conversation a background pass found owed | reconcile route, payload `lane: user` or `stage: summary` |
+| `conversations-v3` | builder wakes: grouping, outline, title, owed summaries | `POST /v1/conversations-v3/reconcile` |
+| `conversations-v3-user` | wakes that carry a user's End, and the summary task of a deferred conversation a person opened (`unopened.promote`) | reconcile route, payload `lane: user` or `stage: summary` |
+| `conversations-v3-memory` | memory extraction owed again after a speaker relabel (`speaker_label_rerun.py`) | `POST /v1/conversations-v3/memory` |
+| `conversations-v3-summary` | nothing new; tasks already queued still run | reconcile route, payload `stage: summary` |
 
-Size the memory queue for both of its loads: one extraction per summarised conversation plus the rewrites
-(`omi_conversations_v3_summary_writes_total{kind="rewrite"}` against `kind="first"`).
-
-Order of a rollout:
-
-1. **Create the queues.** They are declared with `enabled: false` in `backend/deploy/ops/prod.yaml` (and
-   `staging.yaml`); set `enabled: true` and let the config-train create them. Until they exist every hand-off
-   to them fails and the stage runs in the task that tried, so an admitted account behaves as with the switch
-   off, and `omi_fallback_total{component="conversations_v3",from_mode="stage_queue"}` rises.
-2. **Confirm memory redrive readiness.** The production Firestore index for the `conversations` collection
-   group's `v3_memory_pending` field must be READY before deploying a revision with the memory sweep.
-3. **Deploy before admitting.** `backend-sync` must serve the memory route before any account is admitted.
-   An older revision answers 404 to memory tasks and runs a whole builder pass for a summary task. Deploy
-   the user-End producers (`backend`, `backend-listen`, `pusher`, `backend-integration`) with the stage
-   routing code so those wakes reach the user queue.
-4. **Admit accounts** with `scripts/omi_flags.py set stage_queues --active --allow <uid> --reason "<ticket>"`,
-   then use `--rollout` to increase the percentage.
-
-Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
-(`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
+Watch queue depth and oldest task age; `omi_conversations_v3_memory_extractions_total{outcome}`
 (`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
 `redrive_fallback`, `redrive_failed`);
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
-Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
-The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
-regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
-the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
-name cannot block recovery.
+The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations. Claims and
+stale sweeps retire markers transactionally while deletion still fences the source (`fenced`). Its task names are
+separate from normal dispatches, so retention of an exhausted task name cannot block recovery.
 The sweep tries the memory queue first (`redriven`) and uses the builder
 queue when the memory queue returns NotFound (`redrive_fallback`). Any other enqueue failure, including
 failure to create the fallback task, increments `redrive_failed` and leaves the marker for a later sweep.
 Repeated `redrive_failed` across sweep intervals warrants checking queue availability and dispatch errors.
 
-Before rolling back to an image older than the memory route, deactivate the rule, confirm there are no pending
-or retrying memory deliveries on either queue, and confirm the sweep is no longer redriving work. A pre-split
-revision answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency
-rollback, return to a memory-capable image to resume recovery of outstanding markers.
-
-Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
-`backend/deploy/cloud_run_gmp_sync.yaml`).
-
-Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
-dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
-conversation's summary.
+A memory task tries a conversation at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
+dropped and counted (`dropped_exhausted`).
 
 ## Reconcile pass budget
 
@@ -120,12 +90,11 @@ Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass bud
 
 ## Fewer database requests per pass
 
-Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
+Two per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
 less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
-reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
-asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
+reads) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
 absorbed, retired and settled rows as before; a planned row it leaves unwritten is no longer looked up).
-Design, the two declared differences in outcome and the evidence:
+Design, the declared difference in outcome and the evidence:
 `backend/docs/listen_pusher_pipeline/changes/2026-12-01-v3-builder-fewer-requests.md`.
 
 - Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: no account
@@ -140,12 +109,9 @@ Design, the two declared differences in outcome and the evidence:
   `omi_conversations_v3_blocked_total{reason="target_deleted"}` are not higher. The outcome shares of
   `omi_conversations_v3_builder_commit_total` stay as they were. For one account, old against new is measured
   exactly by the emulator test below.
-- `outline_context_on_demand` saves the background read on a miss only once every stored outline of the
-  account carries `lines_key`; until its older rows are rewritten or leave the list, a miss reads the
-  background as before.
 - A lease lost mid-pass is found by the commit (or by the next lease-fenced write) instead of by the next
   renewal: the pass is answered `raced` as before, a little later.
-- Rollback: deactivate the rule. Stored outlines keep an ignored `lines_key` field until their next rewrite.
+- Rollback: deactivate the rule.
 - Old against new on a database: `tests/integration/test_conversations_v3_fewer_requests_firestore.py`
   (Firestore emulator), and `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` in the
   pipeline lab.

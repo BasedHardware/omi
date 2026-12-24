@@ -95,7 +95,6 @@ func TestValidation(t *testing.T) {
 		{user + "with-tasks/page", `{"start_date":"2026-02-01","end_date":"2026-01-01"}`, 422},
 		{user + "{conversation_id}/mutations", `{"base_revision":"2026-01-01","client_mutation_id":"a","operation":{"type":"set_starred","starred":1}}`, 422},
 		{v3 + "reconcile", `{"uid":"u","stage":"outline_open"}`, 422},
-		{v3 + "reconcile", `{"uid":"u","finish_landed_at":"2026-01-01"}`, 422},
 		{v3 + "reconcile", `{"uid":"u","trigger":"settlement_deadline"}`, 422},
 		{v3 + "memory", `{"uid":"u","cid":"bad/cid"}`, 422},
 		{v3 + "backfill", `{"uid":"u","run_id":"bad?","partition":0}`, 422},

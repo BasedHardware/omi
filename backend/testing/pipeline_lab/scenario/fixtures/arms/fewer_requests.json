@@ -10,7 +10,7 @@
     {
       "name": "on",
       "env": {
-        "OMI_RELIABILITY_EXPERIMENTS": "lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows"
+        "OMI_RELIABILITY_EXPERIMENTS": "lean_builder_pass,tombstone_check_written_rows"
       }
     }
   ]

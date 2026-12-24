@@ -131,7 +131,7 @@ func completed(w Work, r Result) apix.Output {
 	case v3 + "sweep":
 		return response(200, Object{"enqueued": r.Enqueued, "backfill_started": r.Started})
 	case v3 + "reconcile":
-		targeted := w.Trigger != "" || w.Step != "" && w.Conversation != "" || w.Lane != "" || !w.Finish.IsZero()
+		targeted := w.Trigger != "" || w.Step != "" && w.Conversation != "" || w.Lane != ""
 		if targeted && (r.Outcome == "busy" || r.Outcome == "deferred") {
 			return retry("locked")
 		}

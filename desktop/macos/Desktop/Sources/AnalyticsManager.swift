@@ -956,7 +956,6 @@ class AnalyticsManager {
   func chatQueryTelemetry(_ event: ChatQueryTelemetryEvent) {
     let payload = event.analyticsPayload
     PostHogManager.shared.track(payload.eventName, properties: payload.properties)
-    ClientTelemetryShadow.captureFloatingVoice(event)
     questionAnswered(forChatEvent: event)
     if case .failed(_, _, let errorClass, _, _, _) = event {
       DesktopDiagnosticsManager.shared.recordChatFailure(errorClass: errorClass.rawValue)
@@ -1145,7 +1144,6 @@ class AnalyticsManager {
     guard !Self.isDevBuild else { return }
     var props = properties
     props["health_event"] = name
-    if !PostHogSDK.shared.isOptOut() { ClientTelemetryShadow.captureDesktopHealth() }
     PostHogManager.shared.track("desktop_health_event", properties: props)
   }
 

@@ -372,7 +372,6 @@ def settle_processing(
     content_hash=None,
     word_floor_outcomes: tuple[bool, bool] | None = None,
     tail_words: int | None = None,
-    memory_hash: str | None = None,
     end_requested_at: datetime | None = None,
     end_tapped_at: datetime | None = None,
     firestore_client=None,
@@ -383,11 +382,6 @@ def settle_processing(
     (utils/conversations/v3/end_requests.py), for every account. It is stamped once, in this same write, on
     a row that does not carry it yet; nothing but measurement reads it. None writes nothing.
     ``end_tapped_at`` is the tap instant that request carried, stamped only together with it.
-
-    ``memory_hash`` is set when this pass left memory extraction out for its own stage
-    (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
-    pass read, in the same transaction that marks the summary done. None (always, unless the account's
-    stages are split) writes nothing.
 
     Reliability experiment ``live_words_cascade``: ``tail_words`` is not None when the notes just written
     read the phone's live tail of the End that closed this conversation (``note_summary_tail`` has
@@ -508,7 +502,6 @@ def settle_processing(
                 ),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
-                **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
                 # First settlement only: a late rewrite re-settles the same row and must not count again.
                 **({'v3_manual_end_home_counted': True} if manual_visibility is not None else {}),
                 **(

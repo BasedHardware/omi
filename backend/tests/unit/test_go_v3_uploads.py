@@ -22,8 +22,8 @@ from database import conversations_v3 as store
 from routers import enrichment as enrichment_route
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
+from tests.unit.test_conversations_v3_outline_policy import passes  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
-from tests.unit.test_reliability_experiment_outline_keep_stored import passes  # noqa: F401
 from utils.batch_pipeline import go_session, go_usage
 from utils.conversations import home_step
 from utils.conversations.v3 import service, triggers

@@ -8,11 +8,12 @@ transcript lands seconds later. Every pass runs the real ``service.reconcile`` a
 incident (synthetic text and ids).
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import pytest
 
-from utils.conversations.v3 import outline, planner, policy, preview_wakes
+from utils.conversations.v3 import metrics, outline, planner, policy, preview_wakes, service
 from utils.conversations.v3.live import FINISH_WINDOW_FIELD
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import T0, derived, reconcile_at, timing
@@ -535,12 +536,10 @@ def test_the_cut_waits_for_a_predecessor_named_by_the_loader_or_loaded(loaded):
     assert group['finish_held_until'] == cut + policy.FINISH_WAIT
     finishing = next(m for m in members if m['id'] == 'b')
     assert finishing[outline.HOLD_UNTIL] == cut + policy.FINISH_WAIT
-    assert finishing[outline.HELD_TRANSCRIPTS] == ('a',)
     assert preview_wakes([], {'b': finishing}) == {'b': cut + policy.FINISH_WAIT}
     (group,) = outline.stretches(members, cut + policy.FINISH_WAIT, continuity=True)
     assert group['manual_end'] and group['locked'] and 'finish_held_until' not in group
     assert outline.HOLD_UNTIL not in finishing
-    assert outline.HELD_TRANSCRIPTS not in finishing
 
 
 @pytest.mark.parametrize(
@@ -692,3 +691,30 @@ def test_awaited_speech_bridges_the_window_it_will_join():
     other = {**a, 'client_device_id': 'phone-2'}
     groups = outline.stretches([other, b, f], now, continuity=True)
     assert [outline.group_rids(g) for g in groups] == [{'f'}, {'b'}] and groups[0]['finished']
+
+
+@pytest.mark.asyncio
+async def test_held_cut_keeps_the_timed_wake(monkeypatch):
+    now = datetime.now(timezone.utc)
+    until = now + policy.FINISH_WAIT
+    enqueue = Mock()
+    monkeypatch.setattr(service, 'enqueue', enqueue)
+    before = metrics.FINISH_HELD._value.get()
+    await service._after_projection(
+        'owner',
+        'builder',
+        'lease',
+        [],
+        {'finishing': {outline.HOLD_UNTIL: until}},
+        [],
+        {},
+        derive=False,
+        on_open=False,
+        moved=set(),
+        custom_timing=False,
+        silence_gap=outline.SILENCE,
+        lock_delay=outline.SILENCE,
+        now=now,
+    )
+    assert metrics.FINISH_HELD._value.get() == before + 1
+    enqueue.assert_called_once_with('owner', source='self_hold', at=until)

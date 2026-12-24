@@ -1652,18 +1652,16 @@ def test_end_to_summary_companion_observes_each_experiment(monkeypatch):
     monkeypatch.setattr(
         reliability_experiments,
         '_resolver',
-        lambda key, uid: (key, uid) in {('fast_end_feedback', 'in'), ('manual_end_landing_wake', 'out')},
+        lambda key, uid: (key, uid) == ('fast_end_feedback', 'in'),
     )
     for manual, uid in ((False, 'in'), (True, 'out')):
         service.metrics.observe_summary_latency({'finished_at': AT}, manual, AT + timedelta(seconds=45), uid)
     assert legacy.labels.call_args_list == [call('auto'), call('manual')]
     assert by_arm.labels.call_args_list == [
         call('auto', 'fast_end_feedback', 'on'),
-        call('auto', 'manual_end_landing_wake', 'off'),
         call('manual', 'fast_end_feedback', 'off'),
-        call('manual', 'manual_end_landing_wake', 'on'),
     ]
-    assert by_arm.labels.return_value.observe.call_args_list == [call(45)] * 4
+    assert by_arm.labels.return_value.observe.call_args_list == [call(45)] * 2
 
 
 def test_server_summary_clock_prefers_the_manual_cut_when_it_is_later_than_landing(monkeypatch):

@@ -87,7 +87,6 @@ proof_weight() {
     "v3 locked-closure allowance"*) echo 251 ;;
     "v3 locked-closure save stopped"*) echo 108 ;;
     "batch projection follow-up"*) echo 72 ;;
-    "v3 outline_keep_stored"*) echo 71 ;;
     "job-store conformance"*) echo 61 ;;
     "lifecycle properties"*) echo 59 ;;
     "record replay"*) echo 42 ;;
@@ -247,8 +246,7 @@ run_proof "summary task recovery, concurrency and expiry" \
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
-# Two accounts in one database, one with lean_builder_pass, outline_context_on_demand and
-# tombstone_check_written_rows on: the same documents and model prompts after every step, for fewer requests.
+# Two accounts in one database, one with lean_builder_pass and tombstone_check_written_rows on: the same documents and model prompts after every step, for fewer requests.
 run_proof "v3 builder pass with fewer requests against the baseline (a day, a backlog, parked and busy, deletes)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_fewer_requests_firestore.py
 run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switch)" \
@@ -260,10 +258,6 @@ run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, ba
   -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows or first_contact"
 run_proof "v3 locked-closure save stopped between batches (dead process, lost lease, new upload, limit lowered halfway)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_save_interrupted_firestore.py
-# Two accounts in one database, one admitted to outline_keep_stored: the same stories, everything stored
-# compared after every builder pass. The suite's own docstring lists what is real and what is faked.
-run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 

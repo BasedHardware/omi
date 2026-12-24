@@ -25,7 +25,7 @@ from config.conversations_v3 import (
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
-from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
+from utils.conversations.v3 import card_trace, handoff, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
 from utils.stt.demand_presence import owner_presence
 
@@ -47,8 +47,8 @@ RELAXED_FOLLOW_UP_SLOT_SECONDS = 60
 # owed task may already have run, and the next slot is only reached by another write.
 OWED_AFTER = timedelta(seconds=90)
 OWED_SLOT_SECONDS = 300
-# Producers whose wake is coalesced while the work is owed. An End, a native ready, a held Finish's landing
-# and every builder continuation are never coalesced.
+# Producers whose wake is coalesced while the work is owed. An End, a native ready and every
+# builder continuation are never coalesced.
 OWED_COALESCE_SOURCES = frozenset({'speech_write', 'batch_commit', 'sync_assign'})
 # A paged pass's continuation (C3) has its own name shape, so an earlier plain-minute task cannot swallow it, and
 # passes asking for the same wake share it instead of one task per lease token: ``-<minute>-unvisited`` (always a
@@ -94,16 +94,10 @@ def committed_sync_assignment(uid, assigned, *, attempts=3):
     """
     if not assigned.get('recording'):
         return
-    # The record replacement bumps this revision in the transaction that lands
-    # its speech. Later units still get the ordinary wake.
-    landed_at = assigned.get(SPEECH_LANDED_FIELD)
-    batch_landed_at = (
-        landed_at if assigned.get('record_projection_revision') == 1 and isinstance(landed_at, datetime) else None
-    )
     failure = 'none'
     for attempt in range(attempts):
         try:
-            changed(uid, assigned['id'], source='batch_commit', batch_landed_at=batch_landed_at)
+            changed(uid, assigned['id'], source='batch_commit')
             return
         except Exception as error:
             failure = type(error).__name__
@@ -155,7 +149,6 @@ def enqueue(
     native_rearm=False,
     wake_key=None,
     settlement=False,
-    finish_wake=None,
     owed_since=None,
     c1_cohort=None,
     continuation=None,
@@ -178,14 +171,7 @@ def enqueue(
     # wake's slot-end task measures from the same write, including time spent waiting for the slot.
     attribution = {'c1_cohort': c1_cohort, 'c1_wake_ms': time.time_ns() // 1_000_000} if c1_cohort else {}
     payload = {'uid': uid, **attribution, **card_trace.wake_clock(uid, scheduled)}
-    if finish_wake is not None:
-        cut_key, landed_at = finish_wake
-        # Name by cut across minutes. Re-arming a stale hold, repeated projection or a lost queue
-        # acknowledgement cannot buy another successful dispatch for the same End.
-        cut = hashlib.sha256(cut_key.encode()).hexdigest()[:32]
-        task_id = f'{prefix}-finish-landed-{cut}'
-        payload['finish_landed_at'] = landed_at.isoformat()
-    elif native_manual_ready is not None:
+    if native_manual_ready is not None:
         cid, upload_revision = native_manual_ready
         recording_key = hashlib.sha256(cid.encode()).hexdigest()[:32]
         wake = 'native-rearm' if native_rearm else 'native-ready'
@@ -220,9 +206,7 @@ def enqueue(
         created = None
         # A user's End travels on its own queue (handoff.py); the task groups the account and writes that
         # conversation's summary back to back. If that queue refuses the task, the wake goes out as before.
-        lane = handoff.wake_lane(
-            uid, user_end=bool(manual_end_id) or native_manual_ready is not None or finish_wake is not None
-        )
+        lane = handoff.wake_lane(uid, user_end=bool(manual_end_id) or native_manual_ready is not None)
         if lane == handoff.USER:
             try:
                 created = enqueue_named_task(
@@ -247,7 +231,6 @@ def enqueue(
         and native_manual_ready is None
         and not settlement
         and not wake_key
-        and finish_wake is None
         and continuation is None
         and reliability_experiments.enabled('instant_live_text', uid)
     ):
@@ -381,19 +364,19 @@ def enqueue_continuation(uid, payload, *, queue_name, task_name, retry):
     return created
 
 
-def enqueue_memory(uid, *, retry_at=None, redrive=False):
+def enqueue_memory(uid, *, redrive=False):
     """Schedule one owner drain at the next owner-specific 15-second boundary.
 
     Every marker committed before a boundary is visible to that slot's task. A handoff after the
-    boundary gets a fresh name even while the prior task is running. Builder retries and sweeps use
-    distinct names so a retained task name from a normal dispatch cannot suppress recovery.
+    boundary gets a fresh name even while the prior task is running. Sweeps use distinct names so a
+    retained task name from a normal dispatch cannot suppress recovery.
     """
     owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
     window = 15
     offset = int(owner[:8], 16) % window
-    earliest = max(datetime.now(timezone.utc), retry_at) if retry_at else datetime.now(timezone.utc)
+    earliest = datetime.now(timezone.utc)
     schedule_at = (math.floor((earliest.timestamp() - offset) / window) + 1) * window + offset
-    mode = 'redrive' if redrive else 'retry' if retry_at else 'drain'
+    mode = 'redrive' if redrive else 'drain'
     task_id = f'conversations-v3-memory-{owner}-{mode}-{schedule_at}'
     url = task_base() + MEMORY_PATH
     payload = {'uid': uid}
@@ -415,13 +398,7 @@ def enqueue_memory(uid, *, retry_at=None, redrive=False):
         if created:
             metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redriven').inc())
         return created
-    return enqueue_named_task(
-        queue(handoff.MEMORY if retry_at is None else None),
-        url,
-        task_id,
-        payload,
-        schedule_at=schedule_at,
-    )
+    return enqueue_named_task(queue(handoff.MEMORY), url, task_id, payload, schedule_at=schedule_at)
 
 
 def wake_native_manual_ready(uid: str, cid: str, upload_revision: int, *, rearm: bool = False) -> None:
@@ -441,33 +418,14 @@ def wake_native_manual_ready(uid: str, cid: str, upload_revision: int, *, rearm:
         )
 
 
-def _wake_held_finish(uid, cid, landed_at):
-    if not finish_landing.measuring():
-        return False
-    cut_key = finish_landing.landed(uid, cid, landed_at)
-    if cut_key is None or not finish_landing.enabled(uid):
-        return False
-    try:
-        created = enqueue(uid, source='finish_landed', finish_wake=(cut_key, landed_at))
-    except Exception as error:
-        finish_landing.record_error('dispatch_error', error)
-        return False
-    metrics.safe_metric(lambda: metrics.FINISH_LANDING_WAKES.labels('enqueued' if created else 'deduped').inc())
-    if created:
-        metrics.safe_metric(lambda: metrics.FINISH_LANDING_EXTRA_TASKS.labels('on').inc())
-    return created
-
-
-def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_key=None):
+def changed(uid, cid, *, source, manual_end=False, wake_key=None):
     """``wake_key`` names a wake that must not share this minute's task name with an earlier one.
-    ``source`` attributes the wake (``enqueue``); a held End's own wake is ``finish_landed``."""
+    ``source`` attributes the wake (``enqueue``)."""
     eligible = source in OWED_COALESCE_SOURCES and not manual_end and not wake_key
     cohort = wake_coalesce_cohort(cid) if eligible else None
     owed = {} if cohort == 'on' else None
     if store.mark_pending(uid, cid, manual_end=manual_end, **({'owed': owed} if owed is not None else {})):
         owed_since = (owed or {}).get('since')
-        if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
-            return
         enqueue_pending(
             uid,
             source=source,

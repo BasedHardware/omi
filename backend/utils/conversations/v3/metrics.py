@@ -94,11 +94,6 @@ MEMORY_BUSY = Counter(
 MEMORY_BUSY.labels('lock')
 MEMORY_BUSY.labels('claim')
 
-STAGE_HANDOFFS = Counter(
-    'omi_conversations_v3_stage_handoffs_total',
-    'How a conversation stage was started after the one before it: enqueued to its queue or run in the same task',
-    ['stage', 'mode'],
-)
 WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )
@@ -238,10 +233,7 @@ for reason in FINISH_NEWER_DECLINED_REASONS:
 
 SUMMARY_SECONDS_BUCKETS = (5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600)
 FINISH_SECONDS_BUCKETS = SUMMARY_SECONDS_BUCKETS[:-1]
-TRACKED_EXPERIMENTS = (
-    reliability_experiments.FAST_END_FEEDBACK_FLAG_KEY,
-    reliability_experiments.MANUAL_END_LANDING_WAKE_FLAG_KEY,
-)
+TRACKED_EXPERIMENTS = (reliability_experiments.FAST_END_FEEDBACK_FLAG_KEY,)
 EXPERIMENT_ARMS = ('off', 'on')
 
 
@@ -309,42 +301,6 @@ def settle_older():
                 'Builder passes that left an older, unplaced stretch out while its recently landed speech settled',
             )
         return _settle_older
-
-
-FINISH_LANDING_WAKES = Counter(
-    'omi_conversations_v3_finish_landing_wakes_total',
-    'Results of signaling the live builder when a transcript awaited by a manual End lands',
-    ['outcome'],
-)
-for outcome in ('waiting', 'enqueued', 'deduped', 'arm_error', 'signal_error', 'dispatch_error', 'measurement_error'):
-    FINISH_LANDING_WAKES.labels(outcome)
-
-FINISH_LANDING_TO_BUILDER = Histogram(
-    'omi_conversations_v3_finish_landing_to_builder_seconds',
-    'Triggering batch transcript commit to builder lease acquired for a held manual End',
-    buckets=(0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300),
-)
-
-FINISH_LANDING_TO_RELEASE = Histogram(
-    'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
-    'Latest awaited transcript landing to the builder snapshot that released the held manual End',
-    ['arm'],
-    buckets=(0.25, 0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900),
-)
-FINISH_LANDING_HELD_CUTS = Counter(
-    'omi_conversations_v3_finish_landing_held_cuts_total',
-    'Distinct held manual Ends registered for landing measurement',
-    ['arm'],
-)
-FINISH_LANDING_EXTRA_TASKS = Counter(
-    'omi_conversations_v3_finish_landing_extra_tasks_total',
-    'Additional cut-named landing wakes created for held manual Ends',
-    ['arm'],
-)
-for arm_name in EXPERIMENT_ARMS:
-    FINISH_LANDING_TO_RELEASE.labels(arm_name)
-    FINISH_LANDING_HELD_CUTS.labels(arm_name)
-    FINISH_LANDING_EXTRA_TASKS.labels(arm_name)
 
 
 # One sample per first stored summary: the conversation's end (the End a person pressed, else its last
@@ -672,9 +628,9 @@ FIRST_OPEN_AGES = ('lt1h', '1to24h', '1to7d', 'gt7d')
 FIRST_OPENS = Counter('omi_conversations_v3_first_opens_total', 'v3 conversations opened for the first time', ['age'])
 for age in FIRST_OPEN_AGES:
     FIRST_OPENS.labels(age)
-# visited: the stored outline was in the list as main writes it. kept: only experiment outline_keep_stored
-# kept it, and the pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
-# that is not ready for an outline, where main shows a placeholder instead.
+# visited: an earlier pass that loaded the stretch stored the outline. kept: a pass that did not visit the stretch
+# kept it, and this pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
+# that is not ready for an outline, which would otherwise show a placeholder.
 OUTLINE_REUSE = Counter(
     'omi_conversations_v3_outline_reuse_total', 'Stretches answered from the stored outline list', ['source']
 )

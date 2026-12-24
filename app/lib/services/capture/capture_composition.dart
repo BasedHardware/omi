@@ -52,7 +52,6 @@ import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/experiments/capture_end_marker.dart';
-import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/capture/capture_end.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
@@ -351,9 +350,6 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
           }
           if (!hold.published(wal)) wakeReady();
         });
-    // Never delays the lane: capture starts on the default cap and the gate's
-    // answer applies from the next frame after it arrives.
-    unawaited(MobileBatchFileCapGate.maxFileSeconds().then((seconds) => buffer.maxFileSeconds = seconds));
     final lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: SileroMobileBatchVad.load,

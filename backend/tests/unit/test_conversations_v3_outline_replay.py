@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 
 from tests.unit.test_conversations_v3_review import AT, builder  # noqa: F401
-from tests.unit.test_reliability_experiment_outline_keep_stored import afternoon, morning, passes  # noqa: F401
+from tests.unit.test_conversations_v3_outline_policy import afternoon, morning, passes  # noqa: F401
 from tests.unit.test_conversations_v3_outline_compact_reuse import group
 from utils.conversations.v3 import metrics, outline, outline_replay, service
 

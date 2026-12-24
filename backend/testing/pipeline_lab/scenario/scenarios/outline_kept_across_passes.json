@@ -1,6 +1,6 @@
 {
   "name": "outline_kept_across_passes",
-  "description": "Synthetic. Recording A holds two stretches (speech 1-300 s and 900-1490 s, ten minutes of silence between); both are outlined and published. Recordings B, C and D are later stretches of their own. Before C, before D and once more at the end a device sync delivers a late line (F, G, H at 5000, 8000 and 11000 s) that continues A's second stretch, so the builder loads recording A again with its unchanged first stretch. On main the passes for B, C and D wrote the stored outline list without A's stretches: the first stretch was sent to the model again with the same prompt at 5000 s and, with both attempts of its cache key spent, took the fallback outline at 8000 s and 11000 s. Under outline_keep_stored its stored outline is reused each time.",
+  "description": "Synthetic. Recording A holds two stretches (speech 1-300 s and 900-1490 s, ten minutes of silence between); both are outlined and published. Recordings B, C and D are later stretches of their own. Before C, before D and once more at the end a device sync delivers a late line (F, G, H at 5000, 8000 and 11000 s) that continues A's second stretch, so the builder loads recording A again with its unchanged first stretch. Without kept outlines the passes for B, C and D wrote the stored outline list without A's stretches: the first stretch was sent to the model again with the same prompt at 5000 s and, with both attempts of its cache key spent, took the fallback outline at 8000 s and 11000 s. Kept, its stored outline is reused each time.",
   "origins": [
     {
       "id": "O",
@@ -217,9 +217,6 @@
     }
   ],
   "tail_seconds": 1800,
-  "env": {
-    "OMI_RELIABILITY_EXPERIMENTS": "outline_keep_stored"
-  },
   "budget": {
     "reads": 1385,
     "writes": 358,

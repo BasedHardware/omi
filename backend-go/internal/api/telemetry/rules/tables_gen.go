@@ -3,7 +3,7 @@
 package rules
 
 // TablesSourceSHA256 is the digest of the Python contract these tables were generated from.
-const TablesSourceSHA256 = "226dc9181f9be2ee08d8ee5f0ae87a0170b3aaee0ca9b82e2941f9ff414dddfa"
+const TablesSourceSHA256 = "d8927ad0c4209be796b15c55fb1c3ad5af36142a4742d1347f77c6545d507e21"
 
 // Limits and literals of the frozen contract.
 const (

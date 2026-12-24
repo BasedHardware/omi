@@ -3957,10 +3957,9 @@ final class DesktopAutomationActionRegistry {
     register(
       name: "client_telemetry_flag_snapshot",
       effects: [],
-      summary: "Return the client telemetry migration/retirement flag state (e2e flow: client-telemetry-shadow)"
+      summary: "Return the client telemetry retirement flag state (e2e flow: client-telemetry-shadow)"
     ) { _ in
       [
-        "transport_shadow_enabled": ClientTelemetryFlags.transportShadowEnabled ? "true" : "false",
         "posthog_retirement_enabled": ClientTelemetryFlags.postHogRetirementEnabled ? "true" : "false",
         "retires_infrastructure_posthog": ClientTelemetryFlags.retiresInfrastructurePostHog ? "true" : "false",
       ]
@@ -3970,7 +3969,7 @@ final class DesktopAutomationActionRegistry {
       name: "client_telemetry_shadow_probe",
       effects: [.localState],
       summary:
-        "Enqueue one shadow observation, reload the store from disk, and prove the wire payload stays owner-free (e2e flow: client-telemetry-shadow)",
+        "Enqueue one observation, reload the store from disk, and prove the wire payload stays owner-free (e2e flow: client-telemetry-shadow)",
       params: ["owner_id", "population"]
     ) { params in
       let ownerID = params["owner_id"] ?? "e2e-telemetry-owner"

@@ -10,7 +10,7 @@ from fastapi import FastAPI
 
 from database import conversations_v3 as store
 from routers import conversations_v3_tasks as route
-from utils.conversations.v3 import backfill, handoff, memory, metrics, service
+from utils.conversations.v3 import backfill, memory, metrics, service
 
 STALE = datetime.now(timezone.utc) - timedelta(hours=1)
 WAKE_ERROR = RuntimeError('synthetic queue error')
@@ -72,7 +72,6 @@ def sweep(monkeypatch):
     monkeypatch.setattr(store, 'get_firestore_client', lambda: scans)
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
     monkeypatch.setattr(service, 'multipart_transcript_reclamation_enabled', lambda: False)
-    monkeypatch.setattr(handoff, 'step', lambda *_: None)
     monkeypatch.setattr(service, 'enqueue', enqueue)
     monkeypatch.setattr(service, 'purge_audio', lambda uid, rid: state.purged.append((uid, rid)))
     monkeypatch.setattr(memory, 'redrive_pending', state.redrive)

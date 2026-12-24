@@ -177,13 +177,6 @@ func (p Ports) reconcile(w *Work, b Object) error {
 	if b["lane"] != nil && b["lane"] != "user" {
 		return invalid(b, "lane")
 	}
-	if v := b["finish_landed_at"]; v != nil {
-		t, err := time.Parse(time.RFC3339Nano, str(v))
-		if err != nil {
-			return invalid(b, "finish_landed_at")
-		}
-		w.Finish = t
-	}
 	if a := list(b["card_wake_ms"]); b["card_wake_ms"] != nil && (len(a) != 2 || !integer(a[0], -1<<53, 1<<53) || !integer(a[1], -1<<53, 1<<53)) {
 		return invalid(b, "card_wake_ms")
 	}
