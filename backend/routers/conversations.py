@@ -1750,7 +1750,7 @@ def get_conversations(
         }
 
     # Some released clients replace their local index on a short page.
-    if limit > 50 and budget.truncated:
+    if limit > 50 and (budget.truncated or (len(conversations) < limit and page_result.get('has_more'))):
         raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):

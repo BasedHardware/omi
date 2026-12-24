@@ -1200,3 +1200,20 @@ def test_large_page_never_publishes_a_timed_out_prefix(monkeypatch, routes, size
     with pytest.raises(HTTPException) as error:
         call_route(routes, limit=size)
     assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize('limit', [50, 100, 200])
+@pytest.mark.parametrize('more', [True, False])
+def test_large_page_requires_confirmed_end_for_short_success(monkeypatch, routes, limit, more):
+    from fastapi import HTTPException
+
+    data, visible = owner(before=limit - 1, hidden=db._HIDDEN_ROW_PAGE_SKIP_CAP if more else 0, after=2 if more else 0)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    if more and limit > 50:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, limit=limit)
+        assert error.value.status_code == 503
+    else:
+        result, response = call_route(routes, limit=limit)
+        assert [r['id'] for r in result] == visible[: limit - 1]
+        assert response.headers['X-Omi-Has-More'] == str(more).lower()
