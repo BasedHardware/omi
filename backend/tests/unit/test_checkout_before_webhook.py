@@ -64,7 +64,7 @@ def test_two_2999_checkouts_before_webhook(buyer, trial, second_trial):
     assert first.status_code == 200
     assert buyer.create.call_args.kwargs['customer'] == 'cus_pending'
     assert buyer.create.call_args.kwargs['subscription_data'].get('trial_period_days') == (7 if trial else None)
-    pending = buyer.store.rows['users', UID][checkout_intents.FIELD]
+    pending = buyer.store.rows['users', UID][checkout_intents.CHECKOUT_INTENT_FIELD]
     assert pending['session'] == first.json()['session_id']
     session(buyer)
     assert buy(buyer, trial).json() == first.json()
@@ -172,7 +172,7 @@ def test_deleting_owner_never_publishes_session(buyer):
 
     buyer.create.side_effect = accept_deletion
     assert buy(buyer).status_code == 409
-    assert not buyer.store.rows['users', UID][checkout_intents.FIELD].get('session')
+    assert not buyer.store.rows['users', UID][checkout_intents.CHECKOUT_INTENT_FIELD].get('session')
 
 
 @pytest.mark.parametrize(
@@ -235,7 +235,7 @@ def test_deleted_profile_is_not_recreated_at_publication(buyer):
 def test_recover_checkout_when_session_create_response_was_lost(buyer):
     buyer.create.side_effect = stripe.APIConnectionError('lost response')
     assert buy(buyer).status_code == 500
-    assert buyer.store.rows['users', UID][checkout_intents.FIELD]['customer'] == 'cus_pending'
+    assert buyer.store.rows['users', UID][checkout_intents.CHECKOUT_INTENT_FIELD]['customer'] == 'cus_pending'
     buyer.sessions.return_value.data = [session(buyer)]
     assert buy(buyer).status_code == 200
     buyer.customer.assert_called_once()

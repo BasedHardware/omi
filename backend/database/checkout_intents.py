@@ -8,7 +8,7 @@ from google.cloud import firestore
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
 
-FIELD = 'stripe_checkout_intent'
+CHECKOUT_INTENT_FIELD = 'stripe_checkout_intent'
 
 
 class AccountChanged(Exception):
@@ -34,11 +34,11 @@ def intent(
             require_active_account(transaction, client, uid)
         except ConversationEffectFenced as error:
             raise AccountChanged from error
-        snap = ref.get(field_paths=[FIELD, 'stripe_customer_id'], transaction=transaction)
+        snap = ref.get(field_paths=[CHECKOUT_INTENT_FIELD, 'stripe_customer_id'], transaction=transaction)
         data = snap.to_dict() or {}
         if not snap.exists or data.get('stripe_customer_id') != billing_customer:
             raise AccountChanged
-        state = data.get(FIELD) or {}
+        state = data.get(CHECKOUT_INTENT_FIELD) or {}
         if previous is None:
             if state and state.get('billing_customer') == billing_customer:
                 return state
@@ -54,7 +54,7 @@ def intent(
             if state.get('session') == session and state.get('customer') == customer:
                 return state
             state.update(customer=customer, session=session)
-        transaction.update(ref, {FIELD: state})
+        transaction.update(ref, {CHECKOUT_INTENT_FIELD: state})
         return state
 
     return run_transactional(client, update, transient=True)
