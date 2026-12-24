@@ -333,7 +333,9 @@ async def prior_go_response(uid, previous, cid, *, store=None, pin=None):
     return response
 
 
-async def enroll_external_owner(uid, store, content_id, pin, previous, mode, policy, *, exclusions):
+async def enroll_external_owner(
+    uid, store, content_id, pin, previous, mode, policy, *, exclusions, mobile_wal_ids: tuple[str, ...] = ()
+):
     if (
         pin.engine != 'python'
         or previous
@@ -346,7 +348,8 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
     ):
         return pin, None
     try:
-        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id), None
+        extra = {'mobile_wal_ids': mobile_wal_ids} if mobile_wal_ids else {}
+        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id, **extra), None
     except GoCohortRefused as error:
         # Keep attribution local to this attempt. The transaction fence still decides custody.
         return pin, error.cause

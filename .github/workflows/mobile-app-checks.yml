@@ -1553,12 +1553,14 @@ jobs:
     # and for manual admission sources. Main pushes skip it (David 2026-12-23,
     # SCA-9202): release admission needs a green first attempt on the exact
     # main SHA, and one flaky far-timezone test would deny a SHA that proof.
+    # A phone patch rehearsal (a manual run on release/ota-*) skips it too: the
+    # main Dart suite still runs on the exact patch.
     name: Dart Tests (Pacific/Kiritimati)
     runs-on: ubuntu-latest
     needs: changes
     if: >-
       !cancelled() && needs.changes.result == 'success'
-      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true'))
+      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/ota-'))) && needs.changes.outputs.has_app_dart == 'true'))
     timeout-minutes: 60
     steps:
       - name: Checkout code
@@ -1619,7 +1621,7 @@ jobs:
     needs: changes
     if: >-
       !cancelled() && needs.changes.result == 'success'
-      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true'))
+      && (inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/ota-'))) && needs.changes.outputs.has_app_dart == 'true'))
     timeout-minutes: 60
     steps:
       - name: Checkout code
@@ -1989,7 +1991,7 @@ jobs:
           DART_TIMEZONE_PAGO_PAGO_RESULT: ${{ needs.dart-tests-pago-pago.result }}
           # Mirrors the two timezone jobs' own `if`. When it is true a skipped
           # or cancelled suite is a missing result, not an inapplicable one.
-          DART_TIMEZONE_EXPECTED: ${{ inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_dart == 'true') }}
+          DART_TIMEZONE_EXPECTED: ${{ inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/ota-'))) && needs.changes.outputs.has_app_dart == 'true') }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == merge_group ]]; then

@@ -623,7 +623,7 @@ async def test_accepted_receipt_does_not_bypass_later_erasure_or_optout(world):
 
 
 async def test_admission_and_accepted_marker_bypass_conversation_memo(world, monkeypatch):
-    monkeypatch.setattr(live_upload, 'cached_record_wait', lambda *_: 'record_jobs_missing')
+    monkeypatch.setattr(live_upload, 'cached_record_wait', lambda *_: 'reservation_pending')
     assert await live_upload.memoized_record_wait(UID, CID) is None
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setattr(database, 'get_data_plane_firestore_client', lambda: world.client)
