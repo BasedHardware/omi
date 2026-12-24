@@ -185,6 +185,7 @@ void main() {
           seconds: 60,
           status: WalStatus.synced,
           storage: WalStorage.disk,
+          audioEvidence: copy ? null : WalAudioEvidence.serverAudio,
           syncedAt: copy ? 0 : now - 30 * 86400,
           playbackCopy: copy,
           filePath: copy ? '$walPlaybackCopyDirectory/a.bin' : 'b_$endDaysAgo.bin',

@@ -100,38 +100,65 @@ void main() {
 
   group('existing install confirmed retention', () {
     const now = 1794873600;
-    Wal eligible(int i) => _row(i, status: WalStatus.synced)..syncedAt = now - 8 * 86400;
+    Wal synced(int i, WalAudioEvidence? evidence) => _row(i, status: WalStatus.synced)
+      ..syncedAt = now - 8 * 86400
+      ..audioEvidence = evidence;
+    Wal eligible(int i) => synced(i, WalAudioEvidence.serverAudio);
 
-    test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
-      final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
-      final alias = _row(4, owner: 'foreign', file: '/old/${shared.filePath!.toUpperCase()}');
-      writeIndex('wals.json', []);
-      await boot();
-      for (final row in [ready, shared, held]) {
-        file(row.filePath!).writeAsBytesSync([1, 2, 3]);
-      }
-      final sync = LocalWalSyncImpl(_Listener(),
-          existingRetentionOff: () async => false, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
-      sync.start();
-      addTearDown(sync.stop);
-      await sync.walReady;
-      // Nonresident rows: committed to SQLite after the ledger loaded, so only the indexed query sees them.
-      store((s) => s.applyDelta(changed: [
-            for (final row in [ready, shared, alias, held]) (original: null, row: row.toJson())
-          ]));
-      expect(sync.testWals, isEmpty);
-      expect(await sync.applySyncedCopyRetention(), 1);
-      expect(file(ready.filePath!).existsSync(), isFalse);
-      expect(file(shared.filePath!).existsSync(), isTrue);
-      expect(file(held.filePath!).existsSync(), isTrue);
-      final rows = await WalFileManager.loadWals();
-      expect(rows, hasLength(4));
-      expect(rows.first.toJson(), {...ready.toJson(), 'file_path': null, 'audio_reclaimed': true});
-      expect(await sync.applySyncedCopyRetention(), 0);
-      final census = await captureRecordingCensus(
-          documents: dir.path, memoryBuckets: {'active': []}, phoneSeconds: now, currentOwner: _owner);
-      expect(census.complete, isTrue, reason: census.summary.toString());
-    });
+    for (final workerOff in [false, true]) {
+      test('unloaded rows require server audio and an unshared path, preserving metadata workerOff=$workerOff',
+          () async {
+        final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
+        final alias = _row(4, owner: 'foreign', file: '/old/${shared.filePath!.toUpperCase()}');
+        final transcript = synced(5, WalAudioEvidence.transcriptOnly);
+        final legacy = synced(6, null);
+        // The same upload acceptance timestamp can precede a text-only release.
+        for (final row in [ready, transcript, legacy]) {
+          row.conversationId = 'saved';
+          row.uploadedAt = row.syncedAt - 1;
+        }
+        final kept = [shared, held, transcript, legacy];
+        final indexed = [ready, shared, alias, held, transcript, legacy];
+        writeIndex('wals.json', []);
+        await boot();
+        final sync = LocalWalSyncImpl(
+          _Listener(),
+          existingRetentionOff: () async => false,
+          workerMutationsOff: () => workerOff,
+          now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000),
+        );
+        sync.start();
+        try {
+          await sync.walReady;
+          expect(await sync.applySyncedCopyRetention(), 0);
+          // Insert after startup so only the indexed query sees these rows.
+          for (final row in [ready, ...kept]) {
+            file(row.filePath!).writeAsBytesSync([1, 2, row.timerStart % 256]);
+          }
+          store((s) => s.applyDelta(changed: [for (final row in indexed) (original: null, row: row.toJson())]));
+          expect(sync.testWals, isEmpty);
+          expect(await sync.applySyncedCopyRetention(), 1);
+          expect(await sync.applySyncedCopyRetention(), 0);
+        } finally {
+          await sync.stop();
+        }
+
+        await boot();
+        expect(WalFileManager.sqliteIndexActive, isTrue);
+        expect(file(ready.filePath!).existsSync(), isFalse);
+        for (final row in kept) {
+          expect(file(row.filePath!).readAsBytesSync(), [1, 2, row.timerStart % 256], reason: row.filePath);
+        }
+        final rows = await WalFileManager.loadWals();
+        expect(rows.map((row) => row.toJson()), [
+          {...ready.toJson(), 'file_path': null, 'audio_reclaimed': true},
+          for (final row in indexed.skip(1)) row.toJson(),
+        ]);
+        final census = await captureRecordingCensus(
+            documents: dir.path, memoryBuckets: {'active': []}, phoneSeconds: now, currentOwner: _owner);
+        expect(census.complete, isTrue, reason: census.summary.toString());
+      });
+    }
 
     test('loaded copy is cleared in RAM and after restart, even with a colliding device time', () async {
       final a = eligible(1), b = eligible(1)..filePath = 'second.bin';
