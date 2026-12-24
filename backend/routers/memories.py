@@ -888,7 +888,9 @@ def get_memories(
         "budget": budget,
     }
     memories = MemoryService(db_client=db_client).read(uid, **read_kwargs)
-    return _finalize(memories, truncated=budget.truncated, next_cursor=None)
+    # Offset zero reaches this reader only after a failed cursor scan. Its
+    # bounded scan can return even an empty prefix without proving exhaustion.
+    return _finalize(memories, truncated=bounded_offset == 0 or budget.truncated, next_cursor=None)
 
 
 @router.get('/v3/memories/ledger-history', tags=['memories'], response_model=List[MemoryDB])
