@@ -6,7 +6,6 @@ from time import monotonic
 
 from redis.exceptions import RedisError
 
-from config.backend_sync_workers import worker_budget
 from database.redis_db import get_async_redis_client
 from utils.observability.fallback import record_fallback
 
@@ -54,7 +53,7 @@ def _is_closed_transport(error: RuntimeError) -> bool:
 
 async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[str]]:
     # Reserve only a fraction of the existing shared async Redis connection pool.
-    if uid in _waiting or len(_waiting) >= worker_budget(4):
+    if uid in _waiting or len(_waiting) >= 4:
         raise WaitUnavailable
     _waiting.add(uid)
     try:

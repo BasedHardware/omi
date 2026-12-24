@@ -42,7 +42,6 @@ from typing import Any, NamedTuple
 
 from prometheus_client import Counter, Histogram
 
-from config.backend_sync_workers import worker_budget
 from config.policy.batch import cohort_bucket
 from config.refactor_modes import default_on
 from config.rollout_cohorts import in_rollout_cohort
@@ -882,7 +881,7 @@ def pass_class(units: list) -> str:
 
 def _long_pass_window() -> int:
     # Leave room for a full short round on the same worker, including in the split pool.
-    return min(LONG_PASS_WINDOW, worker_budget(FAST_FINISH_CHUNK_WORKERS) - PASS_CHUNK_WINDOW)
+    return min(LONG_PASS_WINDOW, FAST_FINISH_CHUNK_WORKERS - PASS_CHUNK_WINDOW)
 
 
 def screen(uid: str, units: list) -> str | None:
