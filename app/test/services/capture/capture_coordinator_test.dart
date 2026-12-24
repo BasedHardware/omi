@@ -730,6 +730,28 @@ Future<List<ScriptStep>> shrinkEffects(List<ScriptStep> failing, String failure,
 }
 
 void main() {
+  test('automatic pendant starts and reconnects never prompt for location', () {
+    var state = CaptureCoordinatorState.idle();
+    for (var i = 0; i < 24; i++) {
+      final start = transitionCapture(state, DeviceStartRequested(device: pendant), environment(state));
+      final stage = start.effects.whereType<RunStage>().map((e) => e.stage).whereType<StartDeviceSessionStage>().single;
+      expect(stage.promptLocation, isFalse, reason: 'start $i');
+      state =
+          transitionCapture(start.state, DeviceUpdated(null, reconnectDeviceId: pendant.id), environment(start.state))
+              .state;
+    }
+  });
+
+  test('only an explicit start with a pendant can prompt for location', () {
+    final idle = CaptureCoordinatorState.idle();
+    for (final device in [pendant, null]) {
+      final start =
+          transitionCapture(idle, DeviceStartRequested(device: device, userInitiated: true), environment(idle));
+      final stage = start.effects.whereType<RunStage>().map((e) => e.stage).whereType<StartDeviceSessionStage>().single;
+      expect(stage.promptLocation, device != null);
+    }
+  });
+
   test('explicit microphone start is live and cannot displace another owner', () {
     final idle = CaptureCoordinatorState.idle();
     final started = transitionCapture(idle, const MicrophoneStartRequested(), environment(idle));

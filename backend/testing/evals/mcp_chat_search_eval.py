@@ -4,6 +4,7 @@ Offline and deterministic: no network, no model call, no credentials. From ``bac
 
     python -m testing.evals.mcp_chat_search_eval              # before/after table
     python -m testing.evals.mcp_chat_search_eval --failures   # and every missed case
+    python -m testing.evals.mcp_chat_search_eval --blind      # the 50 unseen cases, totals only
     python -m testing.evals.mcp_chat_search_eval --typesense-url http://127.0.0.1:8108
 
 The same cases run twice through the real readers (the MCP ``search_conversations`` tool,
@@ -30,6 +31,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
+from testing.evals.mcp_chat_search_blind_corpus import BLIND_CASES, BLIND_CONVERSATIONS, BLIND_MEMORIES
 from testing.evals.mcp_chat_search_corpus import CASES, CONVERSATIONS, MEMORIES, Case, Conv, Mem
 from testing.evals.typesense_sim import SimulatedTypesense
 
@@ -152,14 +154,17 @@ def _memory_document(mem: Mem) -> Dict[str, Any]:
     return build_atom_keyword_document(_memory_item(mem))
 
 
-def documents() -> Dict[str, List[Dict[str, Any]]]:
+def documents(*, blind: bool = False) -> Dict[str, List[Dict[str, Any]]]:
+    """The original corpus; ``blind`` adds the blind records to it."""
+    conversations = CONVERSATIONS + (BLIND_CONVERSATIONS if blind else ())
+    memories = MEMORIES + (BLIND_MEMORIES if blind else ())
     return {
-        CONVERSATION_COLLECTION: [_conversation_document(conv) for conv in CONVERSATIONS],
-        MEMORY_COLLECTION: [_memory_document(mem) for mem in MEMORIES],
+        CONVERSATION_COLLECTION: [_conversation_document(conv) for conv in conversations],
+        MEMORY_COLLECTION: [_memory_document(mem) for mem in memories],
     }
 
 
-def real_typesense(url: str, api_key: str) -> Any:
+def real_typesense(url: str, api_key: str, *, blind: bool = False) -> Any:
     """Load the corpus into a local throwaway server and return its client."""
     import typesense
 
@@ -201,7 +206,7 @@ def real_typesense(url: str, api_key: str) -> Any:
             ],
         }
     )
-    for name, rows in documents().items():
+    for name, rows in documents(blind=blind).items():
         for row in rows:
             clean = {k: v for k, v in row.items() if not k.startswith('structured.')}
             client.collections[name].documents.upsert(clean)
@@ -218,8 +223,8 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
     from utils.memory.memory_service import MemoryService
     from utils.retrieval.tools import conversation_tools
 
-    rows = {conv.id: conv for conv in CONVERSATIONS}
-    items = {mem.id: _memory_item(mem) for mem in MEMORIES}
+    rows = {conv.id: conv for conv in CONVERSATIONS + BLIND_CONVERSATIONS}
+    items = {mem.id: _memory_item(mem) for mem in MEMORIES + BLIND_MEMORIES}
 
     def hydrate(_uid: str, ids: Sequence[str], *_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
         return [_conversation_row(rows[str(cid)]) for cid in ids if str(cid) in rows]
@@ -346,11 +351,11 @@ def render(before: Sequence[Outcome], after: Sequence[Outcome]) -> str:
         return _passes([o for o in before if select(o)]), _passes([o for o in after if select(o)])
 
     rows = [['**all**', *slices(lambda o: True)]]
-    for category in dict.fromkeys(case.category for case in CASES):
+    for category in dict.fromkeys(outcome.case.category for outcome in after):
         rows.append([category, *slices(lambda o, c=category: o.case.category == c)])
     for surface in ('mcp', 'chat', 'memory'):
         rows.append([f'surface: {surface}', *slices(lambda o, s=surface: o.case.surface == s)])
-    for split in ('dev', 'holdout'):
+    for split in ('dev', 'holdout') if after[0].case in CASES else ():
         rows.append([f'split: {split}', *slices(lambda o, s=split: o.case.split == s)])
     old, new = metrics(before), metrics(after)
     numbers = []
@@ -374,6 +379,7 @@ def render(before: Sequence[Outcome], after: Sequence[Outcome]) -> str:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or '').splitlines()[0])
     parser.add_argument('--failures', action='store_true', help='list every case that fails with the switch on')
+    parser.add_argument('--blind', action='store_true', help='run the 50 unseen cases instead; misses are not listed')
     parser.add_argument('--split', choices=('dev', 'holdout'), help='limit --failures to one split')
     parser.add_argument('--typesense-url', help='run against a real, empty, local Typesense server')
     parser.add_argument('--typesense-key', default='local')
@@ -385,19 +391,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     logging.disable(logging.CRITICAL)
     started = time.monotonic()
     if options.typesense_url:
-        engine: Any = real_typesense(options.typesense_url, options.typesense_key)
+        engine: Any = real_typesense(options.typesense_url, options.typesense_key, blind=options.blind)
     else:
-        engine = SimulatedTypesense(documents())
-    before = run_cases(engine, improved=False)
-    after = run_cases(engine, improved=True)
+        engine = SimulatedTypesense(documents(blind=options.blind))
+    cases = BLIND_CASES if options.blind else CASES
+    before = run_cases(engine, improved=False, cases=cases)
+    after = run_cases(engine, improved=True, cases=cases)
     print(render(before, after))
-    if options.failures:
+    if options.failures and not options.blind:
         print()
         for outcome in after:
             if not outcome.passed and options.split in (None, outcome.case.split):
                 got = ', '.join(outcome.ids) or 'nothing'
                 print(f'{outcome.case.id} [{outcome.case.split}] {outcome.case.query!r} -> {got}')
-    print(f'\n{len(CASES)} cases, twice, in {time.monotonic() - started:.1f}s', file=sys.stderr)
+    print(f'\n{len(cases)} cases, twice, in {time.monotonic() - started:.1f}s', file=sys.stderr)
     return 0
 
 

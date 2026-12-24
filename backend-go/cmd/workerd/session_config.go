@@ -31,6 +31,22 @@ type sessionConfig struct {
 	// Separate from worker registration so zero drains existing reservations.
 	// Release must bind a funded profile and explicitly select the canary.
 	summaryBasisPoints int
+	// parts admits owners to multipart transcript writes: Python's
+	// multipart_transcript_write_enabled, CONVERSATIONS_V3_MULTIPART_WRITES and its cohort.
+	parts func(uid string) bool
+}
+
+// readParts is config/conversations_v3.multipart_transcript_write_enabled. Off, or an
+// unset or malformed cohort, admits nobody.
+func readParts(lookup lookupEnv) func(uid string) bool {
+	raw, _ := lookup("CONVERSATIONS_V3_MULTIPART_WRITES")
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "on", "yes":
+	default:
+		return nil
+	}
+	members, _ := lookup("CONVERSATIONS_V3_MULTIPART_WRITE_COHORT")
+	return func(uid string) bool { return cohortAdmits(uid, members) }
 }
 
 // parseVendorConcurrency reads "N", slots both vendors share, or "M+S", M slots for
@@ -57,6 +73,7 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
+	s.parts = readParts(lookup)
 	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
 	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
 	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")

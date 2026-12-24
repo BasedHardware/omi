@@ -26,6 +26,7 @@ from tests.unit.test_batch_pipeline_intake import (
 )
 from tests.unit.test_mobile_late_upload import JOB, PROOF, REQ, SESSION, closed as closed, store as store
 from utils.batch_pipeline import go_session, go_session_intake, intake, record_retry_partial as retry
+from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.content_id import compute_sync_content_ids, sync_content_id_from_claims
 
 UID, CID, SID = 'synthetic', 'capture', 'phone'
@@ -329,3 +330,61 @@ def test_standard_bundle_replay_still_reaches_original_receipt(ledger, monkeypat
         ledger.run(lambda tx: require_unclaimed(tx, UID, BC, (B, C)))
     with pytest.raises(MobileWalConflict):
         ledger.run(lambda tx: require_unclaimed(tx, UID, B, (B,)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['true', 'drain'])
+@pytest.mark.parametrize('claimed', [False, True])
+@pytest.mark.parametrize('engine', ['python', 'go'])
+async def test_expired_go_upload_is_admitted_again_unless_a_late_recording_owns_a_file(
+    vad_intake, tmp_path, monkeypatch, mode, claimed, engine
+):
+    """The re-admitted file passes the same phone file check as a new one, in both engines."""
+    db, _, _, _ = vad_intake
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-only')
+    monkeypatch.setenv('MOBILE_LATE_UPLOAD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+    args = upload_arguments()
+    uid = args['uid']
+    paths = []
+    for letter in 'ab':
+        path = tmp_path / ('audio_omimobilebatch' + letter * 32 + '_opus_16000_1_fs160_1760000000.bin')
+        path.write_bytes(b'synthetic' + letter.encode())
+        paths.append(str(path))
+    content, files = compute_sync_content_ids(uid, paths)
+    pin = pins.EnginePin(engine, 5)
+    handle = 'bp_go_' + 'b' * 64
+    ledger_key = 'content', f'{uid}/{content}'
+    db.rows['owners', owner_key(uid)] = {'batch_engine': engine, 'batch_engine_epoch': 5}
+    receipt = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle, 'engine_epoch': 2}
+    db.rows[ledger_key] = dict(receipt)
+    status = dict(job_id=handle, status='failed', total_files=1, total_segments=1, poll_after_ms=0, lane='backfill')
+    status |= {'reason_code': 'allowance_expired', 'reopenable': True}
+    monkeypatch.setattr(go_session, 'status', Mock(return_value=status))
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    submitted = Mock(side_effect=RuntimeError('reached Go'))
+    monkeypatch.setattr(intake, 'admit_session_upload', submitted)
+    monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: one_unit(60))
+    if claimed:
+        assert db.run(lambda tx: reserve(tx, uid, CID, SID, files[1], [files[1]]))
+    monkeypatch.setenv('MOBILE_LATE_UPLOAD_ENABLED', mode)
+    args.update(paths=paths, content_id=content, routing_pin=pin)
+    response = await intake.accept_upload(**args)
+    assert response is not None
+    jobs = [row for (table, _), row in db.rows.items() if table == 'jobs']
+    if claimed:
+        assert response.status_code == 503 and not jobs
+        assert db.rows[ledger_key] == receipt
+        submitted.assert_not_called()
+    elif engine == 'go':
+        submitted.assert_called_once()
+        assert not jobs
+    else:
+        assert response.status_code == 202 and len(jobs) == 1
+        assert db.rows[ledger_key].get('engine') != 'go'
+        # Its files are now taken: no late recording can claim one, and a repeat gets the same job.
+        assert not db.run(lambda tx: available(tx, uid, files[1], [files[1]]))
+        again = await intake.accept_upload(**args)
+        assert again is not None and again.body == response.body
+        assert sum(table == 'jobs' for table, _ in db.rows) == 1

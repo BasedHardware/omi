@@ -59,7 +59,6 @@ from utils.conversations.audio_inventory import (
     unreconciled_extents as _unreconciled_extents,
     window_covered as _window_covered,
 )
-from utils.conversations.speaker_grouping_shadow import compare_and_select
 from utils.conversations.speaker_resolution_inputs import (
     manual_speakers as _manual_speakers,
     measured_embedding_seconds,
@@ -1559,22 +1558,6 @@ def _resolve(
         )
         _without_resolution(conversation, 'no_embeddings', reason=reason, diagnostics=fields)
         return
-
-    resolution = (
-        resolution
-        if batch_resolution
-        else compare_and_select(
-            uid,
-            conversation,
-            resolution,
-            vectors,
-            manual_speakers=manual_speakers,
-            voiceprints=voiceprints,
-            embedding_seconds=score_durations,
-            abstained_segment_ids=abstained,
-            receipt=receipt,
-        )
-    )
 
     try:
         retained = [r for r in (conversation.speaker_match_scores or []) if r['stage'] != 'resolution']

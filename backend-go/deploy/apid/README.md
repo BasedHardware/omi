@@ -756,9 +756,12 @@ one expected half-window sample at 10% after success sampling.
 The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
 `/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
 JSON body selects the destination before admission. Go serves discovery and
-18 reads. Python handles any request containing another tool, an unknown
-method, or a search that needs vectors. A batch always has one owner for
-authentication, revocation, rate limits, activity and execution.
+16 reads. Python handles any request containing another tool, an unknown
+method, `search_conversations`, `search_memories`, or a search that needs vectors.
+`OMI_GO_MCP_SEARCH_FORWARD=false` returns those two searches to Go, which sorts
+newest first and loses Python's relevance ranking. Use it only when Python search
+is failing. A batch always has one owner for authentication, revocation, rate limits,
+activity and execution.
 
 The chart and binary require `APID_MCP_FALLBACK_ORIGIN` to match the pinned
 HTTPS origin of backend-integration. A fresh direct connection avoids the

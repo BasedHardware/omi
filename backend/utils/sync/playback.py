@@ -763,7 +763,8 @@ def build_conversation_playback_artifact(
     wall_offset relative to started_at_ts (TranscriptSegment.start basis).
 
     Audio-timeline v2 parts are one contiguous run by construction — grouping
-    splits at any real gap or overlap larger than 1 ms — so one span per part
+    splits at any real gap or overlap larger than 1 ms, or 1 s in a long list
+    (``join_near_groups``), which the merge fills or trims — so one span per part
     stays truthful; wall_offset and len keep the same projected chunk wall key
     the released clients' strict seek already uses.
 

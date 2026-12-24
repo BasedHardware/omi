@@ -26,6 +26,7 @@ import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/utils/logger.dart';
 
 typedef SubscriptionCodeRequest = Future<ApiResult<bool>> Function(String code, {bool Function()? canSend});
@@ -159,6 +160,15 @@ class UsageProvider with ChangeNotifier {
     final upgraded = plan.isPaid && remaining != null && remaining > 0 && PhoneFirst.lastReadWasOut;
     if (!unlimited && !upgraded) return;
     _upgradeMinutes = (maxSeconds: remaining);
+  }
+
+  /// An upload refused for the plan paused every upload for a day. A read that says the plan can take
+  /// uploads (an upgrade, support credit) ends the pause now, without a restart.
+  void _releasePlanRefusal() {
+    if (_subscriptionStale) return;
+    final allowance = _subscription?.transcriptionAllowance;
+    final admitted = allowance == null ? _isPaidPlan : allowance.isManaged && allowance.uploadsUseCloudMinutes;
+    if (admitted) SyncRateLimiter.instance.clearPlanRefusal();
   }
 
   /// Only after the read released the free plan's phone choice, which would hold these uploads back.
@@ -661,6 +671,7 @@ class UsageProvider with ChangeNotifier {
     _freshFetch = null;
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
+    SyncRateLimiter.instance.clearPlanRefusal();
     _subscription = null;
     _upgradeMinutes = null;
     _restoreElsewhere = false;
@@ -862,6 +873,7 @@ class UsageProvider with ChangeNotifier {
           Logger.debug('Failed to release paywall STT pin: $e');
         }
         if (generation == _sessionGeneration) {
+          _releasePlanRefusal();
           _deliverUpgradeMinutes();
           _isSubscriptionLoading = false;
           _scheduleBacklogRefresh();
