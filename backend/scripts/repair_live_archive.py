@@ -400,6 +400,27 @@ def inside_claims(row, card, cid, words, *, forecast):
             yield {**word, 'start': a, 'end': b}
 
 
+def require_visible_plain(row):
+    from database import conversations, home_feed
+
+    # The feed reads a projection without transcript blobs. Passing the full row
+    # here can turn an expired, untitled capture into an apparently visible one.
+    projected = {k: row[k] for k in home_feed.CONVERSATION_FIELDS if k in row}
+    require(
+        not any(row.get(k) for k in ('recording', 'v3_derived', 'v3_recording_ids', 'discarded'))
+        and row.get('home_list_visible') is not False
+        and row.get('home_visible') is not False
+        and conversations.is_visible_conversation(row, hide_home=True)
+        and home_feed.is_home_visible(projected),
+        'would_add_item',
+    )
+
+
+def has_notes(row):
+    structured = row.get('structured') or {}
+    return bool(row.get('notes') or any(structured.get(k) for k in ('overview', 'sections', 'gist', 'note_claims')))
+
+
 class Recording:
     def __init__(self, db, jid, ledger, totals, report):
         self.db, self.jid, self.ledger, self.totals, self.report = db, jid, ledger, totals, report
@@ -435,6 +456,8 @@ class Recording:
         require(not get(batch_ref(self.db, uid, rid)).exists, 'batch_job')
         ids = {c['conversation_id'] for c in row.get('claims') or []}
         require(len(ids) <= quiet.MAX_CARDS and rid not in ids, 'card_shape')
+        if not ids:
+            require_visible_plain(row)
         protected(uid, row)
         docs, self.actions = {rid: source}, {}
         written = self.history.get('write_intent', {}).get('hashes', {})
@@ -526,11 +549,48 @@ class Recording:
                 patches.setdefault(cid, {}).update(transcript(mod, self.uid, card, inside))
         return patches
 
+    def plain_notes(self, row):
+        from models.conversation import Conversation
+        from utils.conversations.process_conversation import get_structured, ProcessingTrigger
+
+        # Run only the first-party notes stage. Preview mode omits merge, task context
+        # and app selection. Persistence stays inside the ledgered transaction below.
+        if 'notes_result' not in self.history:
+            require('notes_intent' not in self.history, 'notes_uncertain')
+            conversation = Conversation(
+                id=self.rid,
+                created_at=row['created_at'],
+                started_at=row['started_at'],
+                finished_at=row['finished_at'],
+                language=row.get('language') or 'en',
+                transcript_segments=segments(self.uid, row),
+                structured={},
+                v3_quiet_repair=True,
+            )
+            self.log('notes_intent')
+            result, discarded = get_structured(
+                self.uid,
+                conversation.language,
+                conversation,
+                people=[],
+                trigger=ProcessingTrigger.SILENT_BACKFILL,
+                live_recap=True,
+                user_kept=True,
+            )
+            notes = result.model_dump(mode='json', include={'title', 'overview', 'sections', 'gist', 'note_claims'})
+            require(not discarded and has_notes({'structured': notes}), 'notes_missing')
+            self.log('notes_result', notes=notes)
+        structured = dict(row.get('structured') or {})
+        for key, value in self.history['notes_result']['notes'].items():
+            if value and not structured.get(key):
+                structured[key] = value
+        return structured
+
     def repair(self, mod, storage, apply):
         row = self.read(None)
         uid, rid = self.uid, self.rid
         self.report['cards'] = len(self.actions)
-        if all(a == 'left_deleted' for a in self.actions.values()):
+        if self.actions and all(a == 'left_deleted' for a in self.actions.values()):
             self.report['cards_left_deleted'] = len(self.actions)
             raise Refused('no_card')
         old = segments(uid, row)
@@ -591,9 +651,16 @@ class Recording:
             )
             if old and not row.get('has_content'):
                 patch['has_content'] = True
+            if not self.actions and (old or extra) and not has_notes(row):
+                patch['structured'] = self.plain_notes({**row, **patch})
+                if row.get('home_display'):
+                    from utils.home_feed import projection
+
+                    display = projection.stamp(uid, {**row, **patch}, 'conversation')
+                    patch.update({key: display[key] for key in (projection.DISPLAY, projection.VERSION)})
             patches.update(self.cards(mod, row, extra))
         self.commit('write', patches)
-        if outcome == 'words' and len(patches) == 1:
+        if outcome == 'words' and len(patches) == 1 and 'structured' not in patch:
             self.totals['words_only'] += 1
         return outcome
 
@@ -640,6 +707,8 @@ class Recording:
                 self.commit('undo', before, restore=True)
             return 'undone' if apply else 'would_undo'
         self.log('settled', versions=self.versions(), hashes={k: digest(self.docs[k].to_dict()) for k in hashes})
+        if not self.actions:
+            return 'notes_landed' if has_notes(row) else 'settled_without_full_notes'
         if len(hashes) == 1:
             return 'no_cards'
         self.totals['cards_with_notes'] += notes
