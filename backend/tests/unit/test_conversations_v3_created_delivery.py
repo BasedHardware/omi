@@ -746,7 +746,7 @@ def test_only_a_quiet_repair_with_notes_owes_its_memories(strict, quiet, notes):
 @pytest.mark.parametrize('quiet, wakes', [(True, 1), (False, 0)])
 def test_a_settled_quiet_repair_wakes_the_memory_stage(monkeypatch, quiet, wakes):
     from utils.conversations import process_conversation as processor
-    from utils.conversations.v3 import service, summary_wake, triggers
+    from utils.conversations.v3 import summary_wake
 
     def notes(uid, language, conversation, **kw):
         kw['persistence_observer'](True)
@@ -763,7 +763,7 @@ def test_a_settled_quiet_repair_wakes_the_memory_stage(monkeypatch, quiet, wakes
         order.append('wake')
         raise RuntimeError  # The redrive sweep finds the mark, so a lost wake must not fail the settled pass.
 
-    monkeypatch.setattr(triggers, 'enqueue_memory', wake)
+    monkeypatch.setattr(service, 'enqueue_memory', wake)
     row = derived(
         id='w',
         kind='conversation',
