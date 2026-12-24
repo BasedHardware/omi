@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 		"cut":          {"conversations/bound", cut(99, 111), "deleted", session.Failed},
 		"partial cut":  {"conversations/bound", cut(104, 106), "span_overlap", session.Complete},
 		"broken merge": {"conversations/bound", map[string]any{"deleted": true, "sync_merged_into": "absent"}, "invalid_binding", session.Complete},
+		"read again":   {"", nil, "allow", session.Complete},
 		"unreadable":   {"", nil, "unavailable", session.Pending},
 	}
 	for name, tc := range cases {
@@ -42,8 +44,12 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 			k.exec("UPDATE sessions SET conversation_id='bound'")
 			report := k.transcribed()
 			read := k.gpu.store.ReadDeletion
+			reads := 0
 			if tc.path == "" {
-				k.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+				k.gpu.store.ReadDeletion = func(ctx context.Context, live docstore.Live, cards []docstore.DeletionBinding) (bool, error) {
+					if reads++; reads == gpuResultReads && tc.state == session.Complete {
+						return read(ctx, live, cards)
+					}
 					return false, errors.New("unreadable")
 				}
 			} else if _, err := k.db.Raw.Doc("users/owner/"+tc.path).Set(t.Context(), tc.fields); err != nil {
@@ -59,8 +65,12 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 				t.Fatalf("settlement: %+v %v", receipt, err)
 			}
 			k.want(tc.state, session.GPU)
-			if audioMeter(t, reg, "omi_session_vendor_deletion_checks_total")[tc.outcome] != 1 {
-				t.Fatalf("missing outcome %s", tc.outcome)
+			wantChecks := map[string]float64{tc.outcome: 1}
+			if tc.path == "" {
+				wantChecks["unavailable"] = gpuResultReads - wantChecks["allow"]
+			}
+			if got := audioMeter(t, reg, "omi_session_vendor_deletion_checks_total"); !maps.Equal(got, wantChecks) {
+				t.Fatalf("checks %v, want %v", got, wantChecks)
 			}
 			if got := k.bucket.names(); got != k.prefix+"audio" {
 				t.Fatalf("a spent result object stays, or the source is gone: %q", got)
