@@ -15,6 +15,20 @@ arm.
 - **2026-12-23 23:31 UTC, inside Superwall:** English iOS readers get one of two versions of the
   same paywall, 50/50: a close button, or a text link that closes it. A hard arm hides both.
 
+## Stop and read plan, set Dec 24 2026 before any paid result
+
+This replaces the sample size, the decision rule's enrolment targets and the 300-per-arm safety stop
+in the pre-registration below.
+
+- Enrol to 600 exposed accounts in each start arm, about Dec 31, 2026. No winner is called earlier.
+- Read paid subscriptions per exposed account on Jan 8, 2027, with connected hours per account.
+- Stop earlier only for harm (a broken paywall, crashes, failing purchases) or on the word of Nik or
+  his experiments consultant.
+- Report the accounts in `soft_end` and `hard_end` separately. Never pool them into the start arms.
+- 600 per arm finds only a large paid difference, about 45% relative on a 12% base. A smaller gap
+  reads as "not shown", not as "no effect".
+- Shipping a hard arm stays Nik's call.
+
 ## Pre-registration
 
 **Question.** Two questions in one test, read as two main effects and their interaction:
