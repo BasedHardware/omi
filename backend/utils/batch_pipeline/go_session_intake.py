@@ -632,7 +632,7 @@ async def admit_session_upload(
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(recovery_id),
-                        **({'recovery_id': recovery_id} if recovery_id else {}),
+                        # SCA-10804: hold this field until serving workerd includes 14ce0baf68.
                         **evidence_fields,
                         **(backfill.metadata() if backfill else {}),
                     },
