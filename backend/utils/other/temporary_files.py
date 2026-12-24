@@ -74,18 +74,24 @@ def delete_temporary_file(bucket: Any, path: str, uid: str, generation: int | No
         kept = _delete(bucket, path, uid, generation)
     except NotFound:
         return None
-    except (legal_holds.LegalHoldActive, OperationalStorageHoldBlocked):
-        kept = TemporaryFileReason.HOLD
-    except (legal_holds.DestructiveOperationInProgress, legal_holds.DestructiveGateTakeover, PreconditionFailed):
-        kept = TemporaryFileReason.BUSY  # A failed precondition means that `hold place` or `hold release` just ran.
     except Exception as exc:
-        held = isinstance(exc, Forbidden) and _names_a_hold(exc)
-        kept = TemporaryFileReason.HOLD if held else TemporaryFileReason.OTHER
-        if not held:
+        kept = kept_reason(exc)
+        if kept is TemporaryFileReason.OTHER:
             logger.warning('temporary file cleanup deferred error_class=%s', type(exc).__name__)
     if kept:
         record_temporary_file(kept)
     return kept
+
+
+def kept_reason(exc: Exception) -> TemporaryFileReason:
+    """Why an erase that raised left the file."""
+    if isinstance(exc, (legal_holds.LegalHoldActive, OperationalStorageHoldBlocked)):
+        return TemporaryFileReason.HOLD
+    if isinstance(exc, Forbidden) and _names_a_hold(exc):
+        return TemporaryFileReason.HOLD
+    busy = (legal_holds.DestructiveOperationInProgress, legal_holds.DestructiveGateTakeover, PreconditionFailed)
+    # A failed precondition means that `hold place` or `hold release` just ran.
+    return TemporaryFileReason.BUSY if isinstance(exc, busy) else TemporaryFileReason.OTHER
 
 
 def _names_a_hold(exc: Forbidden) -> bool:
@@ -105,23 +111,28 @@ def _delete(bucket: Any, path: str, uid: str, generation: int | None) -> Tempora
     if hold and _protect(uid, blob, hold):
         return TemporaryFileReason.HOLD
     with storage.owner_storage_write_gate(uid, bucket):
-        # The owner may be recording, so this must not take the account gate. Taking this gate checks the hold again,
-        # and `hold place` cannot run while it is taken.
-        with legal_holds.background_erase_gate(uid):
-            _unmark(uid, blob)
-            assert_no_protected_object_hold(blob)
-            if blob.temporary_hold:
-                return TemporaryFileReason.HOLD
-            legal_holds.assert_background_erase_permitted(uid)  # The request above may have used up the gate's time.
-            with legal_holds.background_erase_request(uid):
-                # `reload` set the generation, which makes this an erase. Without one the bucket only hides the file.
-                blob.delete(
-                    if_generation_match=int(blob.generation),
-                    if_metageneration_match=int(blob.metageneration),
-                    timeout=legal_holds.ERASE_RPC_SECONDS,
-                    retry=None,
-                )
+        erase_version(uid, blob)
     return None
+
+
+def erase_version(uid: str, blob: Any) -> None:
+    """Erase the version that the caller has just reloaded, or raise."""
+    # The owner may be recording, so this must not take the account gate. Taking this gate checks the hold again, and
+    # `hold place` cannot run while it is taken.
+    with legal_holds.background_erase_gate(uid):
+        _unmark(uid, blob)
+        assert_no_protected_object_hold(blob)
+        if blob.temporary_hold:
+            raise OperationalStorageHoldBlocked('object is held')
+        legal_holds.assert_background_erase_permitted(uid)  # The request above may have used up the gate's time.
+        with legal_holds.background_erase_request(uid):
+            # `reload` set the generation, which makes this an erase. Without one the bucket only hides the file.
+            blob.delete(
+                if_generation_match=int(blob.generation),
+                if_metageneration_match=int(blob.metageneration),
+                timeout=legal_holds.ERASE_RPC_SECONDS,
+                retry=None,
+            )
 
 
 def _active_hold(uid: str) -> dict[str, Any] | None:

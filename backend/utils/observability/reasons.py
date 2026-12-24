@@ -494,7 +494,7 @@ class HeldRecoverySkipOutcome(StrEnum):
 
 
 class TemporaryFileReason(StrEnum):
-    """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
+    """One attempt to protect or erase temporary audio or an import archive that did not go the normal way."""
 
     UNKNOWN = 'unknown'
     # At upload.

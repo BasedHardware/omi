@@ -206,6 +206,11 @@ TEMPORARY_FILES = Counter(
     'busy and other are retried, so one file can count more than once',
     ['reason'],
 )
+STAGING_CLEANUP_DEFERRED = Counter(
+    'omi_held_content_staging_cleanup_deferred',
+    'Cleanups of staged live fragments that stopped early and stay queued for the sweep',
+    ['reason'],
+)
 COHORT_SOURCE = Gauge('omi_held_content_cohort_source', 'Active held-content cohort source', ['source'])
 COHORT_PERCENT = Gauge('omi_held_content_cohort_percent', 'Active held-content cohort percent; 0 denies by percent')
 COHORT_REFRESH_FAILURES = Counter(
@@ -233,6 +238,7 @@ for _outcome in HeldRecoverySkipOutcome:
     RECOVERY_SKIPPED.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldRecoverySkipOutcome))
 for _outcome in TemporaryFileReason:
     TEMPORARY_FILES.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, _outcome, TemporaryFileReason))
+    STAGING_CLEANUP_DEFERRED.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, _outcome, TemporaryFileReason))
 for _outcome in PACING_OUTCOMES:
     PACING.labels(outcome=_outcome)
     PACING_AUDIO.labels(outcome=_outcome)
@@ -256,6 +262,10 @@ def _inc(counter, **labels) -> None:
 
 def record_temporary_file(reason: TemporaryFileReason) -> None:
     _inc(TEMPORARY_FILES, reason=reason_label(ReasonFamily.HELD_CONTENT, reason, TemporaryFileReason))
+
+
+def record_staging_cleanup_deferred(reason: TemporaryFileReason) -> None:
+    _inc(STAGING_CLEANUP_DEFERRED, reason=reason_label(ReasonFamily.HELD_CONTENT, reason, TemporaryFileReason))
 
 
 def record_transition_tail(outcome: str) -> None:
