@@ -117,7 +117,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		PartsEnabled:       s.parts,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
-	vendors := sessionVendors(s, registry, &gpu, logger, store)
+	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
@@ -183,11 +183,11 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 	return sampler, custody, ages, failures, nil
 }
 
-func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
+func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
-		count429 = registerRoutes(registry, gpu)
+		count429 = registerRoutes(registry, gpu, sampler)
 	}
 	vendors := make(map[session.Route]sessionVendor)
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey, count429[session.Modulate])
@@ -373,6 +373,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() { s.tick(ctx, logger, "custody_counts", time.Minute, s.custody.refresh) })
 	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })
+	if s.gpu.routes != nil {
+		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
+	}
 	group.Go(func() {
 		s.tick(ctx, logger, "privacy_refresh", time.Minute, func(ctx context.Context) error {
 			pass, cancel := context.WithTimeout(ctx, 9*time.Minute)
