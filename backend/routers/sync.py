@@ -74,7 +74,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import pipeline_ledger, record_wal_handoff
+from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -1471,6 +1471,11 @@ async def sync_local_files_v2(
             )
 
             custody_lease.stored(paths, archive_paths)
+            if archive_paths and recording_session_id and not (future_capture or estimated_capture or retained_capture):
+
+                await run_blocking(
+                    db_executor, mobile_batch_guard.mark_archived, uid, recording_session_id, supplied_conversation_id
+                )
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
             # Batch intake can discover a registered owner after the direct lookup

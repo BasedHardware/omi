@@ -212,7 +212,7 @@ def raw_live_gapped_packs_enabled() -> bool:
 
 
 def live_audio_hold_enabled() -> bool:
-    """Keep live audio in memory and retry while a deletion gate or outage refuses storage.
+    """Keep live audio in memory and retry while a deletion gate refuses storage.
 
     Off restores the previous behavior: a second refusal ends the socket and teardown tries once.
     """
