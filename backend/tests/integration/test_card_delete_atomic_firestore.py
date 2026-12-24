@@ -23,6 +23,9 @@ from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: 
     plane,
     route,
 )
+from utils import notification_dispatch
+from utils.conversations import merge_conversations
+from utils.conversations import merge_conversations_job as merge_job
 from utils.other.account_gate_app import register_account_gate_handlers
 
 pytestmark = pytest.mark.integration
@@ -62,8 +65,10 @@ def _card(cid, start, end, *rids):
 
 
 @pytest.fixture
-def cards(plane):
+def cards(monkeypatch, plane):
     """Two finished cards of one recording that is still going."""
+    # A busy test host must not spend the budget of a healthy delete.
+    monkeypatch.setattr(tombstones, 'DELETE_RETRY_SECONDS', 300.0)
     _rows(plane).document('rec').set(
         {
             'id': 'rec',
@@ -160,12 +165,12 @@ def test_lost_contention_answers_a_retry_and_the_retry_finishes(monkeypatch, car
             raise Aborted('synthetic contention')
         return commit(self)
 
-    monkeypatch.setattr(tombstones, 'DELETE_RETRY_SECONDS', 1.0)
     path = 'accept' if accepted else 'delete'
     refusals, conflicts = metrics.DELETE_COMMITS.labels(path, 'refused'), metrics.DELETE_CONFLICTS.labels(path)
     before = refusals._value.get(), conflicts._value.get()
     with monkeypatch.context() as contended:
         contended.setattr(firestore.Transaction, '_commit', lose_the_delete)
+        contended.setattr(tombstones, 'DELETE_RETRY_SECONDS', 1.0)
         started = time.monotonic()
         refused = _delete(route)
         waited = time.monotonic() - started
@@ -310,6 +315,37 @@ def test_a_card_reassigned_during_its_delete_is_cut_where_its_claim_went(monkeyp
     assert field not in _recording(cards).to_dict()
 
 
+def test_a_resumed_merge_moves_the_claim_before_it_removes_the_source(monkeypatch, cards, route):
+    """Its worker was lost after the seal, and the person deleted a source before the merge came back."""
+    _busy(monkeypatch, route)
+    _rows(cards).document('merged').set(_card('merged', 0, 60))
+    sealed = {'merge_job_id': 'job', 'transcript_corrections_moved_to': 'merged'}
+    _rows(cards).document('gone').update(sealed)
+    assert _delete(route).status_code == 204
+    _assert_blocked(cards)
+
+    job = {'uid': cards.uid, 'job_id': 'job', 'lease_epoch': 1, 'merge_target_id': 'merged', 'conversation_ids': ['gone']}
+    monkeypatch.setattr(merge_job, 'checkpoint', lambda *_: None)
+    monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', lambda *_: None)
+    monkeypatch.setattr(
+        merge_conversations, 'delete_merged_source', lambda _uid, cid, _target: _rows(cards).document(cid).delete()
+    )
+    assert merge_job.resume_source_cleanup(job)
+    row = _recording(cards).to_dict()
+    assert _claim('merged', 0, 60) in row['claims'] and row[cuts.SEND_BLOCKED] == [] and 'deleted_spans' not in row
+
+
+def test_a_merge_leaves_the_block_when_the_merged_card_is_deleted_too(monkeypatch, cards, route):
+    _busy(monkeypatch, route)
+    _rows(cards).document('merged').set(_card('merged', 0, 60))
+    assert _delete(route).status_code == 204
+    # A delete under the account gate marks the card before it removes the row.
+    cards.client.document(f'users/{cards.uid}/deleted_conversations/merged').set({'deleted_at': AT})
+    with pytest.raises(v3.Conflict, match='merge_target_unavailable'):
+        v3.transfer_claims(cards.uid, [_card('gone', 0, 60)], {'id': 'merged'}, firestore_client=cards.client)
+    _assert_blocked(cards)
+
+
 @pytest.mark.parametrize('order', ['delete, transfer', 'transfer, delete'])
 def test_a_merge_that_takes_the_claim_takes_the_block_with_it(monkeypatch, cards, route, order):
     """The merged card is live and holds the interval now. The merge erases its source row before any runner comes."""
@@ -381,6 +417,29 @@ def test_a_card_of_a_full_recording_is_accepted_and_its_cut_stays_owed(monkeypat
     _assert_cut(cards)
     assert not _rows(cards).document('gone').get().exists
     assert _delete(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+
+
+@pytest.mark.parametrize('meanwhile', ['hold', 'gone'])
+def test_what_lands_between_the_mark_and_the_accept_of_a_full_recording(monkeypatch, cards, route, meanwhile):
+    ref = _fill(monkeypatch, cards)
+    accept = tombstones.accept_deletion
+
+    def late(*args, **kwargs):
+        monkeypatch.setattr(tombstones, 'accept_deletion', accept)
+        _hold(cards) if meanwhile == 'hold' else _rows(cards).document('gone').delete()
+        return accept(*args, **kwargs)
+
+    monkeypatch.setattr(tombstones, 'accept_deletion', late)
+    register_account_gate_handlers(route.app)
+    assert _delete(route).status_code == 409, 'released apps retry it'
+    assert _mark(cards).exists and 'deleted_spans' not in _recording(cards).to_dict()
+    again = _delete(route)
+    outcome = 'held_deferred' if meanwhile == 'hold' else 'already_deleted'
+    assert (again.status_code, again.headers['X-Omi-Delete-Outcome']) == (204, outcome)
+    if meanwhile == 'hold':
+        ref.update({'transcript': ''})
+        assert 'erased' not in _drain_erasures(monkeypatch, route)
+        assert 'deleted_spans' not in _recording(cards).to_dict() and _rows(cards).document('gone').get().exists
 
 
 def test_a_full_recording_fails_a_delete_that_has_no_runner(monkeypatch, cards, route):

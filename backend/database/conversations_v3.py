@@ -3809,9 +3809,11 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
     @firestore.transactional
     def transfer(tx):
         target_row = coll.document(target['id']).get(transaction=tx).to_dict() or {}
+        target_mark = client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
+        target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
-        if not target_row or target_row.get('deleted'):
+        if not target_row or target_deleted:
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
