@@ -29,11 +29,15 @@ func TestConversationTombstoneNamesWhoCanStillNeedTheAudio(t *testing.T) {
 	marker := ConversationTombstone("id", map[string]any{
 		"sync_merged_into": "joined", "claims": []any{claim("card-b"), claim("card-a"), claim("card-b"), "odd"},
 	}, time.Now())
-	if marker["merged_into"] != "joined" || !slices.Equal(marker["claimed_by"].([]string), []string{"", "card-a", "card-b"}) {
+	cards, ok := marker["claimed_by"].([]string)
+	if marker["merged_into"] != "joined" || !ok || !slices.Equal(cards, []string{"", "card-a", "card-b"}) {
 		t.Fatalf("marker %v", marker)
 	}
-	plain := ConversationTombstone("id", map[string]any{}, time.Now())
+	plain := ConversationTombstone("id", map[string]any{"id": "id"}, time.Now())
 	if merged, said := plain["merged_into"]; !said || merged != nil || plain["claimed_by"] != nil {
 		t.Fatalf("marker %v", plain)
+	}
+	if _, said := ConversationTombstone("id", map[string]any{}, time.Now())["merged_into"]; said {
+		t.Fatal("a tombstone without a row says that nothing took the conversation in")
 	}
 }

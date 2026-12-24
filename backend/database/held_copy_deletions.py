@@ -182,8 +182,8 @@ def _too_early(client: Any, uid: str, conversations: Iterable[str], tx: Any = No
         return None
     tombstones = client.collection('users').document(uid).collection(TOMBSTONES)
     rows = [tombstones.document(name).get(transaction=tx).to_dict() or {} for name in sorted(conversations)]
-    dates = [row.get('deleted_at') for row in rows]
-    if not dates or not all(isinstance(date, datetime) for date in dates):
+    dates = [date for row in rows if isinstance(date := row.get('deleted_at'), datetime)]
+    if not dates or len(dates) < len(rows):
         return Kept.NO_DATE
     return Kept.BEFORE_CUTOFF if min(dates) < since else None
 
@@ -217,7 +217,7 @@ def _named(job: dict[str, Any]) -> set[str]:
     return {name for name in names if name}
 
 
-def _fate(tx: Any, client: Any, uid: str, conversation_id: str, *, claims: bool = True) -> tuple[Kept | None, str]:
+def _fate(tx: Any, client: Any, uid: str, conversation_id: Any, *, claims: bool = True) -> tuple[Kept | None, Any]:
     """Why the audio of a deleted conversation can still owe words, and which conversation settles that.
 
     A deleted recording can still feed another card, or live on inside the conversation it was merged into. Its row
@@ -226,6 +226,8 @@ def _fate(tx: Any, client: Any, uid: str, conversation_id: str, *, claims: bool 
     """
     user = client.collection('users').document(uid)
     for hop in range(MAX_MERGE_HOPS):
+        if not isinstance(conversation_id, str) or not conversation_id or '/' in conversation_id:
+            break  # Broken data proves nothing, and must not stop a purge.
         snapshot = (
             user.collection('conversations')
             .document(conversation_id)
@@ -234,8 +236,12 @@ def _fate(tx: Any, client: Any, uid: str, conversation_id: str, *, claims: bool 
         row = snapshot.to_dict() or {}
         tombstone = user.collection(TOMBSTONES).document(conversation_id).get(transaction=tx)
         marker = tombstone.to_dict() or {}
-        cards = [claim.get('conversation_id') for claim in row.get('claims') or []] or marker.get('claimed_by') or []
-        if claims and any(not card or _fate(tx, client, uid, card, claims=False)[0] for card in set(cards)):
+        claimed = row.get('claims')
+        listed: list[Any] = claimed if isinstance(claimed, list) else []
+        cards: list[Any] = [claim.get('conversation_id') if isinstance(claim, dict) else None for claim in listed]
+        if claims and any(
+            _fate(tx, client, uid, card, claims=False)[0] for card in cards or marker.get('claimed_by') or []
+        ):
             return Kept.CLAIMED, conversation_id
         # The Go merge worker names the field as the row does.
         merged_into = row.get('sync_merged_into') or marker.get('merged_into') or marker.get('sync_merged_into')
@@ -244,7 +250,7 @@ def _fate(tx: Any, client: Any, uid: str, conversation_id: str, *, claims: bool 
             # The chain must end at something its owner deleted. A break proves nothing.
             return Kept.MERGED if hop else Kept.SHARED, conversation_id
         if not merged_into:
-            # An older tombstone does not say whether its row was merged.
+            # This tombstone does not say whether its row was merged.
             return None if snapshot.exists or 'merged_into' in marker else Kept.UNKNOWN, conversation_id
         conversation_id = merged_into
     return Kept.MERGED, conversation_id
@@ -285,8 +291,9 @@ def _needed(
     """Why this upload's copy must stay, or None when no living conversation can still need it. Reads only."""
     parts = _parts(tx, client, namespace, intake.get('segment_ids') or [])
     named = set().union(*parts)
-    ledger = sync_content_reference(client, uid, str(intake.get('content_id') or '-')).get(transaction=tx).to_dict()
-    result = ledger.get('result') if (ledger or {}).get('status') == 'completed' else None
+    content_ref = sync_content_reference(client, uid, str(intake.get('content_id') or '-'))
+    ledger = content_ref.get(transaction=tx).to_dict() or {}
+    result: Any = ledger.get('result') if ledger.get('status') == 'completed' else None
     if is_valid_completed_sync_content_result(result) and not result.get('no_recoverable_speech_segments'):
         # Transcribed: the words no longer depend on the copy.
         return _too_early(client, uid, named & gone or gone, tx)
@@ -317,8 +324,8 @@ def _settle_holds(
     if any(map(_kept_on_purpose, rows.values())):
         return Kept.RETAINED, rows
     # The upload may have lost the part that this was found for.
-    earlier = {row.get(KEPT) for row in rows.values()} & set(OWED_WORDS)
-    return (Kept(min(earlier)) if earlier else needed()), rows
+    earlier = [why for why in OWED_WORDS if any(row.get(KEPT) == why for row in rows.values())]
+    return (earlier[0] if earlier else needed()), rows
 
 
 def erase_intake(
@@ -383,8 +390,14 @@ def release_transcribed(
             parts = intake.get('segment_ids') or []
             others = [part for part in parts if part not in purged]
             lost = [part for part in parts if part in purged]
-            deleted = set().union(*_parts(tx, client, namespace, lost)) & set(gone)
+            names = set().union(*_parts(tx, client, namespace, lost))
+            deleted = names & set(gone)
             if not _have_words(tx, client, namespace, lost):
+                rows = client.collection('users').document(uid).collection('conversations')
+                if any(
+                    rows.document(name).get(field_paths=['deleted'], transaction=tx).exists for name in names - deleted
+                ):
+                    return Kept.CLAIMED
                 if used := next((why for name in sorted(deleted) if (why := _fate(tx, client, uid, name)[0])), None):
                     return used
             if not others or not _have_words(tx, client, namespace, others):

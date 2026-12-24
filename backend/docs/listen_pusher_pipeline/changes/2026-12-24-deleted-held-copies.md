@@ -15,8 +15,9 @@ A copy stays when a living conversation can still need it: another part waits fo
 recognition could not read or is under recovery, a card claims the recording, or the recording was merged. Its hold row
 says why (`held_copy_kept`). The conversation's row is gone before its purge runs, so every tombstone, in Python and in
 Go, now names the conversation that took it in (`merged_into`, null for none) and the cards that claimed it
-(`claimed_by`). A tombstone without `merged_into` is from an older worker and proves nothing, so that copy stays. A
-merge is not a deletion: the end of the merge chain gives the date.
+(`claimed_by`). A tombstone without `merged_into` proves nothing, so that copy stays: an older worker wrote it, or the
+row was already gone, as when a second phone deletes a card that a manual merge removed. A merge is not a deletion: the
+end of the merge chain gives the date.
 
 Copies that no delete touched keep their place in the slow rotation. Every erase rechecks the legal hold and takes the
 background gate from [the earlier change](2026-12-24-background-erase-gate.md), so live audio stays open.

@@ -81,10 +81,11 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
         'created_at': row.get('created_at'),
         'started_at': row.get('started_at'),
         # The row goes first. Its audio may still owe words to the conversation that took it in, or to a card.
-        # ``None`` says that nothing took it in. A tombstone without the field does not say.
-        'merged_into': row.get('sync_merged_into'),
+        # ``None`` says that nothing took it in. Without a row nobody can say: a manual merge removes its sources
+        # and leaves no tombstone, and a second phone can still delete one of them.
+        **({'merged_into': row.get('sync_merged_into')} if row else {}),
     }
-    if claims := row.get('claims'):
+    if isinstance(claims := row.get('claims'), list) and claims:
         marker['claimed_by'] = sorted(
             {str(c.get('conversation_id') or '') if isinstance(c, dict) else '' for c in claims}
         )

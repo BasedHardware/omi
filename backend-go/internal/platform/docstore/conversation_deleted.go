@@ -9,15 +9,22 @@ import (
 // to rule out a deleted recording when an upload lost its original binding.
 func ConversationTombstone(id string, row map[string]any, now time.Time) map[string]any {
 	marker := map[string]any{"conversation_id": id, "deleted_at": now,
-		"created_at": row["created_at"], "started_at": row["started_at"],
+		"created_at": row["created_at"], "started_at": row["started_at"]}
+	if len(row) > 0 {
 		// The row goes first. A held source copy may still owe words to the conversation that took
-		// it in, or to a card (held_copy_deletions.py). Nil says that nothing took it in.
-		"merged_into": row["sync_merged_into"]}
+		// it in, or to a card (held_copy_deletions.py). Nil says that nothing took it in, and
+		// without a row nobody can say.
+		marker["merged_into"] = row["sync_merged_into"]
+	}
 	if claims, ok := row["claims"].([]any); ok && len(claims) > 0 {
 		cards := []string{}
 		for _, claim := range claims {
-			fields, _ := claim.(map[string]any)
-			card, _ := fields["conversation_id"].(string)
+			card := "" // An unreadable claim names no card, and the copy stays.
+			if fields, ok := claim.(map[string]any); ok {
+				if id, ok := fields["conversation_id"].(string); ok {
+					card = id
+				}
+			}
 			cards = append(cards, card)
 		}
 		slices.Sort(cards)

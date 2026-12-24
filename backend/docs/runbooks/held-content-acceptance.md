@@ -124,9 +124,9 @@ stored; read it from the newest `cap-hold-durable-redrive` worker. `omi_held_con
 counts `erased`, `failed` (retried) and `held` (legal hold). `omi_held_content_copy_kept_total{reason,change}` counts
 copies that stay: `marked` minus `cleared` is how many wait now. `shared`, `claimed`, `merged`, `coalesced` and
 `retained` mean that a living conversation can still need the audio. `before_cutoff` and `no_date` wait for
-`HELD_COPY_DELETIONS_SINCE`. `unknown` stays for good: an older worker wrote the deletion and did not say whether the
-recording was merged. `go_outdated` waits for a Go worker that sends `released`; it must fall to 0 after that
-worker is live.
+`HELD_COPY_DELETIONS_SINCE`. `unknown` stays for good: the deletion does not say whether the recording was
+merged, because an older worker wrote it or the row was already gone. `go_outdated` waits for a Go worker that sends
+`released`; it must fall to 0 after that worker is live.
 
 `omi_processing_backlog_choice_total{source,outcome}` counts owner choices:
 `source="manual"` is each `POST /v1/users/processing-backlog/process` (including

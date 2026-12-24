@@ -79,6 +79,8 @@ def deleted(date, **fields):
         ({'released': True, 'released_by': ['recording']}, True, 'claimed'),
         ({'released': True, 'released_by': ['recording-of-a-joined-card']}, True, 'claimed'),
         ({'released': True, 'released_by': ['recording-of-gone-cards']}, True, None),
+        ({'released': True, 'released_by': ['broken-claim']}, True, 'claimed'),
+        ({'released': True, 'released_by': ['broken-merge']}, True, 'merged'),
     ],
 )
 def test_a_go_copy_goes_only_when_no_living_conversation_needs_it(monkeypatch, receipt, lifted, why):
@@ -96,6 +98,8 @@ def test_a_go_copy_goes_only_when_no_living_conversation_needs_it(monkeypatch, r
             'joined-and-gone': deleted(LIMIT - timedelta(days=1), merged_into='new'),
             'recording-of-a-joined-card': deleted(LIMIT, claimed_by=['joined']),
             'recording-of-gone-cards': deleted(LIMIT, claimed_by=['new', 'old']),
+            'broken-claim': deleted(LIMIT, claimed_by=['a/b']),
+            'broken-merge': deleted(LIMIT, merged_into=7),
         },
     )
     assert held_copy_deletions.go_copy_kept(owner, 'u', receipt) == why
@@ -106,8 +110,9 @@ def test_a_tombstone_names_who_can_still_need_the_audio():
     row = {'sync_merged_into': 'joined', 'claims': [*claims, 'odd']}
     marker = conversation_tombstones.deletion_metadata('recording', row, LIMIT)
     assert (marker['merged_into'], marker['claimed_by']) == ('joined', ['', 'card-a', 'card-b'])
-    plain = conversation_tombstones._tombstone_payload('plain', {})
+    plain = conversation_tombstones._tombstone_payload('plain', {'id': 'plain'})
     assert plain['merged_into'] is None and not {'claimed_by', 'claims'} & set(plain)
+    assert 'merged_into' not in conversation_tombstones._tombstone_payload('no-row', {})
 
 
 def go_receipt(**fields):

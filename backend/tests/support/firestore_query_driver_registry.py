@@ -219,7 +219,7 @@ BODY_DIGEST = {
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.held_copy_deletions.erase_intake': '46877f84e6ebc96e255149b9a7fc9a2e566a3939d6cd23652a0f4acace8c990c',
-    'database.held_copy_deletions.release_transcribed': '0d8f28824ce5bb6ac6a85306a3cae364a10d83e96376ba7d194260e269b3fe68',
+    'database.held_copy_deletions.release_transcribed': 'f87dfb880292b28345ad765e3da8eaa70b2ebfaa2249dd2b63668c2d1641588d',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages

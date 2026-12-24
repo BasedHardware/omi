@@ -33,6 +33,7 @@ from database import (
     cap_hold_redrive as redrive_store,
     conversation_batch_purge_jobs as purge_jobs,
     conversation_tombstones,
+    go_conversation_purge,
     held_copy_deletions,
     legal_holds,
 )
@@ -443,6 +444,19 @@ def shared_upload_whose_deleted_part_feeds_another_card(owner):
     assert owner.kept_reason() == 'claimed', owner.kept_reason()
 
 
+def shared_upload_whose_deleted_part_also_names_a_live_conversation(owner):
+    for name in ('gone', 'live', 'other'):
+        owner.conversation(name)
+    owner.python_upload('bp_two', ['gone', 'other'])
+    owner.client.collection(f'{NS}_jobs').document('bp_two-0').update({'conversation_ids': ['gone', 'live']})
+    owner.transcribed('bp_two-1')
+    path = owner.held('h', job='bp_two')
+    owner.delete('gone')
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'claimed', owner.kept_reason()
+
+
 def shared_upload_that_lost_its_needed_part_first(owner):
     """The upload forgets a part once it is purged. The copy still remembers why it stays."""
     owner.conversation('donor', deleted=True, sync_merged_into='joined')
@@ -581,6 +595,32 @@ def source_that_a_merge_removed(owner):
     owner.sweep(slow_pass_arrived=True)
     owner.assert_kept(path)
     assert owner.kept_reason() == 'merged', owner.kept_reason()
+
+
+def source_of_a_manual_merge_deleted_on_a_second_phone(owner):
+    """The merge removes the source with no tombstone. A phone that still shows it then deletes an empty row."""
+    owner.conversation('joined', external_data={'merge_metadata': {'source_conversation_ids': ['gone', 'two']}})
+    owner.conversation('gone')
+    owner.python_upload('bp_one', ['gone'])
+    path = owner.held('h', job='bp_one')
+    source = owner.user.collection('conversations').document('gone')
+    go_conversation_purge.delete_document(owner.client, source, owner.uid, 'gone', 'joined')
+    assert not source.get().exists and not conversation_tombstones.is_deleted(owner.uid, 'gone')
+    owner.delete('gone')
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'unknown', owner.kept_reason()
+
+
+def broken_merge_data_does_not_stop_the_purge(owner):
+    for index, row in enumerate(({'claims': True}, {'claims': [{'conversation_id': 'a/b'}]}, {'sync_merged_into': 7})):
+        name = f'gone-{index}'
+        owner.conversation(name, **row)
+        owner.python_upload(f'bp_{index}', [name])
+        owner.held(name, job=f'bp_{index}')
+        owner.delete(name)
+    reasons = [owner.kept_reason(f'gone-{index}') for index in range(3)]
+    assert reasons == [None, 'claimed', 'merged'], reasons
 
 
 def source_of_a_deleted_conversation(owner):
@@ -918,11 +958,14 @@ CASES = (
     shared_upload_whose_other_part_was_merged,
     upload_purged_together_with_a_merged_conversation,
     shared_upload_joined_with_others,
+    shared_upload_whose_deleted_part_also_names_a_live_conversation,
     shared_upload_whose_live_part_has_no_words,
     shared_upload_whose_live_part_is_recovered,
     go_copy_whose_live_part_has_no_words,
     go_copies_that_no_delete_touched,
     source_that_a_merge_removed,
+    source_of_a_manual_merge_deleted_on_a_second_phone,
+    broken_merge_data_does_not_stop_the_purge,
     source_of_a_deleted_conversation,
     unreadable_receipt_stays_owed_after_the_last_pass,
     failure_on_an_earlier_page_is_retried,
