@@ -60,8 +60,8 @@ the workflow wall. Two parallel jobs, `Dart Tests (Pacific/Kiritimati)` and
 `Dart Tests (Pacific/Pago_Pago)`, each run one far-timezone pass
 (`TZ=Pacific/Kiritimati bash app/test.sh` and
 `TZ=Pacific/Pago_Pago bash app/test.sh`) under their own 60-minute ceiling.
-They run on the daily schedule, nightly and manual runs, not on pull requests
-or main pushes. These jobs do not change `journeys-hermetic` behavior.
+They run on the daily schedule, nightly and manual runs, not on pull requests,
+main pushes or `release/ota-*` phone patch rehearsals. These jobs do not change `journeys-hermetic` behavior.
 
 ## Receipts
 

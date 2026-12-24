@@ -35,16 +35,20 @@ func UploadUnit(p Ports, intake UploadIntake, byokHeaders []string) (apix.Unit, 
 	// One live decode/encryption working set per pod, including generation verification.
 	processing := make(chan struct{}, 1)
 	for i, route := range u.Routes {
+		if route.Policy.StreamUpload {
+			u.Routes[i].Refused = p.settle
+		}
 		u.Routes[i].Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
 			func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
 				for _, key := range byokHeaders {
 					if len(in.HeaderValues(key)) > 0 {
-						return workerError(ErrUnavailable), nil
+						return p.settleProbe(in, workerError(ErrUnavailable)), nil
 					}
 				}
 				switch {
 				case route.Method == probeMethod:
-					return p.uploadProbe(ctx, c, in, intake)
+					o, err := p.uploadProbe(ctx, c, in, intake)
+					return p.settleProbe(in, o), err
 				case route.Pattern == local:
 					return p.processUpload(ctx, c, in, intake, processing)
 				default:

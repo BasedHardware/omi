@@ -50,6 +50,7 @@ from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.privacy_check_metrics import STATUS_SKIP
+from utils.batch_pipeline.artifact_reads import status_read_budget
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -318,7 +319,11 @@ def _only_deleted_total(tx, uid: str, content_id: str) -> int | None:
 def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict | None:
     if job_id.startswith(wal_receipts.JOB_PREFIX):
         authority_store = getattr(store, 'store', store)
-        return wal_receipts.read_status(authority_store.client, authority_store.namespace, uid, job_id, poll=poll)
+        budget = status_read_budget.get()
+        read_only = partial(authority_store.run_read_only, deadline=budget.deadline) if budget is not None else None
+        return wal_receipts.read_status(
+            authority_store.client, authority_store.namespace, uid, job_id, poll=poll, read_only=read_only
+        )
     from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE
     from utils.batch_pipeline.upload_coalescing import member_status
 
@@ -587,8 +592,7 @@ async def _probe_upload_allowance(
 ) -> allowance_hold.IntakeRefusal | None:
     """Recognize the funded gate's monthly refusal using a verified usage total."""
     if not (
-        not cloud_admission_enabled()
-        and policy.stt_route == 'parakeet'
+        policy.stt_route == 'parakeet'
         and policy.provider_reason != 'byok'
         and lane in {'fresh', 'backfill'}
         and any(item.requires_compute_admission and item.segment_id not in source_aliases for item in items)
@@ -600,7 +604,7 @@ async def _probe_upload_allowance(
     deadline = time.monotonic() + INTAKE_PROBE_SECONDS
 
     def probe():
-        if time.monotonic() >= deadline or not allowance_hold.intake_enabled():
+        if time.monotonic() >= deadline or not allowance_hold.intake_enabled() or cloud_admission_enabled(uid):
             return None
         from utils import funded_processing
         from utils.stt_cap_dispatch import funded_allowance

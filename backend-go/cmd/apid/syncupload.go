@@ -8,9 +8,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
@@ -109,6 +111,11 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	if os.Getenv("GO_BATCH_ROUTE_METRICS_ENABLED") == "true" && b.metrics != nil {
 		store.RegisterRouteEvents(b.metrics)
 	}
+	if b.metrics != nil {
+		if registerErr := store.RegisterAudioEvents(b.metrics); registerErr != nil {
+			return nil, synchttp.Ports{}, errors.New("could not register session audio counters")
+		}
+	}
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
@@ -145,11 +152,42 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 	if err = uploadLimits(intake); err != nil {
 		return nil, synchttp.Ports{}, err
 	}
+	marked, err := b.retryMarks()
+	if err != nil {
+		return nil, synchttp.Ports{}, err
+	}
 	metadata := synchttp.Fenced[*docstore.Tx]{Ops: syncstore.New[*docstore.Tx](docstore.Doc),
 		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
 		}}
-	return intake, synchttp.Ports{OrdinaryOnly: intake.OrdinaryOnly, RecordLog: func(line string) { slog.Info(line) }, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
+	return intake, synchttp.Ports{OrdinaryOnly: intake.OrdinaryOnly, RecordLog: func(line string) { slog.Info(line) }, RetryMarked: marked, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
+}
+
+// retryMarks mirrors Python's counter of upload 503s by whether released phones keep
+// retrying them. Builds come from a request header, so distinct ones are bounded as there.
+func (b *batch) retryMarks() (func(method, outcome, client, reason string), error) {
+	if b.metrics == nil {
+		return func(_, _, _, _ string) {}, nil
+	}
+	marks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_sync_upload_retry_mark_total",
+		Help: "Temporary upload refusals by whether released phones keep retrying them after 72 hours (SCA-10562)"},
+		[]string{"method", "outcome", "client", "reason"})
+	if err := b.metrics.Register(marks); err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	return func(method, outcome, client, reason string) {
+		mu.Lock()
+		if !seen[client] && len(seen) >= 128 {
+			platform, _, _ := strings.Cut(client, "_")
+			client = platform + "_unknown"
+		} else {
+			seen[client] = true
+		}
+		mu.Unlock()
+		marks.WithLabelValues(method, outcome, client, reason).Inc()
+	}, nil
 }
 
 func uploadLimits(s *syncintake.Store) error {

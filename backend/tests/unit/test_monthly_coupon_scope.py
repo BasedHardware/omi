@@ -298,3 +298,14 @@ def test_no_stripe_write_if_subscription_lock_unavailable(case, subscription_loc
     case.schedule.assert_not_called()
     case.claim.assert_not_called()
     case.deactivate.assert_not_called()
+
+
+@pytest.mark.parametrize('path', [CHANGE, REDEEM])
+def test_prepaid_account_lock_blocks_plan_and_promotion_before_subscription_write(case, monkeypatch, path):
+    monkeypatch.setattr(payment.subscription_mutation, 'trial_overlap_enabled', lambda uid: True)
+    with payment.subscription_mutation.claim_lock('fixture'):
+        response = case.client.post(path, json={'price_id': YEAR} if path == CHANGE else {'code': 'TEST'})
+    assert response.status_code == 503
+    case.modify.assert_not_called()
+    case.schedule.assert_not_called()
+    case.claim.assert_not_called()

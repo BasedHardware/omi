@@ -606,6 +606,86 @@ def test_final_receipt_requires_the_canary_qualified_config_and_ready_shared_dep
     )
 
 
+def test_final_receipt_compares_rendered_config_keys_and_preserves_out_of_band_keys(
+    verifier: SimpleNamespace,
+) -> None:
+    rendered_key = "BATCH_FINAL_PASS_ENABLED"
+    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    keys = verifier.workflow_rendered_config_map_keys()
+    assert rendered_key in keys and out_of_band not in keys
+    prior_fp = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "false", out_of_band: "true"}}, rendered_keys=keys
+    )
+    canary_fp = verifier.config_map_projection_fingerprints({"data": {rendered_key: "true"}}, rendered_keys=keys)
+    final_fp = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "true", out_of_band: "true"}}, rendered_keys=keys
+    )
+    canary = _canary_deployment_receipt(SOURCE_SHA)
+    canary.update(
+        config_sha256=canary_fp["config_sha256"],
+        rendered_config_sha256=canary_fp["rendered_config_sha256"],
+        preserved_config_sha256=canary_fp["preserved_config_sha256"],
+    )
+    final = _final_deployment_receipt(SOURCE_SHA, config_sha256=final_fp["config_sha256"])
+    final.update(
+        rendered_config_sha256=final_fp["rendered_config_sha256"],
+        preserved_config_sha256=final_fp["preserved_config_sha256"],
+    )
+    preroll = {
+        "prior_rendered_config_sha256": prior_fp["rendered_config_sha256"],
+        "prior_preserved_config_sha256": prior_fp["preserved_config_sha256"],
+    }
+    options = dict(
+        source_sha=SOURCE_SHA,
+        digest=DIGEST,
+        repository="gcr.io/based-hardware/pusher",
+        run_id=CANARY_RUN_ID,
+    )
+    assert verifier._validate_final_deployment(final, canary, preroll_receipt=preroll, **options) == []
+
+    drifted_rendered = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "false", out_of_band: "true"}}, rendered_keys=keys
+    )
+    rendered_errors = verifier._validate_final_deployment(
+        {**final, "rendered_config_sha256": drifted_rendered["rendered_config_sha256"]},
+        canary,
+        preroll_receipt=preroll,
+        **options,
+    )
+    assert any("canary-qualified ConfigMap" in error for error in rendered_errors)
+
+    changed_preserved = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "true", out_of_band: "false"}}, rendered_keys=keys
+    )
+    preserved_errors = verifier._validate_final_deployment(
+        {**final, "preserved_config_sha256": changed_preserved["preserved_config_sha256"]},
+        canary,
+        preroll_receipt=preroll,
+        **options,
+    )
+    assert any("preserved non-rendered keys" in error for error in preserved_errors)
+
+    legacy_preroll = {"prior_config_sha256": final["config_sha256"]}
+    assert verifier._validate_final_deployment(final, canary, preroll_receipt=legacy_preroll, **options) == []
+    changed_legacy_preroll = {"prior_config_sha256": prior_fp["config_sha256"]}
+    legacy_errors = verifier._validate_final_deployment(
+        final, canary, preroll_receipt=changed_legacy_preroll, **options
+    )
+    assert any("preserved keys require the pre-roll receipt digest" in error for error in legacy_errors)
+    assert (
+        verifier._validate_final_deployment(
+            final,
+            canary,
+            preroll_receipt=changed_legacy_preroll,
+            forward_config_sha256=str(final["config_sha256"]),
+            **options,
+        )
+        == []
+    )
+    missing_errors = verifier._validate_final_deployment(final, canary, preroll_receipt={}, **options)
+    assert any("preserved keys require the pre-roll receipt digest" in error for error in missing_errors)
+
+
 @pytest.mark.parametrize(
     ("target", "key", "value", "expected"),
     [

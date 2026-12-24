@@ -159,7 +159,7 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
-	s.observeAdmissions(out.routes, err)
+	s.observeAdmissions(out, err)
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -220,6 +220,7 @@ type admittedUpload struct {
 	inserted bool
 	silent   int
 	routes   []session.Route
+	audioSeconds
 }
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
@@ -245,30 +246,35 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
-	out, err := insertUpload(ctx, tx, uid, handle, chunks, details, plan)
-	if err == nil && s.SecondTranscriber && details.Kind == session.ExternalUpload {
-		err = s.reopenFailed(ctx, tx, chunks, &out)
-	}
-	return out, err
+	return s.insertUpload(ctx, tx, uid, handle, chunks, details, plan)
 }
 
-func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		if err == nil && !fresh {
+			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
+		}
 		if err != nil {
 			return out, err
 		}
 		out.chunks = append(out.chunks, row)
-		out.inserted = out.inserted || fresh
+		out.inserted = out.add(row, fresh) || out.inserted
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
 			out.routes = append(out.routes, row.Route)
 		}
 		if fresh && row.State == session.Silent {
 			out.silent++
+		}
+	}
+	// Before the allowance decision, which gives back what failed chunks reserved.
+	if s.SecondTranscriber && details.Kind == session.ExternalUpload {
+		if err := s.reopenFailed(ctx, tx, chunks, &out); err != nil {
+			return out, err
 		}
 	}
 	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {

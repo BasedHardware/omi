@@ -6,10 +6,12 @@ import json
 import re
 import runpy
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "backend" / "scripts" / "verify_pusher_cohost_env_diff.py"
@@ -394,3 +396,40 @@ def test_cohost_cannot_reopen_late_erasure(gate: SimpleNamespace, chart_fixture:
     errors = gate.validate_preflight(chart_fixture)
 
     assert any("unexplained literal value diff for shared env FIRESTORE_READ_LEVERS" in error for error in errors)
+
+
+@pytest.mark.parametrize('chart', ['pusher', 'backend-listen'])
+def test_rendered_production_charts_use_the_retention_contract_speech_profile_bucket(chart: str) -> None:
+    helm = shutil.which('helm')
+    if helm is None:
+        pytest.skip('Helm unavailable; render check runs on the packaging host')
+    backend = REPO_ROOT / 'backend'
+    contract = json.loads((backend / 'deploy/storage-lifecycle/retention_contract.json').read_text())
+    (expected,) = [
+        name for name, bucket in contract['buckets'].items() if bucket.get('env') == 'BUCKET_SPEECH_PROFILES'
+    ]
+    values = backend / 'charts' / chart / f"prod_omi_{chart.replace('-', '_')}_values.yaml"
+    result = subprocess.run(
+        [
+            helm,
+            'template',
+            f'prod-omi-{chart}',
+            str(backend / 'charts' / chart),
+            '-f',
+            str(values),
+            '--set-string',
+            'image.tag=bucket-contract-test',
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    buckets = {
+        entry.get('value')
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc and doc['kind'] == 'Deployment'
+        for container in doc['spec']['template']['spec']['containers']
+        for entry in container.get('env') or []
+        if entry['name'] == 'BUCKET_SPEECH_PROFILES'
+    }
+    assert buckets == {expected}
