@@ -45,6 +45,8 @@ func TestRegionalReservationSurvivesRollbackAndPinsPublishedGenerations(t *testi
 	store.failManifest = true
 	if _, err := w.Commit(ctx, "fixture-0", true, sealed); !errors.Is(err, ErrStorage) {
 		t.Fatalf("failed manifest: %v", err)
+	} else if failure, ok := errors.AsType[*CommitError](err); !ok || !failure.Regional || failure.Stored {
+		t.Fatalf("missing regional failure attribution: %v", err)
 	}
 	row, err := ref.Get(ctx)
 	if err != nil || row.Data()["bucket"] != "regional" || row.Data()["published_for"] != nil || row.Data()["receipt"] != nil {
@@ -86,6 +88,8 @@ func TestRegionalReservationSurvivesRollbackAndPinsPublishedGenerations(t *testi
 	}
 	if _, err := w.Commit(ctx, "fixture-0", true, sealed); !errors.Is(err, ErrStorage) {
 		t.Fatalf("missing pinned manifest: %v", err)
+	} else if failure, ok := errors.AsType[*CommitError](err); !ok || !failure.Regional || !failure.Stored {
+		t.Fatalf("published receipt not attributed: %v", err)
 	}
 	if _, err := w.Commit(ctx, "fixture-0", false, sealed); !errors.Is(err, ErrCollision) {
 		t.Fatalf("changed protection: %v", err)
@@ -118,15 +122,15 @@ func TestRegionalFramesRequireConsistentGap(t *testing.T) {
 	t.Parallel()
 	win := window(t, "conv-1").Window()
 	win.Frames[1].Start++
-	if validTimeline(win) {
-		t.Fatal("accepted unmarked gap")
+	if valid, overlap := validTimeline(win); valid || overlap {
+		t.Fatal("misclassified unmarked gap")
 	}
 	win.Frames[1].GapBefore = true
-	if !validTimeline(win) {
+	if valid, _ := validTimeline(win); !valid {
 		t.Fatal("refused marked gap")
 	}
 	win.Frames[1].Start -= 2
-	if validTimeline(win) {
-		t.Fatal("accepted overlap")
+	if valid, overlap := validTimeline(win); valid || !overlap {
+		t.Fatal("misclassified overlap")
 	}
 }
