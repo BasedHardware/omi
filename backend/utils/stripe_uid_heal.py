@@ -1,6 +1,6 @@
 """Find a paying owner's subscription on a second Stripe customer (#27876).
 
-The webhook and the app-open heal list active subscriptions on the stored Stripe customer only. An owner
+App-open healing lists active subscriptions on the stored Stripe customer first. An owner
 who pays on another customer (a second checkout created one) then stays on Basic until that subscription
 sends its next event, which for an annual plan can be months away. The heal falls back to a Stripe search
 on metadata.uid, at most once per owner per day, so Stripe's search rate limit is never the bound. The
@@ -9,7 +9,7 @@ BILLING_UID_SUBSCRIPTION_HEAL=false turns the fallback off.
 """
 
 import logging
-from typing import Any
+from typing import Any, Iterator
 
 import stripe
 
@@ -47,7 +47,7 @@ def claim(uid: str) -> bool:
 
 
 LIVE_STATUSES = ('active', 'trialing')
-# Creator-app purchases share metadata.uid; one page covers an owner with many of them.
+# Creator purchases share metadata.uid and can fill an entire search page.
 SEARCH_LIMIT = 100
 
 
@@ -58,10 +58,44 @@ def query(uid: str) -> str:
 
 
 def search_active(uid: str) -> list[Any]:
-    """Active or trialing Omi plan subscriptions naming this owner, on any customer (Stripe IO; raises)."""
-    found = stripe_read(stripe.Subscription.search, 'subscriptions', 'search', query=query(uid), limit=SEARCH_LIMIT)
-    return [
-        sub
-        for sub in found.data
-        if sub.get('status') in LIVE_STATUSES and not (sub.get('metadata') or {}).get('app_id')
-    ]
+    """Filter marketplace and terminal hits. Charge every page to the caller's read budget."""
+    result = []
+    params: dict[str, Any] = {'query': query(uid), 'limit': SEARCH_LIMIT}
+    seen = set()
+    while True:
+        page = stripe_read(stripe.Subscription.search, 'subscriptions', 'search', **params)
+        result.extend(
+            sub
+            for sub in page.data
+            if sub.get('status') in LIVE_STATUSES and not (sub.get('metadata') or {}).get('app_id')
+        )
+        if not getattr(page, 'has_more', False):
+            return result
+        token = getattr(page, 'next_page', None)
+        if not isinstance(token, str) or not token or token in seen:
+            raise stripe.APIConnectionError('Unusable subscription search cursor')
+        seen.add(token)
+        params['page'] = token
+
+
+def verified_candidates(uid: str, old_id: str | None = None) -> Iterator[Any]:
+    """Search may return canceled or transferred subscriptions. Verify again by ID."""
+    for hit in search_active(uid):
+        sid = hit.get('id')
+        if not sid or sid == old_id or not hit.get('customer') or (hit.get('metadata') or {}).get('uid') != uid:
+            continue
+        try:
+            live = stripe_read(stripe.Subscription.retrieve, 'subscriptions', 'retrieve', sid)
+        except stripe.InvalidRequestError as exc:
+            if exc.code == 'resource_missing':
+                continue
+            raise
+        metadata = live.get('metadata') or {}
+        if (
+            live.get('id') == sid
+            and live.get('customer') == hit.get('customer')
+            and live.get('status') in LIVE_STATUSES
+            and metadata.get('uid') == uid
+            and not metadata.get('app_id')
+        ):
+            yield live

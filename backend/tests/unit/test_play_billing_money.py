@@ -286,6 +286,9 @@ def webhook(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.row)
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.row)
     monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state.row, {})
+    )
+    monkeypatch.setattr(
         payment.users_db, 'update_user_subscription', lambda uid, data, **kwargs: state.writes.append(data)
     )
     monkeypatch.setattr(payment.play_stripe_guard.play_subscriptions_db, 'get_user_pointer', lambda uid: 'a' * 64)

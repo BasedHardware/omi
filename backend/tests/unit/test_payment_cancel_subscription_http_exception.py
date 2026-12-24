@@ -221,6 +221,7 @@ def test_replacement_during_stripe_confirmation_surfaces_conflict(cancellation):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('live_cancelled', [True, False])
 async def test_renewal_webhook_uses_live_stripe_state_and_local_revision(monkeypatch, live_cancelled):
+    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription_and_fields', Mock(return_value=(None, {})))
     monkeypatch.setattr(payment, 'record_subscription_event', Mock())
     monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', AsyncMock(return_value=False))
     monkeypatch.setattr(payment, '_cancel_grace_window_open', Mock(return_value=False))
