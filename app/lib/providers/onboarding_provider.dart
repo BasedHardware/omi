@@ -275,7 +275,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       surface: ProductSurface.onboarding,
     );
     try {
-      var isAllowed = await NotificationService.instance.requestNotificationPermissions();
+      var isAllowed = await NotificationService.instance.requestNotificationPermissions(onboarding: true);
       updateNotificationPermission(isAllowed);
       final status = await Permission.notification.status;
       _recordOnboardingPermission(
