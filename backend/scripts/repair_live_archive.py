@@ -112,7 +112,7 @@ def new_voices(words, heard, token):
         dict(
             w,
             id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi/live-archive-repair/{token}/{i}')),
-            speaker=f"SPEAKER_{voices[w['speaker']]:02d}",
+            speaker='SPEAKER_' + str(voices[w['speaker']]).zfill(2),
             speaker_id=voices[w['speaker']],
             speaker_id_scope=f'live-archive-repair:{token}',
         )
