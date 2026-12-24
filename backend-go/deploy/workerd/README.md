@@ -45,9 +45,16 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days by January 5 at 14:00 UTC after checking for dependent
-inputs older than seven days. Seven days remains valid throughout. The
-exception ends January 6 at 00:00 UTC and does not itself modify GCS.
+Restore seven days between January 5 at 18:00 UTC and January 6 at 00:00 UTC, from
+SCA-10711 only, once no pending or reserved chunk's stored copy is older than 6 days
+20 hours. Until 14:00 UTC a release still reopens older copies, and it can take two
+hours to make them claimable. If the count is not zero, extend the window first. Seven
+days remains valid throughout. The exception ends January 6 at 00:00 UTC and does not
+itself modify GCS.
+`expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
+January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
+deletes expired audio a paying owner could still get back, so deploy the earlier date in
+`expiredFence` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
 
 **Do not restore seven days until the Go audio backfill has finished.** Until

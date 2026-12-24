@@ -156,6 +156,14 @@ class StrictFirestoreDocument:
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
                 ['subscription', 'stripe_checkout_state'],
+                ['subscription', 'paid_since', 'first_week_trialing', 'first_week_pending_paid_start'],
+                [
+                    'subscription',
+                    'stripe_checkout_state',
+                    'paid_since',
+                    'first_week_trialing',
+                    'first_week_pending_paid_start',
+                ],
                 [
                     'record_background_stt_exposed',
                     'record_background_stt_late',
