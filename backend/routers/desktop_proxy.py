@@ -133,6 +133,13 @@ class RoutingFailure(Exception):
         self.phase = phase
 
 
+class _PlanUnavailable(HTTPException):
+    """The account's plan could not be read, so nothing was sent."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=503, detail='plan authorization is temporarily unavailable')
+
+
 class _GeminiRateLimitExceeded(HTTPException):
     """Rate-limit response with explicit client replay semantics."""
 
@@ -1205,9 +1212,14 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         body = _sanitize(body, action, max_output_tokens=_output_token_cap(model))
         telemetry.shape = _payload_shape(body)
     except HTTPException as exc:
+        plan_unavailable = isinstance(exc, _PlanUnavailable)
         outcome = 'rate_limited' if exc.status_code == 429 else 'validation_rejected'
+        if plan_unavailable:
+            outcome = 'plan_unavailable'
         phase = telemetry.phase if telemetry.phase == 'metering' else 'validation'
-        retryable = exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else exc.status_code == 429
+        retryable = (
+            exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else plan_unavailable or exc.status_code == 429
+        )
         telemetry.complete(outcome=outcome, status_code=exc.status_code, retryable=retryable, phase=phase)
         exc.headers = {
             **(exc.headers or {}),
@@ -1422,7 +1434,7 @@ async def _require_cloud_screen_vectors(uid: str) -> None:
     try:
         entitlement = await _cloud_screen_entitlements(uid)
     except Exception as error:
-        raise HTTPException(status_code=503, detail='plan authorization is temporarily unavailable') from error
+        raise _PlanUnavailable() from error
     if entitlement['capabilities']['cloud_screen_vectors']:
         return
     raise HTTPException(
@@ -1441,7 +1453,7 @@ async def _refuse_unentitled_document_embedding(uid: str, action: str, body: byt
     """Keep document embeddings from plans without cloud screen vectors, whatever headers the client sent."""
     if os.getenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', 'true') == 'false' or uid == RELEASE_PROBE_UID:
         return
-    if not desktop_ocr_embedding.ocr_document_embedding(action, body):
+    if not desktop_ocr_embedding.contains_document_embedding(action, body):
         return
     if get_byok_key('gemini') and has_validated_byok_keys() and get_byok_uid() == uid:
         return
