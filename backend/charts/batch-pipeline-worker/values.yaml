@@ -459,7 +459,8 @@ recordProjectionRebuild:
 audioSaver:
   enabled: false
   replicas: 1
-  # For a trial: a pod stops saving once it has spent this much, until it restarts. "" for no such stop.
+  # Set for a trial: a Job with one pod instead of the Deployment. It ends once it has spent this much, or when its pod
+  # stops for any other reason, and nothing starts it again.
   stopUsd: ""
   serviceAccountName: go-playback-saver
   keySecret: go-playback-saver

@@ -14,6 +14,18 @@ value: -11
 preemptionPolicy: Never
 globalDefault: false
 ---
+{{- if $s.stopUsd }}
+{{- if ne (int $s.replicas) 1 }}
+{{- fail "an audioSaver trial (stopUsd) runs one pod" }}
+{{- end }}
+# A trial: one pod that is never replaced. Whatever ends it, ends the trial.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: go-playback-saver
+spec:
+  backoffLimit: 0
+{{- else }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,6 +36,7 @@ spec:
   strategy: {type: Recreate}
   selector:
     matchLabels: {app.kubernetes.io/name: go-playback-saver}
+{{- end }}
   template:
     metadata:
       labels:
@@ -33,6 +46,9 @@ spec:
       annotations:
         cluster-autoscaler.kubernetes.io/safe-to-evict: "true"
     spec:
+      {{- if $s.stopUsd }}
+      restartPolicy: Never
+      {{- end }}
       serviceAccountName: {{ required "audioSaver.serviceAccountName required" $s.serviceAccountName }}
       priorityClassName: {{ .Release.Name }}-audio-saver
       terminationGracePeriodSeconds: 60

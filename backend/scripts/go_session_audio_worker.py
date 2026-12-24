@@ -28,8 +28,9 @@ FAILURES = Counter('omi_go_audio_saver_save_errors', 'Save calls that raised.', 
 def _paid(stop: Event, budget: Budget) -> bool:
     """Wait until the saves so far are paid for. False once the pod must not start another."""
     if budget.exhausted():
-        stop.wait()  # Until the pod is removed.
-    elif wait := budget.wait_seconds():
+        stop.wait(60)  # The last scrapes of what the trial spent.
+        return False
+    if wait := budget.wait_seconds():
         stop.wait(wait)
     return not stop.is_set()
 

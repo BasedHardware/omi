@@ -26,6 +26,19 @@ def test_opt_in_and_rollback():
         assert spec['strategy'] == {'type': 'Recreate'} and 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
 
 
+def test_a_trial_is_one_pod_that_nothing_starts_again():
+    trial = (*ENABLE, '--set', 'audioSaver.stopUsd=2')
+    docs = documents(*trial)
+    assert ('Deployment', NAME) not in docs
+    spec = docs['Job', NAME]['spec']
+    assert spec['backoffLimit'] == 0 and 'parallelism' not in spec
+    pod = spec['template']['spec']
+    assert pod.pop('restartPolicy') == 'Never'
+    pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_STOP_USD', 'value': '2'})
+    assert pod == documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
+    assert render(*trial, '--set', 'audioSaver.replicas=2').returncode != 0
+
+
 def test_saver_uses_only_spare_cpu():
     docs = documents(*ENABLE)
     spec = docs['Deployment', NAME]['spec']

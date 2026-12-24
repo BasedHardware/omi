@@ -53,6 +53,8 @@ def spend_a_day(monkeypatch, clock, *, replicas=1, save_usd=0.004, restart_after
         monkeypatch.setattr(worker.go_session_audio, 'save', save)
         worker.run(Stop(clock, min(end, clock.now + (restart_after or DAY))), spending)
         total += spending.total
+        if spending.exhausted():
+            break  # A trial's Job is not replaced.
     return total
 
 
@@ -83,7 +85,9 @@ def test_idle_time_is_not_saved_up(monkeypatch):
 
 
 def test_a_trial_stops_at_its_total(monkeypatch):
-    assert 2 <= spend_a_day(monkeypatch, Clock(monkeypatch), stop_usd=2.0) < 2.01
+    clock = Clock(monkeypatch)
+    assert 2 <= spend_a_day(monkeypatch, clock, stop_usd=2.0) < 2.01
+    assert clock.now < DAY / 10  # The process ends by itself, about 1.6 hours in.
 
 
 def test_a_failed_save_and_a_hand_back_are_charged(monkeypatch):
