@@ -656,7 +656,9 @@ def test_a_piece_adds_exact_samples_across_occupied_starts(world):
 def test_tail_uses_only_the_suffix_and_sync_off_erases_only_that_generation(world):
     name = stored_metadata(world, **of_first(80000))
     world.bucket.after = lambda *_: world.user.update(private_cloud_sync_enabled=False)
+    erased = go_session_audio.PIECES.labels('erased')._value.get()
     assert save() == {'stored': 0, 'sync_off': 1}
+    assert go_session_audio.PIECES.labels('erased')._value.get() == erased + 1
     assert world.bucket.names == {name}
     assert world.states == dict.fromkeys(KEYS, 'sync_off')
     # Another save may have listed what this one erased: the list is rebuilt once sync is on again.

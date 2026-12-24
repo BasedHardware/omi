@@ -176,6 +176,12 @@ object intact. An upload that starts with the stored audio adds only the rest an
 `omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
 They retry without acknowledging the save.
 
+`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces a save erased because the owner turned cloud
+sync off during their upload. If another save had just listed one, that recording may not play until sync is on
+again and its list is rebuilt. Expect 0. If it is ever above 0, check whether that recording plays, and make the
+repair run a second time a few minutes later: a stalled save can publish its old list after the first run. If it
+rises for owners who keep sync off, let the repair run for them too.
+
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of
 these stays in the bucket until the account is deleted. Nobody has measured how

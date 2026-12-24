@@ -94,7 +94,7 @@ MERGE_HOPS = 16
 BATCH = 50
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
 SAVE_SECONDS = 45
-for _outcome in (*SETTLED, 'row_sync_off', 'failed'):
+for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'erased'):
     PIECES.labels(_outcome)
 for _outcome in ('saved', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
@@ -387,20 +387,24 @@ class _Save:
                         audio_purge.delete_generation(blob)
                     except NotFound:
                         pass  # Another erasure was first.
-            self._relist()
+            relist = self._relist()
+            PIECES.labels('erased').inc(len(self.unchecked))
+            logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(self.unchecked), relist)
             for key in {key for key, _ in self.unchecked}:
                 if self.states.pop(key, None) == 'saved':
                     self.counts['stored'] -= 1
         self.unchecked = []
         return refusal, level
 
-    def _relist(self) -> None:
+    def _relist(self) -> str:
         """A save running beside this one may have listed what was just erased, and one listed object that is gone
         keeps the whole recording from playing. The repair waits until the owner's sync is on again."""
         try:
             record_projection_rebuild.mark_due(self.uid, self.target)
+            return 'queued'
         except Exception as error:  # The erasure stands: a repeated save would find nothing left to erase.
             logger.warning('event=go_session_audio outcome=relist_failed exception_type=%s', type(error).__name__)
+            return 'failed'
 
     def _moved(self) -> str | None:
         """Only a target that is still the same live conversation after a write may be recorded."""
