@@ -544,7 +544,7 @@ def test_browse_and_collect_release_the_reader_when_they_stop_early():
         per_page=1,
     )
     assert len(result['items']) == 1
-    assert client.raw_reads == 50  # one 50-row pull, never page 2
+    assert client.raw_reads == 2  # one match plus the lookahead, then close the stream
     assert client.streams_abandoned == 1
 
     client2 = _StrictClient(UID, [_stored(f'c{i}', i) for i in range(10)])
