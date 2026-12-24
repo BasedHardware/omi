@@ -1314,6 +1314,9 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         candidates = 0
         # Leave room for marker verification and preparation even on a slow stream.
         reserve = budget.remaining_seconds / 2 if budget is not None else None
+        if budget is not None and budget.large_conversation_page:
+            # Avoid repeated half-page splits as a slow scan approaches its deadline.
+            reserve = min(reserve, conversation_markers.BATCH_READ_SECONDS)
         try:
             for _ in range(100 if uid is not None else 1):
                 try:

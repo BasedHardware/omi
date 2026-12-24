@@ -187,6 +187,9 @@ class ListReadBudget:
         self.list_scan_ns = 0
         self.list_markers_ns = 0
         self.visibility_pending = False
+        self.large_conversation_page = False
+        self.standard_conversation_page = False
+        self.used_deadline_queries = False
         self.strict_documents = strict_documents
         # Opt in only for routes whose nested SDK queries all have known bounds.
         self.require_bounded_queries = False
