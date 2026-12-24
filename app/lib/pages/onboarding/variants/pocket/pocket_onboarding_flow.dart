@@ -130,6 +130,13 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     _index = next == _kDone ? start : next;
     if (_index == kFirstMemoryPage) _deviceConnected = _omiConnected;
     if (_index != start) SharedPreferencesUtil().saveInt(resumeKey(uid), _index);
+    // Home brings the saved Omi back after a relaunch, but the training and the first conversation need
+    // it before Home. Only the one this account connected here: no search and no prompt.
+    if (SharedPreferencesUtil().savedDeviceOwnership?.paired == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(context.read<DeviceProvider>().initiateConnection('Onboarding', boundDeviceOnly: true));
+      });
+    }
   }
 
   bool get _omiConnected {

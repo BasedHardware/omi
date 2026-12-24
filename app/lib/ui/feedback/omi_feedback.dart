@@ -193,7 +193,6 @@ abstract final class OmiFeedback {
       // Undo would never commit its delete.
       persist: false,
       showCloseIcon: showClose,
-      closeIconColor: Colors.white70,
       dismissDirection: DismissDirection.down,
       content: Semantics(
         liveRegion: true,

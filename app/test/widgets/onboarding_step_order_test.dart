@@ -44,6 +44,13 @@ class _Devices extends ChangeNotifier implements DeviceProvider {
     notifyListeners();
   }
 
+  /// Every reconnect the flow asked for: who asked, and whether for the saved Omi only.
+  final reconnects = <(String, bool)>[];
+
+  @override
+  Future<void> initiateConnection(String caller, {bool boundDeviceOnly = false}) async =>
+      reconnects.add((caller, boundDeviceOnly));
+
   @override
   bool get isConnected => _device != null;
   @override
@@ -133,6 +140,12 @@ Future<void> _leaveTraining(WidgetTester tester) async {
   await _settle(tester);
 }
 
+/// What a connect leaves on the phone: the Omi, and which account connected it here.
+Future<void> _connectedHere({String by = _uid}) async {
+  SharedPreferencesUtil().btDevice = BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  await SharedPreferencesUtil().saveStringList('pairedDeviceIds:$by', ['omi-1']);
+}
+
 int get _saved => SharedPreferencesUtil().getInt(_resume, defaultValue: -1);
 Finder get _training => find.byType(InteractiveDeviceOnboardingWrapper);
 Finder get _connect => find.byType(PocketPairingStep);
@@ -184,6 +197,28 @@ void main() {
     expect(_training, findsOneWidget);
     await _leaveTraining(tester);
     expect(find.byType(NameWidget), findsOneWidget);
+  });
+
+  group('a relaunch in the middle', () {
+    const language = 3;
+    testWidgets('brings back the Omi connected before: the training and the first conversation need it',
+        (tester) async {
+      await _connectedHere();
+      for (final step in [_trainingStep, _nameStep, language]) {
+        await SharedPreferencesUtil().saveInt(_resume, step);
+        final devices = await _open(tester);
+        expect(devices.reconnects, [('Onboarding', true)], reason: '$step');
+      }
+    });
+
+    testWidgets('leaves alone an Omi that another account connected on this phone', (tester) async {
+      await _connectedHere(by: 'someone-else');
+      expect((await _open(tester)).reconnects, isEmpty);
+    });
+  });
+
+  testWidgets('a new run has nothing to bring back, and does not search by itself', (tester) async {
+    expect((await _open(tester)).reconnects, isEmpty);
   });
 
   testWidgets('killed in the training, then Not Now: on to the name without the pendant', (tester) async {

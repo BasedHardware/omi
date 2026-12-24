@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/ui/ui.dart';
@@ -27,16 +28,20 @@ class OnboardingBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    return Container(
-      height: media.size.height,
-      decoration: BoxDecoration(
-        image: DecorationImage(
-          image: ResizeImage(
-            AssetImage(assetPath),
-            width: (media.size.width * media.devicePixelRatio).round(),
-            height: (media.size.height * media.devicePixelRatio).round(),
+    // Every photo is dark at the top, in the light theme too: the clock and the battery are white on it.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Container(
+        height: media.size.height,
+        decoration: BoxDecoration(
+          image: DecorationImage(
+            image: ResizeImage(
+              AssetImage(assetPath),
+              width: (media.size.width * media.devicePixelRatio).round(),
+              height: (media.size.height * media.devicePixelRatio).round(),
+            ),
+            fit: BoxFit.cover,
           ),
-          fit: BoxFit.cover,
         ),
       ),
     );

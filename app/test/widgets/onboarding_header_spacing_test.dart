@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
@@ -92,5 +93,29 @@ void main() {
       ),
     );
     expect(tester.getRect(find.byKey(const Key('step_content'))), tester.getRect(find.byType(Scaffold)));
+  });
+
+  testWidgets('the clock and battery are white over the artwork, and dark on a plain page after it', (tester) async {
+    tester.view.padding = const FakeViewPadding(top: 59);
+    addTearDown(tester.view.resetPadding);
+    Future<Brightness?> statusBarIcons(Widget page) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildOmiTheme(brightness: Brightness.light),
+          // The app shell's own choice in the light theme.
+          builder: (context, child) =>
+              AnnotatedRegion<SystemUiOverlayStyle>(value: SystemUiOverlayStyle.dark, child: child!),
+          home: page,
+        ),
+      );
+      await tester.pump();
+      return SystemChrome.latestStyle?.statusBarIconBrightness;
+    }
+
+    for (final backdrop in OnboardingBackdrop.values) {
+      final step = OnboardingStepShell(backdrop: backdrop, child: const SizedBox.shrink());
+      expect(await statusBarIcons(step), Brightness.light, reason: '$backdrop');
+    }
+    expect(await statusBarIcons(const Scaffold()), Brightness.dark);
   });
 }

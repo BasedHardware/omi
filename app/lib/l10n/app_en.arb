@@ -19534,7 +19534,7 @@
     "@permissionPrimingLocationBody": {
         "description": "Body of the first-run location permission screen: why Omi uses location."
     },
-    "permissionPrimingLocationCta": "Allow location",
+    "permissionPrimingLocationCta": "Allow Location",
     "@permissionPrimingLocationCta": {
         "description": "Button on the first-run location screen that opens the system permission prompt."
     },

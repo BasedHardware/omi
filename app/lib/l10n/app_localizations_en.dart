@@ -15865,7 +15865,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
 
   @override
-  String get permissionPrimingLocationCta => 'Allow location';
+  String get permissionPrimingLocationCta => 'Allow Location';
 
   @override
   String get permissionPrimingLocationSample => 'Coffee with Sam · Downtown';
