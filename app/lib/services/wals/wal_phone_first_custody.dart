@@ -1,12 +1,16 @@
 part of 'local_wal_sync.dart';
 
+// Linked recordings an upgrade sent back to the upload path in this process.
+final _upgradeReleases = Expando<bool>('upgradeReleases');
+
 /// Phone-first custody (SCA-6157 C): recordings the server answered `kept_on_device` for. It
 /// keeps nothing, so the phone is their only custodian until the on-device runner transcribes them
 /// or the user sends them to the cloud with this month's minutes (INV-CAP-1: never discarded).
 extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// Phone-first (SCA-6157 C): the server answered `kept_on_device` for [wals]. They leave every
   /// cloud drain ([Wal.onDeviceOnly]) and wait for the on-device runner, which transcribes them
-  /// and uploads only the transcript. Only [releaseKeptAudioForUpload] sends them to the cloud again.
+  /// and uploads only the transcript. [releaseKeptAudioForUpload] sends them to the
+  /// cloud again, except linked ones, which only an upgrade sends ([releaseLinkedAudioForUpgrade]).
   Future<void> keepOnPhoneForAllowance(List<Wal> wals, int generation) async {
     if (!_isCurrent(generation)) return;
     for (final wal in wals) {
@@ -31,9 +35,36 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// Recordings the server kept on this phone that are still waiting for on-device transcription.
   List<Wal> get keptForAllowanceWals => _wals.where(isPhoneKeptWaiting).toList();
 
-  /// The user chose "Use this month's minutes" (or upgraded): phone-kept recordings the runner is
-  /// not transcribing now return to the ordinary cloud upload path. Returns how many moved.
+  /// The user chose "Use this month's minutes": phone-kept recordings the runner is not transcribing
+  /// now return to the ordinary cloud upload path. All of them: the server charges only the speech it
+  /// finds, so recorded length cannot say here what the minutes cover. Returns how many moved.
   Future<int> releaseKeptAudioForUpload() => _releasePhoneRows(keptForAllowanceWals, _sessionGeneration);
+
+  /// A paid plan can take the linked recordings the free allowance kept here (David 2026-12-01: an
+  /// upgrade releases them, a new month does not). The runner still transcribes the unlinked ones.
+  /// With [maxSeconds], newest first, those whose recorded length still fits. Each goes once per
+  /// process, so a server that keeps one again is not asked on every plan read.
+  Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds}) async {
+    final prefs = SharedPreferencesUtil.rawPreferences;
+    if (prefs == null || _cloudUploadNeedsHold(prefs)) return 0;
+    var rows = _wals.where((wal) => wal.isLinkedAudioKept && _upgradeReleases[wal] != true).toList()
+      ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
+    if (maxSeconds != null) {
+      var left = maxSeconds;
+      rows = rows.where((wal) {
+        if (wal.seconds > left) return false;
+        left -= max(0, wal.seconds);
+        return true;
+      }).toList();
+    }
+    final released = await _releasePhoneRows(rows, _sessionGeneration);
+    if (released > 0) {
+      for (final wal in rows) {
+        _upgradeReleases[wal] = true;
+      }
+    }
+    return released;
+  }
 
   /// David 2026-12-01: when a fresh subscription read already says this free account has no cloud
   /// minutes left this month ([PhoneFirst.knownOutOfMinutes]), the server could only answer

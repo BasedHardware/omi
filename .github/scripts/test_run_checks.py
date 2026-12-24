@@ -351,6 +351,16 @@ class ManifestContractTests(unittest.TestCase):
             for error in validate_manifest(valid, REPO_ROOT)
         ))
 
+    def test_pr_contract_path_selection(self):
+        import runpy
+
+        selected = runpy.run_path(str(REPO_ROOT / ".github/actions/detect-changes/pr_contract_scope.py"))["selected"]
+        self.assertEqual(selected(["README.md"]), set())
+        self.assertEqual(selected(["plugins/example/main.py"]), {"runtime"})
+        self.assertEqual(selected(["backend/database/users.py"]), {"runtime", "openapi", "desktop"})
+        self.assertEqual(selected(["app/lib/backend/schema/gen/example.dart"]), {"openapi"})
+        self.assertEqual(selected(["desktop/macos/e2e/flow.yaml"]), {"desktop"})
+
     def test_workflow_checks_are_registered_or_exempt(self) -> None:
         manifest = load_manifest(MANIFEST_PATH)
         registered = registered_script_paths()
