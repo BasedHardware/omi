@@ -40,6 +40,9 @@ the ring fills and overwrite-oldest discards audio.
   u8]`. The firmware acks with `NOTIFY_ACK` status 0, plus the granted caps where the ack format
   allows; otherwise the app re-reads INFO.
 - The app sends it after each connection, once it has read INFO and seen `CAP_LIVE_PERSIST` advertised.
+  Without an answer, or with one other than success or `INVALID_COMMAND`, it asks up to three times
+  before it subscribes to live audio; until then the firmware writes the ring as if disconnected. If
+  no try succeeds, live audio starts without a pendant copy, and the next start asks again.
   The firmware enables live persistence **for that connection only**. It reverts to legacy live
   behaviour (no ring write while subscribed) when a new connection has not opted in. While
   disconnected, the firmware writes the ring as it always has.
@@ -240,7 +243,8 @@ until fresh INFO confirms read_seq, preserving replay after lost/ambiguous ACKs.
 Known validated spans inside a READ may be skipped to avoid another file; that
 snapshot alone never authorizes ADVANCE, whose refs are validated again. A chunk
 never joins audio on opposite sides of a skipped span. Malformed packed audio
-retains the record; an exact-fit terminal frame is saved in full.
+is released only after §11 has kept its bytes; an exact-fit terminal frame is saved
+in full.
 
 One read owner covers the entire bounded-window pass through STOP, queued notification processing,
 in-flight index saves and final exact-prefix ADVANCE. Cancellation completes the
@@ -420,8 +424,8 @@ chosen per record, not by the connected firmware (`LegacyFramedRecords`).
 - A record the records behind it do not settle yet is neither saved nor
   released; the next READ asks for it together with them. When nothing follows,
   it is refused.
-- Anything else is refused and stays on the pendant, exactly as on main: the
-  pass fails visibly and the diagnostics name the record.
+- Anything else is refused: the pass fails visibly, the diagnostics name the
+  record, and it stays on the pendant until §11 has kept its bytes.
 
 Only the last record read is remembered. A read that ended inconsistent may
 have delivered shifted bytes under its sequence numbers, so a record from it can
@@ -431,8 +435,8 @@ Accepted records are saved, indexed and released like any other. Each pass that
 met such records logs `legacy_framed_records` with two counts (accepted,
 refused), which are also in the diagnostics export.
 
-Residual: the last old block, and with it everything behind it, stays refused
-when nothing proves it: the block before it is not known (it is the only one
+Residual: the last old block stays refused, and is kept raw (§11), when nothing
+proves it: the block before it is not known (it is the only one
 left, the app restarted exactly there, or the pendant restarted just before it),
 or that block was filled exactly and fewer than 8 non-zero bytes stand behind
 the final size. A block alone between two restarts is read only when a proven
@@ -455,3 +459,48 @@ restart and a firmware update. They are gone after sign-out, after a reinstall
 or on another phone, 30 days after the pause ended, or past the newest 64
 pauses; pauses made before the app kept windows were never stored. Without a
 window that covers it a record is kept.
+
+## 11. Records that do not decode (app-only, VP-03)
+
+One record the decoder refused used to stop every read at its position. The
+phone asked for it again forever, and good audio behind it was overwritten as
+recording went on. Now the phone keeps the bytes and reads on:
+
+- The first refusal still ends the read. Nothing is saved or released: the bytes
+  may have come in wrong. The app remembers the record in memory.
+- **Two real reads.** Only a second READ command to the pendant that returns the
+  same bytes for the same pendant, ring id and sequence proves what the card holds.
+  Different bytes replace the remembered ones and prove nothing.
+- **Write, flush, read back, then release.** The phone writes the 444 bytes into the
+  `.ring-empty` marker of that position (`raw`: sequence to base64), fsyncs it, reads
+  the file back and compares every byte, and indexes it with its digest. The ordinary
+  proof then hashes the file again before ADVANCE. If any step fails (storage full,
+  I/O error, changed bytes, index not durable), nothing is released and the next read
+  tries again.
+- **A crash loses and repeats nothing.** Once indexed, the next connection releases the
+  record from the index without reading it again. Before that, the pendant still has it,
+  and saving it again replaces the same file, which is named by its content.
+- **At most three per connection.** After that the record is refused, as with the kill
+  switch, until the pendant reconnects. A decoder bug or a new format must not empty the
+  pendant into files nothing can play.
+- Only under CAP_APP_ACK_RECLAIM with a ring id. Older firmware is unchanged.
+
+**Ownership and cleanup.** The marker belongs to the signed-in account, like any
+recording. After sign-out it stays on the phone, hidden from other accounts; account
+deletion removes it. That includes a file the app wrote but died before indexing, even one
+cut short: it names its owner ahead of the bytes, and account deletion (or, if interrupted,
+the next app start) looks for such files by owner. It is never uploaded and never gets the audio proof automatic
+retention and "Free up space" require, so only "Delete everything" removes it earlier.
+Nothing decodes the kept bytes yet.
+
+**Telemetry.** `Undecodable Ring Record` with `outcome` (`kept` or `session_cap`), the
+count on this connection and the firmware version. No bytes, position or device id.
+
+**Implicit state.** The remembered record and the count: process memory, one per reader.
+After a restart the record needs two more reads. Kill switch: `mobile-ring-raw-record-off`
+(absent or unloaded keeps the fix on). With it on, nothing is saved raw, released or
+skipped. Records kept before it is set stay kept.
+
+A batch the card cannot return at all (VP-02) is not covered. There are no bytes to
+keep, and READ answers a bad batch and a busy card with the same status, so the app
+cannot tell a permanent loss from a passing one.

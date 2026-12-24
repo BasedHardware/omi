@@ -199,7 +199,7 @@ BODY_DIGEST = {
     'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
-    'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
+    'database.conversation_list_bookmarks.fill_offset_page': 'e8f4e9b6dcd29a2ebbf7a649cc21e9a0a94627ccedbba230142ad911295ad20e',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
@@ -1700,6 +1700,16 @@ _add(
     )
 )
 
+_add(
+    DriverEntry(
+        'database.conversation_markers.deleted_ids',
+        base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
+        neutrals={
+            'budget': (None, 'timeout and accounting only'),
+            'client': (None, 'defaults to the shared Firestore client'),
+        },
+    )
+)
 _add(
     CoveredByEntry(
         'database.conversations._collect_visible_conversation_page',
