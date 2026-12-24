@@ -261,26 +261,84 @@ void main() {
     });
   }
 
-  test('legacy v2 coverage journal without v3 proof cannot delete a Watch copy', () async {
+  Future<void> seedLegacyCoverage(int version) async {
+    final ranges = {
+      'owner': [
+        [start, start + 1]
+      ]
+    };
     await File('${dir.path}/watch_live_coverage.json').writeAsString(jsonEncode({
-      'version': 2,
-      'durable': {
-        'owner': [
-          [start, start + 1]
-        ]
-      },
-      'reachable': {
-        'owner': [
-          [start, start + 1]
-        ]
-      }
+      'version': version,
+      'durable': ranges,
+      'reachable': ranges,
     }));
+    coverage = WatchLiveCoverage(() async => dir, now: () => clock);
+  }
+
+  test('legacy v2 coverage journal cannot delete or defer a Watch copy', () async {
+    await seedLegacyCoverage(2);
     expect(await coverage.covers('owner', start.toDouble(), start + 1), isFalse);
     final ledger = await openLedger();
     await openIntake(ledger).scan();
     expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(ledger.nativeWalForFileName(name)?.status, WalStatus.miss);
   });
+
+  for (final livePresent in [true, false]) {
+    test('inherited v3 Watch coverage only defers recovery (live row present: $livePresent)', () async {
+      if (livePresent) {
+        final previous = await openLedger();
+        final live = Wal(
+          timerStart: start,
+          codec: BleAudioCodec.pcm16,
+          sampleRate: 16000,
+          seconds: 1,
+          totalFrames: 100,
+          storage: WalStorage.disk,
+          status: WalStatus.synced,
+          uploadedAt: start + 5,
+          syncedAt: start + 10,
+          device: 'watch-live',
+          deviceType: DeviceType.appleWatch,
+          ownerUid: 'owner',
+          filePath: 'audio_watch-live_pcm16_16000_1_$start.bin',
+        );
+        await writeWal(dir, live);
+        await previous.addExternalWal(live, admittedGeneration: previous.sessionGeneration);
+      }
+      // The old writer counted upload and sync timestamps as server coverage.
+      await seedLegacyCoverage(3);
+      final ledger = await openLedger();
+      final rows = await ledger.getAllWals();
+      expect(rows, hasLength(livePresent ? 1 : 0));
+      if (livePresent) {
+        expect(rows.single.audioEvidence, isNull);
+        expect(await ledger.nativeWalIsDurable(rows.single, ledger.sessionGeneration), isTrue);
+      }
+      final intake = openIntake(ledger);
+      final file = File('${dir.path}/$name');
+      final receipt = File('${dir.path}/.watch-receipts/$name');
+      final audioBytes = await file.readAsBytes();
+      final receiptBytes = await receipt.readAsBytes();
+      Future<void> scanAndCheckCopy() async {
+        await intake.scan();
+        expect(await file.readAsBytes(), audioBytes);
+        expect(await receipt.readAsBytes(), receiptBytes);
+        expect(await coverage.covers('owner', start.toDouble(), start + 1), isFalse);
+      }
+
+      await scanAndCheckCopy();
+      expect(ledger.nativeWalForFileName(name), isNull);
+      clock = clock.add(NativeRecordingIntake.unboundWatchReceiptTimeout + const Duration(seconds: 1));
+      await scanAndCheckCopy();
+      final admitted = ledger.nativeWalForFileName(name)!;
+      expect(admitted.status, WalStatus.miss);
+      expect(admitted.ownerUid, 'owner');
+      expect(admitted.holdForUser, isFalse);
+      expect(admitted.recordingSessionId, isNull);
+      expect(await ledger.nativeWalIsDurable(admitted, ledger.sessionGeneration), isTrue);
+    });
+  }
 
   test('audited serverAudio receipt confirms Watch coverage and survives Free up space', () async {
     final ledger = await openLedger();
@@ -308,7 +366,7 @@ void main() {
 
     await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner');
     expect(live.audioEvidence, WalAudioEvidence.serverAudio);
-    // Even if the user frees up the confirmed live WAL before the Watch copy arrives, v3 proof stays.
+    // The verified coverage survives clearing the live WAL before the Watch copy arrives.
     await ledger.deleteAllSyncedWals();
     expect(await ledger.getAllWals(), isEmpty);
 
