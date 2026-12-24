@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -145,7 +146,18 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
         Logger.warning('Local notifications deferred: initialization declined');
         return;
       }
-      if (await _awesomeNotifications.getGlobalBadgeCounter() > 0) await _awesomeNotifications.resetGlobalBadge();
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        // The iOS getter synchronously waits for SpringBoard. Clearing needs no read.
+        unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) async {
+          try {
+            await _awesomeNotifications.resetGlobalBadge();
+          } on Exception catch (error) {
+            Logger.warning('Could not clear iOS notification badge: ${error.runtimeType}');
+          }
+        }));
+      } else if (await _awesomeNotifications.getGlobalBadgeCounter() > 0) {
+        await _awesomeNotifications.resetGlobalBadge();
+      }
       final listener = _actionListener;
       if (listener != null) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
       _localReady = true;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:awesome_notifications/awesome_notifications_platform_interface.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging_platform_interface/firebase_messaging_platform_interface.dart';
@@ -31,8 +33,15 @@ class _Messaging extends FirebaseMessagingPlatform {
   }
 }
 
+class _StartupBinding extends AutomatedTestWidgetsFlutterBinding {
+  final rasterized = Completer<void>();
+
+  @override
+  Future<void> get waitUntilFirstFrameRasterized => rasterized.future;
+}
+
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = _StartupBinding();
   const channel = MethodChannel('awesome_notifications');
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final messaging = _Messaging();
@@ -104,4 +113,32 @@ void main() {
     });
     await expectLater(NotificationService.instance.initialize(), throwsA(isA<PlatformException>()));
   });
+
+  testWidgets('iOS renders the first frame while the badge service is unresponsive', (tester) async {
+    final calls = <String>[];
+    final stalled = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'getBadgeCount' || call.method == 'resetBadge') {
+        await stalled.future;
+        return call.method == 'getBadgeCount' ? 2 : null;
+      }
+      if (call.method.endsWith('TimeZoneIdentifier')) return 'UTC';
+      return true;
+    });
+    final service = NotificationService.instance;
+    addTearDown(() => WidgetsBinding.instance.removeObserver(service as WidgetsBindingObserver));
+    await service.initialize();
+    expect(calls, isNot(contains('resetBadge')));
+    await tester.pumpWidget(const Text('Ready', textDirection: TextDirection.ltr));
+    expect(find.text('Ready'), findsOneWidget);
+    expect(calls, isNot(contains('resetBadge')));
+    binding.rasterized.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 60));
+    expect(calls, isNot(contains('getBadgeCount')));
+    expect(calls.where((method) => method == 'resetBadge'), hasLength(1));
+    stalled.complete();
+    await tester.pump();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
