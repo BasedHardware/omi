@@ -965,9 +965,7 @@ def test_pre_roll_receipt_excludes_previously_applied_removed_key_from_preserved
     rendered_key = "BATCH_FINAL_PASS_ENABLED"
     removed_key = "REMOVED_RENDERED_KEY"
     out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
-    last_applied = json.dumps(
-        {"data": {rendered_key: "false", removed_key: "old", out_of_band: "true"}}, sort_keys=True
-    )
+    last_applied = json.dumps({"data": {rendered_key: "false", removed_key: "old"}}, sort_keys=True)
     config_map = {
         "metadata": {
             "name": "prod-omi-backend-config",
