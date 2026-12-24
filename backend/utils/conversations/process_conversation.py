@@ -230,7 +230,6 @@ from utils import ai_profile_refresh
 from utils.executor_marks import no_provider_call
 from utils.executors import llm_executor, postprocess_executor, submit_with_context
 from utils.llm.conversation_processing import (
-    conversation_notes_steps,
     get_app_result,
     should_discard_conversation,
     get_conversation_notes,
@@ -267,11 +266,8 @@ from utils.llm.chat import (
 from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
-from utils.other.from_segments_timing import mark_from_segments_persisted
 from utils.other.request_deadline import (
-    FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
-    call_from_segments_enrichment,
     future_result_within_request_deadline,
     require_request_budget,
 )
@@ -420,7 +416,6 @@ def _get_structured_steps(
     meeting_context_override: Optional[CalendarMeetingContext | str] = None,
     finalization_fence: tuple[str, int, int] | None = None,
     revision_checkpoint: Optional[Callable[[str], None]] = None,
-    async_notes: bool = False,
 ) -> Steps[Tuple[Structured, bool]]:
     try:
         require_request_budget()
@@ -445,24 +440,20 @@ def _get_structured_steps(
                 user_kept=user_kept,
                 client_supports_discarded=getattr(conversation, 'client_platform', None) in ('ios', 'android'),
             )
-            hidden = hidden and not call_from_segments_enrichment(occasion_reason)
+            hidden = hidden and not occasion_reason()
             if relevance_observer is not None:
                 relevance_observer(RelevanceDecision('discard' if hidden else 'keep', 'rule', 'content_kind', trigger))
             return media_minimum, hidden
         require_request_budget()
         task_intelligence_capture = not live_recap and _proposes_task_candidates(conversation)
-        tz = call_from_segments_enrichment(notification_db.get_user_time_zone, uid)
+        tz = notification_db.get_user_time_zone(uid)
         tz_str: str = tz or ''
         require_request_budget()
-        user_language = call_from_segments_enrichment(
-            resolve_output_language, uid, language_code, getattr(conversation, 'transcript_segments', None)
-        )
+        user_language = resolve_output_language(uid, language_code, getattr(conversation, 'transcript_segments', None))
         yield
         require_request_budget()
         if not live_recap:
-            summary_app_selected = call_from_segments_enrichment(
-                selected_summary_app, uid, summary_app_selected, redis_db.get_user_preferred_app
-            )
+            summary_app_selected = selected_summary_app(uid, summary_app_selected, redis_db.get_user_preferred_app)
         minimum = (
             None
             if full_v3_notes
@@ -475,9 +466,7 @@ def _get_structured_steps(
             )
         )
         if minimum is not None:
-            decision = call_from_segments_enrichment(
-                short_clip_relevance, uid, conversation, trigger, calendar_overlap_retains_conversation
-            )
+            decision = short_clip_relevance(uid, conversation, trigger, calendar_overlap_retains_conversation)
             if relevance_observer is not None:
                 relevance_observer(decision)
             if not decision.discard and is_recovery_trigger(trigger) and recovery_minimum_fallback_observer is not None:
@@ -606,9 +595,7 @@ def _get_structured_steps(
             for segment_id in (getattr(segment, 'id', None) for segment in (main_conv.transcript_segments or []))
             if isinstance(segment_id, str) and segment_id
         ]
-        transcript_text, action_items_transcript, speaker_map = call_from_segments_enrichment(
-            conversation_transcripts_for_llm, uid, main_conv, people
-        )
+        transcript_text, action_items_transcript, speaker_map = conversation_transcripts_for_llm(uid, main_conv, people)
         has_wake_word_marker = has_structural_wake_word_marker(action_items_transcript)
 
         # Use transcript span: session wall windows inflate short clips (#4056).
@@ -762,9 +749,8 @@ def _get_structured_steps(
             ) + corrections_block
         yield
         require_request_budget()
-        known_spellings = call_from_segments_enrichment(conversation_known_spellings, uid)
-        prefix = call_from_segments_enrichment(
-            build_conversation_prompt_prefix,
+        known_spellings = conversation_known_spellings(uid)
+        prefix = build_conversation_prompt_prefix(
             known_spellings=known_spellings,
             uid=uid,
             conversation_id=prompt_conversation_id,
@@ -799,11 +785,7 @@ def _get_structured_steps(
                 tz=tz_str,
                 task_intelligence_capture=task_intelligence_capture,
                 existing_action_items=(
-                    []
-                    if live_recap
-                    else call_from_segments_enrichment(
-                        _fetch_dedup_candidates_for_query, uid, transcript_text, conversation
-                    )
+                    [] if live_recap else _fetch_dedup_candidates_for_query(uid, transcript_text, conversation)
                 ),
                 trusted_wake_word_markers=has_wake_word_marker,
                 meeting_context=meeting_context_block,
@@ -827,21 +809,15 @@ def _get_structured_steps(
                     single_dispatch=notes_operation_active(),
                 ),
             ):
-                if async_notes:
-                    structured = yield from llm_input_dedupe.notes_steps(
-                        uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
-                    )
-                else:
-                    structured = llm_input_dedupe.notes(
-                        uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
-                    )
+                structured = llm_input_dedupe.notes(
+                    uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
+                )
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
         ConversationAbsorbed,
         SyncConversationPersistenceFenced,
         RequestDeadlineExceeded,
-        FromSegmentsEnrichmentSaturated,
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,
@@ -2932,7 +2908,7 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
         )
         return own_context, member_context, context
 
-    own_context, member_context, context = call_from_segments_enrichment(resolve_context)
+    own_context, member_context, context = resolve_context()
     if own_context:
         _store_meeting_context(conversation, own_context)
     if isinstance(conversation, Conversation):
@@ -3011,7 +2987,6 @@ def _process_conversation_steps(
     derived_effects_transcript_sha256: str | None = None,
     finalization_fence: tuple[str, int, int] | None = None,
     recovery_final_attempt: bool = True,
-    async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
     idle_first_open_at: datetime | None = None,
     memory_flex: Callable[[], AbstractContextManager[Any]] | None = None,
@@ -3101,7 +3076,6 @@ def _process_conversation_steps(
         completed: Conversation | None = None,
         derived_effects: DerivedEffectsDisposition = DerivedEffectsDisposition.RUN,
     ) -> None:
-        mark_from_segments_persisted(current)
         for settle in final_pass_settlements:
             settle(current)
         final_pass_settlements.clear()
@@ -3258,7 +3232,7 @@ def _process_conversation_steps(
 
     yield
     require_request_budget()
-    people = call_from_segments_enrichment(_conversation_people, uid, conversation)
+    people = _conversation_people(uid, conversation)
 
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
@@ -3288,12 +3262,7 @@ def _process_conversation_steps(
         finalization_fence=finalization_fence,
         revision_checkpoint=revision_checkpoint,
     )
-    if async_notes:
-        structured, discarded = yield from _get_structured_steps(
-            uid, language_code, conversation, async_notes=True, **structure_inputs
-        )
-    else:
-        structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
+    structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
     yield
     if revision_checkpoint is not None:
         # The notes agent ran for minutes; a sync write that landed meanwhile makes the persist fence refuse
@@ -3766,19 +3735,6 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
 @wraps(_process_conversation_steps, assigned=('__module__', '__doc__', '__annotations__'))
 def process_conversation(*args, **kwargs):
     return run_inline(_scoped_processing_steps(*args, **kwargs))
-
-
-@_preserve_capture_steps
-def _continued_conversation_steps(uid, language_code, conversation, **kwargs):
-    return (yield from _scoped_processing_steps(uid, language_code, conversation, async_notes=True, **kwargs))
-
-
-def continued_conversation_steps(uid, language_code, conversation, **kwargs) -> Steps[Conversation]:
-    # A from-segments claim is a legacy row. If an existing row has acquired
-    # v3 ownership, keep its existing recording/fenced transaction behavior.
-    if v3_policy.flag(conversation, 'recording') or v3_policy.flag(conversation, 'v3_derived'):
-        return process_conversation(uid, language_code, conversation, **kwargs)
-    return (yield from _continued_conversation_steps(uid, language_code, conversation, **kwargs))
 
 
 def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:
