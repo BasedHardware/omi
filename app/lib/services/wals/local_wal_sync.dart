@@ -27,8 +27,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
-import 'package:omi/services/wals/storage_clear.dart'
-    show StorageClearScope, walPastServerSyncLookback, walSafeForFreeUpSpace;
+import 'package:omi/services/wals/storage_clear.dart' show StorageClearScope, walSafeForFreeUpSpace;
 import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
@@ -2675,7 +2674,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// recordings whose [Wal.syncedAt] is older than the retention window.
   /// Cloud storage keeps the data — the server ack is what makes the local
   /// copy redundant. A copy released by its transcript alone has no such ack
-  /// and outlives the window ([LocalAudioRetention.transcriptOnlyAgeProtected]).
+  /// and outlives the window ([Wal.needsAudioProofForCleanup]).
   /// Records with an unknown sync time (syncedAt == 0: synced
   /// before the field existed, or a live-streamed copy whose status came from
   /// transport-only socket sends rather than a server acknowledgement) are

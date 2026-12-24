@@ -1,36 +1,13 @@
 // Manage Storage clear model: which recordings each clear removes, the hours
 // of audio per storage row, and the verified outcome of a clear. Pure and
 // synchronous; SyncProvider.clearStorage owns running a clear.
-import 'dart:math' show max;
-
-import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
 
-/// Whether [wal] has a valid capture timestamp past the 60-day server cutoff.
-/// Unknown clocks (`timerStart <= 0`) and implausible clocks (`now <= cutoff`)
-/// fail closed; negative durations cannot pull the cutoff backward.
-bool walPastServerSyncLookback(Wal wal, int nowSeconds) =>
-    wal.timerStart > 0 &&
-    nowSeconds > serverSyncLookbackSeconds &&
-    wal.timerStart + max(0, wal.seconds) <= nowSeconds - serverSyncLookbackSeconds;
-
-/// Whether [wal] may be deleted by "Free up space" without risking unconfirmed
-/// local-only speech. Only playback copies, server-confirmed audio
-/// (`serverAudio`, or legacy rows with a completed upload), and non-local-result
-/// recordings past the 60-day server cutoff (`serverSyncLookbackSeconds`) are
-/// safe. On-device results and transcript-only audio stay protected at any age. Recent
-/// `onDeviceOnly`, transport-only (`syncedAt == 0`), and
-/// `uploadedAt == 0` rows stay on the phone until removed via "Delete everything".
-bool walSafeForFreeUpSpace(Wal wal, {int? nowSeconds}) {
-  if (wal.storage != WalStorage.disk || wal.status != WalStatus.synced) return false;
-  if (wal.playbackCopy) return true;
-  if (wal.onDeviceConversation != null || wal.hasOnlyTranscriptEvidence) return false;
-  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
-  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  if (walPastServerSyncLookback(wal, now)) return true;
-  if (wal.onDeviceOnly) return false;
-  return wal.syncedAt > 0 && wal.uploadedAt > 0;
-}
+/// File age and a submitted upload do not establish that the server holds the audio.
+bool walSafeForFreeUpSpace(Wal wal, {int? nowSeconds}) =>
+    wal.storage == WalStorage.disk &&
+    wal.status == WalStatus.synced &&
+    (wal.playbackCopy || wal.onDeviceConversation == null && !wal.needsAudioProofForCleanup);
 
 /// What a Manage Storage clear removes.
 enum StorageClearScope {

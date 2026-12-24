@@ -769,31 +769,42 @@ void main() {
     expect(world.coverageEvents.any((event) => event['phase'] == 'confirmation' && event['kept_count'] != 0), isFalse);
   });
 
-  test('pendant: covered copies without server proof outlive auto-remove and age out after 60 days', () async {
+  test('pendant: transcript-only and pending copies survive auto-remove and a restart at day 61', () async {
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final (_, covered, hole) = await fullyCoveredReplay();
-    expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
+    expect(covered, isNotEmpty);
+    expect(covered.map((wal) => wal.audioEvidence), everyElement(WalAudioEvidence.transcriptOnly));
+    final originals = [...covered, ...hole];
+    final expectedRows = [for (final wal in originals) wal.toJson()];
+    final bytes = {
+      for (final wal in originals) wal.filePath!: File('${directory.path}/${wal.filePath}').readAsBytesSync(),
+    };
+    expect(bytes, hasLength(originals.length));
+    expect(audioFilesOnDisk(), unorderedEquals(bytes.keys));
 
-    // Nothing is old yet, then jump straight past the 30-day retention window — no timers needed.
-    // Only the transcript released these copies, so they stay until the server would refuse them.
+    void expectOriginals(List<Wal> rows) {
+      expect(rows.map((wal) => wal.toJson()), unorderedEquals(expectedRows));
+      expect(audioFilesOnDisk(), unorderedEquals(bytes.keys));
+      for (final entry in bytes.entries) {
+        expect(File('${directory.path}/${entry.key}').readAsBytesSync(), entry.value, reason: entry.key);
+      }
+    }
+
     expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
     world.clock.advanceTo(world.clock.now().add(const Duration(days: 31)));
     expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
-    expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
+    expect(audioFilesOnDisk(), unorderedEquals(bytes.keys));
     world.clock.advanceTo(world.clock.now().add(const Duration(days: 30)));
-    final removed = await world.wal.syncs.phone.applySyncedCopyRetention();
+    expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
     await settleFiles();
+    expectOriginals(await world.wal.syncs.phone.getAllWals());
 
-    expect(removed, covered.length);
-    // The fail-closed silence copies were never synced, so auto-remove leaves
-    // them pending on disk and in the index.
-    expect(audioFilesOnDisk(), hasLength(hole.length));
-    expect(await world.wal.syncs.phone.getAllWals(), hasLength(hole.length));
-    expect(
-      await WalFileManager.loadWals(),
-      hasLength(hole.length),
-      reason: 'the durable index keeps the unrepaired copies',
-    );
+    world.killProcess();
+    await WalFileManager.resetIndexStoreForTesting();
+    await world.reconstructProcess();
+    expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
+    expectOriginals(await WalFileManager.loadWals());
+    expectOriginals(await world.wal.syncs.phone.getAllWals());
   });
 
   test('pendant: retained-covered copies stay when auto-remove is off', () async {

@@ -171,6 +171,23 @@ void main() {
     });
   }
 
+  test('age and upload acceptance do not prove Watch audio', () {
+    final row = Wal(
+      timerStart: start,
+      codec: BleAudioCodec.opus,
+      seconds: 10,
+      storage: WalStorage.disk,
+      status: WalStatus.synced,
+      device: 'watch-live',
+      deviceType: DeviceType.appleWatch,
+      uploadedAt: start + 15,
+      syncedAt: start + 25,
+    );
+    expect(watchWalConfirmedForDedupe(row, nowSeconds: start + 70 * 86400), isFalse);
+    row.audioEvidence = WalAudioEvidence.serverAudio;
+    expect(watchWalConfirmedForDedupe(row, nowSeconds: start + 70 * 86400), isTrue);
+  });
+
   test('unknown timerStart, negative seconds, and invalidCaptureTime never trigger 60d Watch dedupe', () {
     const now = start + 100 * 86400;
     final unknownClock = Wal(

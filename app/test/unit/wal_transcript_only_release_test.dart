@@ -284,7 +284,7 @@ void main() {
   });
 
   group('an index written by an older app', () {
-    test('keeps unproven rows past their age without uploading them, and ages uploaded ones as before', () async {
+    test('neither an old upload timestamp nor transcript coverage proves an audio copy', () async {
       newInstall();
       passDays(30);
       final unproven = _releasedRow(20, nowSeconds());
@@ -299,11 +299,11 @@ void main() {
 
       final ledger = await openLedger();
       expect((await ledger.getAllWals()).map((wal) => wal.status), everyElement(WalStatus.synced));
-      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
       expect(await ledger.syncAll(), isNull);
       expect(uploads, 0);
       expect(fileOf(unproven).existsSync(), isTrue);
-      expect(fileOf(uploaded).existsSync(), isFalse);
+      expect(fileOf(uploaded).existsSync(), isTrue);
     });
 
     test('at 61 days the old index still protects audio released by transcript alone', () {
@@ -548,6 +548,7 @@ void main() {
       final kept = [
         transcriptOnlyRecent,
         transcriptOnlyPast60d,
+        legacyUploaded,
         legacyUnprovenRecent,
         transportOnlyLive,
         onDeviceResultPast60d,
@@ -556,7 +557,7 @@ void main() {
         unknownClockTranscriptOnly,
         negativeClockWal,
       ];
-      final freed = [serverConfirmed, legacyUploaded, playback];
+      final freed = [serverConfirmed, playback];
       for (final wal in [...kept, ...freed]) {
         fileOf(wal).parent.createSync(recursive: true);
         fileOf(wal).writeAsBytesSync([1]);

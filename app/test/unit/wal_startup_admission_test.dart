@@ -205,6 +205,7 @@ void main() {
     old.storage = WalStorage.flashPage;
     old.status = WalStatus.synced;
     old.syncedAt = 1;
+    old.audioEvidence = WalAudioEvidence.serverAudio;
     await WalFileManager.saveWals([old]);
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final timers = <_TestTimer>[];

@@ -758,29 +758,12 @@ extension _WalConversationCompletion on LocalWalSyncImpl {
   }
 }
 
-/// Whether a durable Apple Watch live WAL proves the server holds (or will no
-/// longer accept) its audio, making a Watch recovery copy safe to drop.
-///
-/// Only server-confirmed audio (`serverAudio`, or a legacy completed upload
-/// with `uploadedAt > 0 && syncedAt > 0`) or audio already past the 60-day
-/// server cutoff (`serverSyncLookbackSeconds`) returns true. Pending `miss`,
-/// in-flight `uploaded`, refused (`uploadRejected`, `corrupted`,
-/// `unsupportedAudio`, `outsideRecoveryWindow` <60d), transport-only
-/// (`syncedAt == 0`), and transcript-only WALs of any age return false.
-bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
-  if (wal.playbackCopy || wal.onDeviceConversation != null || wal.hasOnlyTranscriptEvidence) return false;
-  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  if (walPastServerSyncLookback(wal, now) &&
-      (wal.status == WalStatus.synced ||
-          wal.status == WalStatus.outsideRecoveryWindow ||
-          (wal.status == WalStatus.uploadRejected &&
-              wal.uploadRejectionReason != WalUploadRejection.invalidCaptureTime))) {
-    return true;
-  }
-  if (wal.status != WalStatus.synced) return false;
-  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
-  return wal.syncedAt > 0 && wal.uploadedAt > 0;
-}
+/// Only explicit audio confirmation can make a Watch recovery copy redundant.
+bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) =>
+    !wal.playbackCopy &&
+    wal.onDeviceConversation == null &&
+    wal.status == WalStatus.synced &&
+    !wal.needsAudioProofForCleanup;
 
 double _watchWalEndSeconds(Wal wal) {
   if (wal.timerStart <= 0) return wal.timerStart.toDouble();

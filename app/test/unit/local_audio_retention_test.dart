@@ -45,6 +45,7 @@ Wal _wal(
     codec: BleAudioCodec.opus,
     seconds: 60,
     status: status,
+    audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
     storage: storage,
     holdForUser: hold,
     filePath: 'retention_${end}_$offset.bin',
@@ -147,6 +148,20 @@ void main() {
     test('a file being played is never chosen', () {
       final old = _wal(9);
       expect(policy.select([old], nowSeconds: _now, sizeOf: size, protectedIds: {old.id}), isEmpty);
+    });
+
+    test('unproven local transcription and accepted uploads survive disk pressure and age', () {
+      final local = _wal(65)
+        ..onDeviceOnly = true
+        ..audioEvidence = null;
+      final accepted = _wal(65, offset: 2)
+        ..uploadedAt = _now - 64 * _day
+        ..audioEvidence = null;
+      const tight = LocalAudioRetention(capBytes: 0);
+      expect(tight.select([local, accepted], nowSeconds: _now, sizeOf: size, freeBytes: 0), isEmpty);
+      for (final row in [local, accepted]) {
+        expect(LocalAudioRetention.existingInstallEligible(row, _now), isFalse);
+      }
     });
 
     test('confirmed live onDeviceOnly backups keep the 24h confirmation grace even under cap or low-disk pressure', () {

@@ -13,7 +13,7 @@ import 'package:omi/services/wals/wal.dart';
 /// STT backups (`onDeviceOnly` with `onDeviceConversation == null`, whose live transcript is
 /// strictly confirmed on the server) always keep at least [confirmationGraceSeconds] even under
 /// cap or low-disk pressure.
-/// A transcript can cover gaps in the audio. Its phone copy stays protected at any age or disk pressure.
+/// Originals without explicit server audio evidence stay protected at any age or disk pressure.
 /// Custody (waiting, uploading, failed, refused), on-device pending, Transcribe Later holds,
 /// transport-only `syncedAt == 0` rows and local-only runner results are never selected (CUSTODY rule 2).
 class LocalAudioRetention {
@@ -38,7 +38,7 @@ class LocalAudioRetention {
 
   /// Only speech without text is subject to the cap while protected from age-based removal.
   static bool ageProtected(Wal wal, int nowSeconds) =>
-      speechAgeProtected(wal, nowSeconds) || wal.hasOnlyTranscriptEvidence;
+      speechAgeProtected(wal, nowSeconds) || wal.needsAudioProofForCleanup;
 
   static const defaultCapBytes = 2 * 1024 * 1024 * 1024;
 
@@ -122,7 +122,7 @@ class LocalAudioRetention {
     if (wal.storage != WalStorage.disk) return false;
     // A playback copy is never custody: always deletable, and deleted first.
     if (wal.playbackCopy) return true;
-    if (wal.hasOnlyTranscriptEvidence) return false;
+    if (wal.needsAudioProofForCleanup) return false;
     return wal.status == WalStatus.synced &&
         wal.syncedAt > 0 &&
         wal.onDeviceConversation == null &&
