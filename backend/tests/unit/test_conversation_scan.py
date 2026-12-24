@@ -1062,7 +1062,7 @@ def test_speaker_browse_reserves_marker_reads_for_last_page(monkeypatch):
     assert budget.docs_scanned <= 2000
 
 
-def _timed_speaker_search(monkeypatch, docs, per_page, *, row_seconds, lookup_seconds, incomplete=False):
+def _timed_speaker_search(monkeypatch, docs, per_page, *, row_seconds, lookup_seconds, incomplete=False, stall=False):
     now = [0.0]
     batches = []
     budget = ListReadBudget(deadline_monotonic=5.75, max_documents=2000, clock=lambda: now[0], started_monotonic=0)
@@ -1078,7 +1078,7 @@ def _timed_speaker_search(monkeypatch, docs, per_page, *, row_seconds, lookup_se
     def get_all(refs, *, field_paths, retry, timeout):
         assert field_paths == ['id'] and 0 < timeout <= budget.remaining_seconds
         batches.append(len(refs))
-        now[0] += lookup_seconds
+        now[0] += 22.0 if stall and len(batches) == 2 else lookup_seconds
         if incomplete:
             return []
         return [SimpleNamespace(id=ref.id, exists=ref.id == 'removed') for ref in reversed(refs)]
@@ -1094,7 +1094,8 @@ def _timed_speaker_search(monkeypatch, docs, per_page, *, row_seconds, lookup_se
     app.dependency_overrides[auth_endpoints.get_current_user_uid] = lambda: 'test-uid'
     with TestClient(app) as http:
         response = http.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'p1', 'per_page': per_page})
-    assert now[0] <= 5.75 and budget.docs_scanned <= 2000
+    assert now[0] <= 5.75 or stall
+    assert budget.docs_scanned <= 2000
     return response, batches, client.raw_reads
 
 
@@ -1128,4 +1129,22 @@ def test_no_verified_speaker_page_signals_retry(monkeypatch, incomplete):
     )
     assert response.status_code == 503
     assert response.headers['Retry-After'] == '2'
+    assert 'items' not in response.json()
+
+
+def test_speaker_search_stops_after_first_verified_lookahead(monkeypatch):
+    docs = [_stored(str(i), i, transcript_segments=_segments('p1' if i < 11 else 'p2')) for i in range(1000)]
+    response, batches, scanned = _timed_speaker_search(monkeypatch, docs, 10, row_seconds=0, lookup_seconds=0.1)
+    assert response.status_code == 200 and response.json()['total_pages'] == 2
+    assert [row['id'] for row in response.json()['items']] == [str(i) for i in range(10)]
+    assert batches == [11] and scanned <= 100
+
+
+def test_speaker_marker_returning_after_total_deadline_never_ships_unverified_results(monkeypatch):
+    docs = [_stored(str(i), i) for i in range(1000)]
+    response, batches, scanned = _timed_speaker_search(
+        monkeypatch, docs, 200, row_seconds=0.01, lookup_seconds=0.1, stall=True
+    )
+    assert batches == [100, 100] and scanned == 200
+    assert response.status_code == 503 and response.headers['Retry-After'] == '2'
     assert 'items' not in response.json()
