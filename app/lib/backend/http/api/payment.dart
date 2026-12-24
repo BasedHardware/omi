@@ -7,6 +7,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as subscription_wire;
 import 'package:omi/env/env.dart';
+import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/storefront_region.dart';
 import 'package:omi/models/new_owner_offer.dart';
@@ -39,7 +40,18 @@ Future<Map<String, dynamic>?> createCheckoutSession({
   int? trialDays,
   String? currency,
   bool superwallPaywall = false,
+  ApiExecutionSeams? execution,
+  void Function(CheckoutFailure)? onFailure,
 }) async {
+  void fail(CheckoutFailureCode code, [int? status]) {
+    final failure = CheckoutFailure(code, superwall: superwallPaywall, status: status);
+    if (onFailure != null) {
+      onFailure(failure);
+    } else {
+      failure.report();
+    }
+  }
+
   final body = checkoutSessionBody(
     priceId: priceId,
     promotionCode: promotionCode,
@@ -47,36 +59,46 @@ Future<Map<String, dynamic>?> createCheckoutSession({
     currency: currency,
     superwallPaywall: superwallPaywall,
   );
-  var response = await makeApiCall(
+  final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/checkout-session',
     headers: {},
     method: 'POST',
     body: jsonEncode(body),
+    execution: execution,
+    onNoResponse: (cause) => fail(switch (cause) {
+      ApiNoResponse.authUnavailable => CheckoutFailureCode.authUnavailable,
+      ApiNoResponse.connection => CheckoutFailureCode.connection,
+      ApiNoResponse.timeout => CheckoutFailureCode.timeout,
+      ApiNoResponse.unexpected => CheckoutFailureCode.requestFailed,
+    }),
   );
   if (response == null) return null;
-  if (response.statusCode == 409 || response.statusCode == 400 || response.statusCode == 403) {
-    return _paymentError(response);
+  final status = response.statusCode;
+  if (status != 200) {
+    final refusal = _paymentError(response);
+    fail(CheckoutFailureCode.refusal(refusal['code']), status);
+    return status == 409 || status == 400 || status == 403 || refusal['code'] != null ? refusal : null;
   }
-  if (response.statusCode == 200) {
-    final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
-    final generated = wire.GeneratedPaymentCheckoutSessionResponse.fromJson(jsonResponse);
-    Logger.debug('createCheckoutSession response: ${response.body}');
-
-    // Check if this is a reactivation response
-    if (generated.status == 'reactivated') {
-      if (generated.message == null || generated.nextBillingDate == null) {
-        return null;
-      }
-      return {'status': generated.status, 'message': generated.message, 'next_billing_date': generated.nextBillingDate};
-    }
-
-    // Otherwise, it's a checkout session
-    if (generated.url == null || generated.sessionId == null) {
+  final wire.GeneratedPaymentCheckoutSessionResponse generated;
+  try {
+    generated =
+        wire.GeneratedPaymentCheckoutSessionResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    fail(CheckoutFailureCode.invalidBody, status);
+    return null;
+  }
+  if (generated.status == 'reactivated') {
+    if (generated.message == null || generated.nextBillingDate == null) {
+      fail(CheckoutFailureCode.missingReactivation, status);
       return null;
     }
-    return {'url': generated.url, 'session_id': generated.sessionId};
+    return {'status': generated.status, 'message': generated.message, 'next_billing_date': generated.nextBillingDate};
   }
-  return _codedRefusal(response);
+  if (generated.url == null || generated.sessionId == null) {
+    fail(CheckoutFailureCode.missingSession, status);
+    return null;
+  }
+  return {'url': generated.url, 'session_id': generated.sessionId};
 }
 
 /// Any other status that still carries a coded refusal (e.g. a retryable Google Play check); else null.

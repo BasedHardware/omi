@@ -198,7 +198,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     PlatformManager.instance.crashReporter.reportCrash(
       Exception('Failed to create conversation'),
       StackTrace.current,
-      userAttributes: {'response': response.body},
+      userAttributes: {'response_status_code': response.statusCode.toString()},
     );
   }
   return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
