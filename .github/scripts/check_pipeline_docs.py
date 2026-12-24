@@ -12,8 +12,9 @@ backend/docs/listen_pusher_pipeline/. This check keeps that shape:
    A budget is enforced in two bands (`--mode`, default from GITHUB_EVENT_NAME):
    - `pr` (local pre-push and pull_request): 95 % of each budget. Two PRs that each
      fit can overflow a doc once the merge queue composes them; the 5 % they leave
-     absorbs that, so the overage surfaces before the queue, not in a red merge group.
-   - `hard-cap` (merge_group and push): exactly 100 %.
+     makes that rarer. It is headroom, not a guarantee: large additions to one doc
+     can still sum past the budget and fail the merge group.
+   - `hard-cap` (merge_group, push, and scheduled or manual runs on main): exactly 100 %.
 3. Index completeness: the index links every topic doc, and every relative link
    in the index resolves.
 4. Anchors resolve: every `listen_pusher_pipeline.mdx#x` or
@@ -61,7 +62,7 @@ TOPIC_BUDGETS: dict[str, tuple[int, int]] = {
 
 # PRs and local pre-push stop here; the rest is the merge queue's composition buffer.
 PR_HEADROOM_PERCENT = 95
-HARD_CAP_EVENTS = {"merge_group", "push"}
+PR_EVENTS = {"", "pull_request"}  # "" is a laptop: no GITHUB_EVENT_NAME
 
 # Files that quote broken anchors on purpose (this checker and its fixtures).
 SELF = {".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py"}
@@ -72,7 +73,7 @@ BUDGET_HINT = (
 )
 BUFFER_HINT = (
     f"PRs and local pre-push stop at {PR_HEADROOM_PERCENT} % of a budget: the last {100 - PR_HEADROOM_PERCENT} % is the "
-    "merge-queue composition buffer, so PRs that each fit still fit once the queue combines them. "
+    "merge-queue composition buffer, room for other queued PRs that grow the same doc. "
     "Trim this doc before pushing: collapse duplicated prose, or move rollout narrative to a linked runbook or a dated note "
     "under backend/docs/listen_pusher_pipeline/changes/. Never raise a budget."
 )
@@ -289,8 +290,8 @@ def repo_root() -> Path:
 
 
 def default_mode(event: str | None) -> str:
-    """merge_group and push measure the composed tree; a PR or a laptop must leave the buffer free."""
-    return "hard-cap" if event in HARD_CAP_EVENTS else "pr"
+    """A PR or a laptop leaves the buffer free; every other event checks a tree that may already use it."""
+    return "pr" if (event or "") in PR_EVENTS else "hard-cap"
 
 
 def parse_mode(argv: list[str] | None) -> str:
@@ -300,7 +301,7 @@ def parse_mode(argv: list[str] | None) -> str:
         "--mode",
         choices=("pr", "hard-cap"),
         default=default_mode(os.environ.get("GITHUB_EVENT_NAME")),
-        help=f"pr: {PR_HEADROOM_PERCENT} %% of each budget; hard-cap: 100 %%. Default: hard-cap for merge_group and push.",
+        help=f"pr: {PR_HEADROOM_PERCENT} %% of each budget; hard-cap: 100 %%. Default: pr locally and on pull_request, else hard-cap.",
     )
     group.add_argument("--strict-hard-cap", dest="mode", action="store_const", const="hard-cap", help="--mode hard-cap")
     return parser.parse_args(argv).mode

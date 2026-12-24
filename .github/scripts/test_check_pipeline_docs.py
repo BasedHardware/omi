@@ -127,12 +127,13 @@ class PipelineDocsTests(unittest.TestCase):
             self.assertIn("merge-queue composition buffer", message)
             self.assertIn("Trim this doc before pushing", message)
 
-    def test_merge_group_and_push_use_the_exact_budget(self) -> None:
+    def test_events_on_composed_trees_use_the_exact_budget(self) -> None:
+        events = ("merge_group", "push", "schedule", "workflow_dispatch")
         self.fill_topic(2_000)
-        for event in ("merge_group", "push"):
+        for event in events:
             self.assertEqual(self.run_main(event=event), (0, ""))
         self.fill_topic(2_001)
-        for event in ("merge_group", "push"):
+        for event in events:
             code, message = self.run_main(event=event)
             self.assertEqual(code, 1)
             self.assertIn("2001 bytes exceeds budget of 2000 by 1", message)
