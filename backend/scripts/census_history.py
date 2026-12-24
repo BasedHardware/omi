@@ -60,11 +60,13 @@ def select(reader: str, matrices: dict, now: float) -> Snapshot | None:
             ):
                 raise ValueError('unexpected census source')
             stock = None if name == SNAPSHOT else (labels.pop('machine'), labels.pop('state'))
-            # Include every remaining source label, including the bridge target.
+            # Local instance identifies the bridge, not the producer. Keep it
+            # in the scrape key so simultaneous bridges cannot pool gauges.
+            bridge = labels.pop('instance', None) if reader == 'local' else None
             source = frozenset(labels.items())
             for scrape, raw in series['values']:
                 if now - MAX_AGE <= scrape <= now:
-                    frame = frames[source, scrape]
+                    frame = frames[source, scrape, bridge]
                     if (name, stock) in frame:
                         raise ValueError('duplicate census sample')
                     frame[name, stock] = float(raw)
@@ -72,22 +74,25 @@ def select(reader: str, matrices: dict, now: float) -> Snapshot | None:
     # Pick the producer before inspecting completeness. A later scrape of a
     # lagging replica cannot displace a newer pass on a departed instance.
     clocks = {key: frame[SNAPSHOT, None] for key, frame in frames.items() if (SNAPSHOT, None) in frame}
-    if not clocks or any(not 0 <= clock <= t for (_, t), clock in clocks.items()):
+    if not clocks or any(not 0 <= clock <= t for (_, t, _), clock in clocks.items()):
         return None
     newest = max(clocks.values())
     if newest == 0 or now - newest > MAX_AGE:
         return None
-    winners = {source for (source, _), clock in clocks.items() if clock == newest}
+    winners = {source for (source, _, _), clock in clocks.items() if clock == newest}
     if len(winners) != 1:
         return None
     source = winners.pop()
-    scrape = max(t for owner, t in frames if owner == source)
-    if clocks.get((source, scrape)) != newest:
+    scrape = max(t for owner, t, _ in frames if owner == source)
+    latest = [frame for (owner, t, _), frame in frames.items() if owner == source and t == scrape]
+    frame = latest[0]
+    if any(other != frame for other in latest[1:]):
+        return None  # Bridges disagree at the same timestamp.
+    if frame.get((SNAPSHOT, None)) != newest:
         return None  # Same publisher reset or lost its snapshot gauge.
     if any(value > newest for frame in frames.values() for (name, _), value in frame.items() if name == OBSERVED):
         return None  # Newer observations without their snapshot. Never promote the older pass.
 
-    frame = frames[source, scrape]
     stocks = {}
     for key, entry in BY_KEY.items():
         stock = (entry.machine, entry.state)

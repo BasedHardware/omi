@@ -16,14 +16,14 @@ def reader(request):
     return request.param
 
 
-def matrices(reader, *scrapes):
+def matrices(reader, *scrapes, bridge='bridge'):
     """Scrapes are (instance, sample time, pass clock, stock overrides). None omits one gauge."""
     data = {name: defaultdict(list) for name in FAMILIES}
     for instance, scrape, clock, overrides in scrapes:
         # Two instances on the same revision still have different producer identities.
-        # The local target is shared. Revision labels are deliberately absent.
+        # Revision labels are deliberately absent.
         if reader == 'local':
-            source = dict(job='cloud-run-application-metrics', instance='bridge', exported_instance=instance)
+            source = dict(job='cloud-run-application-metrics', instance=bridge, exported_instance=instance)
         else:
             source = dict(
                 job='omi-cloud-run-application-metrics',
@@ -89,6 +89,32 @@ def test_partial_never_borrows_from_another_source_or_scrape(reader, bad):
     result = history.select(reader, data, 750)
     assert result.observed_at == 700
     assert result.stocks.keys() == BY_KEY.keys() - {STOCK}
+
+
+def test_local_bridge_replacement_keeps_one_producer_and_latest_scrape():
+    data = matrices('local', ('a', 720, 700, {}), bridge='old')
+    replacement = matrices('local', ('a', 840, 700, {}), bridge='new')
+    for name in FAMILIES:
+        data[name].extend(replacement[name])
+
+    selected = history.select('local', data, 850)
+    assert (selected.observed_at, selected.scraped_at) == (700, 840)
+    assert selected.stocks.keys() == BY_KEY.keys()
+    assert history.select('local', data, 1601) is None
+
+    # A missing gauge on the replacement cannot come from the old bridge.
+    data[history.AGE].pop()
+    assert len(history.select('local', data, 850).stocks) == len(BY_KEY) - 1
+
+
+def test_simultaneous_local_bridges_must_agree():
+    data = matrices('local', ('a', 720, 700, {}), bridge='old')
+    replacement = matrices('local', ('a', 720, 700, {}), bridge='new')
+    for name in FAMILIES:
+        data[name].extend(replacement[name])
+    assert history.select('local', data, 750).stocks.keys() == BY_KEY.keys()
+    data[history.AGE].pop()
+    assert history.select('local', data, 750) is None
 
 
 def test_repeated_pass_uses_one_whole_scrape(reader):
