@@ -43,6 +43,7 @@ jobs:
     runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
+      has_backend_runtime_env: ${{ steps.changes.outputs.has_backend_runtime_env }}
       has_arb: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_arb) }}
       has_dart: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_dart) }}
       has_firmware: ${{ inputs.nightly_main_sha != '' && 'false' || steps.changes.outputs.has_firmware }}
@@ -401,6 +402,99 @@ jobs:
           if [ "${#files[@]}" -gt 0 ]; then
             /tmp/actionlint-bin/actionlint -shellcheck "" "${files[@]}"
           fi
+
+      - name: Select PR contracts
+        if: github.event_name == 'pull_request'
+        id: contracts
+        run: python .github/actions/detect-changes/pr_contract_scope.py < /tmp/changed-files.txt >> "$GITHUB_OUTPUT"
+
+      - name: Fetch released app-client contract baseline
+        if: steps.contracts.outputs.openapi == 'true'
+        run: git fetch --no-tags origin "${{ github.base_ref }}"
+
+      - name: Reject released app-client breaking changes
+        if: steps.contracts.outputs.openapi == 'true'
+        run: python backend/scripts/check_app_client_openapi_compatibility.py --base-ref FETCH_HEAD
+
+      - name: Reject public Developer API breaking changes
+        if: steps.contracts.outputs.openapi == 'true'
+        run: >-
+          python backend/scripts/check_app_client_openapi_compatibility.py --base-ref FETCH_HEAD
+          --head-spec docs/api-reference/openapi.json --label 'Developer API'
+
+      - name: Check committed OpenAPI contract
+        if: steps.contracts.outputs.openapi == 'true'
+        working-directory: backend
+        run: scripts/openapi_runner.sh scripts/export_openapi.py --check ../docs/api-reference/openapi.json
+
+      - name: Check committed app-client OpenAPI contract
+        if: steps.contracts.outputs.openapi == 'true'
+        working-directory: backend
+        run: scripts/openapi_runner.sh scripts/export_openapi.py --surface app-client --check ../docs/api-reference/app-client-openapi.json
+
+      - name: Check committed integration OpenAPI contract
+        if: steps.contracts.outputs.openapi == 'true'
+        working-directory: backend
+        run: scripts/openapi_runner.sh scripts/export_openapi.py --surface integration-public --check ../docs/api-reference/integration-public-openapi.json
+
+      - name: Report backend route policy inventory
+        if: steps.contracts.outputs.openapi == 'true'
+        working-directory: backend
+        run: scripts/openapi_runner.sh scripts/route_policy_inventory.py --manifest route_policy_manifest.yaml --check --report-only
+
+      - name: Enforce backend route policy baseline
+        if: steps.contracts.outputs.openapi == 'true'
+        run: |
+          args=()
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            args+=(--base-ref FETCH_HEAD)
+          fi
+          python backend/scripts/check_route_policy_baseline.py "${args[@]}"
+
+      - name: Check generated app-client Dart schemas
+        if: steps.contracts.outputs.openapi == 'true'
+        run: python backend/scripts/generate_dart_models.py --all --check
+
+      - name: Check generated app-client TypeScript schemas
+        if: steps.contracts.outputs.openapi == 'true'
+        run: python backend/scripts/generate_ts_openapi_types.py --check
+
+      - name: Check generated desktop Swift DTOs
+        if: steps.contracts.outputs.openapi == 'true'
+        run: python backend/scripts/generate_swift_openapi_types.py --check
+
+      - name: Check final-image first-party source closures
+        if: steps.contracts.outputs.runtime == 'true'
+        run: make runtime-image-source-closure
+
+      - name: Install agent runtime for gauntlet self-check
+        if: steps.contracts.outputs.desktop == 'true'
+        working-directory: desktop/macos/agent
+        run: npm ci
+
+      - name: Desktop core E2E self-check (T0)
+        if: steps.contracts.outputs.desktop == 'true'
+        run: ./desktop/macos/scripts/desktop-core-harness.sh --self-check --skip-backend-contracts
+
+      - name: Install pinned backend dependencies
+        if: steps.contracts.outputs.desktop == 'true' || (github.event_name == 'pull_request' && needs.changes.outputs.has_backend_runtime_env == 'true')
+        working-directory: backend
+        run: uv pip sync pylock.toml --system
+
+      - name: Run Python desktop backend contracts
+        if: steps.contracts.outputs.desktop == 'true'
+        env:
+          ENCRYPTION_SECRET: omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv
+          FIRESTORE_EMULATOR_HOST: localhost:8787
+          GOOGLE_CLOUD_PROJECT: omi-contract-tests
+        run: python -m pytest backend/testing/contracts -v
+
+      - name: Check backend runtime env manifest
+        if: github.event_name == 'pull_request' && needs.changes.outputs.has_backend_runtime_env == 'true'
+        run: |
+          CLOUD_RUN_VPC_NETWORK=offline-check-network \
+          CLOUD_RUN_VPC_SUBNET=offline-check-subnet \
+            backend/scripts/pre-deploy-check.sh
 
   formatting:
     name: Formatting

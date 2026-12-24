@@ -22,6 +22,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$BACKEND_DIR"
 
+# Inventory uses the same loopback-only proof list without executing any command.
+if [[ "${1:-}" == --inventory ]]; then
+  FIRESTORE_EMULATOR_HOST=127.0.0.1:1
+fi
 if [[ -z "${FIRESTORE_EMULATOR_HOST:-}" ]]; then
   echo "FIRESTORE_EMULATOR_HOST is required; run this under 'firebase emulators:exec'" >&2
   exit 2
@@ -50,7 +54,7 @@ failures=()
 # exactly one shard. An unlisted proof weighs 5s; re-measure from the
 # "Proof timing:" lines when a shard's wall drifts.
 # Shards share one runner, so proofs that assert elapsed time belong to no
-# shard: EMULATOR_PROOF_SHARD=timing runs those, after the shards have ended.
+# shard: EMULATOR_PROOF_SHARD=timing runs those, alone before the shards start.
 EMULATOR_PROOF_SHARD="${EMULATOR_PROOF_SHARD:-}"
 shard_index=1
 shard_count=1
@@ -75,21 +79,25 @@ is_timing_proof() {
   esac
 }
 
-# Mean of merge-group runs 51151122896 to 51155285719 (2026-12-22); everything else <15s.
+# Rounded means from merge-group runs 51514120554, 51434746705 and
+# 51438802755. The three timing proofs run separately before the LPT deals.
 proof_weight() {
   case "$1" in
-    "privacy cache replay"*) echo 212 ;;
-    "v3 locked-closure allowance"*) echo 198 ;;
-    "v3 locked-closure save stopped"*) echo 77 ;;
-    "job-store conformance"*) echo 66 ;;
-    "batch projection follow-up"*) echo 52 ;;
-    "record replay"*) echo 51 ;;
-    "lifecycle properties"*) echo 40 ;;
-    "v3 multipart transcripts"*) echo 27 ;;
-    "v3 outline_keep_stored"*) echo 21 ;;
-    "summary task recovery"*) echo 18 ;;
+    "privacy cache replay"*) echo 252 ;;
+    "v3 locked-closure allowance"*) echo 251 ;;
+    "v3 locked-closure save stopped"*) echo 108 ;;
+    "batch projection follow-up"*) echo 72 ;;
+    "v3 outline_keep_stored"*) echo 71 ;;
+    "job-store conformance"*) echo 61 ;;
+    "lifecycle properties"*) echo 59 ;;
+    "record replay"*) echo 42 ;;
+    "v3 multipart transcripts"*) echo 40 ;;
+    "summary task recovery"*) echo 34 ;;
+    "LLM gateway idempotency"*) echo 19 ;;
+    "v3 builder pass"*) echo 18 ;;
     "pull batch parity"*) echo 17 ;;
-    "LLM gateway idempotency"*) echo 17 ;;
+    "v3 Finish"*) echo 17 ;;
+    "conversation merge twice"*) echo 16 ;;
     *) echo 5 ;;
   esac
 }
@@ -124,6 +132,13 @@ run_proof() {
   shift
   local ordinal=$proof_ordinal
   proof_ordinal=$(( proof_ordinal + 1 ))
+  if [[ "$phase" == inventory ]]; then
+    printf '%s\t%s\n' "$label" "$*"
+    return 0
+  fi
+  if [[ -n "${EMULATOR_PROOF_SELECTION:-}" && ",$EMULATOR_PROOF_SELECTION," != *",$ordinal,"* ]]; then
+    return 0
+  fi
   if [[ "$phase" == plan ]]; then
     if [[ -n "$EMULATOR_PROOF_SHARD" ]] && is_timing_proof "$label"; then
       proof_shard[ordinal]=timing
@@ -407,6 +422,12 @@ run_proof "record dead-letter and retry conformance (PL-487/482)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
 
 }
+
+if [[ "${1:-}" == --inventory ]]; then
+  phase=inventory
+  all_proofs
+  exit 0
+fi
 
 phase=plan
 all_proofs
