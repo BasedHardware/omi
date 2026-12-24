@@ -20,6 +20,7 @@ from tests.unit.fixtures.live_archive_repair import (  # noqa: F401
     cli,
     fail_commit,
     failed_card,
+    heard,
     setup,
     word,
 )
@@ -95,7 +96,7 @@ def test_measured_recordings_existing_notes_stay_unchanged(setup, cli, monkeypat
         assert all(rows[key][k] == v for k, v in before[key].items() if k != 'transcript_segments')
         assert not any(rows[key].get(k) for k in ('v3_process_pending', 'v3_created_pending', 'v3_pending'))
         assert (
-            tool.segments('secret', rows[key])
+            heard(tool.segments('secret', rows[key]))
             == ([word(start=0, end=7)] if key == cards[0] else []) + before[key]['transcript_segments']
         )
     for key in cards[finished:]:
@@ -166,6 +167,31 @@ def test_enhanced_settle(setup, monkeypatch):
     assert setup.db.rows[CARD] == card
 
 
+def test_settle_waits_for_memories_and_allows_resolved_speakers(setup, monkeypatch):
+    assert setup.run() == 'words'
+    process_card(setup.db, CARD, monkeypatch)
+    card = setup.db.rows[CARD]
+    # The quiet worker may recognise voices while it writes the notes.
+    words = tool.segments('secret', card)
+    for line in words:
+        line.update(speaker='SPEAKER_7', speaker_id=7, speaker_id_scope='conversation:card')
+    card.update(transcript_segments=words, transcript_segments_compressed=False, v3_memory_pending=True)
+    assert setup.item().finish(False, True) == 'waiting'
+    assert 'settled' not in read_history(setup)
+    del card['v3_memory_pending']
+    words[0]['text'] += ' changed'
+    with pytest.raises(tool.Refused, match='changed'):
+        setup.item().finish(False, True)
+    words[0]['text'] = words[0]['text'].removesuffix(' changed')
+    assert setup.item().finish(False, True) == 'notes_landed'
+
+
+def read_history(setup):
+    item = setup.item()
+    item.read(None)
+    return item.history
+
+
 @pytest.mark.parametrize('fixture', ['setup', 'plain'])
 def test_second_run_does_not_pay_twice(request, fixture):
     setup = request.getfixturevalue(fixture)
@@ -216,7 +242,7 @@ def test_plain_quiet_finish(plain, prior):
     assert plain.run() == 'words'
     now = plain.db.rows[ROW]
     assert now['structured'] == {**before['structured'], 'overview': 'Meeting notes'}
-    assert tool.segments('secret', now) == [word()] + before['transcript_segments']
+    assert heard(tool.segments('secret', now)) == [word()] + before['transcript_segments']
     assert not now.get('discarded') and now['v3_quiet_repair']
     assert now['created_at'] == now['started_at'] == START
     if prior:
@@ -332,6 +358,7 @@ def test_plain_edit_after_settle(plain):
     assert plain.run() == 'words'
     assert plain.item().finish(False, True) == 'notes_landed'
     plain.db.rows[ROW]['structured']['overview'] = 'Edited after settle'
+    plain.db.times[ROW] = datetime.now(timezone.utc)
     with pytest.raises(tool.Refused, match='changed'):
         plain.item().finish(True, True)
 
@@ -356,7 +383,7 @@ def test_plain_enhanced(plain):
     assert plain.run() == 'words'
     row = plain.db.rows[ROW]
     assert SPEECH not in row['transcript_segments']
-    assert tool.segments('secret', row) == [word()]
+    assert heard(tool.segments('secret', row)) == [word()]
     assert plain.item().finish(False, False) == 'notes_landed'
     assert plain.item().finish(True, True) == 'undone'
 

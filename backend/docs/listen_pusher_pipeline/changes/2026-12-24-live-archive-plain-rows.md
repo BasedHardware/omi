@@ -14,8 +14,13 @@ note fields and a missing title can be filled. Existing Home display data
 is refreshed without changing sort keys. The encrypted, expiring ledger
 stores the notes intent before the call and the result afterward. An
 intent without a result requires investigation (`notes_uncertain`).
-Resume reuses staged words and notes. Settle and undo check the whole document.
+Resume reuses staged words and notes. Settle and undo refuse a row with any later write.
+
+New lines get their own speaker numbers and `speaker_id_scope`, so they never
+join a voice already in the recording or its conversations. Audio in
+`deleted_spans` is never sent. Settle waits for owed memories.
 
 Operator only, no flag or ordinary traffic change. Local coverage lives in
 `tests/unit/test_repair_live_archive.py` and
-`tests/unit/test_repair_live_archive_notes.py`.
+`tests/unit/test_repair_live_archive_notes.py`. The emulator proof
+`tests/integration/test_repair_live_archive_firestore.py` runs it through the real commit hook.

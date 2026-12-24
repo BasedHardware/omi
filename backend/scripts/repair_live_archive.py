@@ -11,6 +11,7 @@ import hashlib
 from functools import cache
 from heapq import merge
 from operator import itemgetter
+import uuid
 import json
 import logging
 import math
@@ -43,7 +44,9 @@ from scripts.capture_empty_recovery import CUSTODY_BUCKET, Refused, require
 from scripts.capture_empty_recovery_privacy import MaskedClient
 from config.prerecorded_stt import PrerecordedSTTService, required_env_for_provider
 from config.record_audio import record_identity
+from config.recording_speakers import SCOPE_INDEX_FIELD
 from config.server_batch import has_retained_audio
+from database.home_feed_fields import LIST_TRANSCRIPT
 from database.owner_edit_fields import OWNER_EDIT_FIELDS
 
 MARK = 'live_archive_repair'
@@ -83,11 +86,38 @@ def transcript(mod, uid, row, extra):
     # Merge in clock order without sorting or rewriting the original utterances.
     start = itemgetter('start')
     merged = list(merge(segments(uid, row), sorted(extra, key=start), key=start))
-    return dict(
+    patch = dict(
         transcript_segments=core.encode_segments(mod, uid, merged, row['data_protection_level']),
         transcript_segments_compressed=True,
         has_content=True,
     )
+    if extra and SCOPE_INDEX_FIELD in row:
+        patch[SCOPE_INDEX_FIELD] = sorted({*row[SCOPE_INDEX_FIELD], *(s['speaker_id_scope'] for s in extra)})
+    return patch
+
+
+def new_voices(words, heard, token):
+    """Number the voices in this audio after every voice already heard, in a scope of their own.
+
+    A recognizer starts again at SPEAKER_00 on every call, so its label says nothing about who spoke before.
+    """
+    from utils.conversations.transcript_hash import canonical_segment
+    from utils.stt.speaker_identity import OMI_SPEAKER_ID_SENTINEL
+
+    first = max((canonical_segment(s).speaker_id for s in heard), default=-1) + 1
+    voices = {label: first + i for i, label in enumerate(dict.fromkeys(w['speaker'] for w in words))}
+    if first <= OMI_SPEAKER_ID_SENTINEL < first + len(voices):
+        voices = {label: i + OMI_SPEAKER_ID_SENTINEL + 1 - first for label, i in voices.items()}
+    return [
+        dict(
+            w,
+            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi/live-archive-repair/{token}/{i}')),
+            speaker=f"SPEAKER_{voices[w['speaker']]:02d}",
+            speaker_id=voices[w['speaker']],
+            speaker_id_scope=f'live-archive-repair:{token}',
+        )
+        for i, w in enumerate(words)
+    ]
 
 
 def eligible(job, row, jid):
@@ -164,7 +194,7 @@ def listed(bucket, uid, rid):
     return found
 
 
-def layout(row, words, blobs, mod, report):
+def layout(row, words, blobs, mod, report, deleted=()):
     from models.transcript_segment import _sync_source_window
     from utils.conversations.v3.audio import subtract_spans
 
@@ -179,6 +209,11 @@ def layout(row, words, blobs, mod, report):
         if window := _sync_source_window(s.get('audio_source')):
             covered.append((math.floor((window[0] - origin) * RATE), math.ceil((window[1] - origin) * RATE)))
     stored.extend((math.floor(s['start'] * RATE), math.ceil(s['end'] * RATE)) for s in words)
+    for s in deleted:
+        require(s.get('start') and s.get('end') and s['start'] <= s['end'], 'deleted_bounds')
+        span = [(s[k].timestamp() - origin) * RATE for k in ('start', 'end')]
+        covered.append((math.floor(span[0]), math.ceil(span[1])))
+        stored.append(covered[-1])
     for blob in blobs:
         span = mod.timeline.parse_span_blob_metadata(blob.metadata)
         require(span and blob.generation, 'missing_bounds')
@@ -217,6 +252,19 @@ def layout(row, words, blobs, mod, report):
     return sorted(parts)
 
 
+def deleted_spans(row, actions):
+    """Audio the owner deleted. A deleted conversation's claim can briefly outlive it; a kept one's audio stays."""
+    from utils.conversations.v3.audio import subtract_spans
+
+    claims = row.get('claims') or []
+    kept = [(c['start'], c['end']) for c in claims if actions[c['conversation_id']] != 'left_deleted']
+    spans = list(row.get('deleted_spans') or [])
+    for c in claims:
+        if actions[c['conversation_id']] == 'left_deleted':
+            spans.extend(dict(start=a, end=b) for a, b in subtract_spans(c['start'], c['end'], kept))
+    return spans
+
+
 def prepare(mod, storage, uid, rid, parts):
     from utils.batch_pipeline import recovery_recognizers as rec
 
@@ -240,7 +288,10 @@ def prepare(mod, storage, uid, rid, parts):
         pcm.extend(data[2 * (a - start) : 2 * (b - start)])
     wav = rec.canonical_wav(bytes(pcm))
     _, duration, spans = rec.inspect_audio(SimpleNamespace(duration_seconds=len(pcm) / 32000), wav)
-    return wav, duration, spans, mapping
+    try:
+        return rec.recovery_audio(bytes(pcm)), duration, spans, mapping
+    except rec.RecoveryFailure:
+        raise Refused('upload_size') from None
 
 
 def recognize(audio, totals):
@@ -327,9 +378,8 @@ def find(db, bucket, since, cap, totals):
 
 def stable_card(uid, row):
     # The worker re-encodes enhanced transcripts and writes model defaults. Bind the
-    # actual speech, clocks and owner fields independently of ciphertext and notes.
-    from utils.conversations.transcript_hash import transcript_sha256
-
+    # actual speech, clocks and owner fields independently of ciphertext and notes. It can
+    # also resolve speakers. An owner's own speaker labels are an owner field.
     words = segments(uid, row)
     fields = (
         'started_at',
@@ -352,8 +402,7 @@ def stable_card(uid, row):
             visibility=row.get('visibility') or 'private',
             owner=owner_fields(uid, row),
             fields={k: row[k] for k in fields if row.get(k)},
-            speech=transcript_sha256(words),
-            clocks=[dict(start=float(w['start']), end=float(w['end'])) for w in words],
+            speech=[dict(text=w['text'], start=float(w['start']), end=float(w['end'])) for w in words],
         )
     )
 
@@ -480,7 +529,7 @@ class Recording:
         # Firestore gives all documents changed in one commit the same update_time.
         for k in self.history.pop('committed', []):
             self.history['versions'][k] = revision(snap)
-        written = self.history.get('write_intent', {}).get('hashes', {})
+        written = self.history.get('write_intent', {}).get('rows', [])
 
         @cache
         def blocked(other):
@@ -525,6 +574,15 @@ class Recording:
 
         expected, actions, version = self.versions(), self.actions, self.version
         after = {k: patch if restore else {**self.docs[k].to_dict(), **patch} for k, patch in patches.items()}
+        if not restore:
+            # Home reads its cached words instead of the transcript until they are dropped.
+            touched = {
+                k: [*patch, *([LIST_TRANSCRIPT] if 'transcript_segments' in patch else [])]
+                for k, patch in patches.items()
+            }
+            for k, keys in touched.items():
+                if LIST_TRANSCRIPT in keys:
+                    after[k].pop(LIST_TRANSCRIPT, None)
         require(all(len(wire(data)) < 1_040_000 for data in after.values()), 'document_size')
         now = datetime.now(timezone.utc)
         expiry = now + timedelta(days=30) if step in ('claim', 'write') else self.expiry
@@ -537,9 +595,9 @@ class Recording:
             # The quiet processor can replace an entire released card. Other
             # rows only need the touched keys, including which were absent.
             before = {}
-            for k, patch in patches.items():
+            for k, keys in touched.items():
                 old = self.docs[k].to_dict()
-                before[k] = wire(old if k in released else {field: old[field] for field in patch if field in old})
+                before[k] = wire(old if k in released else {field: old[field] for field in keys if field in old})
             history = dict(
                 write=True,
                 speech=bool(history['result']),
@@ -547,8 +605,8 @@ class Recording:
                 committed=list(patches),
                 write_intent=dict(
                     before=before,
-                    keys={k: list(patch) for k, patch in patches.items() if k not in released},
-                    hashes={k: digest(data) for k, data in after.items()},
+                    keys={k: keys for k, keys in touched.items() if k not in released},
+                    rows=list(after),
                     stable={k: stable_card(self.uid, v) for k, v in released.items()},
                     inputs={
                         k: processing_hash(decode_row(self.uid, self.docs[k], data=dict(v)))
@@ -702,7 +760,7 @@ class Recording:
                 'ledger_size',
             )
             blobs = getattr(self, 'blobs', None) or listed(storage.bucket(CUSTODY_BUCKET), uid, rid)
-            parts = layout(row, old, blobs, mod, self.report)
+            parts = layout(row, old, blobs, mod, self.report, deleted_spans(row, self.actions))
             if not apply:
                 # A plan knows only which claims intersect audio, not where speech will fall.
                 gaps = [dict(start=a / RATE, end=b / RATE) for a, b, _, _ in parts]
@@ -730,6 +788,8 @@ class Recording:
         patch[MARK] = {**row[MARK], 'state': 'completed'}
         patches = {rid: patch}
         if extra:
+            heard = [s for snap in self.docs.values() for s in segments(uid, snap.to_dict())]
+            extra = new_voices(extra, heard, row[MARK]['token'])
             patch.update(transcript(mod, uid, row, extra))
         if old and not row.get('has_content'):
             patch['has_content'] = True
@@ -760,20 +820,22 @@ class Recording:
         require(self.expiry > datetime.now(timezone.utc), 'expired')
         intent = self.history['write_intent']
         versions = self.history['versions']
-        hashes = self.history.get('hashes', intent['hashes'])
-        require(hashes.keys() <= self.docs.keys(), 'changed')
+        written = intent['rows']
+        require(set(written) <= self.docs.keys(), 'changed')
         notes = 0
-        for cid in hashes:
+        for cid in written:
             snap = self.docs[cid]
             data = snap.to_dict()
-            unchanged = revision(snap) == versions[cid] and digest(data) == hashes[cid]
+            unchanged = revision(snap) == versions[cid]
             if cid == self.rid:
                 require(unchanged, 'changed')
                 if not undo:
                     self.totals['words_landed'] += self.history['speech']
                 continue
             notes += bool(data.get('v3_notes_written') and quiet.card_patch(data)['tile_state'] == 'done')
-            if not undo and cid in intent['inputs'] and data.get('v3_process_pending'):
+            if not undo and (
+                cid in intent['inputs'] and data.get('v3_process_pending') or data.get('v3_memory_pending')
+            ):
                 return 'waiting'
             if unchanged:
                 continue
@@ -800,14 +862,14 @@ class Recording:
                 self.commit('undo', before, restore=True)
             return 'undone' if apply else 'would_undo'
         if apply and 'settled' not in self.history:
-            self.history.update(versions=self.versions(), hashes={k: digest(self.docs[k].to_dict()) for k in hashes})
+            self.history.update(versions=self.versions())
             self.commit('settled', {})
         if not self.actions:
             return 'notes_landed' if has_notes(row) else 'settled_without_full_notes'
-        if len(hashes) == 1:
+        if len(written) == 1:
             return 'no_cards'
         self.totals['cards_with_notes'] += notes
-        return 'notes_landed' if notes == len(hashes) - 1 else 'settled_without_full_notes'
+        return 'notes_landed' if notes == len(written) - 1 else 'settled_without_full_notes'
 
 
 def resolve(db, pick, totals):

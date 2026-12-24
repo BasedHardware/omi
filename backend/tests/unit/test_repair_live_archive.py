@@ -26,6 +26,7 @@ from tests.unit.fixtures.live_archive_repair import (  # noqa: F401
     cli,
     fail_commit,
     failed_card,
+    heard,
     setup,
     word,
 )
@@ -42,7 +43,7 @@ def test_undo_restores_exactly_what_was_there(setup, group):
     assert setup.run(False) == 'append_if_speech'
     assert setup.run() == 'words'
     now = setup.db.rows[ROW]
-    assert tool.segments('secret', now) == [word()] + before['transcript_segments']
+    assert heard(tool.segments('secret', now)) == [word()] + before['transcript_segments']
     assert not now['discarded'] and not _record_registration_required(now)
     assert now['notes'] == 'original' and now['structured'] == before['structured'] and now['started_at'] == START
     assert setup.item().finish(False, True) == 'waiting'
@@ -131,7 +132,7 @@ def test_card(setup, written):
     setup.run()
     card = setup.db.rows[CARD]
     assert card['v3_quiet_repair'] and card['v3_process_pending'] and not quiet.policy.created_eligible(card)
-    assert tool.segments('secret', card) == [word()]
+    assert heard(tool.segments('secret', card)) == [word()]
     assert setup.item().finish(False, True) == 'waiting'
 
     item = setup.item()
@@ -154,6 +155,7 @@ def test_card(setup, written):
         assert setup.db.rows[CARD]['v3_process_failed'] and not setup.db.rows[CARD]['transcript_segments']
         return
     card['unrelated'] = 'edit'
+    setup.db.times[CARD] = datetime.now(timezone.utc)
     with pytest.raises(tool.Refused):
         setup.item().finish(True, True)
     assert setup.db.rows[ROW]['has_content']
@@ -220,7 +222,7 @@ def test_enhanced_reuses_codec(setup):
     row = {'data_protection_level': 'enhanced'}
     row.update(tool.transcript(mod, 'secret', row, [word()]))
     assert SPEECH not in row['transcript_segments']
-    assert tool.segments('secret', row) == [word()]
+    assert heard(tool.segments('secret', row)) == [word()]
 
 
 def test_edit_during_payment(setup):
@@ -366,7 +368,7 @@ def test_waits_for_other_recording(setup, failure):
         assert item.report['card_waits_for_other_recording'] == 1
         assert item.report['cards_getting_words'] == 1 and not item.report['cards_to_release']
     assert rows[CARD]['v3_process_failed'] and not rows[CARD].get('v3_process_pending')
-    assert tool.segments('secret', rows[CARD])[0] == word()
+    assert heard(tool.segments('secret', rows[CARD]))[0] == word()
     assert setup.item().finish(False, True) == 'settled_without_full_notes'
     assert setup.item().finish(True, True) == 'undone'
 
@@ -553,3 +555,85 @@ def test_changed_audio_generation_invalidates_approval(setup, cli):
     setup.bucket.list_blobs = lambda **_: [changed]
     assert cli('apply', '--execute', '--approve', approval, code=1)['totals']['approval']
     setup.paid.assert_not_called()
+
+
+@pytest.mark.parametrize('kind', ['conversation', 'plain'])
+def test_new_audio_never_joins_an_existing_voice(setup, monkeypatch, kind):
+    """The recognizer starts at SPEAKER_00 on every call; that label is not the SPEAKER_00 already named here."""
+    from models.transcript_segment import TranscriptSegment
+    from utils.speakers.display import display_participants, outline_speaker_labels
+
+    rows = setup.db.rows
+    named = dict(word('Hello, this is Ana', 12, 18), speaker_id=0, person_id='ana')
+    rows[ROW].update(transcript_segments=[named], recording_speaker_scopes=[])
+    rows[CARD]['transcript_segments'] = [named, dict(word('And Ben', 18, 19), speaker='SPEAKER_4')]
+    setup.paid.side_effect = lambda *_: [word(), dict(word('Second voice', 9, 11), speaker='SPEAKER_01')]
+    if kind == 'plain':
+        rows[ROW].update(id='rec', created_at=START, structured={'title': 'T', 'overview': 'Kept'}, claims=[])
+        del rows[CARD]
+    assert setup.run() == 'words'
+
+    stored = [tool.segments('secret', rows[k]) for k in (ROW, CARD) if k in rows]
+    first_new = 1 if kind == 'plain' else 5
+    for words in stored:
+        new, old = words[:2], words[2:]
+        assert old[0] == named
+        # No id, label or scope in common, so naming one can't rename the other in any client.
+        assert [w['speaker_id'] for w in new] == [first_new, first_new + 1]
+        assert not {w['speaker'] for w in new} & {w['speaker'] for w in old}
+        assert len({w['speaker_id_scope'] for w in new}) == 1 and new[0]['speaker_id_scope']
+        assert not any(w.get('person_id') or w['is_user'] for w in new)
+        # The notes prompt.
+        lines = [TranscriptSegment(**w) for w in words]
+        prompt = TranscriptSegment.segments_as_string(lines, people=[Obj(id='ana', name='Ana')])
+        assert prompt.count('Ana:') == 1 and 'Ana: Hello, this is Ana' in prompt
+        view = display_participants(lines, names={'ana': 'Ana'})
+        assert len({view.for_segment(line).key for line in lines}) == len(lines)
+        assert len(set(outline_speaker_labels(words))) == len(words)
+    assert [w['speaker'] for w in stored[0][:2]] == [w['speaker'] for w in stored[-1][:2]]
+    assert rows[ROW]['recording_speaker_scopes'] == [stored[0][0]['speaker_id_scope']]
+
+
+def test_new_voice_skips_the_assistant_number():
+    named = [dict(word(), speaker_id=98)]
+    voices = [dict(word(), speaker=f'SPEAKER_{i:02d}') for i in range(3)]
+    assert [w['speaker_id'] for w in tool.new_voices(voices, named, 'token')] == [100, 101, 102]
+
+
+def test_deleted_audio_is_never_sent(setup):
+    """The owner deleted one conversation of this recording. Its audio stays out of the paid call and the repair."""
+    at = lambda s: START + timedelta(seconds=s)
+    row = setup.db.rows[ROW]
+    row['claims'] = [
+        dict(conversation_id='card', start=START, end=at(12)),
+        dict(conversation_id='gone', start=at(10), end=at(15)),
+    ]
+    row['deleted_spans'] = [dict(conversation_id='older', start=at(18), end=at(30))]
+    report = {}
+    deleted = tool.deleted_spans(row, dict(card='release', gone='left_deleted'))
+    parts = tool.layout(row, [], [blob(0, 20)], Obj(timeline=audio_timeline), report, deleted)
+    assert [(a / 16000, b / 16000) for a, b, *_ in parts] == [(0, 12), (15, 18)]
+    assert report['audio_seconds'] == 15 and report['uncovered_seconds'] == 0
+    item = setup.item()
+    item.repair(setup.mod, setup.storage, False)
+    assert item.report['audio_seconds'] == 15
+    row['deleted_spans'] = [dict(conversation_id='older', start=None, end=at(30))]
+    with pytest.raises(tool.Refused, match='deleted_bounds'):
+        setup.run()
+    setup.paid.assert_not_called()
+
+
+def test_upload_size_is_checked_before_the_claim(setup, monkeypatch):
+    from utils import encryption
+    from utils.batch_pipeline import recovery_recognizers as rec
+
+    monkeypatch.undo()
+    audio = b'\1\0' * 320000
+    mod = Obj(encryption=encryption, timeline=audio_timeline, source=Obj(read_reference=lambda *a, **kw: audio))
+    monkeypatch.setattr(rec, 'inspect_audio', lambda obj, wav: (None, obj.duration_seconds, []))
+    parts = tool.layout(COMMON, [], [blob(0, 20)], mod, {})
+    monkeypatch.setattr(rec, 'MODULATE_SAFE_UPLOAD_BYTES', 100_000)
+    assert tool.prepare(mod, None, 'secret', 'rec', parts)[0].startswith(b'fLaC')
+    monkeypatch.setattr(rec, 'MODULATE_SAFE_UPLOAD_BYTES', 100)
+    with pytest.raises(tool.Refused, match='upload_size'):
+        tool.prepare(mod, None, 'secret', 'rec', parts)

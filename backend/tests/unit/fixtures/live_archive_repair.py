@@ -34,6 +34,19 @@ def word(text=SPEECH, start=1, end=8):
     return dict(text=text, start=start, end=end, speaker='SPEAKER_00', is_user=False)
 
 
+def heard(segments):
+    """Stored lines as the recognizer returned them: without the id and voice the repair gives its new ones."""
+    own = ('id', 'speaker_id', 'speaker_id_scope')
+    return [
+        (
+            {**{k: v for k, v in s.items() if k not in own}, 'speaker': 'SPEAKER_00'}
+            if 'live-archive-repair:' in s.get('speaker_id_scope', '')
+            else s
+        )
+        for s in segments
+    ]
+
+
 def blob(start, end, sync=False):
     return Obj(
         name=f'chunks/secret/rec/{start}.batch.bin',
@@ -120,7 +133,11 @@ class DB:
             self.times[ref.path] = now
             tx.write_results.append(Obj(update_time=self.times[ref.path]))
 
-        tx = Obj(set=write, delete=lambda ref: self.rows.pop(ref.path), write_results=[])
+        def delete(ref):
+            self.rows.pop(ref.path)
+            tx.write_results.append(Obj(update_time=now))
+
+        tx = Obj(set=write, delete=delete, write_results=[])
         return tx
 
 

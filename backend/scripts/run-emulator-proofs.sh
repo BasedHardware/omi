@@ -406,6 +406,9 @@ run_proof "merge head wait: gone-head skip and wait timer (real transactions, of
 run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 
+run_proof "live-archive repair: write, settle, undo and purge (real commit hook)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_repair_live_archive_firestore.py
+
 run_proof "Firestore read budget: batch unit end-to-end (M3 scenario 1)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_batch_unit.py
 run_proof "Firestore read budget: conversation list page (M3 scenario 3)" \

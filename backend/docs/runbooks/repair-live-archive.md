@@ -68,6 +68,16 @@ titles, notes and edits survive. Finished cards receive no work. Eligible
 transcription failures receive only quiet processing, even on silence. Shared
 failures wait for their other recording. No notifications, tasks or recap.
 
+New lines never join an existing voice. The recognizer numbers voices from
+zero on every call, so the script gives them the next free speaker numbers
+across the recording and its conversations, in a scope of their own. Nobody
+is named or marked as the user.
+
+Audio the owner deleted (`deleted_spans`, or the claim of a deleted
+conversation) is never sent or restored. `deleted_bounds` means such a span
+has no clear bounds. `upload_size` means the audio is too large for one
+request. Both refuse before the claim and before payment.
+
 A plain conversation without claims must already appear in the conversation
 list. A recording without claims or a change in list or Home visibility
 returns `would_add_item`. Discarded rows return `hidden`. Status and existing
@@ -91,6 +101,11 @@ the ledger early and permanently ends undo. The row marker survives purge,
 expiry and undo. Undo restores changed fields at verified versions, retaining
 whole before-images only for cards the quiet worker can replace. It cannot
 reverse spend or search indexing.
+
+**Undo doesn't cover memories.** A released conversation can also gain
+memories (SCA-10783). Settle reports `waiting` until they are written. Undo
+then restores the conversation but leaves those memories. If undo has to
+cover everything, undo before the quiet worker runs.
 
 Conversation deletion sweeps children before and after parent deletion
 (`database/conversations.py::delete_conversation`). Account deletion calls
