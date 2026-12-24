@@ -123,6 +123,8 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
         # without changing what any account sends, so notes-18 checkpoints stay reusable.
         'notes-18': '5fd0415d7d7dbf033f2cc9a72b05e79cdb99ae516f7244d7daed588661d3cfbb',
+        # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
+        'notes-19': '32d655930062436a1a980c756870817b17e1625a98dc8354ec1ff4d2a2db053b',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
