@@ -7,8 +7,8 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
-import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
@@ -19,7 +19,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
-/// "Hold Omi close to your phone", then Apple's accessory sheet (iOS 18+, AccessorySetupKit). The
+/// "Hold Omi close to your phone", above Apple's accessory sheet (iOS 18+, AccessorySetupKit). The
 /// device the person picks is connected by its identifier through the same path as a tap in the list
 /// ([OnboardingProvider.connectAuthorizedDevice]), so saving, settling and failures behave the same.
 ///
@@ -28,12 +28,13 @@ import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 /// the sheet listed nothing (iOS 26.1+), the title says no Omi was found. A
 /// pick that does not connect offers Choose a different device first (a house can hold several
 /// pendants) and Try again for the same one; a connect that runs long says so and offers the same
-/// switch. Back returns to the wake screen; Not now and Having trouble stay available throughout.
+/// switch. Back returns to the wake screen; [exit] and Having trouble stay available throughout.
 class AccessoryPairingStep extends StatefulWidget {
   const AccessoryPairingStep({
     super.key,
     required this.onConnected,
-    required this.onSkip,
+    required this.exit,
+    this.menu,
     this.onBack,
     this.pick,
     this.connect,
@@ -41,7 +42,8 @@ class AccessoryPairingStep extends StatefulWidget {
   });
 
   final VoidCallback onConnected;
-  final VoidCallback onSkip;
+  final PairingExit exit;
+  final Widget? menu;
 
   /// Back to the wake screen; no back button without it.
   final VoidCallback? onBack;
@@ -152,157 +154,151 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         : nothingFound
             ? l10n.findDeviceNoneTitle
             : l10n.pairingHoldCloseTitle;
-    return OnboardingStep(
-      card: OnboardingCard(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        content: [
-          if (widget.onBack != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OmiBackButton(key: const Key('pairing_accessory_back'), onPressed: widget.onBack),
-            ),
-          PressLoopIllustration(animation: _loop, connected: connected),
-          const SizedBox(height: OmiSpacing.xl),
+    return DeviceGatePage(
+      onBack: widget.onBack,
+      backKey: const Key('pairing_accessory_back'),
+      menu: widget.menu,
+      header: [
+        Semantics(
+          header: true,
+          child: Text(title, key: const Key('pairing_accessory_title'), style: OmiType.title1),
+        ),
+        const SizedBox(height: OmiSpacing.sm),
+        if (status != null)
           Semantics(
-            header: true,
-            child: Text(title, key: const Key('pairing_accessory_title'), style: OmiType.title1),
-          ),
-          const SizedBox(height: OmiSpacing.sm),
-          if (status != null)
-            Semantics(
-              liveRegion: true,
-              container: true,
-              excludeSemantics: pickerClosed,
-              label: pickerClosed
-                  ? [
-                      if (nothingFound) title,
-                      status,
-                      ...accessoryClosedChecks(context).map((check) => check.text),
-                    ].join('\n')
-                  : null,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
-                        const OmiSpinner(size: OmiSpinnerSize.small),
-                        const SizedBox(width: OmiSpacing.xs),
-                      ],
-                      if (connected) ...[
-                        Icon(Icons.check_circle, size: 18, color: OmiColors.success),
-                        const SizedBox(width: OmiSpacing.xs),
-                      ],
-                      Expanded(
-                        key: const Key('pairing_accessory_status'),
-                        child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-                      ),
-                    ],
-                  ),
-                  if (pickerClosed) ...[
-                    const SizedBox(height: OmiSpacing.md),
-                    const AccessoryClosedChecklist(key: Key('pairing_accessory_closed_checklist')),
-                  ],
+            liveRegion: true,
+            container: true,
+            excludeSemantics: pickerClosed,
+            label: pickerClosed
+                ? [
+                    if (nothingFound) title,
+                    status,
+                    ...accessoryClosedChecks(context).map((check) => check.text),
+                  ].join('\n')
+                : null,
+            child: Row(
+              children: [
+                if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
+                  const OmiSpinner(size: OmiSpinnerSize.small),
+                  const SizedBox(width: OmiSpacing.xs),
                 ],
-              ),
-            ),
-          // In the scrolling content, so a long list never pushes the actions off screen.
-          if (listing) ...[
-            const SizedBox(height: OmiSpacing.lg),
-            AccessoryDeviceList(flow: _flow),
-          ],
-        ],
-        footer: [
-          const SizedBox(height: OmiSpacing.xl),
-          if (empty) ...[
-            OmiButton(
-              key: const Key('pairing_accessory_pair_new'),
-              label: l10n.pairingAddDevice,
-              expand: true,
-              onPressed: () => unawaited(_flow.pairNew()),
-            ),
-            const SizedBox(height: OmiSpacing.xxs),
-          ] else if (listing) ...[
-            // A slow connect to a listed device can be left for another one without waiting it out.
-            if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
-              OmiButton.secondary(
-                key: const Key('pairing_accessory_choose_different'),
-                // A listed device just stops (back to the list); a fresh pick reopens the picker.
-                label: _flow.onListedDevice ? l10n.pairingStopConnecting : l10n.pairingChooseDifferentDevice,
-                expand: true,
-                onPressed: () => unawaited(_flow.chooseDifferent()),
-              ),
-              const SizedBox(height: OmiSpacing.xxs),
-            ],
-            OmiButton.secondary(
-              key: const Key('pairing_accessory_pair_new'),
-              label: l10n.pairingPairNewDevice,
-              icon: Icons.add,
-              expand: true,
-              onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
-            ),
-            // Apple's sheet never shows a device listed above: say so before it opens.
-            if (!_flow.isBusy)
-              Padding(
-                padding: const EdgeInsets.only(top: OmiSpacing.xs),
-                child: Text(
-                  l10n.pairingNewDeviceHint,
-                  key: const Key('pairing_accessory_new_hint'),
-                  textAlign: TextAlign.center,
-                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                if (connected) ...[
+                  Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                  const SizedBox(width: OmiSpacing.xs),
+                ],
+                Expanded(
+                  key: const Key('pairing_accessory_status'),
+                  child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
                 ),
+              ],
+            ),
+          ),
+      ],
+      hero: PressLoopIllustration(animation: _loop, connected: connected),
+      content: [
+        // The announcement above reads these out with the status.
+        if (pickerClosed)
+          const ExcludeSemantics(child: AccessoryClosedChecklist(key: Key('pairing_accessory_closed_checklist'))),
+        // In the scrolling content, so a long list never pushes the actions off screen.
+        if (listing) AccessoryDeviceList(flow: _flow),
+      ],
+      footer: [
+        const SizedBox(height: OmiSpacing.xl),
+        if (empty) ...[
+          OmiButton(
+            key: const Key('pairing_accessory_pair_new'),
+            label: l10n.pairingAddDevice,
+            expand: true,
+            maxLines: null,
+            onPressed: () => unawaited(_flow.pairNew()),
+          ),
+          const SizedBox(height: OmiSpacing.xxs),
+        ] else if (listing) ...[
+          // A slow connect to a listed device can be left for another one without waiting it out.
+          if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
+            OmiButton.secondary(
+              key: const Key('pairing_accessory_choose_different'),
+              // A listed device just stops (back to the list); a fresh pick reopens the picker.
+              label: _flow.onListedDevice ? l10n.pairingStopConnecting : l10n.pairingChooseDifferentDevice,
+              expand: true,
+              maxLines: null,
+              onPressed: () => unawaited(_flow.chooseDifferent()),
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ],
+          OmiButton.secondary(
+            key: const Key('pairing_accessory_pair_new'),
+            label: l10n.pairingPairNewDevice,
+            icon: Icons.add,
+            expand: true,
+            maxLines: null,
+            onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+          ),
+          // Apple's sheet never shows a device listed above: say so before it opens.
+          if (!_flow.isBusy)
+            Padding(
+              padding: const EdgeInsets.only(top: OmiSpacing.xs),
+              child: Text(
+                l10n.pairingNewDeviceHint,
+                key: const Key('pairing_accessory_new_hint'),
+                textAlign: TextAlign.center,
+                style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
               ),
-            const SizedBox(height: OmiSpacing.xxs),
-          ] else if (_flow.canRetrySame) ...[
-            OmiButton(
-              key: const Key('pairing_accessory_choose_different'),
-              label: l10n.pairingChooseDifferentDevice,
-              expand: true,
-              onPressed: _flow.chooseDifferent,
             ),
-            const SizedBox(height: OmiSpacing.xxs),
-            OmiButton.secondary(
-              key: const Key('pairing_accessory_try_again'),
-              label: l10n.tryAgain,
-              expand: true,
-              onPressed: () => unawaited(_flow.retrySame()),
-            ),
-            const SizedBox(height: OmiSpacing.xxs),
-          ] else if (retry) ...[
-            OmiButton(
-              key: const Key('pairing_accessory_try_again'),
-              label: l10n.tryAgain,
-              expand: true,
-              onPressed: _flow.start,
-            ),
-            const SizedBox(height: OmiSpacing.xxs),
-          ] else if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
-            OmiButton.secondary(
-              key: const Key('pairing_accessory_choose_different'),
-              label: l10n.pairingChooseDifferentDevice,
-              expand: true,
-              onPressed: _flow.chooseDifferent,
-            ),
-            const SizedBox(height: OmiSpacing.xxs),
-          ],
-          if (!connected) ...[
-            OmiButton.tertiary(
-              key: const Key('pairing_accessory_trouble'),
-              label: l10n.pairingHavingTrouble,
-              expand: true,
-              maxLines: null,
-              onPressed: () => OmiPairingHelpSheet.show(context),
-            ),
-            OmiButton.tertiary(
-              key: const Key('pairing_accessory_not_now'),
-              label: l10n.notNow,
-              expand: true,
-              maxLines: null,
-              onPressed: () => _leave(widget.onSkip),
-            ),
-          ],
+          const SizedBox(height: OmiSpacing.xxs),
+        ] else if (_flow.canRetrySame) ...[
+          OmiButton(
+            key: const Key('pairing_accessory_choose_different'),
+            label: l10n.pairingChooseDifferentDevice,
+            expand: true,
+            maxLines: null,
+            onPressed: _flow.chooseDifferent,
+          ),
+          const SizedBox(height: OmiSpacing.xxs),
+          OmiButton.secondary(
+            key: const Key('pairing_accessory_try_again'),
+            label: l10n.tryAgain,
+            expand: true,
+            maxLines: null,
+            onPressed: () => unawaited(_flow.retrySame()),
+          ),
+          const SizedBox(height: OmiSpacing.xxs),
+        ] else if (retry) ...[
+          OmiButton(
+            key: const Key('pairing_accessory_try_again'),
+            label: l10n.tryAgain,
+            expand: true,
+            maxLines: null,
+            onPressed: _flow.start,
+          ),
+          const SizedBox(height: OmiSpacing.xxs),
+        ] else if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
+          OmiButton.secondary(
+            key: const Key('pairing_accessory_choose_different'),
+            label: l10n.pairingChooseDifferentDevice,
+            expand: true,
+            maxLines: null,
+            onPressed: _flow.chooseDifferent,
+          ),
+          const SizedBox(height: OmiSpacing.xxs),
         ],
-      ),
+        if (!connected) ...[
+          OmiButton.tertiary(
+            key: const Key('pairing_accessory_trouble'),
+            label: l10n.pairingHavingTrouble,
+            expand: true,
+            maxLines: null,
+            onPressed: () => OmiPairingHelpSheet.show(context),
+          ),
+          OmiButton.tertiary(
+            key: const Key('pairing_accessory_exit'),
+            label: widget.exit.label,
+            expand: true,
+            maxLines: null,
+            onPressed: () => _leave(widget.exit.onPressed),
+          ),
+        ],
+      ],
     );
   }
 }

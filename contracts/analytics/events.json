@@ -646,6 +646,33 @@
       "correlation": null
     },
     {
+      "id": "onboardingWaitingRoom",
+      "wire_name": "Onboarding Waiting Room",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "action": {
+          "type": "enum",
+          "wire_name": "action",
+          "values": [
+            "shown",
+            "get_omi",
+            "ordered",
+            "not_ordered",
+            "track_order",
+            "have_omi",
+            "connected"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "devicePairingBlocked",
       "wire_name": "Device Pairing Blocked",
       "status": "active",
@@ -775,7 +802,8 @@
           "wire_name": "failure_reason",
           "values": [
             "bluetooth_permission_denied",
-            "nearby_devices_denied"
+            "nearby_devices_denied",
+            "location_permission_missing"
           ]
         },
         "platform": {

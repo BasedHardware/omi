@@ -13168,7 +13168,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Van Omim';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13598,6 +13598,31 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Koppints az Omidra a csatlakozáshoz.';
+
+  @override
+  String get waitingRoomTitle => 'A kezdéshez szükséged lesz egy Omira';
+
+  @override
+  String get waitingRoomBody =>
+      'Ez egy kis medál, amit viselsz. A beszélgetéseidből összefoglalókat és feladatokat készít.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Úton van az Omid';
+
+  @override
+  String get waitingRoomOrderedBody => 'Ha megérkezik, gyere vissza ide, és csatlakoztasd. Körülbelül egy perc.';
+
+  @override
+  String get waitingRoomArrived => 'Megérkezett az Omim';
+
+  @override
+  String get waitingRoomStepOrdered => 'Megrendelve';
+
+  @override
+  String get waitingRoomTrackOrder => 'Rendelés követése';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Jelentkezz be azzal az e-mail-címmel, amellyel rendeltél';
 
   @override
   String get onboardingNoOmiYet => 'Még nincs meg az Omid?';

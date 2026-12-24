@@ -17,7 +17,8 @@
     "deviceScanEmpty",
     "deviceConnectFailed",
     "deviceConnectFailureShown",
-    "devicePairingSettingsOpened"
+    "devicePairingSettingsOpened",
+    "onboardingWaitingRoom"
   ],
   "namespace_property": "$app_namespace",
   "dimensions": [

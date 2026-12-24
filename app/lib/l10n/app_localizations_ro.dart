@@ -13173,7 +13173,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Am un Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13604,6 +13604,31 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Atinge Omi-ul tău pentru a te conecta.';
+
+  @override
+  String get waitingRoomTitle => 'Ai nevoie de un Omi ca să începi';
+
+  @override
+  String get waitingRoomBody =>
+      'Este un pandantiv mic pe care îl porți. Îți transformă conversațiile în rezumate și sarcini.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi al tău este pe drum';
+
+  @override
+  String get waitingRoomOrderedBody => 'Când ajunge, revino aici și conectează-l. Durează cam un minut.';
+
+  @override
+  String get waitingRoomArrived => 'Mi-a ajuns Omi';
+
+  @override
+  String get waitingRoomStepOrdered => 'Comandat';
+
+  @override
+  String get waitingRoomTrackOrder => 'Urmărește comanda';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Conectează-te cu e-mailul folosit la comandă';
 
   @override
   String get onboardingNoOmiYet => 'Nu ai încă Omi?';

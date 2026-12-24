@@ -71,8 +71,12 @@ enum RetentionList {
   ),
 
   /// Onboarding steps that are not shown. Sign-in, the data notice, the name, every permission,
-  /// the language and pairing cannot be listed.
-  onboardingSkip('onboarding_skip', ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+  /// the language and pairing cannot be listed. [RetentionTuning.deviceGate] leaves pairing in place
+  /// and lets the reader pass it without an Omi ("Not Now" instead of the waiting room).
+  onboardingSkip(
+    'onboarding_skip',
+    [RetentionTuning.deviceGate, 'first_memory', 'device_tutorial', 'found_omi', 'ai_tools'],
+  );
 
   const RetentionList(this.wireName, this.allowed);
 
@@ -121,6 +125,9 @@ typedef RetentionTuningParse = ({
 
 abstract final class RetentionTuning {
   static const flag = 'mobile-retention-tuning';
+
+  /// The `onboarding_skip` id that opens onboarding's hard connect step.
+  static const deviceGate = 'device_gate';
 
   /// The last payload the store answered for one account, kept so a cold start applies it before
   /// the first flag read lands. Holds a one-way account digest and the payload only.

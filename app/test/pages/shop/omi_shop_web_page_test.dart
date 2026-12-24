@@ -178,4 +178,67 @@ void main() {
     }
     expect(find.byType(OmiWebPage), findsOneWidget);
   });
+
+  group('the store tells the waiting room about an order', () {
+    late List<bool> orders;
+
+    Future<void> openShop(WidgetTester tester) async {
+      orders = [];
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => orders.add(await openOmiShop(context, source: 'test')),
+            child: const Text('open'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> leave(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('omi_web_page_close')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('closed on the thank-you page: ordered', (tester) async {
+      await openShop(tester);
+      webView.navigation.started('https://www.omi.me/checkouts/cn/abc/thank-you');
+      await leave(tester);
+      expect(orders, [true]);
+    });
+
+    testWidgets('closed anywhere before it: not ordered', (tester) async {
+      await openShop(tester);
+      webView.navigation.started('https://www.omi.me/products/omi');
+      webView.navigation.started('https://www.omi.me/checkouts/cn/abc');
+      await leave(tester);
+      expect(orders, [false]);
+    });
+
+    test('only a checkout that ended counts as an order', () {
+      for (final (url, placed) in [
+        ('https://www.omi.me/checkouts/cn/abc/en-us/thank-you', true),
+        ('https://omi.me/12345/checkouts/abc/thank_you', true),
+        ('https://www.omi.me/en-gb/checkouts/cn/abc/thank-you', true),
+        ('https://www.omi.me/checkouts/cn/abc/post-purchase', true),
+        ('https://shop.app/checkout/12345/cn/abc/en-us/shoppay/thank-you', true),
+        ('https://checkout.shopify.com/12345/checkouts/abc/thank_you', true),
+        ('https://www.omi.me/checkouts/cn/abc', false),
+        ('https://www.omi.me/', false),
+        ('https://www.omi.me/pages/post-purchase', false),
+        ('https://www.omi.me/pages/thank-you', false),
+        ('http://www.omi.me/checkouts/cn/abc/thank-you', false),
+        ('https://example.com/checkouts/cn/abc/thank-you', false),
+        ('https://app.omi.me/checkouts/thank-you', false),
+      ]) {
+        expect(omiOrderPlacedPage(Uri.parse(url)), placed, reason: url);
+      }
+      expect(omiOrderPlacedPage(null), isFalse);
+    });
+  });
 }

@@ -22,6 +22,8 @@ DevicePairingSettingsOpenedFailureReason? _settingsReason(DeviceConnectFailureSh
         DevicePairingSettingsOpenedFailureReason.bluetoothPermissionDenied,
       DeviceConnectFailureShownFailureReason.nearbyDevicesDenied =>
         DevicePairingSettingsOpenedFailureReason.nearbyDevicesDenied,
+      DeviceConnectFailureShownFailureReason.locationPermissionMissing =>
+        DevicePairingSettingsOpenedFailureReason.locationPermissionMissing,
       _ => null,
     };
 
@@ -41,8 +43,8 @@ class PairingFailureCard extends StatefulWidget {
   final VoidCallback onGuide;
   final Future<void> Function()? onRetry;
 
-  /// Opens this app's page in system Settings. Only a Bluetooth or Nearby devices permission block
-  /// shows it, as the primary action, with Try Again under it.
+  /// Opens this app's page in system Settings. Only a permission block (Bluetooth, Nearby devices, or
+  /// location on Android 11 and older) shows it, as the primary action, with Try Again under it.
   final Future<void> Function()? onOpenSettings;
   final void Function(RegisteredEvent)? emit;
 

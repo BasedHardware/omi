@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
@@ -83,6 +84,12 @@ class SearchingDeviceProvider extends DiscoveryDeviceProvider {
   }
 }
 
+/// A location answer also reaches the analytics tools, which look up their keys here.
+class _NoKeys implements EnvFields {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 class RecordingAdapter implements AnalyticsAdapter {
   final names = <String>[];
   final props = <String, Map<String, Object>>{};
@@ -112,6 +119,7 @@ void main() {
   late OnboardingProvider provider;
 
   setUpAll(() async {
+    Env.init(_NoKeys());
     // No internet probes: the production service singleton sees an offline
     // platform, while the device-provider seam below handles discovery inertly.
     binding.defaultBinaryMessenger.setMockMethodCallHandler(connectivity, (_) async => ['none']);
@@ -647,6 +655,130 @@ void main() {
       expect(find.text(l10n.permissionsRequired), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  // Android 11 and older search for Bluetooth devices only with location, and onboarding connects before
+  // its own location step.
+  group('Android 11 and older', () {
+    const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+    final location = Permission.locationWhenInUse.value;
+    // Location as Android has it now, and what its dialog will answer (0 denied, 1 granted).
+    late int status;
+    late int answer;
+    late bool rationale;
+    late List<List<int>> requests;
+    late int settingsOpened;
+    late SearchingDeviceProvider device;
+
+    setUp(() {
+      status = 0;
+      answer = 1;
+      rationale = true;
+      requests = [];
+      settingsOpened = 0;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
+        switch (call.method) {
+          case 'requestPermissions':
+            final asked = [for (final p in call.arguments as List) p as int];
+            requests.add(asked);
+            if (asked.contains(location)) status = answer;
+            return {for (final p in asked) p: p == location ? status : 1};
+          case 'shouldShowRequestPermissionRationale':
+            return rationale;
+          case 'openAppSettings':
+            settingsOpened++;
+            return true;
+          default:
+            return call.arguments == location ? status : 1;
+        }
+      });
+      device = SearchingDeviceProvider();
+      // Bluetooth itself needs no permission there.
+      provider
+        ..debugSetAndroidSdk(30)
+        ..hasBluetoothPermission = true
+        ..deviceProvider = device;
+    });
+    tearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null));
+
+    Future<void> open(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(polish.host(
+          BluetoothGuidanceListener(isAndroid: true, child: polish.connect(provider, device: device)),
+          platform: TargetPlatform.android));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('the search asks for location itself, and starts once allowed', (tester) async {
+      await open(tester);
+      expect(requests, [
+        [location]
+      ]);
+      expect(device.sources, contains('Onboarding'));
+      expect(find.byType(PairingFailureCard), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets("Don't allow: the card says so with Try Again, which asks again, and no prompt covers it",
+        (tester) async {
+      answer = 0;
+      await open(tester);
+      expect(provider.pairingFailureReason, Reason.locationPermissionMissing);
+      expect(provider.pairingBlockNeedsSettings, isFalse);
+      expect(device.sources, isEmpty);
+      expect(find.text(AppLocalizationsEn().permissionsRequired), findsNothing);
+
+      answer = 1;
+      final retry = find.byKey(const Key('pairing_failure_retry'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(requests, hasLength(2));
+      expect(device.sources, contains('Onboarding'));
+      expect(find.byType(PairingFailureCard), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a denial it will not ask about again leads with Open Settings; allowed there, the search starts',
+        (tester) async {
+      answer = 0;
+      rationale = false;
+      await open(tester);
+      expect(provider.pairingBlockNeedsSettings, isTrue);
+      final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
+      expect(tester.widget<OmiButton>(openSettings).variant, OmiButtonVariant.primary);
+      await tester.ensureVisible(openSettings);
+      await tester.tap(openSettings);
+      await tester.pump();
+      expect(settingsOpened, 1);
+      await AnalyticsManager.flushPending(force: true);
+      expect(adapter.props['Device Pairing Settings Opened'],
+          containsPair('failure_reason', 'location_permission_missing'));
+
+      status = answer = 1;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(device.sources, contains('Onboarding'));
+      expect(find.byType(PairingFailureCard), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Android 12 and newer never ask for location to search', (tester) async {
+      provider.debugSetAndroidSdk(31);
+      await open(tester);
+      expect(requests, isEmpty);
+      expect(device.sources, contains('Onboarding'));
+      await tester.pumpWidget(const SizedBox());
     });
   });
 

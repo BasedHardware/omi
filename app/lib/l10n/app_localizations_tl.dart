@@ -13223,7 +13223,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'May Omi Ako';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13654,6 +13654,31 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'I-tap ang iyong Omi para kumonekta.';
+
+  @override
+  String get waitingRoomTitle => 'Kailangan mo ng Omi para magsimula';
+
+  @override
+  String get waitingRoomBody =>
+      'Isa itong maliit na pendant na isinusuot mo. Ginagawa nitong mga buod at gawain ang iyong mga usapan.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Parating na ang iyong Omi';
+
+  @override
+  String get waitingRoomOrderedBody => 'Pagdating nito, bumalik dito at ikonekta ito. Mga isang minuto lang.';
+
+  @override
+  String get waitingRoomArrived => 'Dumating na ang Omi ko';
+
+  @override
+  String get waitingRoomStepOrdered => 'Na-order na';
+
+  @override
+  String get waitingRoomTrackOrder => 'Subaybayan ang Order';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Mag-sign in gamit ang email na ginamit mo sa pag-order';
 
   @override
   String get onboardingNoOmiYet => 'Wala ka pang Omi?';

@@ -2,41 +2,78 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
+import 'package:omi/pages/onboarding/device_gate/device_waiting_room.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
-
+import 'package:omi/pages/shop/omi_shop.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/services/retention_tuning.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-/// Pairing with no "do you have an Omi" question. It opens on "Turn on your Omi" ([PocketWakeStep]),
-/// then, on iOS 18+, Apple's accessory sheet ([AccessoryPairingStep]), which is the only way the app
-/// may find a new device there (AccessorySetupKit), so it never falls back to a scan list; on Android
-/// and iOS 17 and older, Home's Connect page itself ([ConnectDevicePage]): the same scan, nearby
-/// device list, tap-to-connect path and help, plus "Not now". Not now leaves the step; back steps back
-/// to the wake screen, and from there leaves.
+/// The reader's orders and their tracking, behind an emailed sign-in code.
+final omiOrdersUrl = Uri.parse('https://www.omi.me/account');
+
+/// Onboarding's hard step: nobody new goes past it without an Omi connected. It opens on "Turn on
+/// Omi" ([PocketWakeStep]), then, on iOS 18+, Apple's accessory sheet ([AccessoryPairingStep]), which
+/// is the only way the app may find a new device there (AccessorySetupKit), so it never falls back to
+/// a scan list; on Android and iOS 17 and older, Home's Connect page itself ([ConnectDevicePage]).
+///
+/// "Don't have your Omi yet?" opens the waiting room ([DeviceWaitingRoom]): get one, or wait for the
+/// parcel. It is kept across launches and leads back here when the Omi arrives. Back steps between
+/// these screens and never past them.
+///
+/// Three readers get "Not Now" instead: one let in before ([mayLeave]), one whose account already uses
+/// Omi ([DeviceGateStanding.customer]), and everyone while the tuning payload lists `device_gate`.
 class PocketPairingStep extends StatefulWidget {
-  const PocketPairingStep({super.key, required this.onDone, this.advanceOnReconnect = true});
+  const PocketPairingStep({
+    super.key,
+    required this.onDone,
+    required this.onUseDifferentAccount,
+    required this.onAlreadyFinished,
+    this.mayLeave = false,
+    this.readStanding = readDeviceGateStanding,
+    this.openShop,
+  });
 
-  /// `true` when an Omi was connected, `false` when the reader left without one.
+  /// `true` when an Omi was connected, `false` when a reader who may leave went on without one.
   final void Function(bool connected) onDone;
+  final Future<void> Function() onUseDifferentAccount;
 
-  /// False keeps the step open while an Omi is connected; the reader leaves it with a button or Back.
-  final bool advanceOnReconnect;
+  /// The server says this account finished onboarding before.
+  final VoidCallback onAlreadyFinished;
+
+  /// This reader connected an Omi here already; the step only waits for it to come back.
+  final bool mayLeave;
+
+  /// Tests replace the account read and the store.
+  final Future<DeviceGateStanding> Function() readStanding;
+  final Future<bool> Function(BuildContext context)? openShop;
 
   @override
   State<PocketPairingStep> createState() => _PocketPairingStepState();
 }
 
-enum _PairingView { wake, accessory, list }
+enum _PairingView { wake, accessory, list, waiting }
 
 class _PocketPairingStepState extends State<PocketPairingStep> {
+  final String _uid = SharedPreferencesUtil().uid;
+  late DeviceWait _wait = DeviceWait.of(_uid);
+  late _PairingView _view = _wait == DeviceWait.none ? _PairingView.wake : _PairingView.waiting;
+  bool _customer = false;
   bool _done = false;
-  _PairingView _view = _PairingView.wake;
 
   /// iOS 18+ with AccessorySetupKit; resolved once (Continue waits for it if needed).
   bool? _accessorySetup = AccessorySetup.instance.isActiveSync;
@@ -51,17 +88,35 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
         if (mounted) setState(() => _accessorySetup = active);
       }));
     }
+    if (_view == _PairingView.waiting) _track(OnboardingWaitingRoomAction.shown);
+    if (!widget.mayLeave) unawaited(_readStanding());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _maybeAdvanceOnReconnect();
     });
   }
 
+  Future<void> _readStanding() async {
+    final standing = await widget.readStanding();
+    if (!mounted || _done) return;
+    switch (standing) {
+      case DeviceGateStanding.newcomer:
+        break;
+      case DeviceGateStanding.customer:
+        setState(() => _customer = true);
+      case DeviceGateStanding.finished:
+        _done = true;
+        widget.onAlreadyFinished();
+    }
+  }
+
+  bool get _mayLeave =>
+      widget.mayLeave || _customer || RetentionList.onboardingSkip.value.contains(RetentionTuning.deviceGate);
+
   /// The pendant already connected, or a saved one reconnecting on its own while the step is open,
   /// completes pairing once. A tap-to-connect still connecting or settling is left to
-  /// [OnboardingProvider.handleTap], which calls goNext itself after its settle and persistence. A
-  /// tap that finished after the reader left (Not now) advances here when they come back.
+  /// [OnboardingProvider.handleTap], which calls goNext itself after its settle and persistence.
   void _maybeAdvanceOnReconnect() {
-    if (_done || _advanceScheduled || !widget.advanceOnReconnect) return;
+    if (_done || _advanceScheduled) return;
     final devices = context.read<DeviceProvider>();
     final onboarding = context.read<OnboardingProvider>();
     if (!devices.isConnected || devices.connectedDevice == null) return;
@@ -81,6 +136,8 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
         _finish(true);
       }
     });
+    // The waiting room has nothing moving on it, so no next frame would come by itself.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
@@ -90,28 +147,64 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
   }
 
   void _finish(bool connected) {
-    // A connect that settles after the reader left (Back, Not now) must not advance twice.
+    // A connect that settles after the reader left must not advance twice.
     if (_done || !mounted) return;
     _done = true;
+    if (connected && _wait != DeviceWait.none) _track(OnboardingWaitingRoomAction.connected);
+    unawaited(DeviceWait.none.save(_uid));
     PlatformManager.instance.analytics
         .track('Onboarding Device Choice', properties: {'choice': connected ? 'connected' : 'skipped'});
     widget.onDone(connected);
   }
 
-  /// Back (button, system back or the iOS swipe) leaves as skipped; mid-connect it never claims a
-  /// connection or opens the walkthrough.
+  /// Back (button, system back or the iOS swipe) steps to "Turn on Omi", where the step starts.
   void _back() {
-    if (_view != _PairingView.wake) {
-      setState(() => _view = _PairingView.wake);
-      return;
-    }
-    final devices = context.read<DeviceProvider>();
-    final onboarding = context.read<OnboardingProvider>();
-    _finish(devices.isConnected &&
-        devices.connectedDevice != null &&
-        !onboarding.isClicked &&
-        onboarding.connectingToDeviceId == null &&
-        !onboarding.isSettlingConnection);
+    if (_view == _PairingView.waiting) return _haveOmi();
+    if (_view != _PairingView.wake) setState(() => _view = _PairingView.wake);
+  }
+
+  void _track(OnboardingWaitingRoomAction action) => const TypedEvents().emit(OnboardingWaitingRoom(action: action));
+
+  void _setWait(DeviceWait wait) {
+    _wait = wait;
+    unawaited(wait.save(_uid));
+  }
+
+  void _openWaitingRoom() {
+    _track(OnboardingWaitingRoomAction.shown);
+    setState(() {
+      if (_wait == DeviceWait.none) _setWait(DeviceWait.browsing);
+      _view = _PairingView.waiting;
+    });
+  }
+
+  /// An order stays on file until the Omi connects; without one there is nothing to come back to.
+  void _haveOmi() {
+    _track(OnboardingWaitingRoomAction.haveOmi);
+    setState(() {
+      if (_wait == DeviceWait.browsing) _setWait(DeviceWait.none);
+      _view = _PairingView.wake;
+    });
+  }
+
+  void _setOrdered(bool ordered) {
+    _track(ordered ? OnboardingWaitingRoomAction.ordered : OnboardingWaitingRoomAction.notOrdered);
+    setState(() => _setWait(ordered ? DeviceWait.ordered : DeviceWait.browsing));
+  }
+
+  Future<void> _getOmi() async {
+    _track(OnboardingWaitingRoomAction.getOmi);
+    final openShop = widget.openShop ?? (context) => openOmiShop(context, source: 'onboarding_waiting_room');
+    if (await openShop(context) && mounted) _setOrdered(true);
+  }
+
+  Future<void> _trackOrder() async {
+    _track(OnboardingWaitingRoomAction.trackOrder);
+    var opened = false;
+    try {
+      opened = await launchUrl(omiOrdersUrl, mode: LaunchMode.externalApplication);
+    } catch (_) {} // omi-ux-allow: silent-catch -- reported just below, with a launch that returned false
+    if (!opened && mounted) OmiFeedback.error(context, context.l10n.couldNotLoadPage);
   }
 
   @override
@@ -121,43 +214,49 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
-      // Rebuilds on connection and tap-settle changes, so a delayed reconnect, or a tap that settled
-      // after the reader left and came back, still advances.
+      // Rebuilds on connection and tap-settle changes, so a delayed reconnect still advances.
       child: Consumer2<DeviceProvider, OnboardingProvider>(
         builder: (context, devices, onboarding, _) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _maybeAdvanceOnReconnect();
           });
-          return _scaffold(context);
+          return KeyedSubtree(key: ValueKey(_view), child: _screen(context));
         },
       ),
     );
   }
 
-  Widget _scaffold(BuildContext context) {
+  Widget _screen(BuildContext context) {
+    final l10n = context.l10n;
+    final menu = DeviceGateMenu(onUseDifferentAccount: widget.onUseDifferentAccount);
+    final leave = _mayLeave ? PairingExit(label: l10n.notNow, onPressed: () => _finish(false)) : null;
+    final exit = leave ?? PairingExit(label: l10n.onboardingNoOmiYet, onPressed: _openWaitingRoom);
     switch (_view) {
       case _PairingView.wake:
-        return _onboardingPage(PocketWakeStep(
+        return PocketWakeStep(
           onNext: () async {
             final accessorySetup = _accessorySetup ?? await AccessorySetup.instance.isActive();
             if (!mounted) return;
             setState(() => _view = accessorySetup ? _PairingView.accessory : _PairingView.list);
           },
-          onSkip: () => _finish(false),
-        ));
+          exit: exit,
+          menu: menu,
+        );
       case _PairingView.accessory:
-        return _onboardingPage(AccessoryPairingStep(
-          onConnected: () => _finish(true),
-          onSkip: () => _finish(false),
-          onBack: _back,
-        ));
+        return AccessoryPairingStep(onConnected: () => _finish(true), exit: exit, menu: menu, onBack: _back);
       case _PairingView.list:
         // The Home Connect page itself: same scan, device list and tap-to-connect as in the app.
-        return ConnectDevicePage(onConnected: () => _finish(true), onSkip: () => _finish(false));
+        return ConnectDevicePage(onConnected: () => _finish(true), exit: exit, menu: menu);
+      case _PairingView.waiting:
+        return DeviceWaitingRoom(
+          ordered: _wait == DeviceWait.ordered,
+          onGetOmi: _getOmi,
+          onOrderedChanged: _setOrdered,
+          onTrackOrder: () => unawaited(_trackOrder()),
+          onHaveOmi: _haveOmi,
+          exit: leave,
+          menu: menu,
+        );
     }
   }
-
-  /// The wake and accessory screens are onboarding cards; they need the page the step owns.
-  Widget _onboardingPage(Widget child) =>
-      Scaffold(backgroundColor: OmiColors.surface0, body: KeyedSubtree(key: ValueKey(_view), child: child));
 }

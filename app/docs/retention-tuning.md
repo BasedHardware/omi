@@ -34,7 +34,7 @@ Two keys take a list of ids. A key left out, or an empty list, is the shipped be
 | Payload key | Ids it accepts | What it changes |
 |---|---|---|
 | `home_prompt_order` | `voice_profile`, `device_guide`, `new_owner_offer`, `free_minutes`, `locked_row`, `review` | Home shows one prompt at a time. The listed prompts are tried first, in the listed order; the ones left out follow in the shipped order (the order of this row). Nothing is ever dropped. |
-| `onboarding_skip` | `first_memory`, `device_tutorial`, `found_omi`, `ai_tools` | Onboarding steps that are not shown: the first recording, the button walkthrough after it, "How did you find us?" and the AI tools step. |
+| `onboarding_skip` | `device_gate`, `first_memory`, `device_tutorial`, `found_omi`, `ai_tools` | `device_gate` is the emergency exit of the connect step: everyone gets **Not Now** there, and nobody is held without an Omi. The others are steps that are not shown: the first recording, the button walkthrough right after connecting, "How did you find us?" and the AI tools step. |
 
 Fixed, and refused if listed:
 
@@ -46,7 +46,8 @@ Fixed, and refused if listed:
 
 A skipped onboarding step sends no `Onboarding Step … Completed` event, so compare funnels by the
 steps both groups see. A new account reads the rule a few seconds after sign-in, which is before
-it reaches any of the four steps; an account that reads no answer in time sees every step.
+it reaches the connect step; an account that reads no answer in time sees every step, and is held at
+the connect step until the answer arrives.
 
 ## Fail-safe rules
 

@@ -4318,6 +4318,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'waitingForDevice',
     'waitingForTranscriptOrPhotos',
     'waitingForTranscriptionAllowance',
+    'waitingRoomArrived',
+    'waitingRoomBody',
+    'waitingRoomOrderedBody',
+    'waitingRoomOrderedTitle',
+    'waitingRoomStepOrdered',
+    'waitingRoomTitle',
+    'waitingRoomTrackOrder',
+    'waitingRoomTrackOrderDetail',
     'walkthroughBackgroundRecordingNote',
     'wasThisHelpful',
     'watchCaptureOpen',
@@ -23141,6 +23149,36 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get waitingForTranscriptionAllowance =>
       RemoteCopy.active?.text('waitingForTranscriptionAllowance', localeName) ?? super.waitingForTranscriptionAllowance;
+
+  @override
+  String get waitingRoomArrived =>
+      RemoteCopy.active?.text('waitingRoomArrived', localeName) ?? super.waitingRoomArrived;
+
+  @override
+  String get waitingRoomBody => RemoteCopy.active?.text('waitingRoomBody', localeName) ?? super.waitingRoomBody;
+
+  @override
+  String get waitingRoomOrderedBody =>
+      RemoteCopy.active?.text('waitingRoomOrderedBody', localeName) ?? super.waitingRoomOrderedBody;
+
+  @override
+  String get waitingRoomOrderedTitle =>
+      RemoteCopy.active?.text('waitingRoomOrderedTitle', localeName) ?? super.waitingRoomOrderedTitle;
+
+  @override
+  String get waitingRoomStepOrdered =>
+      RemoteCopy.active?.text('waitingRoomStepOrdered', localeName) ?? super.waitingRoomStepOrdered;
+
+  @override
+  String get waitingRoomTitle => RemoteCopy.active?.text('waitingRoomTitle', localeName) ?? super.waitingRoomTitle;
+
+  @override
+  String get waitingRoomTrackOrder =>
+      RemoteCopy.active?.text('waitingRoomTrackOrder', localeName) ?? super.waitingRoomTrackOrder;
+
+  @override
+  String get waitingRoomTrackOrderDetail =>
+      RemoteCopy.active?.text('waitingRoomTrackOrderDetail', localeName) ?? super.waitingRoomTrackOrderDetail;
 
   @override
   String get walkthroughBackgroundRecordingNote =>

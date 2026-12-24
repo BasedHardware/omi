@@ -356,6 +356,15 @@ guidance.
 - Permanently denied → the row says so and offers **Open Settings** (`l10n.openSettings`).
 - Ask when a feature needs the permission ("Always" location only when a feature requires it).
 
+### Onboarding's connect step
+
+- A new account goes past it only with an Omi connected; it comes right after the sign-up paywall,
+  and the button training follows at once. **Don't have your Omi yet?** opens the waiting room (get
+  one, or wait for the parcel), kept across launches until an Omi connects.
+- Only a reader let in before, an account that already uses Omi, or a tuning payload with
+  `device_gate` ([retention-tuning.md](retention-tuning.md)) gets **Not Now** there.
+- A held reader keeps an account menu (plan, support, sign-out, deletion): Settings is behind Home.
+
 ## 16. Accessibility
 
 - Every icon-only control has a label (`OmiIconButton` requires one); decorative icons are excluded

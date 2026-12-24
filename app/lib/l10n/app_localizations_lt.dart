@@ -13139,7 +13139,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Turiu Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13570,6 +13570,31 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Palieskite savo Omi, kad prisijungtumėte.';
+
+  @override
+  String get waitingRoomTitle => 'Norint pradėti, jums reikia Omi';
+
+  @override
+  String get waitingRoomBody =>
+      'Tai mažas pakabukas, kurį nešiojate. Jis jūsų pokalbius paverčia santraukomis ir užduotimis.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Jūsų Omi jau pakeliui';
+
+  @override
+  String get waitingRoomOrderedBody => 'Kai jis atkeliaus, grįžkite čia ir prijunkite. Tai trunka maždaug minutę.';
+
+  @override
+  String get waitingRoomArrived => 'Mano Omi atkeliavo';
+
+  @override
+  String get waitingRoomStepOrdered => 'Užsakyta';
+
+  @override
+  String get waitingRoomTrackOrder => 'Sekti užsakymą';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Prisijunkite el. paštu, kurį nurodėte užsakydami';
 
   @override
   String get onboardingNoOmiYet => 'Dar neturite Omi?';

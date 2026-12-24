@@ -13144,7 +13144,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Imam Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13576,13 +13576,37 @@ class AppLocalizationsSl extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Tapnite svoj Omi za povezavo.';
 
   @override
+  String get waitingRoomTitle => 'Za začetek potrebujete Omi';
+
+  @override
+  String get waitingRoomBody => 'To je majhen obesek, ki ga nosite. Vaše pogovore spremeni v povzetke in naloge.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Vaš Omi je na poti';
+
+  @override
+  String get waitingRoomOrderedBody => 'Ko prispe, se vrnite sem in ga povežite. Traja približno minuto.';
+
+  @override
+  String get waitingRoomArrived => 'Moj Omi je prispel';
+
+  @override
+  String get waitingRoomStepOrdered => 'Naročeno';
+
+  @override
+  String get waitingRoomTrackOrder => 'Sledi naročilu';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Prijavite se z e-pošto, s katero ste naročili';
+
+  @override
   String get onboardingNoOmiYet => 'Še nimate Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Še nisem naročil/a';
+  String get onboardingOmiNotOrdered => 'Še ni naročeno';
 
   @override
-  String get onboardingOmiOrdered => 'Naročil/a sem ga';
+  String get onboardingOmiOrdered => 'Že naročeno';
 
   @override
   String get onboardingPermissionTapToFix => 'Tapnite za popravilo';

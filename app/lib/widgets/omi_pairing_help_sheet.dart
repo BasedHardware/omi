@@ -51,6 +51,7 @@ class OmiPairingHelpSheet extends StatelessWidget {
               key: const Key('pairing_help_other_devices'),
               label: l10n.pairingHelpOtherDevices,
               expand: true,
+              maxLines: null,
               onPressed: () {
                 final navigator = Navigator.of(context);
                 navigator.pop();

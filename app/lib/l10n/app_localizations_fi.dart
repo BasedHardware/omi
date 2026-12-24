@@ -13121,7 +13121,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Minulla on Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13551,6 +13551,31 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Yhdistä napauttamalla Omiasi.';
+
+  @override
+  String get waitingRoomTitle => 'Tarvitset Omin aloittaaksesi';
+
+  @override
+  String get waitingRoomBody =>
+      'Se on pieni riipus, jota pidät ylläsi. Se muuttaa keskustelusi yhteenvedoiksi ja tehtäviksi.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omisi on matkalla';
+
+  @override
+  String get waitingRoomOrderedBody => 'Kun se saapuu, palaa tähän ja yhdistä se. Siihen menee noin minuutti.';
+
+  @override
+  String get waitingRoomArrived => 'Omini saapui';
+
+  @override
+  String get waitingRoomStepOrdered => 'Tilattu';
+
+  @override
+  String get waitingRoomTrackOrder => 'Seuraa tilausta';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Kirjaudu sähköpostilla, jolla tilasit';
 
   @override
   String get onboardingNoOmiYet => 'Eikö Omi ole vielä saapunut?';

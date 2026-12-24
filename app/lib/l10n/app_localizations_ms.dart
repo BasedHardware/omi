@@ -13147,7 +13147,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Saya Ada Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13578,6 +13578,32 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Ketik Omi anda untuk menyambung.';
+
+  @override
+  String get waitingRoomTitle => 'Anda perlukan Omi untuk bermula';
+
+  @override
+  String get waitingRoomBody =>
+      'Ia loket kecil yang anda pakai. Ia menukar perbualan anda menjadi ringkasan dan tugas.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi anda dalam perjalanan';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Apabila ia tiba, kembali ke sini dan sambungkannya. Ia mengambil masa kira-kira seminit.';
+
+  @override
+  String get waitingRoomArrived => 'Omi Saya Sudah Tiba';
+
+  @override
+  String get waitingRoomStepOrdered => 'Sudah dipesan';
+
+  @override
+  String get waitingRoomTrackOrder => 'Jejak Pesanan';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Log masuk dengan e-mel yang anda guna untuk memesan';
 
   @override
   String get onboardingNoOmiYet => 'Belum ada Omi lagi?';

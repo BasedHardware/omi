@@ -13115,7 +13115,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Jeg har en Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13545,6 +13545,31 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Trykk på Omi-en din for å koble til.';
+
+  @override
+  String get waitingRoomTitle => 'Du trenger en Omi for å komme i gang';
+
+  @override
+  String get waitingRoomBody =>
+      'Det er et lite anheng du har på deg. Det gjør samtalene dine om til sammendrag og oppgaver.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Din Omi er på vei';
+
+  @override
+  String get waitingRoomOrderedBody => 'Når den kommer, gå tilbake hit og koble den til. Det tar omtrent ett minutt.';
+
+  @override
+  String get waitingRoomArrived => 'Min Omi har kommet';
+
+  @override
+  String get waitingRoomStepOrdered => 'Bestilt';
+
+  @override
+  String get waitingRoomTrackOrder => 'Spor bestillingen';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Logg inn med e-posten du bestilte med';
 
   @override
   String get onboardingNoOmiYet => 'Har du ikke fått Omi ennå?';

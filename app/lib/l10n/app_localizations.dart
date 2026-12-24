@@ -23469,7 +23469,7 @@ abstract class AppLocalizations {
   /// **'Choose how you want to capture your first conversation.'**
   String get firstCaptureDescription;
 
-  /// No description provided for @firstCaptureOmi.
+  /// Onboarding waiting room: button for a reader who has an Omi after all; goes on to connecting it
   ///
   /// In en, this message translates to:
   /// **'I Have an Omi'**
@@ -24225,22 +24225,70 @@ abstract class AppLocalizations {
   /// **'Tap your Omi to connect.'**
   String get onboardingConnectTapToConnect;
 
+  /// Onboarding waiting room, for a reader without an Omi: title. An Omi is the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ll need an Omi'**
+  String get waitingRoomTitle;
+
+  /// Onboarding waiting room: one line on what an Omi is, for a reader who has none
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s a small pendant you wear. It turns your conversations into summaries and tasks.'**
+  String get waitingRoomBody;
+
+  /// Onboarding waiting room after the reader ordered an Omi: title
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is on its way'**
+  String get waitingRoomOrderedTitle;
+
+  /// Onboarding waiting room after the reader ordered an Omi: what happens next
+  ///
+  /// In en, this message translates to:
+  /// **'When it arrives, come back here and connect it. It takes about a minute.'**
+  String get waitingRoomOrderedBody;
+
+  /// Onboarding waiting room after an order: button that goes on to connecting the Omi
+  ///
+  /// In en, this message translates to:
+  /// **'My Omi Arrived'**
+  String get waitingRoomArrived;
+
+  /// Onboarding waiting room: first of the three order steps, already done
+  ///
+  /// In en, this message translates to:
+  /// **'Ordered'**
+  String get waitingRoomStepOrdered;
+
+  /// Onboarding waiting room: second order step; opens the reader's orders on the website
+  ///
+  /// In en, this message translates to:
+  /// **'Track Order'**
+  String get waitingRoomTrackOrder;
+
+  /// Onboarding waiting room: line under Track Order; the page asks for the order's email
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with the email you used to order'**
+  String get waitingRoomTrackOrderDetail;
+
   /// Onboarding connect step: small prompt for people without their Omi device
   ///
   /// In en, this message translates to:
   /// **'Don\'t have your Omi yet?'**
   String get onboardingNoOmiYet;
 
-  /// Onboarding connect step: choice for people who have not ordered an Omi device
+  /// Onboarding waiting room after an order was marked: takes the mark back
   ///
   /// In en, this message translates to:
-  /// **'Not ordered yet'**
+  /// **'Not Ordered Yet'**
   String get onboardingOmiNotOrdered;
 
-  /// Onboarding connect step: choice for people whose Omi device is on its way
+  /// Onboarding waiting room: button for a reader whose Omi is on its way
   ///
   /// In en, this message translates to:
-  /// **'I\'ve ordered mine'**
+  /// **'I\'ve Ordered Mine'**
   String get onboardingOmiOrdered;
 
   /// Onboarding permissions: shown on a denied permission card; tapping opens Settings

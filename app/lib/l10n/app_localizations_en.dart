@@ -13533,13 +13533,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Tap your Omi to connect.';
 
   @override
+  String get waitingRoomTitle => 'You\'ll need an Omi';
+
+  @override
+  String get waitingRoomBody => 'It\'s a small pendant you wear. It turns your conversations into summaries and tasks.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Your Omi is on its way';
+
+  @override
+  String get waitingRoomOrderedBody => 'When it arrives, come back here and connect it. It takes about a minute.';
+
+  @override
+  String get waitingRoomArrived => 'My Omi Arrived';
+
+  @override
+  String get waitingRoomStepOrdered => 'Ordered';
+
+  @override
+  String get waitingRoomTrackOrder => 'Track Order';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Sign in with the email you used to order';
+
+  @override
   String get onboardingNoOmiYet => 'Don\'t have your Omi yet?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Not ordered yet';
+  String get onboardingOmiNotOrdered => 'Not Ordered Yet';
 
   @override
-  String get onboardingOmiOrdered => 'I\'ve ordered mine';
+  String get onboardingOmiOrdered => 'I\'ve Ordered Mine';
 
   @override
   String get onboardingPermissionTapToFix => 'Tap to fix';

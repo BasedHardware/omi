@@ -59,15 +59,11 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      // Android: no search before Nearby devices is allowed. A search started while Android's dialog
-      // is up raised the shared "Permissions Required" prompt behind it; the page asks first and
-      // starts the search itself once allowed.
+      // Android: no search before Nearby devices (location on Android 11 and older) is allowed. A
+      // search started while Android's dialog is up raised the shared "Permissions Required" prompt
+      // behind it; the page asks first and starts the search itself once allowed.
       final pairing = context.read<OnboardingProvider>();
-      if (defaultTargetPlatform == TargetPlatform.android &&
-          !pairing.hasBluetoothPermission &&
-          !await pairing.readBluetoothPermission()) {
-        return;
-      }
+      if (defaultTargetPlatform == TargetPlatform.android && !await pairing.maySearch()) return;
       if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
     });
   }

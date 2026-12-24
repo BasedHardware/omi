@@ -13201,7 +13201,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Έχω Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13633,6 +13633,31 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Πάτησε το Omi σου για σύνδεση.';
+
+  @override
+  String get waitingRoomTitle => 'Για να ξεκινήσετε χρειάζεστε ένα Omi';
+
+  @override
+  String get waitingRoomBody =>
+      'Είναι ένα μικρό μενταγιόν που φοράτε. Μετατρέπει τις συζητήσεις σας σε περιλήψεις και εργασίες.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Το Omi σας έρχεται';
+
+  @override
+  String get waitingRoomOrderedBody => 'Όταν φτάσει, επιστρέψτε εδώ και συνδέστε το. Χρειάζεται περίπου ένα λεπτό.';
+
+  @override
+  String get waitingRoomArrived => 'Το Omi μου έφτασε';
+
+  @override
+  String get waitingRoomStepOrdered => 'Παραγγέλθηκε';
+
+  @override
+  String get waitingRoomTrackOrder => 'Παρακολούθηση παραγγελίας';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Συνδεθείτε με το email της παραγγελίας';
 
   @override
   String get onboardingNoOmiYet => 'Δεν έχετε ακόμα το Omi σας;';

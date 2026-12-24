@@ -13054,7 +13054,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'ฉันมี Omi แล้ว';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13483,6 +13483,30 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'แตะ Omi ของคุณเพื่อเชื่อมต่อ';
+
+  @override
+  String get waitingRoomTitle => 'คุณต้องมี Omi เพื่อเริ่มใช้งาน';
+
+  @override
+  String get waitingRoomBody => 'เป็นจี้ขนาดเล็กที่คุณสวมใส่ ช่วยเปลี่ยนบทสนทนาของคุณเป็นสรุปและงาน';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi ของคุณกำลังเดินทาง';
+
+  @override
+  String get waitingRoomOrderedBody => 'เมื่อของมาถึง กลับมาที่นี่แล้วเชื่อมต่อ ใช้เวลาประมาณหนึ่งนาที';
+
+  @override
+  String get waitingRoomArrived => 'Omi ของฉันมาถึงแล้ว';
+
+  @override
+  String get waitingRoomStepOrdered => 'สั่งซื้อแล้ว';
+
+  @override
+  String get waitingRoomTrackOrder => 'ติดตามคำสั่งซื้อ';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'ลงชื่อเข้าใช้ด้วยอีเมลที่ใช้สั่งซื้อ';
 
   @override
   String get onboardingNoOmiYet => 'ยังไม่มี Omi ใช่ไหม';

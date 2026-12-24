@@ -2789,6 +2789,14 @@
     "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
    }
   },
+  "Onboarding Waiting Room": {
+   "est_events_per_day": null,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ]
+  },
   "Onboarding Welcome Shown": {
    "est_events_per_day": 1,
    "identified": false,

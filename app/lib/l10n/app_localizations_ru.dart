@@ -13161,7 +13161,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'У меня есть Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13594,13 +13594,38 @@ class AppLocalizationsRu extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Нажмите на Omi, чтобы подключить.';
 
   @override
+  String get waitingRoomTitle => 'Для начала нужен Omi';
+
+  @override
+  String get waitingRoomBody =>
+      'Это небольшой кулон, который вы носите. Он превращает разговоры в краткие итоги и задачи.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Ваш Omi уже в пути';
+
+  @override
+  String get waitingRoomOrderedBody => 'Когда он придёт, вернитесь сюда и подключите его. Это займёт около минуты.';
+
+  @override
+  String get waitingRoomArrived => 'Мой Omi пришёл';
+
+  @override
+  String get waitingRoomStepOrdered => 'Заказан';
+
+  @override
+  String get waitingRoomTrackOrder => 'Отследить заказ';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Войдите с почтой, на которую оформлен заказ';
+
+  @override
   String get onboardingNoOmiYet => 'Ещё нет Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Ещё не заказал';
+  String get onboardingOmiNotOrdered => 'Ещё не заказан';
 
   @override
-  String get onboardingOmiOrdered => 'Я уже заказал';
+  String get onboardingOmiOrdered => 'Omi уже заказан';
 
   @override
   String get onboardingPermissionTapToFix => 'Нажмите, чтобы исправить';

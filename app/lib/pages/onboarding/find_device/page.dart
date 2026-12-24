@@ -20,16 +20,8 @@ import 'found_devices.dart';
 class FindDevicesPage extends StatefulWidget {
   final bool isFromOnboarding;
   final VoidCallback goNext;
-  final VoidCallback? onSkip;
-  final bool includeSkip;
 
-  const FindDevicesPage({
-    super.key,
-    required this.goNext,
-    this.includeSkip = true,
-    this.isFromOnboarding = false,
-    this.onSkip,
-  });
+  const FindDevicesPage({super.key, required this.goNext, this.isFromOnboarding = false});
 
   @override
   State<FindDevicesPage> createState() => _FindDevicesPageState();
@@ -59,19 +51,17 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
     super.dispose();
   }
 
-  /// A missing Bluetooth (or, on Android 11 and older, location) permission goes through the one
-  /// global recovery prompt, [BluetoothGuidanceListener]: "Permissions required" with Open
-  /// Settings. This page never draws its own Bluetooth dialog (onboarding-home #12). Android's
-  /// Nearby devices block is the exception: the pairing card already carries its way out (Try Again
-  /// while Android can still ask, Open Settings once it will not), and the prompt covered it.
+  /// On iOS a missing Bluetooth permission goes through the one global recovery prompt,
+  /// [BluetoothGuidanceListener]: "Permissions required" with Open Settings. This page never draws its
+  /// own Bluetooth dialog (onboarding-home #12). Android's blocks (Nearby devices, or location on
+  /// Android 11 and older) stay on the pairing card, which carries its way out: Try Again while
+  /// Android can still ask, Open Settings once it will not. The prompt covered it.
   Future<void> _scanDevices() async {
-    void publishGuidance() {
-      if (mounted) unawaited(BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery));
-    }
-
     await _provider?.scanDevices(
-      onShowDialog: defaultTargetPlatform == TargetPlatform.android ? () {} : publishGuidance,
-      onShowLocationDialog: publishGuidance,
+      onShowDialog: () {
+        if (!mounted || defaultTargetPlatform == TargetPlatform.android) return;
+        unawaited(BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery));
+      },
     );
   }
 
@@ -94,20 +84,6 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
       builder: (context, provider, child) {
         final cantFind =
             provider.deviceList.isEmpty && provider.enableInstructions && provider.pairingFailureReason == null;
-        final notNow = widget.includeSkip
-            ? OmiButton.tertiary(
-                key: const Key('find_devices_not_now'),
-                label: context.l10n.notNow,
-                onPressed: () {
-                  if (widget.isFromOnboarding) {
-                    widget.onSkip!();
-                  } else {
-                    widget.goNext();
-                  }
-                  PlatformManager.instance.analytics.useWithoutDeviceOnboardingFindDevices();
-                },
-              )
-            : null;
         return Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -148,7 +124,6 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
                       label: context.l10n.howToPair,
                       onPressed: _showConnectionGuide,
                     ),
-                    if (notNow != null) notNow,
                     Center(
                       child: TextButton(
                         key: const Key('find_devices_contact_support'),
@@ -164,9 +139,7 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
                     ),
                   ],
                 ),
-              )
-            else if (notNow != null)
-              notNow,
+              ),
           ],
         );
       },

@@ -12906,7 +12906,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => '我有 Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13333,6 +13333,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => '轻点你的 Omi 进行连接。';
+
+  @override
+  String get waitingRoomTitle => '你需要一台 Omi 才能开始';
+
+  @override
+  String get waitingRoomBody => '它是一个随身佩戴的小吊坠，能把你的对话变成摘要和任务。';
+
+  @override
+  String get waitingRoomOrderedTitle => '你的 Omi 正在路上';
+
+  @override
+  String get waitingRoomOrderedBody => '收到后回到这里连接即可，大约需要一分钟。';
+
+  @override
+  String get waitingRoomArrived => '我的 Omi 到了';
+
+  @override
+  String get waitingRoomStepOrdered => '已下单';
+
+  @override
+  String get waitingRoomTrackOrder => '跟踪订单';
+
+  @override
+  String get waitingRoomTrackOrderDetail => '请用下单时的邮箱登录';
 
   @override
   String get onboardingNoOmiYet => '还没有 Omi？';

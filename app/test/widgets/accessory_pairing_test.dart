@@ -8,6 +8,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/accessory_connect_panel.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
@@ -32,6 +33,9 @@ AccessoryPick _picked(String id) => AccessoryPick(
 
 final _l10n = AppLocalizationsEn();
 
+final _exitLabel = _l10n.onboardingNoOmiYet;
+final _exit = PairingExit(label: _exitLabel, onPressed: () {});
+
 const _closedChecklistLines = [
   'No light? Press the button once to turn it on.',
   'Still no light? Charge it for a few minutes.',
@@ -40,13 +44,14 @@ const _closedChecklistLines = [
 
 void main() {
   group('AccessoryPairingStep (onboarding, iOS 18+)', () {
-    testWidgets('closing the sheet offers Try again, Having trouble and Not now, never the scan list', (tester) async {
+    testWidgets('closing the sheet offers Try again, Having trouble and the way out, never the scan list',
+        (tester) async {
       final picks = <AccessoryPick>[const AccessoryPick(AccessoryPickOutcome.cancelled), _picked('ID-1')];
       final connected = <String>[];
       var done = false;
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () => done = true,
-        onSkip: () {},
+        exit: _exit,
         pick: () async => picks.removeAt(0),
         connect: (device) async {
           connected.add(device.id);
@@ -64,7 +69,7 @@ void main() {
       }
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_trouble')), findsOneWidget);
-      expect(find.byKey(const Key('pairing_accessory_not_now')), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_exit')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_use_list')), findsNothing);
       expect(find.text('Show nearby devices'), findsNothing); // the removed scan-list fallback
 
@@ -85,7 +90,7 @@ void main() {
       ];
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         pick: () async => picks.removeAt(0),
         connect: (_) async => true,
       )));
@@ -106,7 +111,7 @@ void main() {
       final pending = Completer<AccessoryPick>();
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         pick: () => pending.future,
         connect: (_) async => true,
       )));
@@ -132,7 +137,7 @@ void main() {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         pick: () async =>
             const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
         connect: (_) async => true,
@@ -146,10 +151,10 @@ void main() {
     });
 
     testWidgets('a pick that does not connect explains it and offers Try again', (tester) async {
-      var skipped = false;
+      var left = false;
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () => skipped = true,
+        exit: PairingExit(label: _exitLabel, onPressed: () => left = true),
         pick: () async => _picked('ID-1'),
         connect: (_) async => false,
       )));
@@ -158,8 +163,8 @@ void main() {
       expect(find.text(_l10n.pairingConnectFailed), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
-      await tester.tap(find.byKey(const Key('pairing_accessory_not_now')));
-      expect(skipped, isTrue);
+      await tester.tap(find.byKey(const Key('pairing_accessory_exit')));
+      expect(left, isTrue);
     });
 
     testWidgets('a wrong pick leads with Choose a different device, which gives it back and opens the sheet',
@@ -168,7 +173,7 @@ void main() {
       final released = <String>[];
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         pick: () async => _picked(++picks == 1 ? 'WRONG' : 'RIGHT'),
         connect: (device) async => device.id == 'RIGHT',
         release: (device) async => released.add(device.id),
@@ -191,7 +196,7 @@ void main() {
       var back = false;
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         onBack: () => back = true,
         pick: () async => _picked('ID-1'),
         connect: (_) => pending.future,
@@ -215,7 +220,7 @@ void main() {
     testWidgets('Having trouble opens Omi pairing help, with every other device one tap away', (tester) async {
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
         connect: (_) async => false,
       )));
@@ -239,7 +244,7 @@ void main() {
     testWidgets('a sheet that cannot open says so instead of falling back to a scan', (tester) async {
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         pick: () async => const AccessoryPick(AccessoryPickOutcome.unavailable),
         connect: (_) async => true,
       )));
@@ -254,7 +259,7 @@ void main() {
       final pending = Completer<AccessoryPick>();
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
-        onSkip: () {},
+        exit: _exit,
         pick: () => pending.future,
         connect: (_) async => true,
       )));
@@ -294,7 +299,7 @@ void main() {
       },
     );
     addTearDown(() => AccessorySetup.instance = previous);
-    await tester.pumpWidget(_host(AccessoryPairingStep(onConnected: () {}, onSkip: () {}, connect: (_) async => true)));
+    await tester.pumpWidget(_host(AccessoryPairingStep(onConnected: () {}, exit: _exit, connect: (_) async => true)));
     for (var i = 0; i < 4; i++) {
       await tester.pump();
     }
@@ -341,7 +346,7 @@ void main() {
       },
     );
     addTearDown(() => AccessorySetup.instance = previous);
-    await tester.pumpWidget(_host(AccessoryPairingStep(onConnected: () {}, onSkip: () {}, connect: (_) async => true)));
+    await tester.pumpWidget(_host(AccessoryPairingStep(onConnected: () {}, exit: _exit, connect: (_) async => true)));
     for (var i = 0; i < 4; i++) {
       await tester.pump();
     }
@@ -411,7 +416,6 @@ void main() {
       await tester.pump();
       expect(picks, 0);
       expect(find.text(_l10n.pairingPowerOnTitle), findsOneWidget, reason: 'nothing set up yet: a titled intro');
-      expect(find.byKey(const Key('connect_accessory_not_now')), findsNothing, reason: 'Home has no skip');
 
       await tester.tap(find.byKey(const Key('connect_accessory_add_device')));
       await tester.pump();
@@ -591,7 +595,6 @@ void main() {
     testWidgets('a failed connect turns the button into Try Again', (tester) async {
       await tester.pumpWidget(_host(AccessoryConnectPanel(
         onConnected: () {},
-        onSkip: () {},
         pick: (_) async => _picked('ID-1'),
         connect: (_) async => false,
       )));
@@ -600,7 +603,6 @@ void main() {
       await tester.pump();
       expect(find.text(_l10n.pairingConnectFailed), findsOneWidget);
       expect(find.text(_l10n.tryAgain), findsOneWidget);
-      expect(find.byKey(const Key('connect_accessory_not_now')), findsOneWidget);
       expect(find.byKey(const Key('connect_accessory_trouble')), findsNothing, reason: 'only for a closed sheet');
     });
   });

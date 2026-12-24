@@ -122,12 +122,12 @@ sleep 3 && agent-flutter disconnect && agent-flutter connect
 Onboarding (wrapper.dart)
 ├── Auth (auth.dart) → AI Consent
 ├── Pocket (variants/pocket/pocket_onboarding_flow.dart)
-│   ├── Name, when missing from the account
-│   ├── Notifications → Location → Background activity (Android only)
-│   ├── Primary Language → Pair Omi or continue without it
+│   ├── Connect Omi (required for a new account) ⇄ waiting room (device_gate/device_waiting_room.dart)
+│   ├── Pendant button walkthrough, right after connecting (CV1 only)
+│   ├── Name, when missing from the account → Primary Language
 │   ├── Omi is already listening (first_memory/first_memory_step.dart)
-│   ├── Pendant button walkthrough (eligible paired CV1 only)
-│   └── How did you hear about us? → Home
+│   ├── Notifications → Location → Background activity (Android only)
+│   └── How did you hear about us? → AI tools → Home
 └── Returning users with missing permissions → permissions interstitial → Home
 
 Home (home/page.dart) — main app after auth, 4-slot bottom nav
@@ -454,7 +454,7 @@ Only flows that have been executed, verified, and pushed through the v2 flow-wal
 | Flow | Steps | Prerequisites | What it tests | Reports |
 |------|-------|--------------|---------------|---------|
 | `flows/login.yaml` | 5 | signed_out | Auth screen → Google Sign-In → consent → OAuth → home | [normal](https://flow-walker.beastoin.workers.dev/runs/hao5vbBsBI.html), [replay](https://flow-walker.beastoin.workers.dev/runs/-aeMGlV88w.html) |
-| `flows/onboarding.yaml` | 9 | signed_out + auth | Name → Language → Found Omi → Permissions → Review → Speech → Knowledge → Complete → Home | [normal](https://flow-walker.beastoin.workers.dev/runs/UHqa8Fysj2.html), [replay](https://flow-walker.beastoin.workers.dev/runs/B9Py6uoJaO.html) |
+| `flows/onboarding.yaml` | 7 | signed_out + auth, a powered Omi | Consent → Waiting room → Connect → Training → Name, language → First conversation → Permissions → Survey → Home | [normal](https://flow-walker.beastoin.workers.dev/runs/UHqa8Fysj2.html), [replay](https://flow-walker.beastoin.workers.dev/runs/B9Py6uoJaO.html) |
 | `flows/logout.yaml` | 5 | auth_ready | Home → Settings → Sign Out → Confirm → Auth screen | [normal](https://flow-walker.beastoin.workers.dev/runs/SH4MXH9gkv.html), [replay](https://flow-walker.beastoin.workers.dev/runs/NcZlCUW0W7.html) |
 | `flows/ask-omi-chat.yaml` | 9 | auth_ready | Home → Ask Omi → Chat page → Type message → AI response → Chat apps drawer → Home | [normal](https://flow-walker.beastoin.workers.dev/runs/O5h8bR6izW.html) |
 

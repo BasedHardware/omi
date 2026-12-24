@@ -17,6 +17,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
@@ -499,6 +500,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         PocketOnboardingFlow(
           onComplete: ({required bool paywallShown}) =>
               _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan),
+          onUseDifferentAccount: _useDifferentAccount,
+          onAlreadyFinished: () => unawaited(_routeHome(context)),
+          readStanding: _rerunForTesting ? () async => DeviceGateStanding.newcomer : readDeviceGateStanding,
           afterPairing: afterConnect
               ? _showOffersAfterConnect
               : both
@@ -511,7 +515,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     }
   }
 
-  /// "Use a Different Account" on the consent step: sign out and start again from the beginning.
+  /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
+  /// beginning.
   Future<void> _useDifferentAccount() async {
     _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);

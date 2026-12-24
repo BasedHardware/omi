@@ -13114,7 +13114,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'আমার কাছে Omi আছে';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13545,6 +13545,30 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'সংযোগ করতে আপনার Omi-তে ট্যাপ করুন।';
+
+  @override
+  String get waitingRoomTitle => 'শুরু করতে আপনার একটি Omi লাগবে';
+
+  @override
+  String get waitingRoomBody => 'এটি একটি ছোট পেন্ডেন্ট যা আপনি পরেন। এটি আপনার কথোপকথনকে সারসংক্ষেপ ও কাজে পরিণত করে।';
+
+  @override
+  String get waitingRoomOrderedTitle => 'আপনার Omi আসছে';
+
+  @override
+  String get waitingRoomOrderedBody => 'এটি পৌঁছালে এখানে ফিরে এসে কানেক্ট করুন। প্রায় এক মিনিট লাগে।';
+
+  @override
+  String get waitingRoomArrived => 'আমার Omi পৌঁছে গেছে';
+
+  @override
+  String get waitingRoomStepOrdered => 'অর্ডার করা হয়েছে';
+
+  @override
+  String get waitingRoomTrackOrder => 'অর্ডার ট্র্যাক করুন';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'যে ইমেল দিয়ে অর্ডার করেছেন তা দিয়ে সাইন ইন করুন';
 
   @override
   String get onboardingNoOmiYet => 'এখনও Omi নেই?';

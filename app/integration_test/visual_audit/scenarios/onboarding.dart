@@ -1,13 +1,17 @@
 // First-run onboarding steps: AI consent, survey, name, language, permissions, progress dots,
-// the device search, pairing (wake, Apple's accessory sheet) and the first conversation.
+// the device search, pairing (wake, Apple's accessory sheet), the waiting room and the first conversation.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
+import 'package:omi/pages/onboarding/device_gate/device_waiting_room.dart';
 import 'package:omi/pages/onboarding/find_device/page.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
@@ -107,7 +111,7 @@ final onboardingScenarios = <AuditScenario>[
         'OnboardingProvider with Nearby devices allowed, no discovered devices and pairing instructions enabled; BLE scan and speaker-profile check are no-ops',
     run: (a) async {
       await a.pump(
-        FindDevicesPage(goNext: () {}, includeSkip: true, isFromOnboarding: true),
+        FindDevicesPage(goNext: () {}, isFromOnboarding: true),
         scaffold: true,
         providers: [
           ChangeNotifierProvider<OnboardingProvider>.value(value: _NoDevicesOnboardingProvider()),
@@ -186,11 +190,11 @@ final onboardingScenarios = <AuditScenario>[
     state: 'Before the scan starts',
     run: (a) async {
       await a.pump(
-        PocketWakeStep(onNext: () {}, onSkip: () {}),
+        PocketWakeStep(onNext: () {}, exit: _noOmiYet, menu: _accountMenu),
         scaffold: true,
       );
       _expectPairingBackground(PocketWakeStep);
-      await a.shot('Wake: press loop, Continue, Having trouble?, Not now');
+      await a.shot("Wake: press loop, Continue, Having trouble?, Don't have your Omi yet?");
     },
   ),
   AuditScenario(
@@ -204,7 +208,8 @@ final onboardingScenarios = <AuditScenario>[
         AccessoryPairingStep(
           key: const ValueKey('picking'),
           onConnected: () {},
-          onSkip: () {},
+          exit: _noOmiYet,
+          menu: _accountMenu,
           pick: () => pending.future,
         ),
         scaffold: true,
@@ -215,14 +220,36 @@ final onboardingScenarios = <AuditScenario>[
         AccessoryPairingStep(
           key: const ValueKey('cancelled'),
           onConnected: () {},
-          onSkip: () {},
+          exit: _noOmiYet,
+          menu: _accountMenu,
           pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
         ),
         scaffold: true,
       );
       _expectPairingBackground(AccessoryPairingStep);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
-      await a.shot('Sheet closed: Try again, Having trouble?, Not now', step: 'closed');
+      await a.shot("Sheet closed: Try again, Having trouble?, Don't have your Omi yet?", step: 'closed');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-waiting-room',
+    title: 'No Omi yet: the waiting room',
+    page: 'lib/pages/onboarding/device_gate/device_waiting_room.dart (DeviceWaitingRoom)',
+    state: 'A new account without an Omi, then the same reader after ordering one',
+    run: (a) async {
+      Widget room({required bool ordered}) => DeviceWaitingRoom(
+            key: ValueKey(ordered),
+            ordered: ordered,
+            onGetOmi: () async {},
+            onOrderedChanged: (_) {},
+            onTrackOrder: () {},
+            onHaveOmi: () {},
+            menu: _accountMenu,
+          );
+      await a.pump(room(ordered: false), scaffold: false);
+      await a.shot("Get Omi Device, I've Ordered Mine, I Have an Omi; no way past", step: 'offer');
+      await a.pump(room(ordered: true), scaffold: false);
+      await a.shot('Ordered: track the parcel, connect when it arrives', step: 'ordered');
     },
   ),
   AuditScenario(
@@ -274,6 +301,9 @@ final onboardingScenarios = <AuditScenario>[
   ),
 ];
 
+final _noOmiYet = PairingExit(label: AppLocalizationsEn().onboardingNoOmiYet, onPressed: () {});
+final _accountMenu = DeviceGateMenu(onUseDifferentAccount: () async {});
+
 void _expectPairingBackground(Type pageType) {
   final page = find.byType(pageType).evaluate().single;
   expect(page.findAncestorWidgetOfExactType<OnboardingStepShell>(), isNull);
@@ -308,7 +338,7 @@ class _NoDevicesOnboardingProvider extends OnboardingProvider {
     enableInstructions = true;
   }
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
 }
 
 /// The page asks HomeProvider for the speaker profile, which reports to analytics through an

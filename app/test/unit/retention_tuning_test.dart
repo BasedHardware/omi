@@ -157,7 +157,7 @@ void main() {
     test('only these ids can ever be listed', () {
       expect(
           order.allowed, ['voice_profile', 'device_guide', 'new_owner_offer', 'free_minutes', 'locked_row', 'review']);
-      expect(skip.allowed, ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+      expect(skip.allowed, ['device_gate', 'first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
     });
 
     test('a valid list is kept in payload order, next to the numbers', () {
@@ -252,22 +252,6 @@ void main() {
       }, report: report);
       await AnalyticsManager().optOutTracking();
       expect(skip.value, isEmpty);
-    });
-
-    test('onboarding: a left-out step gives way to the next, the last one to the end of the flow', () {
-      const firstMemory = 5, foundOmi = 6, name = 7, agents = 8, done = -1;
-      expect(pocketOnboardingAfterSkips(foundOmi, const []), foundOmi);
-      expect(pocketOnboardingAfterSkips(agents, const []), agents);
-      expect(pocketOnboardingAfterSkips(foundOmi, const ['found_omi']), agents);
-      expect(pocketOnboardingAfterSkips(foundOmi, const ['ai_tools']), foundOmi);
-      expect(pocketOnboardingAfterSkips(agents, const ['ai_tools']), done);
-      expect(pocketOnboardingAfterSkips(foundOmi, const ['found_omi', 'ai_tools']), done);
-      // Nothing before "how did you find us" moves, whatever the list holds.
-      for (var page = 0; page <= 4; page++) {
-        expect(pocketOnboardingAfterSkips(page, skip.allowed), page);
-      }
-      expect(pocketOnboardingAfterSkips(name, skip.allowed), name);
-      expect(pocketOnboardingAfterSkips(firstMemory, const ['found_omi', 'ai_tools']), firstMemory);
     });
   });
 

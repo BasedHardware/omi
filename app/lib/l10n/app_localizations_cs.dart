@@ -13120,7 +13120,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Mám Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13552,13 +13552,37 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Klepnutím na Omi se připojíte.';
 
   @override
+  String get waitingRoomTitle => 'Na začátek potřebujete Omi';
+
+  @override
+  String get waitingRoomBody => 'Je to malý přívěsek, který nosíte. Mění vaše rozhovory na souhrny a úkoly.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Váš Omi je na cestě';
+
+  @override
+  String get waitingRoomOrderedBody => 'Až dorazí, vraťte se sem a připojte ho. Zabere to asi minutu.';
+
+  @override
+  String get waitingRoomArrived => 'Můj Omi dorazil';
+
+  @override
+  String get waitingRoomStepOrdered => 'Objednáno';
+
+  @override
+  String get waitingRoomTrackOrder => 'Sledovat objednávku';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Přihlaste se e-mailem použitým při objednávce';
+
+  @override
   String get onboardingNoOmiYet => 'Ještě nemáte Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Ještě neobjednáno';
+  String get onboardingOmiNotOrdered => 'Ještě není objednaný';
 
   @override
-  String get onboardingOmiOrdered => 'Už jsem ho objednal/a';
+  String get onboardingOmiOrdered => 'Už je objednaný';
 
   @override
   String get onboardingPermissionTapToFix => 'Klepnutím opravíte';

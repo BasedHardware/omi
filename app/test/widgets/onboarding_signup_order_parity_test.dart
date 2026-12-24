@@ -6,9 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
+import 'package:omi/pages/onboarding/name/name_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/onboarding/wrapper.dart';
@@ -35,13 +36,13 @@ import '../support/fake_play_billing.dart';
 // relaunch. The flag store here says the placement rule is active and enrolls the account, and
 // the build is the default one, so this is also the proof that the rule alone changes nothing.
 //
-// Nothing in this file names the experiment's code: the same file passes against the app code of
-// the branch this change is based on.
+// Nothing in this file names the experiment's code.
 
 const _flag = 'onboarding-trial-paywall-after-connect';
 // An account the experiment's split would put after Connect, were it ever enrolled.
 const _uid = 'u3';
 const _pairingStep = 4;
+const _nameStep = 7;
 
 final class _SignedInGateway implements AuthTokenGateway {
   @override
@@ -144,6 +145,7 @@ class _World {
   final bool stripeCatalog;
   final flags = _EnrollingFlagStore();
   late UsageProvider usage;
+  late DeviceProvider devices;
 
   /// Every key onboarding keeps for the account, with its value.
   Future<Map<String, Object>> stored() async {
@@ -203,11 +205,12 @@ Future<void> _boot(WidgetTester tester, _World world) async {
   world.usage = _Usage(subscriptionRequest: () async => _plan(world), playBilling: billing)
     ..debugSetAvailablePlans(world.stripeCatalog ? _catalog : {});
   await world.usage.fetchSubscription();
+  world.devices = DeviceProvider();
   await tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider<UsageProvider>.value(value: world.usage),
       ChangeNotifierProvider<HomeProvider>(create: (_) => _OfflineHomeProvider()),
-      ChangeNotifierProvider<DeviceProvider>(create: (_) => DeviceProvider()),
+      ChangeNotifierProvider<DeviceProvider>.value(value: world.devices),
       ChangeNotifierProvider<OnboardingProvider>(create: (_) => OnboardingProvider()),
       ChangeNotifierProvider<CaptureProvider>(create: (_) => _IdleCapture()),
       ChangeNotifierProvider<ConversationProvider>(create: (_) => _NoConversations()),
@@ -230,7 +233,7 @@ Future<_World> _signUp(WidgetTester tester, _World world) async {
   SharedPreferencesUtil().uid = _uid;
   SharedPreferencesUtil().aiConsentGiven = false;
   SharedPreferencesUtil().onboardingCompleted = false;
-  await SharedPreferencesUtil().saveInt('onboarding/pocket/v3/resumeStep/$_uid', _pairingStep);
+  await SharedPreferencesUtil().saveInt('onboarding/pocket/v4/resumeStep/$_uid', _pairingStep);
   AnalyticsManager.resetForTesting();
   PackageInfo.setMockInitialValues(
       appName: 'Test', packageName: 'test', version: '1', buildNumber: '1', buildSignature: '');
@@ -263,8 +266,11 @@ Future<void> _close(WidgetTester tester, [Object? result]) async {
   await _settle(tester);
 }
 
-Future<void> _skipPairing(WidgetTester tester) async {
-  await tester.tap(find.byKey(const Key('pairing_wake_not_now')));
+/// The reader's Omi connects, which is the way out of Connect; its button training was done before.
+Future<void> _connect(WidgetTester tester, _World world) async {
+  SharedPreferencesUtil().deviceOnboardingCompleted = true;
+  world.devices.connectedDevice = BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  world.devices.setIsConnected(true);
   await _settle(tester);
 }
 
@@ -281,10 +287,9 @@ void main() {
   });
   tearDown(AnalyticsManager.resetForTesting);
 
-  const resume = 'onboarding/pocket/v3/resumeStep/$_uid';
+  const resume = 'onboarding/pocket/v4/resumeStep/$_uid';
   const paywall = 'onboarding/signupPaywall/$_uid';
   const downsell = 'onboarding/trialUpsell/$_uid';
-  const bypassed = 'onboarding/pocket/v3/voiceStepBypassed/$_uid';
   const consent = ['Onboarding Step AI Consent Completed', 'Onboarding Step Completed'];
   const opened = ['Paywall Variant Shown', 'Paywall Opened'];
 
@@ -318,13 +323,12 @@ void main() {
     expect(await world.stored(), {resume: _pairingStep, paywall: 'closed', downsell: true});
     expect(await world.events(tester), offered);
 
-    // Leaving Connect goes straight to the next step. No Omi connected, so that is past the
-    // first-memory step, which could only ask to pair again.
-    await _skipPairing(tester);
+    // Leaving Connect goes straight to the next step: this account has no name yet.
+    await _connect(tester, world);
     expect(find.byType(TrialPaywallPage), findsNothing);
     expect(find.byType(TrialUpsellContent), findsNothing);
-    expect(find.byType(FoundOmiWidget), findsOneWidget);
-    expect(await world.stored(), {resume: _pairingStep + 2, paywall: 'closed', downsell: true, bypassed: true});
+    expect(find.byType(NameWidget), findsOneWidget);
+    expect(await world.stored(), {resume: _nameStep, paywall: 'closed', downsell: true});
     expect(await world.events(tester), [...offered, 'Onboarding Step Pairing Completed']);
     // The rule was never asked.
     expect(world.flags.reloads, 0);

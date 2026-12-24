@@ -13113,7 +13113,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Tôi có Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13544,6 +13544,31 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Chạm vào Omi của bạn để kết nối.';
+
+  @override
+  String get waitingRoomTitle => 'Bạn cần có Omi để bắt đầu';
+
+  @override
+  String get waitingRoomBody =>
+      'Đây là mặt dây chuyền nhỏ bạn đeo trên người. Nó biến các cuộc trò chuyện của bạn thành bản tóm tắt và nhiệm vụ.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi của bạn đang trên đường đến';
+
+  @override
+  String get waitingRoomOrderedBody => 'Khi nhận được, hãy quay lại đây và kết nối. Chỉ mất khoảng một phút.';
+
+  @override
+  String get waitingRoomArrived => 'Omi của tôi đã đến';
+
+  @override
+  String get waitingRoomStepOrdered => 'Đã đặt hàng';
+
+  @override
+  String get waitingRoomTrackOrder => 'Theo dõi đơn hàng';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Đăng nhập bằng email bạn đã dùng để đặt hàng';
 
   @override
   String get onboardingNoOmiYet => 'Bạn chưa có Omi?';

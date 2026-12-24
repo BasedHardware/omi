@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
-
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 // Persistent, self-animating progress indicator. Rendered once in the wrapper
@@ -92,23 +91,10 @@ class OnboardingContinueButton extends StatelessWidget {
   const OnboardingContinueButton({super.key, required this.onPressed, this.label});
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: 56,
-      child: ElevatedButton(
+  Widget build(BuildContext context) => OmiButton(
+        label: label ?? context.l10n.deviceOnboardingContinue,
+        expand: true,
+        maxLines: null,
         onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: OmiColors.accent,
-          foregroundColor: OmiColors.onAccent,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-          elevation: 0,
-        ),
-        child: Text(
-          label ?? context.l10n.deviceOnboardingContinue,
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-      ),
-    );
-  }
+      );
 }
