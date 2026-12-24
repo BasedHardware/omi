@@ -20,11 +20,11 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud.firestore_v1 import Client
 from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document, RunQueryResponse, Value
 
-from database import redis_db
+from database import redis_db, stripe_checkout
 from database.firestore_read_scope import request_read_budget
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import payment, users
-from utils import billing_reads, local_currency
+from utils import billing_reads, local_currency, stripe_uid_heal, subscription
 from utils.other.list_budget import ListReadBudgetExhausted
 from utils.other.timeout import TimeoutMiddleware
 from utils.transcription_allowance import TranscriptionAllowance
@@ -255,6 +255,46 @@ def test_subscription_success_and_every_rpc_uses_the_same_remaining_budget(billi
     assert body['subscription']['plan'] == 'basic'
     assert body['transcription_seconds_used'] == 10
     assert [price['id'] for price in body['available_plans'][0]['prices']] == ['price_month', 'price_year']
+
+
+@pytest.mark.parametrize('guard_timeout', [False, True])
+def test_binding_guard_keeps_legacy_response_and_primary_read_budget(billing, monkeypatch, guard_timeout):
+    client, api = billing
+    monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', subscription.reconcile_basic_plan_with_stripe)
+    monkeypatch.setattr(stripe_checkout, 'get_data_plane_firestore_client', lambda: users.users_db.db)
+    fallback = Mock()
+    monkeypatch.setattr(stripe_uid_heal, 'record_fallback', fallback)
+    original = api.batch_get_documents.side_effect
+    guard_calls = []
+    primary_budgets = []
+
+    def batch_get(request, **kwargs):
+        if request['documents'][0].endswith('/ops_kill_switches/stripe_binding_guard'):
+            guard_calls.append((kwargs['timeout'], kwargs['retry'], len(primary_budgets)))
+            if guard_timeout:
+                raise DeadlineExceeded('binding guard')
+        else:
+            primary_budgets.append(request_read_budget.get())
+        return original(request, **kwargs)
+
+    api.batch_get_documents.side_effect = batch_get
+    response = client.get(SUBSCRIPTION)
+    assert response.status_code == 200, response.text
+    expected = Path(__file__).with_name('fixtures').joinpath('subscription_before_read_budget.json').read_bytes()
+    assert response.content == expected.rstrip(b'\n')
+    [(timeout, retry, before_guard)] = guard_calls
+    assert timeout == 0.25 and retry is None
+    assert 0 < before_guard < len(primary_budgets)
+    budget = primary_budgets[0]
+    assert all(b is budget for b in primary_budgets)
+    assert not budget.truncated
+    assert budget.docs_scanned == len(primary_budgets) + api.run_query.call_count
+    if guard_timeout:
+        fallback.assert_called_once()
+        assert fallback.call_args.kwargs['to_mode'] == 'legacy'
+        assert fallback.call_args.kwargs['outcome'] == 'degraded'
+    else:
+        fallback.assert_not_called()
 
 
 def test_local_currency_timeout_keeps_the_original_prices(billing, monkeypatch):
