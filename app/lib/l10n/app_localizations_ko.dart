@@ -9215,6 +9215,27 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => '끄는 중…';
 
   @override
+  String get deviceRecordingAfterSetup => '설정을 마친 후 Omi 버튼을 두 번 누르면 녹음이 시작돼요.';
+
+  @override
+  String get deviceRecordingAutomatic => '항상 켜짐';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi가 자동으로 녹음해요.';
+
+  @override
+  String get deviceRecordingChoiceFailed => '녹음 상태를 확인할 수 없어요. 연결을 확인한 후 다시 시도해 주세요.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi가 언제 녹음할까요?';
+
+  @override
+  String get deviceRecordingOnDemand => '필요할 때만';
+
+  @override
+  String get deviceRecordingOnDemandHint => '휴대폰이 연결된 상태에서 Omi 버튼을 두 번 누르면 녹음을 시작하거나 일시 정지할 수 있어요.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => '더블 탭 설정하기';
 
   @override

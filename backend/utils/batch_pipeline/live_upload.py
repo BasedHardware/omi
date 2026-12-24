@@ -279,10 +279,9 @@ def _replay_context_mismatch(row, owner, user, pin, source, device) -> ReplayMis
     return next((cause for failed, cause in checks if failed), None)
 
 
-# Conversation-level waits: any WAL for the conversation gets the same answer
-# until record state changes. Content-level waits (coverage, receipts) are not
-# memoized here, since another WAL of the same conversation may already be provable.
-_MEMOIZED_WAITS = frozenset({RecordUploadWait.RECORD_JOBS_MISSING, RecordUploadWait.RESERVATION_PENDING})
+# A missing job can appear before the next file arrives. Reusing that wait
+# across files would reject new audio before archival and coverage checks.
+_MEMOIZED_WAITS = frozenset({RecordUploadWait.RESERVATION_PENDING})
 
 
 async def _handoff_failure_branch(error: Exception) -> str:
@@ -306,10 +305,16 @@ async def _handoff_failure_branch(error: Exception) -> str:
 
 
 async def conversation_pending(reason: RecordUploadWait, uid: str, conversation_id: str | None):
-    response = _pending(reason, _record_key(uid, conversation_id), path='conversation', memo='miss')
-    if reason in _MEMOIZED_WAITS and isinstance(conversation_id, str) and conversation_id:
-        await run_blocking(db_executor, remember_record_wait, uid, conversation_id, reason.value)
-        response.retry_conversation = conversation_id
+    cacheable = reason in _MEMOIZED_WAITS
+    response = _pending(
+        reason, _record_key(uid, conversation_id), path='conversation', memo='miss' if cacheable else 'off'
+    )
+    if isinstance(conversation_id, str) and conversation_id:
+        if cacheable:
+            await run_blocking(db_executor, remember_record_wait, uid, conversation_id, reason.value)
+        # Keep the signed retry protocol for a verified multipart upload.
+        if cacheable or reason == RecordUploadWait.RECORD_JOBS_MISSING:
+            response.retry_conversation = conversation_id
     return response
 
 
@@ -330,22 +335,14 @@ async def memoized_record_wait(uid, conversation_id) -> JSONResponse | None:
     if record_wal_handoff.handoff_enabled():
         return None
     cached = await run_blocking(db_executor, cached_record_wait, uid, conversation_id)
-    if cached is None:
+    if cached not in _MEMOIZED_WAITS:
         return None
     try:
         if await run_blocking(db_executor, record_wal_handoff.receipts.has_receipts, uid, conversation_id):
             return None
     except Exception:
         return None  # Unknown receipt state must reach durable discovery, never a stale refusal.
-    try:
-        reason = RecordUploadWait(cached)
-    except ValueError:
-        return None
-    return (
-        _pending(reason, _record_key(uid, conversation_id), path='conversation', memo='hit')
-        if reason in _MEMOIZED_WAITS
-        else None
-    )
+    return _pending(RecordUploadWait(cached), _record_key(uid, conversation_id), path='conversation', memo='hit')
 
 
 def _pcm(wav):
