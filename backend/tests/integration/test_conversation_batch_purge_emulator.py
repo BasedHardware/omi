@@ -2902,7 +2902,6 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(
         raise processing_hold.ProcessingDeferred('fixture_byok_retry', 900)
 
     monkeypatch.setattr(outbox, 'mark', delayed_mark)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_a, **_kw: None)
     monkeypatch.setattr(user_data_deletion, 'generation_ref', lambda _ref: SimpleNamespace(delete=lambda: None))
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
