@@ -2,6 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
 import threading
@@ -606,3 +607,77 @@ def test_a_shared_unit_found_by_any_lookup_still_refuses_the_whole_conversation(
     assert set(run.lookups) == set(run.lane.items)
     assert_nothing_saved(run)
     assert not run.passes and not run.uploads
+
+
+def _speech(run, seconds):
+    """Give the stored segments of each named unit this much speech; the rest keep theirs (under 8 s)."""
+    for segment in run.lane.conversation.transcript_segments:
+        for unit, length in seconds.items():
+            if unit in batch.batch_unit_scope(segment):
+                segment.end = segment.start + length
+
+
+def _opened(run):
+    opened = []
+    run.on_fetch = lambda item: opened.append(item.segment_id)
+    run.resolve()
+    return opened
+
+
+def test_the_units_with_the_most_speech_are_opened_before_time_runs_out(world):
+    """Card 3a6febab: the unit with 410 s of speech sorted near the end and was never opened."""
+    run = world(40)
+    run.decode_s = 6.0
+    _speech(run, {'unit-031': 90, 'unit-038': 410, 'unit-020': 90})
+    opened = _opened(run)
+    assert run.exit['stop_reason'] == 'read_budget' and len(opened) < 10
+    # Longest first; equal lengths keep unit-id order.
+    assert opened[:5] == ['unit-038', 'unit-020', 'unit-031', 'unit-000', 'unit-001']
+    assert any('unit-038' in batch.batch_unit_scope(s) for s in run.labelled)
+    assert run.now <= LIMIT
+
+
+def test_the_switch_restores_unit_id_order(world, monkeypatch):
+    monkeypatch.setenv('SPEAKER_RESOLUTION_LONGEST_UNIT_FIRST', 'false')
+    run = world(40)
+    run.decode_s = 6.0
+    _speech(run, {'unit-038': 410})
+    opened = _opened(run)
+    assert opened == [f'unit-{i:03}' for i in range(len(opened))] and len(opened) < 10
+    assert not any('unit-038' in batch.batch_unit_scope(s) for s in run.labelled)
+
+
+def test_speech_that_cannot_take_a_voice_does_not_move_a_unit_up(world):
+    run = world(6)
+    _speech(run, {'unit-002': 50, 'unit-004': 400, 'unit-005': 0.9})
+    for segment in run.lane.conversation.transcript_segments:
+        if 'unit-004' in batch.batch_unit_scope(segment):
+            segment.speaker_match_source = 'batch_abstention'
+    assert _opened(run) == [f'unit-00{i}' for i in (2, 0, 1, 3, 4, 5)]
+
+
+def test_opening_every_unit_gives_the_same_labels_in_either_order(world, monkeypatch):
+    run = world(6)
+    _speech(run, {'unit-003': 7.9, 'unit-005': 7.8})
+    untouched, opened, answers, orders = deepcopy(run.lane.conversation), [], [], []
+    run.on_fetch = lambda item: opened.append(item.segment_id)
+    # Two voices, alternating by unit, so a vector given to the wrong unit changes the labels.
+    monkeypatch.setattr(
+        stage, 'extract_embedding_from_bytes', lambda *_a, **_kw: np.eye(2, 256)[int(opened[-1][-1]) % 2]
+    )
+    for switch in ('true', 'false'):
+        monkeypatch.setenv('SPEAKER_RESOLUTION_LONGEST_UNIT_FIRST', switch)
+        run.now, run.lane.conversation = 0.0, deepcopy(untouched)
+        run.lookups.clear()
+        opened.clear()
+        run.resolve()
+        assert run.exit['stop_reason'] == 'complete'
+        orders.append(list(opened))
+        answers.append(
+            [
+                (s.id, s.is_user, s.person_id, s.speaker_id, s.speaker_word_seconds)
+                for s in run.lane.conversation.transcript_segments
+            ]
+        )
+    assert orders[0][:2] == ['unit-003', 'unit-005'] and orders[1] == sorted(orders[0])
+    assert answers[0] == answers[1] and {row[1] for row in answers[0]} == {True, False}
