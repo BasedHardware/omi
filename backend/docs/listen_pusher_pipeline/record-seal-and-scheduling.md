@@ -578,10 +578,24 @@ sessions finalize on drop while off; the #25460 drop hold also requires the swit
 session binding, phase, lease expiry, hard boundary, drain proof, and optional
 fixed deadline. It contains no audio/transcript. Claim, renewal, drain release,
 quiet expiry and normal finalization conflict on the same parent document. Only
-the current token may publish audio bounds, close the archive, or release its
-lease. A new socket never clears `server_batch_audio_closed`, a batch job ID,
+the current producer token may publish audio bounds or release its lease.
+The producer closes the archive during normal capture. A new socket never clears `server_batch_audio_closed`, a batch job ID,
 revision, generation or terminal status. Archive capture-session IDs keep each
 socket's packs immutable; custody ACKs still require their committed receipts.
+
+After a Go upload moves a recording into processing or completion, the active
+producer may stamp its first committed window if the first-frame mark exists,
+both bounds are absent, the archive is open and the same finalization generation
+is queued or leased. The stamp preserves the recording clocks and lifecycle.
+A later pack cannot extend sealed bounds.
+
+When words arrive first, the finalizer yields without spending an attempt or
+running enrichment. After ten minutes from the first archive wait, the current
+lease may close a still-missing window in a transaction with the recording.
+A concurrent stamp wins a fresh registration check. If close wins, saved words
+proceed to notes. Received audio with a closed archive and no bounds remains
+identifiable for repair. A late first stamp is refused and earns no custody
+receipt. Audio-only recovery retains its own recheck schedule.
 
 Keep the rollout flag off until readers and every listen pod run the new revision
 and all old sockets have drained. Old listeners can bypass producer tokens; mixed
