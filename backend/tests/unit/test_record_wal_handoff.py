@@ -918,6 +918,32 @@ async def test_memo_hit_check_owner_authority_reads_missing_snapshots_inside_tx(
         world.store.run(check)
 
 
+async def test_deletion_during_frame_overlap_recovery_never_accepts_original(world, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', AsyncMock(return_value='frame_overlap'))
+    monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(live_upload, '_covered', lambda *_: False)
+
+    def delete():
+        world.client.rows['users', UID, 'deleted_conversations', CID] = {'deleted': True}
+
+    world.bucket.after_upload = delete
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    response = await world.upload(paths, coverage_recovery_handle=grant, content_id=compute_sync_content_id(UID, paths))
+    assert world.bucket.attempts == 1 and response.status_code in {409, 503}
+    assert not world.bucket.rows and not world.rows('wal_files') and not world.rows('wal_outbox')
+    assert not any(row['state'] == 'accepted' for row in world.rows('wal_handoffs').values())
+
+
 async def test_recovery_handoff_settles_closed_committed_record_immediately(world, monkeypatch):
     """SCA-9435: a closed, fully committed record on the 5% coverage-recovery cohort
     must settle its quota reservation in the same request; otherwise every accepted
