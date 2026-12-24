@@ -33,8 +33,9 @@ func groupingFields() []string {
 // Plaintext is what the seal holds, the JSON record batchconv's prepareSegments measures before
 // sealing and Python's reveal_segments measures after opening; a timing unit has its own budget.
 // Past any limit the part keeps no speaker sidecar. Python limits each part, never the whole
-// conversation.
-func capSidecars(codec crypt.Codec, owner string, batch []any) {
+// conversation. Like _protect_part, which protects a deep copy, it leaves batch as it is and
+// returns a copy without sidecars, so a part split for size is limited again from the original.
+func capSidecars(codec crypt.Codec, owner string, batch []any) []any {
 	count, encoded, plain := 0, 0, 0
 	for _, item := range batch {
 		segment := asSegment(item)
@@ -50,11 +51,17 @@ func capSidecars(codec crypt.Codec, owner string, batch []any) {
 		}
 	}
 	if count <= maxSidecars && encoded <= maxSidecarEncoded && plain <= maxSidecarPlain {
-		return
+		return batch
 	}
-	for _, item := range batch {
-		delete(asSegment(item), groupingField)
+	capped := slices.Clone(batch)
+	for i, item := range capped {
+		if segment := asSegment(item); segment != nil {
+			segment = maps.Clone(segment)
+			delete(segment, groupingField)
+			capped[i] = segment
+		}
 	}
+	return capped
 }
 
 func asSegment(item any) map[string]any {

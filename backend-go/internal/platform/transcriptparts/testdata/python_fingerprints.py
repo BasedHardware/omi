@@ -52,5 +52,33 @@ caps = []
 cap_case('two_33_kib', 2 * 33 * 1024)
 cap_case('at_64_kib', sgs.MAX_BYTES)
 cap_case('one_over_64_kib', sgs.MAX_BYTES + 1)
-json.dump({'secret': SECRET, 'owner': uid, 'now': now, 'cases': cases, 'sidecar_caps': caps}, sys.stdout, indent=1, ensure_ascii=True)
+
+
+def split_case(segments, blocks, pad):
+    """A batch over the sidecar limits whole but within them once split for size: prepare_write
+    limits each half from the original batch, so every part keeps its sidecars."""
+    import hashlib, zlib
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    # Hex text compresses about twice, so the whole batch seals past MAX_PART_BYTES.
+    text = lambda i: ''.join(hashlib.sha256(f'{i}:{j}'.encode()).hexdigest() for j in range(blocks))
+    batch = [base(i, text(i), provider_speaker={'id': i, 'scope': 'final:batch:split', 'pad': 'x' * pad}) for i in range(segments)]
+    whole = deepcopy(batch)
+    sgs.protect_segments(whole, uid)
+    assert not any(sgs.FIELD in s for s in whole), 'the whole batch must be over the sidecar limits'
+    row = {'id': 'split-conversation', 'transcript_segments': batch, 'data_protection_level': 'enhanced'}
+    plan = tm.prepare_write(uid, row, {}, {'transcript_segments': b'x' * (tm.INLINE_TARGET + 1)})
+    manifest = plan['manifest']
+    secret, aad = encryption.derive_key(uid), tm._body_aad(uid, row['id'])
+    parts = []
+    for blob in [plan['writes'][key] for key in manifest['parts']] + [manifest['tail']]:
+        stored = json.loads(zlib.decompress(AESGCM(secret).decrypt(blob[:12], blob[12:], aad)))
+        parts.append({'segments': len(stored), 'kept': all(sgs.FIELD in s for s in stored)})
+    assert len(parts) > 1 and all(p['kept'] for p in parts), parts
+    return {'segments': segments, 'blocks': blocks, 'pad': pad, 'parts': parts}
+
+
+split = split_case(4, 4000, 20000)
+json.dump({'secret': SECRET, 'owner': uid, 'now': now, 'cases': cases, 'sidecar_caps': caps, 'sidecar_split': split},
+          sys.stdout, indent=1, ensure_ascii=True)
 sys.stdout.write('\n')

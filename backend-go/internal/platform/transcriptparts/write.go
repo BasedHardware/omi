@@ -98,13 +98,11 @@ func reusable(codec crypt.Codec, owner string, previous *Manifest, now time.Time
 	return reuse, nil
 }
 
-// cut seals each group in batches of 96 segments, each holding sidecars within Python's
-// per-part limits.
+// cut seals each group in batches of 96 segments.
 func cut(codec crypt.Codec, owner string, aad []byte, groups [][]any, now time.Time) ([]part, error) {
 	var parts []part
 	for _, group := range groups {
 		for batch := range slices.Chunk(group, segmentsPerPart) {
-			capSidecars(codec, owner, batch)
 			planned, err := partition(codec, owner, aad, batch, now)
 			if err != nil {
 				return nil, err
@@ -153,9 +151,12 @@ func assemble(cid string, parts []part, previous *Manifest, reuse map[string]int
 	return w, nil
 }
 
-// partition seals a batch as one part, halving it until every part fits.
+// partition seals a batch as one part, halving it until every part fits. Each attempt holds
+// its sidecars within Python's per-part limits; a split starts again from the original
+// batch, so a half within the limits keeps the sidecars the whole could not.
 func partition(codec crypt.Codec, owner string, aad []byte, batch []any, now time.Time) ([]part, error) {
-	plain, err := json.Marshal(batch)
+	capped := capSidecars(codec, owner, batch)
+	plain, err := json.Marshal(capped)
 	if err != nil {
 		return nil, ErrInvalid
 	}
@@ -171,11 +172,11 @@ func partition(codec crypt.Codec, owner string, aad []byte, batch []any, now tim
 			return nil, sealErr
 		}
 		if len(blob) <= maxPartBytes {
-			fp, printErr := fingerprint(codec, owner, batch, now)
+			fp, printErr := fingerprint(codec, owner, capped, now)
 			if printErr != nil {
 				return nil, printErr
 			}
-			start, ok := segmentStart(batch[0])
+			start, ok := segmentStart(capped[0])
 			if !ok {
 				return nil, ErrInvalid
 			}

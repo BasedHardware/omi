@@ -92,7 +92,7 @@ func TestSidecarCapsMatchPython(t *testing.T) {
 			}
 			batch[i] = map[string]any{"id": record["id"], groupingField: sealed}
 		}
-		capSidecars(codec, v.Owner, batch)
+		batch = capSidecars(codec, v.Owner, batch)
 		kept := true
 		for _, item := range batch {
 			if _, sealed := asSegment(item)[groupingField]; !sealed {
@@ -121,14 +121,14 @@ func TestSidecarsAreCappedPerPart(t *testing.T) {
 		return map[string]any{"id": id, groupingField: sealed}
 	}
 	small := []any{seal("a", 100)}
-	capSidecars(codec, vectorOwner, small)
+	small = capSidecars(codec, vectorOwner, small)
 	if asSegment(small[0])[groupingField] == nil {
 		t.Fatal("a part within every limit lost its sidecar")
 	}
 	// Opaque sealed text past 96 KiB is dropped even though it does not open.
 	large := []any{map[string]any{"id": "a", groupingField: strings.Repeat("x", maxSidecarEncoded)},
 		map[string]any{"id": "b", groupingField: "y"}}
-	capSidecars(codec, vectorOwner, large)
+	large = capSidecars(codec, vectorOwner, large)
 	if _, kept := asSegment(large[1])[groupingField]; kept {
 		t.Fatal("a part over the sealed-size limit kept a sidecar")
 	}
