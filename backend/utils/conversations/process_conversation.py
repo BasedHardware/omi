@@ -17,7 +17,7 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 import re
 import sys
 import uuid
@@ -3437,10 +3437,10 @@ def _process_conversation_steps(
         return conversation
 
     if quiet and not (historical or content_excluded):
-        submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)  # Search and chat find it.
+        with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
+            save_structured_vector(uid, conversation)
     if quiet or historical or content_excluded:
-        # Historical and repaired summaries are summary-only. No extraction/reminder, app,
-        # goal, webhook, lazy-effects queue or notification can escape this seam.
+        # Summary-only: no extraction, reminder, app, goal, webhook, lazy effect or notification can escape this seam.
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         if historical_tier:
