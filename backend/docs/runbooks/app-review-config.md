@@ -11,12 +11,14 @@ listed:
 
 - iOS: when App Store Connect reports the version live, approved or rejected.
 - Android: when a recorded version code is in a production release with
-  `status == "completed"`. A completed code without a record clears nothing.
-- Both: past the 14-day deadline. The record stays as `expired`. The hide stays while
-  another unexpired record covers the same version.
+  `status == "completed"`. A completed code without a record clears nothing. The hide
+  stays while another recorded code of the same version is still pending.
+- Both: past the 14-day deadline, even if a newer build of the same version is still
+  pending. The record stays as `expired`.
 
 A listed hide without a record gets one, with a fresh deadline, when the sweep sees
-that iOS version in review or that Android release not yet completed.
+that iOS version in review or that Android release not yet completed. A Play release
+whose name is not a version is skipped.
 
 ## Submission freeze before activation
 

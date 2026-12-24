@@ -224,17 +224,7 @@ def expire_config_entries(config: dict[str, Any], *, now: datetime) -> tuple[dic
         deadline = _parse_time(entry.get('expires_at'))
         if deadline is not None and deadline > now:
             continue
-        # An unexpired record of the same version, such as a replacement build, still covers the hide.
-        version = entry.get('version')
-        if not isinstance(version, str) or not any(
-            other is not entry
-            and other.get('platform') == entry.get('platform')
-            and other.get('state') == 'active'
-            and (_parse_time(other.get('expires_at')) or now) > now
-            and _same_visible_version(other.get('version'), version)
-            for other in entries
-        ):
-            _remove_review_hidden(hidden, entry)
+        _remove_review_hidden(hidden, entry)
         entry['state'] = 'expired'
         expired += 1
     if not expired:
