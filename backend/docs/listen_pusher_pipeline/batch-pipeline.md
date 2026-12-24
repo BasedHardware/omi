@@ -233,12 +233,9 @@ conversation identity.
 Stored-audio shadow ASR transcribes each bounded audio window and the shared
 pyannote final pass diarizes the complete original PCM; word, turn, overlap and
 legacy/single-speaker resolution clocks stay on the original timeline.
-`TRANSCRIPTION_FINAL_PASS_VAD_COMPACTION_ENABLED`, the optional local VAD
-compaction read, served off on every surface and was retired 2026-11-22. The
-sync final-pass adapter receives existing words and does not add an STT
-request. No Nemotron cascade is routed. WAL pre-STT proof matching is
-unchanged; bounded coverage outcome/reason diagnostics now explain
-conservative abstention.
+The sync final-pass adapter receives existing words and does not add an STT
+request. No Nemotron cascade is routed. See
+[retired VAD compaction](changes/2026-12-23-final-pass-vad-compaction-retired.md).
 
 ### Batch pull shard ownership
 
@@ -605,7 +602,7 @@ head this pool cannot lease leaves FIFO intact. A 64-owner lookup budget bounds
 transaction work; it does not limit positions searched within an owner. The
 `head_not_found_total` and `head_budget_exhausted_total` counters plus
 `predecessor_ready_age_seconds` histogram use only priority/release/namespace
-labels. Ready-predecessor indexes must be READY before deploying.
+labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
 head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
 names a parked owner. Exception (SCA-9622): a head refused only because a cloud-sync-on owner deleted its conversation
@@ -613,16 +610,16 @@ is retired as `privacy_blocked` after the pull commits (`omi_batch_pipeline_head
 its unit still passes its own privacy and pool checks before any lease (PL-322). Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
-Strict ordered merge stays authoritative; compute stays concurrent per owner.
+Strict ordered merge remains authoritative; compute remains concurrent per owner.
 `BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED` (default `false`) restricts the batch
 owner claim to ordered multipart assignment. Persisted receipts then drive
-bounded async bridge/playback/enrichment follow-ups, with a
+bounded tracked async bridge/playback/enrichment follow-ups, including a
 post-playback redirect check for late bridge audio. Each coordinator has a
-120-second deadline and two seconds for claim cleanup; timeout
+120-second deadline and at most two seconds for advisory-claim cleanup; timeout
 frees the slot and retries the durable receipt on a later sweep. If the output conversation
 was deleted, it settles through `settle_deleted_output`. All siblings still need
 ready receipts before atomic usage/content/client completion. Both controls
-are independent of admission; rollback reuses the queues and receipts.
+are independent of new admission; rollback reuses the same queues and receipts.
 See [projection tail controls](../batch-pipeline-serving.md#dark-projection-tail-controls)
 for restart, privacy, ordering and p95 limits. Client fields and live STT ownership stay unchanged.
 
@@ -635,7 +632,7 @@ Once the six-hour job sweep repairs a `provider_running` row, both sweeps retry 
 Each sweep attempts up to `BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE` candidates across cohorts
 (1–64, default 16 even for malformed input). Held rows and dispatch errors count against the budget.
 The global query cursor and rotating allowlisted cohorts keep later work discoverable.
-A batch size of 1 restores the former dispatch rate. `RecoveryStore.start` still fences paid intent
+Set the batch size to 1 to restore the former all-admitted dispatch rate. `RecoveryStore.start` still fences paid intent
 and ordered merge controls per-owner result order.
 
 A quarantined unit with recovery state `held`, `prepared`, or `running` polls
