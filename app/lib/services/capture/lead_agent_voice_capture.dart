@@ -1,6 +1,7 @@
 // Owns TestFlight-only Lead Agent pendant voice-command capture policy (60 s cap and silence auto-stop).
 // Upholds INV-CAP-1: only stops the copied voice-command buffer, never pauses or drops ambient pendant audio.
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:opus_dart/opus_dart.dart';
@@ -30,10 +31,17 @@ class LeadAgentVoiceCapture {
   static const defaultLimit = Duration(seconds: 15);
   static const leadAgentLimit = Duration(seconds: 60);
 
+  /// Audio left out of silence detection at the start, in 16 kHz samples (500 ms): the pendant's
+  /// 300 ms "speak now" buzz plus its Bluetooth delay. The microphone hears the motor, and that long
+  /// a sound would count as speech and end the question while the person is still thinking. The
+  /// question itself keeps this audio.
+  static const _startBuzzSamples = 8000;
+
   final bool Function() _leadAgentActive;
   final AppChannel Function() _channel;
   final VoiceFrameDecoder _decode;
   VoiceSilenceDetector? _detector;
+  int _buzzSamplesLeft = 0;
 
   bool get _beta => _channel() == AppChannel.beta;
 
@@ -45,6 +53,7 @@ class LeadAgentVoiceCapture {
   Duration begin({required bool tutorial, required bool held}) {
     final lead = !tutorial && _beta && _leadAgentActive();
     _detector = lead && !held ? VoiceSilenceDetector() : null;
+    _buzzSamplesLeft = _startBuzzSamples;
     return lead ? leadAgentLimit : defaultLimit;
   }
 
@@ -60,7 +69,10 @@ class LeadAgentVoiceCapture {
       Logger.debug('Voice question frame not decoded: ${error.runtimeType}');
       return false;
     }
-    if (samples == null || !detector.addPcm(samples, 16000)) return false;
+    if (samples == null) return false;
+    final skipped = math.min(_buzzSamplesLeft, samples.length);
+    _buzzSamplesLeft -= skipped;
+    if (!detector.addPcm(Int16List.sublistView(samples, skipped), 16000)) return false;
     _detector = null;
     return true;
   }

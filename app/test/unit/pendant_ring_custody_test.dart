@@ -169,12 +169,25 @@ void main() {
       expect(ord.ordinalBoundaryFor(8), 2 * 65536 + 8);
     });
 
-    test('a gap fails closed and stays broken', () {
+    test('a gap skips one ordinal per lost packet and never reuses one', () {
       final o = LivePacketOrdinals();
-      o.observe(5, 0);
-      expect(o.observe(7, 0), isNull);
+      expect(o.observe(5, 0), 0);
+      expect(o.observe(7, 0), 2);
+      expect(o.observe(8, 0), 3);
+      expect(o.observe(0xFFFF, 0), isNull, reason: 'a step of half the counter or more may be a reversal');
       expect(o.isBroken, isTrue);
-      expect(o.observe(8, 0), isNull);
+      final wrap = LivePacketOrdinals()..observe(0xFFFE, 0);
+      expect(wrap.observe(3, 0), 5);
+    });
+
+    test('an unknown gap resumes at any counter, past every ordinal used before', () {
+      final o = LivePacketOrdinals()
+        ..observe(5, 0)
+        ..observe(6, 0)
+        ..resumeAfterUnknownGap();
+      expect(o.ordinalBoundaryFor(7), isNull, reason: 'no packet of the new run seen yet');
+      expect(o.observe(4, 0), 3, reason: 'ordinal 2 belongs to no packet, so nothing covers the gap');
+      expect(o.isBroken, isFalse);
     });
 
     test('duplicates and reverse counters fail closed', () {
@@ -358,6 +371,178 @@ void main() {
       ]);
       expect(custody.advanceTarget('dev', 1), 10); // ring-read range only; live range not proven
       expect(await custody.isDurableLiveRecord('dev', 42, 15), isFalse);
+    });
+
+    void markAt(int seq, int index, {int ringId = 42}) =>
+        custody.observeLiveMark('dev', 1, RingProtocol.parseLiveMarkNotification(liveMark(ringId, seq, index))!);
+    void framesAt(int from, int to) {
+      for (var c = from; c < to; c++) {
+        expect(custody.observeLiveFrame('dev', 1, c & 0xFFFF, 0), isNotNull);
+      }
+    }
+
+    Future<void> durable(int start, int end) => custody.recordDurableLiveFrames(
+        'dev', 1, start, end, CustodyWalRef(fileName: 'w$start.bin', bytes: 1, frames: 1, liveRingId: 42));
+    Future<void> live({int readSeq = 50, int writeSeq = 50}) async {
+      await custody.beginConnection('dev', 1, info(readSeq: readSeq, writeSeq: writeSeq));
+      custody.setLivePersistEnabled('dev', 1, true);
+    }
+
+    test('a lost BLE packet leaves a hole for one ring read and keeps proving after it', () async {
+      await live();
+      framesAt(0, 20);
+      markAt(50, 0);
+      markAt(54, 20);
+      await durable(0, 20);
+      expect(custody.advanceTarget('dev', 1), 54);
+
+      framesAt(30, 50); // 20..29 never arrived
+      expect(custody.livePersistActive('dev'), isTrue, reason: 'the pendant still holds the lost packets');
+      markAt(56, 25); // a record inside the hole
+      expect(custody.liveProofStartSeq('dev', 1), isNull);
+      markAt(58, 40);
+      expect(custody.liveProofStartSeq('dev', 1), 58);
+      expect(custody.canHandLiveToNativePark('dev', requireProvedToWriteHead: false), isFalse,
+          reason: 'the hole is still only on the pendant');
+      framesAt(50, 60);
+      markAt(62, 60);
+      await durable(30, 60);
+      expect(await custody.isDurableLiveRecord('dev', 42, 60), isTrue);
+      expect(await custody.isDurableLiveRecord('dev', 42, 56), isFalse);
+      expect(custody.advanceTarget('dev', 1), 54, reason: 'never ADVANCE across the hole');
+
+      await custody.recordDurableRingRange(
+          'dev', 1, 42, 54, 58, [const CustodyWalRef(fileName: 'hole.bin', bytes: 1, frames: 1)]);
+      expect(custody.advanceTarget('dev', 1), 62);
+    });
+
+    test('a durable file from before the gap cannot prove marks after it', () async {
+      await live();
+      framesAt(0, 20);
+      markAt(50, 0);
+      framesAt(30, 60);
+      markAt(58, 40);
+      markAt(62, 60);
+      await durable(0, 20);
+      expect(custody.advanceTarget('dev', 1), isNull);
+      expect(await custody.isDurableLiveRecord('dev', 42, 58), isFalse);
+    });
+
+    test('marks before any packet, or before the first one, are ignored and the next one anchors', () async {
+      await live();
+      markAt(51, 90);
+      framesAt(100, 110);
+      markAt(52, 95);
+      expect(custody.diagnosticMarkStateByDevice['dev']!['evidence_broken'], isFalse);
+      expect(custody.liveProofStartSeq('dev', 1), isNull);
+      markAt(53, 110);
+      expect(custody.liveProofStartSeq('dev', 1), 53);
+    });
+
+    test('an index-0 mark ahead of a first packet that is not packet 0 proves nothing', () async {
+      await live();
+      markAt(50, 0);
+      framesAt(37, 200); // packets 0..36 were lost before the app saw any
+      markAt(60, 100);
+      await durable(0, 163);
+      expect(custody.advanceTarget('dev', 1), isNull);
+      expect(custody.liveProofStartSeq('dev', 1), 60);
+    });
+
+    test('marks spaced too widely to place start a new run instead of ending live proof', () async {
+      await live();
+      framesAt(0, 1000);
+      markAt(50, 0);
+      markAt(50 + 149, 990); // 149 records could hold more frames than half the u16 counter
+      expect(custody.liveProofStartSeq('dev', 1), 199);
+      markAt(200, 1000);
+      await durable(0, 1000);
+      expect(await custody.isDurableLiveRecord('dev', 42, 199), isTrue);
+      expect(await custody.isDurableLiveRecord('dev', 42, 120), isFalse);
+    });
+
+    test('half a counter wrap without a mark skips one mark, then anchors only at the write head', () async {
+      await live();
+      framesAt(0, 40000);
+      markAt(60, 40000);
+      expect(custody.liveProofStartSeq('dev', 1), isNull);
+      framesAt(40000, 40010);
+      markAt(59, 40010);
+      expect(custody.liveProofStartSeq('dev', 1), isNull, reason: 'behind the head: it may be a stale lookalike');
+      markAt(61, 40010);
+      expect(custody.liveProofStartSeq('dev', 1), 61);
+    });
+
+    test('only a lost ring, not lost evidence, ends the pendant\'s retention', () async {
+      await live();
+      framesAt(0, 5);
+      custody.observeLiveFrame('dev', 1, 4, 0); // a repeated counter
+      expect(custody.sourceMarks('dev', 1, 42), isNull);
+      expect(custody.livePersistActive('dev'), isTrue);
+      custody.setLivePersistEnabled('dev', 1, false);
+      expect(custody.livePersistActive('dev'), isFalse);
+
+      await custody.beginConnection('dev', 1, info(readSeq: 50));
+      custody.setLivePersistEnabled('dev', 1, true);
+      expect(custody.livePersistActive('dev'), isTrue);
+      markAt(51, 0, ringId: 999);
+      expect(custody.livePersistActive('dev'), isFalse);
+    });
+
+    test('native entry is judged at the cut taken before sealing, not at the moving write head', () async {
+      await live();
+      framesAt(0, 20);
+      markAt(50, 0);
+      markAt(54, 20);
+      final cut = custody.nativeParkCut('dev');
+      expect(cut, 54);
+      framesAt(20, 40); // while the WAL is being sealed
+      markAt(58, 40);
+      expect(custody.canHandLiveToNativePark('dev', provedThrough: cut), isFalse);
+      await durable(0, 20);
+      expect(custody.canHandLiveToNativePark('dev'), isFalse);
+      expect(custody.canHandLiveToNativePark('dev', provedThrough: cut), isTrue);
+      custody.noteInfo('dev', 1, info(readSeq: 50, writeSeq: 60));
+      expect(custody.nativeParkCut('dev'), isNull, reason: 'a record without a mark is waiting');
+    });
+
+    test('native handback starts a new run on the same connection, and a second park can follow', () async {
+      await live();
+      framesAt(0, 20);
+      markAt(50, 0);
+      markAt(54, 20);
+      await durable(0, 20);
+      expect(custody.canHandLiveToNativePark('dev'), isTrue);
+
+      custody.beginNativeLive('dev');
+      expect(custody.nativeOwnsLive('dev'), isTrue);
+      expect(custody.livePersistActive('dev'), isTrue);
+      markAt(900, 0); // stray marks for packets this app never sees
+      markAt(5000, 20);
+      expect(custody.liveProofStartSeq('dev', 1), isNull);
+
+      framesAt(15, 40); // after hours: the counter wrapped to a value below the last one
+      custody.endNativeLive();
+      markAt(9000, 20);
+      markAt(9004, 40);
+      await durable(21, 46);
+      expect(custody.diagnosticMarkStateByDevice['dev']!['evidence_broken'], isFalse);
+      expect(custody.advanceTarget('dev', 1), 54, reason: 'the native interval is not proven here');
+      expect(await custody.isDurableLiveRecord('dev', 42, 9002), isTrue);
+
+      custody.noteInfo('dev', 1, info(readSeq: 9000, writeSeq: 9004));
+      expect(custody.canHandLiveToNativePark('dev'), isTrue);
+    });
+
+    test('ring receipts and ADVANCE report progress, so late proof can retry a refused park', () async {
+      await live(readSeq: 0);
+      var progress = 0;
+      custody.addProgressListener((_) => progress++);
+      await custody
+          .recordDurableRingRange('dev', 1, 42, 0, 10, [const CustodyWalRef(fileName: 'r.bin', bytes: 1, frames: 1)]);
+      expect(progress, 1);
+      await custody.markAdvanced('dev', 1, 10);
+      expect(progress, 2);
     });
 
     test('a mark from another ring incarnation breaks evidence', () async {

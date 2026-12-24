@@ -2,6 +2,20 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Desktop idle heartbeat
+
+The Electron conversation socket (Windows and Linux, both reporting `windows`) offers
+`X-Listen-Idle: v1` on each authenticated `/v4/listen` upgrade. With
+`LISTEN_IDLE_HEARTBEAT_ENABLED=true` (code default on, production pinned off), Listen echoes `idle_heartbeat: "v1"`
+on `service_status` / `ready` for desktop mono 16 kHz PCM16 with server STT outside batch-only.
+Only that socket may then replace idle padding with text `{"type":"listen_idle_v1"}`.
+The 15 s timer starts sending after 30 s without a feed. Missing or unknown grants keep
+the legacy send. LEP1 relays the text as a barrier. A granted heartbeat refreshes
+transport activity and shares the once-per-minute recording lease renewal with
+accepted audio. It cannot reopen a closed session or advance the audio clock.
+The next binary frame retains its claim and all capture obligations, even for 320 zeros.
+See the [rollout and measurement note](changes/2026-12-24-listen-idle-heartbeat.md).
+
 ## Go batch session admission
 
 `LISTEND_DIRECT_PERCENT` is a per-owner percentage in [0, 100] with default
@@ -32,35 +46,21 @@ same nonempty ID can join. A missing ID leaves a guessed chunk on its own.
 
 ## Windowed live transcription deadlines
 
-Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`
-pending censorship of deadline-capped POST timeouts; the rollout lead reviews
-this override by 2026-11-06 under the
-[window operations contract](../operational/windowed-live-stt.md). The code default
-remains on. When enabled, live windows use per-GPU replica recovery when the configured internal
-HTTP family endpoint has fresh DNS and pressure samples. Each listener keeps a
-bounded replica quarantine: a failed POST opens only that GPU for 120 seconds,
-then 240/300 seconds after failed single half-open probes. Missing or stale
-pressure samples cannot erase a DNS-ready GPU's quarantine. Real outages still
-fall through to the existing vendor recovery path after bounded attempts.
+Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false` under the [window operations
+contract](../operational/windowed-live-stt.md), which owns recovery telemetry and rollout acceptance; the code default is on. When enabled,
+live windows use per-GPU replica recovery when the configured internal HTTP family endpoint has fresh DNS and pressure samples. A failed
+POST quarantines only that GPU for 120 seconds, then 240/300 seconds after failed single half-open probes. Missing or stale pressure samples
+cannot erase a DNS-ready GPU's quarantine. Real outages still fall through to vendor recovery after bounded attempts.
 
-An error or empty answer gets at most one retry on a distinct eligible GPU,
-inside the original POST and first-text deadlines. Empty retries are bounded to
-one per empty episode and preserve PCM, replay anchors and emission order;
-silence is not outage evidence. The first attempt reserves retry time only when
-another GPU is eligible. Pre-POST semaphore expiry, local pool pressure and
-signalled GPU queue pressure do not quarantine or retry. Auth, quota, rate and
-bad-input rejections retain their existing hard refusal behavior.
+An error or empty answer gets at most one retry on a distinct eligible GPU, inside the original POST and first-text deadlines. Empty retries
+are bounded to one per empty episode and preserve PCM, replay anchors and emission order; silence is not outage evidence. The first attempt
+reserves retry time only when another GPU is eligible. Pre-POST semaphore expiry, local pool pressure and signalled GPU queue pressure do
+not quarantine or retry. Auth, quota, rate and bad-input rejections keep their hard refusal behavior.
 
-An already scoped socket may use one initial service-VIP POST during the
-admission owner's bounded pressure grace, only before any direct attempt and
-while its family circuit remains closed. It cannot use the VIP on later windows
-to bypass known quarantines. `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`
-restores service-VIP/no-retry/family-breaker behavior for new sockets; existing
-sockets retain their original mode. Attempt outcomes, including owned-deadline
-timeouts and external cancellations after POST start, are visible in
-`omi_stt_window_replica_attempts_total{outcome}` without IP metric labels.
-The [window operations contract](../operational/windowed-live-stt.md) owns recovery
-telemetry and rollout acceptance. No Modulate credentials or quota are changed.
+An already scoped socket may use one initial service-VIP POST during the admission owner's bounded pressure grace, only before any direct
+attempt and while its family circuit remains closed; later windows cannot use the VIP to bypass known quarantines. `false` restores
+service-VIP/no-retry/family-breaker behavior for new sockets. Attempt outcomes appear in `omi_stt_window_replica_attempts_total{outcome}`
+without IP labels.
 
 Parakeet packing is independently gated by `PARAKEET_PACKING_ENABLED=false`
 on the GPU service. When enabled, `/v1` and `/v2` historical uploads enter the
@@ -170,7 +170,6 @@ Rollout, lease/capacity details, test acceptance and rollback belong to the
 [demand-driven live STT runbook](../operational/demand-driven-live-stt.md). The
 lead starts at at most 5% and waits at least 12 hours before any expansion.
 
-
 Parakeet `/v3/stream` receives literal `finalize`, flushes its remaining
 transcript segments, then sends WebSocket close 1000 after every tail send has
 succeeded (including an empty tail). Returning without that frame previously
@@ -186,61 +185,30 @@ by that duration, rounded up to a second. Deepgram BYOK cannot exempt this
 Omi-managed Parakeet call. This proxy does not measure VAD speech or change the
 live-listen, offline-sync, or locked-conversation policies.
 
-Hourly usage writers also maintain [monthly totals](../monthly-usage-totals.md) in
-the same commit, under the existing sync receipt when present. The reader lever
-`usage_month_total` stays off until every writer has that contract; warm monthly
-allowance refreshes then read one durable total. Resets invalidate it atomically.
-This changes read work, preserving the existing allowance and reservation policy.
+Hourly usage writers also maintain [monthly totals](../monthly-usage-totals.md) in the same commit, under the existing sync receipt when
+present. The reader lever `usage_month_total` stays off until every writer has that contract. Resets invalidate the total atomically.
 
-Admission and usage recording are not a distributed monthly reservation. The
-proxy probes the seekable upload spool and initially checks allowance before
-acquiring a provider slot, then rechecks allowance after queueing. It holds its
-four-slot semaphore through the usage write attempt, bounding dispatched but
-unaccounted requests to four per serving process/event loop. A failed usage
-write emits fallback telemetry and returns the completed transcript, avoiding
-a retry-driven duplicate provider call. With healthy, launched monthly accounting, the conservative overshoot bound is
-`N × D` seconds, where `N ≤ 4 × P` for `P` serving processes and `D` is the maximum
-accounted media duration admitted per request. The finite allowance check bounds
-`D` by the plan allowance; the configured production Parakeet one-hour file cap
-normally narrows it further. The semaphore is not shared across replicas, and an
-accounting-write outage does not have this finite cumulative bound.
+Admission and usage recording are not a distributed monthly reservation. The proxy probes the seekable upload spool, checks allowance before
+acquiring a provider slot and rechecks it after queueing. It holds its four-slot semaphore through the usage write attempt, bounding
+dispatched but unaccounted requests to four per serving process. A failed usage write emits fallback telemetry and returns the completed
+transcript, avoiding a duplicate provider call. The conservative overshoot bound is `N × D` seconds, where `N ≤ 4 × P` for `P` serving
+processes and `D` is the maximum accounted media duration per request; an accounting-write outage has no finite cumulative bound.
 
-> Last updated: 2026-09-30 (safety-WAL segments bind to their live rollover generation through `external_data.recording_origin_id`, staged by the private Firestore sync-lineage-resolve cohort, kill switch SYNC_LINEAGE_RESOLVE_ENABLED=false; same-occasion smart merge at finalization (default on, kill switch CONVERSATION_SMART_MERGE_MODE=off); S1 capture-evidence exploratory dark write; live STT language profile, Soniox hints and conformance telemetry; optional Parakeet final-pass shadow; conversation-wide speaker resolution for sync-captured conversations; Cloud Run sync shares the diarizer ILB via `HOSTED_SPEAKER_EMBEDDING_API_URL`; cross-device overlap linked without discard at finalization; provider-scoped speaker identity and bounded clustering; durable meeting receipt; bounded client-kind propagation; end-of-conversation wake-word command adjudication; private conversation start-location provenance; explicit finalization capability admission; semantic release probes; identity-bound Pusher promotion receipts; bounded sync empty-retry with phase-attributed failure telemetry)
+Conversation finalization notes and opted-in mobile/app chat use shaped invocation when `OMI_SHAPED_AGENT_MODE` is `on` or `cohort`.
+Admission requires literal agreement on every finalization host (backend, backend-sync, backend-sync-backfill, backend-listen and pusher),
+dev included. An off, unset, or unknown mode disables shaped serving; restoring the legacy notes/mobile chat path requires an image revert,
+not a flag flip. Stateless chat generation remains on its separate OpenAI-compatible runner. Explicit-cache options pass through `get_llm`
+after BYOK model resolution; notes, structure, chat and memory content breakpoints require that resolved model to be GPT-5.6-family or Luna.
+Unrelated STT keys do not disable OpenAI cache opt-out.
 
-Conversation finalization notes and opted-in mobile/app chat use shaped invocation
-when `OMI_SHAPED_AGENT_MODE=on` on prod backend, backend-sync,
-backend-sync-backfill, backend-listen, and pusher.
-The legacy notes writer and shaped comparison/shadow branches have been removed.
-`cohort` now serves the same shaped path as `on` for every UID. Episode evidence
-capture and its ENABLED/PERCENT flags are retired; rich roster and screen inputs
-continue under their own flags, without constructing unconsumed evidence items.
-An off, unset, or unknown mode disables shaped serving; restoring the legacy
-notes/mobile chat path requires an image revert, not a flag flip. Stateless chat
-generation remains on its separate OpenAI-compatible runner.
-
-Dev finalization hosts declare the same shaped mode as prod. Admission requires
-`OMI_SHAPED_AGENT_MODE` on every finalization host and enforces literal agreement.
-Explicit-cache options pass through `get_llm` after BYOK model resolution; notes,
-structure, chat and memory content breakpoints require that resolved model to be
-GPT-5.6-family or Luna. Unrelated STT keys do not disable OpenAI cache opt-out.
-
->
-> These diagrams document the real behavior observed during E2E testing with
-> live services (backend, pusher, STT providers, embedding API). Update when the
-> pipeline changes.
-
-Backend-listen and pusher share the private Firestore `dream-agent` cohort in
-their deployment environment; no UID env binding is required. Existing
-conversation/memory/task post-write hooks signal the hourly backend-sync sweep.
-Required memory submissions also normalize inline after their canonical capture
-commits (one Flex attempt, 12-second batch budget). The same existing scheduled
-Dream sweep retries pending stragglers independently of Dream cleanup capacity;
-historical required intake remains hidden until the separate retrospective
-dedupe ramp admits it. Conversation-derived candidates in the speaker-evidence
-serving cohort require owner-bound quote evidence before paid work, and source
-revisions are fenced at canonical apply. Original capture is retained. See the
-required-intake ownership, switches and cost/ramp in [the Dream runbook](../runbooks/dream-agent.md#memory-intake-is-independent-of-dream-cleanup).
-Shadow writes only admission state and encrypted reports, preserving finalization, user records, questions and vocabulary. See [the dream runbook](../runbooks/dream-agent.md).
+Backend-listen and pusher share the private Firestore `dream-agent` cohort in their deployment environment; no UID env binding is required.
+Conversation/memory/task post-write hooks signal the hourly backend-sync sweep. Required memory submissions also normalize inline after
+their canonical capture commits (one Flex attempt, 12-second batch budget), and the same Dream sweep retries stragglers independently of
+cleanup capacity; historical required intake stays hidden until the retrospective dedupe ramp admits it. Conversation-derived candidates in
+the speaker-evidence serving cohort require owner-bound quote evidence before paid work, and source revisions are fenced at canonical apply.
+Original capture is retained. Ownership, switches and cost/ramp: [the Dream
+runbook](../runbooks/dream-agent.md#memory-intake-is-independent-of-dream-cleanup). Shadow writes only admission state and encrypted reports
+([dream runbook](../runbooks/dream-agent.md)).
 Live and offline-sync keyterms come from one per-user vocabulary (`utils/llm/known_spellings.user_vocabulary`):
 preference terms (Omi first), accepted Dream spellings, trusted People names, then proper nouns that recur in
 memories; at most 100 terms, explicit terms first. Parakeet takes them as keywords. Modulate Velma-2 takes them as
@@ -356,136 +324,56 @@ serves `incomplete`. Mobile conversation
 detail shows the localized “Partial recording” chip only for `incomplete`; legacy,
 unknown and mapped rows stay quiet. No conversation-list placeholder is added.
 
-Phone safety-WAL uploads may carry the client recording id and audio interval.
-Listen creates a new server recording id and conversation on a silence
-rollover, while the phone tags all WALs with `client_conversation_id`, stored
-on each live generation as `external_data.recording_origin_id`. Sync binds each
-VAD segment to the one generation whose source, device, lock and interval
-(5 s early, 60 s past its last word) hold it; donors resolve to their survivor,
-and a strictly contained multi-canonical overlap decides in a fixed order — the
-phone's stamp among rows a visible (not deleted, not discarded) covering
-canonical proves, then the single canonical backed by a validated committed
-live run covering or exactly adjoining the segment's decoded source frames
-(ownership evidence only; the segment is still transcribed), then a lone
-visible canonical — otherwise the segment keeps no target under
-`ambiguous_pending`, rechecked against a fresh lineage read at most three
-times before the retryable
-failed-segment path — and straddles split. Missing or non-deciding frame
-evidence (no decoded map, or none projected) is an ordinary abstain, not a
-failure: two visible covering canonicals stay pending while a lone visible
-canonical wins. Otherwise a segment keeps the phone's
-`conversation_id` stamp or the unbound path, which never adopts a live row.
-Bound segments lexically repeating a live window drop only when independent
-source-frame evidence proves the repeat — a unique `sync_vad` receipt per
-incoming segment whose touched frames the live row's `origin=live` snapshot
-positively covers — or it is a same-capture exact retry: normalized identical
-text at an identical absolute range or segment id, AND a shared nonempty
-`sync:` scope with the stored line (a scope match alone never authorizes a
-lexical drop); lexical or exact-range text alone never suppresses
-(`SYNC_LINEAGE_LIVE_DEDUPE_ENABLED=false`, same allowlist). All-repeat uploads
-acknowledge without writes or enrichment, and `SYNC_LINEAGE_RESOLVE_ENABLED`
-off restores whole-batch binding. One level earlier, uploads carrying the
-opt-in S1 source-position signal additionally trim source frames covered by a
-committed live transcript proof before VAD/STT (`SYNC_WAL_AUDIO_COVERAGE_ENABLED`,
-default on, same allowlist): only `committed_transcript_v1` envelopes authorize
-trimming and receipt-only snapshots abstain, while the proof's receipt wall
-anchors must independently reproduce the decoded WAL basename clock and
-geometry within 2 s — a negative lifetime check that rejects stale or
-competing reuse of a capture root rather than treating time agreement as
-proof; recall stays conservative and very close cross-socket root resets
-additionally rely on the independent app root-rotation release: kept frames become derivative WAVs under a
-`.coverage/` sibling named by phone-clock offset — a kept interval may also
-carry up to 0.25 s per side of already-received context frames (small bounded
-duplication; non-contiguous captures are never concatenated) — while missing,
-malformed, conflicting or out-of-bounds evidence retains the original audio,
-and an upload without the claim costs no lookup. The lexical receipt matcher
-stays disabled on this production seam — it is invoked with no WAL context
-with which to prove live ranges — so only committed frame proof suppresses
-audio; exact sync-scoped retries at intake remain unchanged, and the bounded
-context margin conservatively preserves repeats. Derivatives are internally
-marked `coverage_trimmed` so the 1 s VAD minimum admits genuinely new
-sub-second slices; unmarked audio keeps the floor unchanged. The live-dedupe switch also gates the lineage
-diagnostics added with it: on, a clean no-row lookup probes the recording id
-once (`id_probe`, ceiling 16), each resolve line counts returned candidates
-only, and stamp-fallback live appends bucket extent growth on `span_delta_bucket`
-(`sync_lineage_append` or `sync_lineage_stamp_append`); off restores the main
-query set and log format — no probe, no stage counts, no stamp-append marker
-or line.
-See `backend/utils/sync/ARCHITECTURE.md`.
+Phone safety-WAL uploads may carry the client recording id and audio interval. The phone tags all WALs with `client_conversation_id`, stored
+on each live generation as `external_data.recording_origin_id`. [`utils/sync/ARCHITECTURE.md`](../../utils/sync/ARCHITECTURE.md) owns the
+resolver, dedupe thresholds, observation fields, widening formula and rollback. The contract:
 
-Staged rollout uses the private Firestore `sync-lineage-resolve` cohort to limit
-per-segment binding. Missing Firestore fields retain legacy env membership;
-empty or absent legacy lineage keys preserve enable-all, including dev.
-The kill switch wins over binding admission. Sync appends to live targets always
-preserve the live origin, and fresh speech on any `sync_live_target` always
-advances its revision regardless of cohort membership or the lineage kill
-switch. The metadata-only listen origin stamp stays under the kill switch alone.
-Cloud Run preserves omitted live allowlists; listen retains its legacy chart
-value until a separate removal PR after seed and verification. Read errors deny
-cohort membership. Refused eligible uploads log
-`event=sync_lineage_resolve outcome=not_allowlisted` with no ids. The metric
-comes from backend-sync, which is not scraped, so logs are the watch source.
-See [private rollout cohorts](../runbooks/rollout-cohorts.md) for seeding, cache
-expiry, deploy ordering and rollback.
-Per-segment binding always requires a complete validated S1 upload claim set
-for the exact uploaded basename set, after the lineage kill switch and cohort
-admission. Absent, invalid or incomplete claims fall back to the pre-lineage
-whole-batch resolver; a post-decode mapping-count mismatch takes the same route
-before VAD. Each refusal emits one bounded `s1_refused` outcome with a closed
-reason and no ids, names or claim content. The former S1 requirement flag was
-graduated on 2026-10-20; lineage admission and its kill switch remain authoritative.
-Widen only after the 48 h log gates in `ARCHITECTURE.md`, then watch 24 h.
-Stored sync donors consolidated into live rows now use the same lineage uid
-allowlist and `SYNC_LINEAGE_LIVE_DEDUPE_ENABLED` switch. Assignment and smart
-absorb freeze the transactionally read live transcript/evidence, then apply
-committed frame coverage with the documented residual lexical safety checks,
-lexical repeat proof without WAL context, and proven exact retry. Novel or uncertain speech stays;
-time overlap alone cannot drop it. Live committed evidence survives sync
-receipt aggregation. Rollback: `SYNC_LINEAGE_LIVE_DEDUPE_ENABLED=false` or revert.
+- **Binding.** Sync binds each VAD segment to the one generation whose source, device, lock and interval (5 s early, 60 s past its last
+  word) hold it; donors resolve to their survivor and straddles split. A strictly contained multi-canonical overlap decides in a fixed
+  order: the phone's stamp among rows a visible covering canonical proves, then the single canonical backed by a validated committed live
+  run covering or exactly adjoining the decoded source frames, then a lone visible canonical. Otherwise the segment keeps no target under
+  `ambiguous_pending`, rechecked against a fresh lineage read at most three times before the retryable failed-segment path. Missing frame
+  evidence is an ordinary abstain. Any other segment keeps the phone's `conversation_id` stamp or the unbound path, which never adopts a
+  live row.
+- **Claims.** Per-segment binding always requires a complete validated S1 upload claim set for the exact uploaded basename set. Absent,
+  invalid or incomplete claims, or a post-decode mapping-count mismatch, fall back to the whole-batch resolver with one bounded `s1_refused`
+  outcome.
+- **Dedupe.** Bound segments repeating a live window drop only when independent source-frame evidence proves the repeat (a unique `sync_vad`
+  receipt whose touched frames the live row's `origin=live` snapshot covers), or as a same-capture exact retry: identical normalized text at
+  an identical absolute range or segment id AND a shared nonempty `sync:` scope. Lexical, scope or time overlap alone never suppresses.
+  All-repeat uploads acknowledge without writes or enrichment. Stored sync donors consolidated into live rows use the same rules; novel or
+  uncertain speech stays, and live committed evidence survives sync receipt aggregation. The fleet fuzzy pass runs afterwards on the
+  survivors and may not override lineage lexical abstentions.
+- **Audio coverage.** `SYNC_WAL_AUDIO_COVERAGE_ENABLED` (default on) trims source frames covered by a committed live transcript proof before
+  VAD/STT. Only `committed_transcript_v1` envelopes authorize trimming, and their receipt wall anchors must reproduce the decoded WAL
+  basename clock and geometry within 2 s. Kept frames become derivative WAVs under a `.coverage/` sibling, with up to 0.25 s per side of
+  context and never concatenated; they are marked `coverage_trimmed` so the 1 s VAD minimum admits new sub-second slices. Missing,
+  malformed, conflicting or out-of-bounds evidence retains the original audio.
 
-Each committed admitted donor consolidation attempts at most one content-free
-`event=sync_lineage_resolve stage=bridge outcome=bridge_clear|bridge_overlap|bridge_unknown`
-after commit, with bounded operation, target-kind, donor/proof counts, retained,
-dropped and overlapping seconds buckets, four numeric donor duration fields rounded
-to 0.1 s, and a closed incomplete reason. Post-commit emission is at-most-once;
-a lost line is unknown. Reconcile short counts with conversation revision metadata.
-Retries and receipt-only cleanup emit none. `created_clear` certifies creation
-time only; retained bridge overlap requires triage and incomplete measurement
-is unknown. Both block widening. Include transferred donor speech in both the
-doubled-speech numerator and denominator, counted once per source segment. Sum
-`appended_seconds_overlapping_live` plus `donor_seconds_retained_overlapping_live`
-for the numerator, and `appended_seconds` plus `donor_seconds_retained` for the
-denominator. Incomplete or missing measurements block widening.
-Both legacy intake and batch projection emit fresh append and stamp markers
-through one post-commit consumer. Append timing observes final survivors
-independently of the dedupe policy, including fleet safety dedupe. Filter append
-lines to `lineage_admitted=true` for the cohort widening formula. On cohort live
-targets, capture-proof plus lexical lineage dedupe composes with fleet fuzzy
-dedupe: lineage lexical drops and exact retries run first, then the unchanged
-fleet pass runs on their survivors. Refactor proposals may not override lineage
-lexical abstentions; non-cohort fleet policy is unchanged.
-Finite zero-length donor intervals contribute zero seconds without invalidating
-the bridge; inverted/nonfinite donor timing remains unknown.
-Bridge observations have a separate denominator from resolver decisions and
-new-row observations. Field values and caps live in
-[`utils/sync/ARCHITECTURE.md`](../../utils/sync/ARCHITECTURE.md).
+`SYNC_LINEAGE_RESOLVE_ENABLED=false` restores whole-batch binding and wins over cohort admission. The private Firestore
+`sync-lineage-resolve` cohort limits per-segment binding; missing fields retain legacy env membership, empty or absent legacy lineage keys
+preserve enable-all, and read errors deny membership; the metadata-only listen origin stamp stays under the kill switch alone. Refused
+eligible uploads log `event=sync_lineage_resolve outcome=not_allowlisted` with no ids. See [private rollout
+cohorts](../runbooks/rollout-cohorts.md). `SYNC_LINEAGE_LIVE_DEDUPE_ENABLED=false` turns off lineage dedupe and its diagnostics (the
+`id_probe`, stage counts and `sync_lineage_append` / `sync_lineage_stamp_append` lines with `span_delta_bucket`). Sync appends to live
+targets always preserve the live origin, and fresh speech on any `sync_live_target` always advances its revision, regardless of cohort or
+kill switch.
 
-Gate 3 uses the id-free `event=sync_lineage_resolve stage=assignment` creation
-outcomes `created_clear|created_overlap|created_unknown`. Only lineage-admitted,
-S1-validated creates emit; unknown includes a closed `incomplete_reason` field,
-and every reason remains unmeasured and blocks widening. Clear/overlap omit it.
-Classification reuses assignment's transactional read cache. A lineage-eligible
-stamp-gap reroute with retained new speech, or a rejected explicit target falling
-to temporal assignment, first runs bounded metadata discovery
-once outside the transaction, then restarts with its candidate hints and diagnostics.
-The reroute rechecks all fences and live candidates transactionally, using the same
-bounded lookup as untargeted intake. Candidate hints are observation-only and
-never become reroute targets. Retained explicit targets and stamp-gap repeat-only
-acknowledgments add no discovery query. Creates that never run discovery report
-`discovery_skipped`; `not_recorded` is reserved for missing diagnostics. See `utils/sync/ARCHITECTURE.md` for the closed count buckets and
-lookup-completeness rules and ordered reason set.
-The full API `backend-integration` image also mounts sync and listen routes and carries the same gate. `desktop-backend` has a separate router set with neither site. Deploy renderers reject missing or divergent prod literals and chart drift. Persisted refresh debt from an admitted append survives narrowing without reappending speech; open live rows leave that refresh to finalization. Stage the chart before gated code, drain sync work across mixed writer revisions, and use only a compatible historical Helm release for rollback. See the deployment details in `utils/sync/ARCHITECTURE.md`.
+Observations are at-most-once, content-free and logged post-commit (backend-sync is not scraped, so logs are the watch source):
 
+- `event=sync_lineage_resolve stage=bridge outcome=bridge_clear|bridge_overlap|bridge_unknown` per admitted donor consolidation. Retained
+  overlap requires triage; a lost or incomplete line is unknown. Both block widening.
+- `event=sync_lineage_resolve stage=assignment` with `created_clear|created_overlap|created_unknown` for lineage-admitted, S1-validated
+  creates; unknown carries a closed `incomplete_reason` (`discovery_skipped`, `not_recorded`, ...). `created_clear` certifies creation time
+  only.
+- Widening ratio: `appended_seconds_overlapping_live` plus `donor_seconds_retained_overlapping_live`, over `appended_seconds` plus
+  `donor_seconds_retained`, from `lineage_admitted=true` lines, each source segment counted once. Widen only after the 48 h log gates, then
+  watch 24 h.
+
+`backend-integration` mounts sync and listen routes and carries the same gate; `desktop-backend` has neither site. Deploy renderers reject
+missing or divergent prod literals and chart drift. Persisted refresh debt from an admitted append survives narrowing without reappending
+speech. Stage the chart before gated code, drain sync work across mixed writer revisions, and use only a compatible historical Helm release
+for rollback.
 
 The bounded lookup filters by both start and finish so an old stamp-extended
 row cannot hide behind newer generations; a truncated overlap set proves no
@@ -651,27 +539,18 @@ sequenceDiagram
 
 ### 2.2 Pusher release qualification
 
-Image readiness is not finalization readiness. Development promotion records an
-identity-bound receipt containing the source SHA, immutable image digest,
-qualified contract fingerprint, rendered chart fingerprint, live Deployment
-configuration, Deployment generation, and every ready Pusher pod identity. It
-then sends the committed PCM fixture through the public authenticated
-`/v4/listen` route and requires all three semantic observations from the same
-capture: the expected transcript, an opcode-104 durable handoff attributable to
-the candidate Pusher workload, and terminal completed-conversation readback.
-`NOT_RUN`, missing, stale, contradictory, or identity-mismatched evidence is a
-failed qualification.
+Image readiness is not finalization readiness. Development promotion records an identity-bound receipt containing the source SHA, immutable
+image digest, qualified contract fingerprint, rendered chart fingerprint, live Deployment configuration and generation, and every ready
+Pusher pod identity. It then sends the committed PCM fixture through the public authenticated `/v4/listen` route and requires all three
+observations from the same capture: the expected transcript, an opcode-104 durable handoff attributable to the candidate Pusher workload,
+and terminal completed-conversation readback. `NOT_RUN`, missing, stale, contradictory, or identity-mismatched evidence is a failed
+qualification.
 
-Production promotion consumes that exact development receipt and immutable
-digest; it does not rebuild the image. Before ordinary production mutation, a
-separately protected isolated canary pairs a one-replica listener with a
-one-replica candidate Pusher and routes the listener only to that Pusher. The
-same authenticated real-audio probe must complete through the candidate and
-produce its own identity-bound receipt. Canary resources are removed on both
-success and failure. The normal rollout records a new live receipt after Helm
-converges. Automatic rollback remains disabled until a previous release has an
-explicit image, configuration, schema, and protocol compatibility attestation;
-failure stops promotion instead of guessing that the previous revision is safe.
+Production promotion consumes that exact development receipt and digest; it does not rebuild the image. First, a protected isolated canary
+pairs a one-replica listener with a one-replica candidate Pusher, and the same real-audio probe must produce its own identity-bound receipt.
+Canary resources are removed on success and failure. The normal rollout records a new live receipt after Helm converges. Automatic rollback
+remains disabled until a previous release has an explicit image, configuration, schema, and protocol compatibility attestation; failure
+stops promotion.
 
 Finalization failures emit only the bounded
 `omi_capture_finalization_failures_total{reason}` counter. Allowed reasons are
@@ -693,11 +572,56 @@ honor its declared canonical-memory capability.
 **Supervisor re-waits on:**
 - Finite task normal completion (e.g. `process_pending_conversations`, `speaker_identification_task`)
 
-The pending-conversation sweep (`pending_convos`) isolates each earlier conversation it finalizes: a row whose finalization raises is logged (`Listen pending finalization failed stage=...`) and left for the next session's sweep, and the remaining rows still run. It must never crash the supervisor, because a row that fails every time (for example a document at Firestore's 1 MiB limit) would otherwise end every reconnect for that user seconds after it starts. The log carries a bounded `reason=` (`document_size_limit`, `expired_transaction`, `contention`, `other`) and `document=` kind, never the Firestore message, which names the document by its uid-bearing path. Contention and expired transactions are transient and are retried by a later sweep. A rejection at the 1 MiB ceiling that names the row's own document is permanent, so instead of retrying it on every reconnect the lifecycle owner closes the row `in_progress` -> `completed` (`close_oversized_in_progress_conversation`): the two-byte-shorter status is the one write such a document still accepts, the transcript is kept as stored, and the deterministic title is added only if it fits. It is fenced in-transaction on the row still being `in_progress` with no durable job, not discarded/deleted/deferred, untouched for an hour (`update_time`), and estimated within 64 KiB of the ceiling; any refusal leaves the row as it was and logs `close=<outcome>`. The closed row has no generated summary, memories or action items.
+The pending-conversation sweep (`pending_convos`) isolates each earlier conversation it finalizes: a row whose finalization raises is logged
+(`Listen pending finalization failed stage=...`) and left for the next session's sweep. It must never crash the supervisor, because a row
+that fails every time would end every reconnect for that user. The log carries a bounded `reason=` (`document_size_limit`,
+`expired_transaction`, `contention`, `other`) and `document=` kind, never the Firestore message, which names the document by its uid-bearing
+path. Contention and expired transactions are retried by a later sweep. A 1 MiB rejection that names the row's own document is permanent, so
+the lifecycle owner closes the row `in_progress` -> `completed` (`close_oversized_in_progress_conversation`): the transcript is kept as
+stored, and the deterministic title is added only if it fits. The close is fenced in-transaction on the row still being `in_progress` with
+no durable job, not discarded/deleted/deferred, untouched for an hour (`update_time`), and estimated within 64 KiB of the ceiling; any
+refusal leaves the row as it was and logs `close=<outcome>`. The closed row has no generated summary, memories or action items.
 
-The CURRENT session's legacy live persist loop (`TranscriptProcessor.process_loop`, flag-off, resumed, custom-STT and multi-channel drains) answers every permanent Firestore write rejection in-band, not just the 1 MiB ceiling. The loop classifies each failure (`_handle_oversized_legacy_persist`, `is_permanent_firestore_write_rejection`) and splits them: permanent rejections — the document-size 400, a permission-denied row, or a row whose every field-bearing write is refused by policy (`FAILED_PRECONDITION`/`PERMISSION_DENIED`) — must move to storage that still accepts the speech, while transient rejections keep the whole-batch retry. A permanent rejection shrinks the retried batch: when more than `LEGACY_PERSIST_SHRINK_FLOOR` (4) segments are retained, the newest tail is dropped each attempt (bounded so saturation cannot grind the backlog one-segment-per-8s for hours); at or below the floor the batch is kept whole, `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each rejection, and the generic `Live transcript persist failed; retained ...` error is reserved for transient failures. The mid-session rollover (`create_new_in_progress_conversation(rollover=True)` — the same recovery the no-merge-result path uses) is probed at most once per 60 seconds when the retained batch is at or below the floor, or when a full-cap backlog has survived a hundred rejections (`LEGACY_PERSIST_STALL_REJECTS`, ≈5 minutes of live traffic at the 8s cap) without shrinking — the all-day storm shape where every tail drop was instantly replaced by new speech and the oldest speech never reached the write boundary. The probe keeps the speech queued so it lands on the fresh generation; a failed probe is logged and absorbed, never fatal to the session. The same permanence rule holds one layer up in pusher: when the storage authority's account-deletion write fence (`DestructiveOperationInProgress`) refuses a private-cloud batch upload, the session latches on the first refusal — the queued backlog drops with its byte budget released, later chunks drop at admission, one `Private cloud sync stopped: account writes are fenced by a destructive operation` warning replaces the per-batch retry errors, `omi_fallback_total{component="pusher",from_mode="private_cloud_sync",to_mode="drop",reason="policy",outcome="exhausted"}` counts it once, and the WebSocket still closes 1000 (the fence is policy, not a session fault); every other upload error keeps the three-attempt retry ladder.
+The CURRENT session's legacy live persist loop (`TranscriptProcessor.process_loop`: flag-off, resumed, custom-STT and multi-channel drains)
+classifies each Firestore write failure (`_handle_oversized_legacy_persist`, `is_permanent_firestore_write_rejection`):
 
-After supervisor exit, remaining tasks drain with `BG_DRAIN_TIMEOUT` (30s) before force-cancel. A durable private-cloud worker with record barrier debt transfers to a tracked process owner if it still needs to drain; `PUSHER_MAX_CLOSED_RECORD_DRAINS` sets the per-process closed-worker cap (default 32, clamped to 8..128; invalid values use 32). The prod pusher values set 64; 128 requires a separate retained-PCM byte budget before production use. The process logs `event=record_closed_finish_cap value=N` once at first socket initialization. It keeps the original projection and retries transient finish metadata errors with per-close exponential backoff (equal jitter, 1–2 seconds initially, capped at 30–60 seconds) rather than abandoning the token after three attempts. At most four close metadata operations hold active admission per process; deadline-bounded abandoned calls use the separate capped allowance described below. A deferred retry preserves the close request and producer fence. The queue and close scan account for each conversation independently and process a bounded snapshot, so later recordings cannot require the entire socket queue to empty before an earlier token clears. Projection/tail failures and SIGTERM retain the durable producer fence. At capacity the worker is still cancelled. With `PUSHER_ABANDON_EVICTED_TOKENS` (on unless set to `off`), one of at most `PUSHER_MAX_ABANDON_RECORD_DRAINS` process-owned metadata coordinators (default/prod 4, clamped 0..16) first waits for worker settlement and every socket storage/record-barrier executor future, including deadline-expired writes, then transactionally adds `abandoned_at` to each exact remaining token owned by that socket (including its own pending clear). Inherited pending clears from another socket are excluded: their writer settlement is not proven by this eviction. Full coordinator admission starts no new task, leaves the token fenced for existing process/pod-death repair, and logs `outcome=abandon_overflow`. Registration candidates survive cancellation racing a late begin response. Abandonment never clears a token or seals; the registry forgets its recovery hint immediately, and normal clears refuse abandoned tokens, including stale reconnect recovery snapshots. Admission refusal or write failure retries with bounded jittered backoff while the process lives; process death still permits the existing pod proof. A finite `abandoned_at >= process_started_at` attests stoppage without pod proof, but repair still requires archive discovery and retained-tail validation before clearing the fence and sealing. Setting the kill switch to `off` restores cancel-and-strand; roll the cap back to 32 independently. Durable custody, PCM reads, uploads and projection refresh use the existing shared `storage_executor` (128 workers), with its original queue behavior. Socket tracking shields and waits for the actual futures, including queued work; it does not reroute submissions or refuse custody before ACK on a separate pool. Closed-worker and coordinator counts do not bound retained PCM or total pod RSS. Closed outcomes are logged as `event=record_closed_finish outcome=retained|completed|failed|cancelled|capacity|abandoned|abandon_overflow`; completion is worker settlement, not seal success. See the [durable audio runbook](../runbooks/audio-durable-outbox.md#recovery-and-acceptance). The connection gauge (`inc`/`dec`) is always paired in `try`/`finally`.
+- **Transient** rejections keep the whole-batch retry and the generic `Live transcript persist failed; retained ...` error.
+- **Permanent** rejections (the document-size 400, `FAILED_PRECONDITION` or `PERMISSION_DENIED`) shrink the retried batch: above
+  `LEGACY_PERSIST_SHRINK_FLOOR` (4) segments the newest tail is dropped each attempt; at or below it the batch is kept whole.
+  `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each rejection.
+- The mid-session rollover (`create_new_in_progress_conversation(rollover=True)`) is probed at most once per 60 seconds when the batch is at
+  or below the floor, or when a full-cap backlog has survived a hundred rejections (`LEGACY_PERSIST_STALL_REJECTS`). The probe keeps the
+  speech queued so it lands on the fresh generation; a failed probe is absorbed, never fatal.
+- In pusher, when the account-deletion write fence (`DestructiveOperationInProgress`) refuses a private-cloud batch upload, the session
+  latches on the first refusal: the backlog and later chunks drop, one
+  `Private cloud sync stopped: account writes are fenced by a destructive operation` warning is logged,
+  `omi_fallback_total{component="pusher",from_mode="private_cloud_sync",to_mode="drop",reason="policy",outcome="exhausted"}` counts it once,
+  and the WebSocket still closes 1000. Every other upload error keeps the three-attempt retry ladder.
+
+After supervisor exit, remaining tasks drain with `BG_DRAIN_TIMEOUT` (30s) before force-cancel. The [durable audio
+runbook](../runbooks/audio-durable-outbox.md#recovery-and-acceptance) owns recovery and acceptance. The connection gauge (`inc`/`dec`) is
+always paired in `try`/`finally`.
+
+- **Closed workers.** A durable private-cloud worker with record barrier debt transfers to a tracked process owner.
+  `PUSHER_MAX_CLOSED_RECORD_DRAINS` sets the per-process cap (default 32, clamped to 8..128; invalid values use 32; prod 64; 128 requires a
+  separate retained-PCM byte budget first), logged once as `event=record_closed_finish_cap value=N`. It keeps the original projection and
+  retries transient finish metadata errors with per-close exponential backoff (equal jitter, 1–2 seconds initially, capped at 30–60
+  seconds). At most four close metadata operations hold active admission per process. A deferred retry preserves the close request and
+  producer fence; each conversation is accounted for independently. Projection/tail failures and SIGTERM retain the durable producer fence.
+  At capacity the worker is cancelled.
+- **Abandonment.** With `PUSHER_ABANDON_EVICTED_TOKENS` (on unless `off`), one of at most `PUSHER_MAX_ABANDON_RECORD_DRAINS` coordinators
+  (default/prod 4, clamped 0..16) first waits for worker settlement and every socket storage/record-barrier executor future, including
+  deadline-expired writes, then transactionally adds `abandoned_at` to each exact remaining token owned by that socket. Inherited pending
+  clears from another socket are excluded. Full coordinator admission leaves the token fenced for pod-death repair and logs
+  `outcome=abandon_overflow`. Admission refusal or write failure retries with bounded jittered backoff while the process lives. Abandonment
+  never clears a token or seals, and normal clears refuse abandoned tokens. A finite `abandoned_at >= process_started_at` attests stoppage
+  without pod proof, but repair still requires archive discovery and retained-tail validation. `off` restores cancel-and-strand; roll the
+  cap back to 32 independently.
+- **Storage work.** Durable custody, PCM reads, uploads and projection refresh use the shared `storage_executor` (128 workers). Socket
+  tracking shields and waits for the actual futures; it never refuses custody before ACK. Closed-worker and coordinator counts do not bound
+  retained PCM or total pod RSS. Outcomes are logged as
+  `event=record_closed_finish outcome=retained|completed|failed|cancelled|capacity|abandoned|abandon_overflow`; completion is worker
+  settlement, not seal success.
 
 ### Rolling-update socket drain
 
@@ -781,53 +705,27 @@ cap, also wait out the reopen cooldown. Speech, pre-roll or hangover audio
 cancels the pending exception. Set `false`, `off`, `no`, `disabled` or `0`
 for new sessions to restore both strict limits. Other providers are unaffected.
 
-The first raw VAD silence decision starts a monotonic timer. After the threshold
-and the normal VAD hangover, a skipped-silence chunk schedules a planned close:
-queue `finalize` behind admitted audio, queue the empty end-of-audio frame, drain
-final tokens for at most twenty seconds, then close/abort the paid transport. The
-last utterance's final tokens arrive only after `finalize`, and the receive loop
-flushes the last committed word when the drain completes, so an abort before
-Soniox's `finished` loses them; the cap stays below the thirty-second onset buffer
-that holds speech resuming during the drain. The
-logical leg stays alive and owns its pending text through that drain; this is
-neither a provider death nor a recovery episode or router health observation.
+The first raw VAD silence decision starts a monotonic timer. After the threshold and the normal VAD hangover, a skipped-silence chunk
+schedules a planned close: queue `finalize` behind admitted audio, queue the empty end-of-audio frame, drain final tokens for at most twenty
+seconds, then close/abort the paid transport. An abort before Soniox's `finished` loses the last committed word; the cap stays below the
+thirty-second onset buffer that holds speech resuming during the drain. The logical leg stays alive and owns its pending text through that
+drain; this is neither a provider death nor a recovery episode or router health observation.
 
-On the next onset, VAD returns its retained original PCM pre-roll followed by the
-onset chunk. The serving send boundary holds that packet until the old receive
-loop has finished. With `STT_IDLE_REOPEN_COST_RESELECT_ENABLED` set true, a
-managed recovery-enabled leg requests a planned `normal_close` handoff instead
-of invoking its stored Soniox factory. The ordinary configured chain rechecks
-cost stages/bench, user allocation, language capability, account health and cap
-admission, so recovered Parakeet or Modulate can serve the next leg. Session-local
-failed-provider exclusions are cleared for this fresh selection; fleet benches
-remain authoritative. The handoff uses the existing capture replay/adoption pump
-and bounded budgets without charging a failure episode or voting Soniox unhealthy.
-The old VAD's exact admitted pre-roll/onset is retained across direct sends and
-ordered tails; only capture proven accepted by successor replay is removed.
-Admission validates the buffered onset but defers its debit on the suspended
-vendor; the selected successor owns the one funded dispatch. The decision is
-pinned with that onset, so an in-flight switch change cannot leave a deferred
-charge on the stored-factory path. The exact remaining allowance still delivers
-its last admitted chunk, and switch-off keeps the existing debit boundary.
-The flag is default off since the 2026-10-27 first-text regression: at fleet
-scale the per-onset teardown/rebuild churn saturated the window cap, exhausted
-recovery chains and terminated sessions, and first text moved to the user's
-next utterance (listenlat RCA; unset or `false`/`0`/`off` keeps the in-place
-reopen through the same captured Soniox endpoint/config). Legacy
-unmanaged and recovery-disabled legs retain their existing raw reopen.
-Dial time adds transcript onset latency; capture keeps
-its original positions. Provider timestamps restart at zero on the new socket;
-its callback rebases onto the next accepted provider position in the existing
-compact capture send ledger, or cumulative admitted audio when that ledger is
-absent. WallTimeMapper / the capture ledger then
-projects wall and capture positions. A socket epoch also resets local speaker
-IDs so a restarted provider ID cannot impersonate an earlier speaker. A
-failed dial enters the ordinary failover boundary; its retained admitted onset
-packet bypasses re-scoring on the replacement and queues behind any recovery
-tail. Only capture spans already proven admitted by replay are removed, so
-pre-roll survives without duplicate delivery. Account/config rejections remain
-real failures even if they arrive during the planned drain.
-Shutdown while closed never opens a socket just to finalize the session.
+On the next onset, VAD returns its retained original PCM pre-roll followed by the onset chunk. The serving send boundary holds that packet
+until the old receive loop has finished, then reopens in place through the same captured Soniox endpoint/config.
+
+`STT_IDLE_REOPEN_COST_RESELECT_ENABLED` (default off since the 2026-10-27 first-text regression; keep off at fleet scale) instead requests a
+planned `normal_close` handoff for a managed recovery-enabled leg: the configured chain rechecks cost stages/bench, user allocation,
+language capability, account health and cap admission, through the capture replay/adoption pump, without charging a failure episode or
+voting Soniox unhealthy. Fleet benches remain authoritative. The old VAD's exact admitted pre-roll/onset is retained; only capture proven
+accepted by successor replay is removed. The debit is deferred on the suspended vendor and the selected successor owns the one funded
+dispatch, with the decision pinned to that onset. Legacy unmanaged and recovery-disabled legs keep the raw reopen.
+
+Provider timestamps restart at zero on the new socket; its callback rebases onto the next accepted provider position in the compact capture
+send ledger, or cumulative admitted audio when that ledger is absent, and capture keeps its original positions. A socket epoch also resets
+local speaker IDs so a restarted provider ID cannot impersonate an earlier speaker. A failed dial enters the ordinary failover boundary; its
+retained admitted onset packet bypasses re-scoring on the replacement and queues behind any recovery tail. Account/config rejections remain
+real failures even during the planned drain. Shutdown while closed never opens a socket just to finalize the session.
 
 The `omi_soniox_idle_*` close/reopen/failure counters (including
 `omi_soniox_idle_closes_by_trigger_total{trigger="vad"|"pre_speech"|"no_frames"}`,
@@ -837,29 +735,15 @@ idle episode the re-arm floor or hourly cap kept on keepalives), the
 `omi_soniox_idle_silence_gap_seconds` histogram (active-VAD silence from the
 first silent frame to the next speech, the clock the close threshold reads,
 whether the gap stayed open or was idle-closed; it prices any threshold before a
-cohort runs), reopen latency
-histogram and estimated connected-seconds avoided counter register only for
-flag-on Soniox transports. `omi_soniox_connected_seconds_total{provider,demand_cohort,origin,visibility,fallback_reason}`
-counts the wall time every Soniox websocket is actually open, flag on or off,
-flushed by the writer about every 10 s and once at close. Each flush interval is
-split at the client's `client_state` transitions, so a session that goes
-background mid-stream is attributed to the bucket in force for each second;
-`visibility` is `visible|foreground|background|unreported` and `fallback_reason`
-is `none|policy|archive|claim` (the custody fallback that opened the transport,
-sticky for the session and carried across reconnects). That is the billed
-quantity: compare Soniox by connected hour, and divide
-`omi_stt_provider_wire_audio_seconds_total{provider="soniox"}` by it for the
-share of billed time that carried audio. Avoided seconds measure the actual closed interval, excluding
-the close drain. These are estimated connection savings, not vendor invoices.
-Connected and provider wire meters (including the batch-cohort wire mirror) pin
-`origin` at raw transport construction: `initial`, `idle_reopened`, or
-`replacement`. A raw Soniox reopen is `idle_reopened` even with cost reselection
-disabled; managed idle handoffs label every newly constructed candidate the same
-way. Ordinary subsequent managed legs use `replacement`. Sum across origins for
-the former aggregate. Existing pre-deploy series have no origin and cannot be
-used to infer historical reopen share.
-The fake-mode local soak establishes byte preservation and lifecycle behavior;
-it does not measure real provider handshake latency or acoustic quality.
+cohort runs), reopen latency histogram and estimated connected-seconds avoided counter register only for flag-on Soniox transports.
+
+`omi_soniox_connected_seconds_total{provider,demand_cohort,origin,visibility,fallback_reason}` counts the wall time every Soniox websocket
+is open, flag on or off, flushed about every 10 s and once at close. Each flush interval is split at the client's `client_state`
+transitions; `visibility` is `visible|foreground|background|unreported` and `fallback_reason` is `none|policy|archive|claim` (the custody
+fallback that opened the transport, sticky across reconnects). That is the billed quantity: divide
+`omi_stt_provider_wire_audio_seconds_total{provider="soniox"}` by it for the share of billed time that carried audio. Avoided seconds
+exclude the close drain and are estimates, not vendor invoices. Connected and provider wire meters pin `origin` at raw transport
+construction: `initial`, `idle_reopened` (every raw or managed idle reopen) or `replacement`. Sum across origins for the aggregate.
 
 ### Accepted replay sends and translator coverage
 
@@ -897,7 +781,6 @@ names, labels and counting semantics. This sibling counter counts outside-send
 rejected segment translations, independently of persisted rows. A callback with
 N refused segments increments it N times; retries recount. It stores no session
 identifiers.
-
 
 `omi_live_audio_capture_windows_total` keeps its existing labels and committed-version
 semantics. The additive `omi_live_audio_capture_attribution_total{population,reason}`
@@ -989,61 +872,32 @@ value. The kill switch retains the same permission checks.
 
 ### Static-routing first-text comparison
 
-Ship the instrumented binary with prod listen on/100 first. After at least
-60 minutes on that image, a separate stage-1 change keeps `STT_ROUTING_MODE=on`
-with `STT_ROUTING_ON_PERCENT=95` (approximately 5% static managed accounts),
-pinning `image_tag` to the same instrumented image.
-`omi_stt_routing_cohort_window_first_text_seconds{routing_arm}` mirrors the
-existing Parakeet-window first-speech-to-first-emitted-text timing once per
-emitting leg. Socket construction pins the existing intent-to-treat arm through
-background work and provider recovery. Labels are only `off`, `shadow`, `on`;
-unmanaged sockets do not contribute. Other providers' first-text timing remains
-outside this window metric. Existing histograms are unchanged. Stage gates,
-sample floors, inverse percentage direction, and same-image rollback are in
-[Live STT routing](../runbooks/live-stt-routing.md#static-routing-cohort-ramp-stage-1).
+[Live STT routing](../runbooks/live-stt-routing.md#static-routing-cohort-ramp-stage-1) owns the stage-1 change (`STT_ROUTING_MODE=on` with
+`STT_ROUTING_ON_PERCENT=95`, approximately 5% static managed accounts, `image_tag` pinned to the instrumented image), stage gates, sample
+floors and same-image rollback. `omi_stt_routing_cohort_window_first_text_seconds{routing_arm}` mirrors the Parakeet-window
+first-speech-to-first-emitted-text timing once per emitting leg. Socket construction pins the intent-to-treat arm through background work
+and provider recovery. Labels are only `off`, `shadow`, `on`; unmanaged sockets do not contribute.
 
 ### Live STT escape and bench cascades
 
-When every available target is below stage 100, the cost router's escape
-excludes stage-0 targets while a stage-5+ target exists. Its lead is the
-lowest observed failure-rate candidate with at least 30 admitted outcomes;
-without a proven candidate, existing stage ordering applies. Ties retain the
-existing lead. Modulate's 25→100 promotion is held while Soniox is stage ≥5
-and no other eligible target is full share. Eligibility uses the serving user's
-language, config-ramp cohort, configured capacity signal and known account
-quarantines. The guard follows
-provider families, including custom registry IDs. The selector also projects
-Modulate's effective stage to at most 25 for that request, even when another
-language or cohort previously promoted its persisted global state to 100.
-Escape-vote admission uses the same projection, so Soniox's served outcomes
-still count outside its re-entry cohort. Raw health counters and generations
-are preserved; `omi_stt_cost_routing_decisions_total{reason=sole_primary_guard}`
-counts projections. Both CAS scopes check the actual serving language.
-These default-on guards have independent
-kill switches in `config/live_stt_resilience.py`.
+When every available target is below stage 100, the cost router's escape excludes stage-0 targets while a stage-5+ target exists. Its lead
+is the lowest observed failure-rate candidate with at least 30 admitted outcomes; without a proven candidate, stage ordering applies.
+Modulate's 25→100 promotion is held while Soniox is stage ≥5 and no other eligible target is full share. Eligibility uses the serving user's
+language, config-ramp cohort, configured capacity signal and known account quarantines, and follows provider families. The selector also
+projects Modulate's effective stage to at most 25 for that request, even when its persisted global state is 100; escape-vote admission uses
+the same projection. Raw health counters and generations are preserved; `omi_stt_cost_routing_decisions_total{reason=sole_primary_guard}`
+counts projections.
 
-A cost-gate bench atomically records a 90-minute source deadline in a separate
-identity-scoped Redis key. Snapshot refresh shares it with cold pods even after
-the source begins recovery. Failed shared writes also read persisted deadlines
-before transitioning, so a stale snapshot cannot miss a new bench.
-The same target-state CAS compares every source deadline used for that vote;
-a changed deadline rejects the write without side effects and re-probes on
-each bounded retry. A source bench cannot slip between the read and commit.
-During that window, failures on other targets keep
-their denominator, failure rate, CUSUM and sustained breadth, but are excluded
-from the eight-failure burst count. A fixed-width `!` marker in recent failure
-fingerprints preserves the existing GateState wire schema; older pods count
-marked failures conservatively. Sustained thresholds, trial rejection and
-overflow-outage detection are unchanged. The 90-minute bound covers the Oct 28
-19:43→21:04Z pulse (81 minutes) and Oct 20 13:10→14:20Z pulse (70 minutes).
-The Oct 20 13:44Z sustained CUSUM bench remains valid; escape ordering protects
-the subsequent trial. `omi_stt_cost_routing_ignored_deaths_total` with
+A cost-gate bench atomically records a 90-minute source deadline in a separate identity-scoped Redis key, shared with cold pods. The
+target-state CAS compares every source deadline used for that vote; a changed deadline rejects the write without side effects and re-probes
+on each bounded retry. During that window, failures on other targets keep their denominator, failure rate, CUSUM and sustained breadth, but
+are excluded from the eight-failure burst count (a fixed-width `!` marker in recent failure fingerprints keeps the GateState wire schema).
+Sustained thresholds, trial rejection and overflow-outage detection are unchanged. `omi_stt_cost_routing_ignored_deaths_total` with
 `boundary=failover_surge` counts only exclusion from burst evidence.
 
-Rollback: set `LISTEN_STT_ESCAPE_BEST_RATE_PRIMARY_ENABLED`,
-`LISTEN_STT_SOLE_PRIMARY_HOLD_ENABLED`, or
-`LISTEN_STT_FAILOVER_SURGE_CENSOR_ENABLED` to `false` to restore that guard's
-previous behavior. No routing-state reset is required.
+Rollback: set `LISTEN_STT_ESCAPE_BEST_RATE_PRIMARY_ENABLED`, `LISTEN_STT_SOLE_PRIMARY_HOLD_ENABLED`, or
+`LISTEN_STT_FAILOVER_SURGE_CENSOR_ENABLED` (all default on, `config/live_stt_resilience.py`) to `false` to restore that guard's previous
+behavior. No routing-state reset is required.
 
 ## Pushd realtime app integrations
 

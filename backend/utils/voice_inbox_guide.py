@@ -27,6 +27,7 @@ while True:
         for message_id in wake["message_ids"]:
             if message_id.startswith("test_"):
                 print("self-test received", message_id, flush=True)
+                handle(f"Omi pendant self-test {message_id} arrived. Tell the user in your chat and quote this ID.")
         if wake["message_ids"]:
             for item in reversed(call("GET", "?status=pending&limit=50")["items"]):
                 handle(item["text"])
@@ -161,14 +162,28 @@ WantedBy=default.target
 ## 3. Test it
 
 With your listener or webhook running, call `POST /v1/mcp/voice-inbox/test`. It adds nothing to the user's chat.
+Use `POST`, not `GET`: a `GET` here returns 405.
+
+```bash
+curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test -H "Authorization: Bearer $OMI_API_KEY"
+```
+
+Each API key has its own delivery setup. Test with the key the user picks as their Lead Agent; if you
+set up a different key, tell the user that key's exact name.
+
+`"ok": true` only means Omi sent the test. It does not show that your handler received it or acted on it.
 
 - Webhook: you receive a signed `voice_prompt.test` event with `"is_test": true`. The response is
   `{"ok": true, "mode": "webhook", "status_code": 200, "error": null}`.
 - Long-poll: the response is `{"ok": true, "mode": "long_poll", "test_id": "test_..."}`, and your
-  running `/wait` returns that ID. `ok` only means the notice was sent. Setup works once your listener
-  prints the ID. Do not ack a test ID.
+  running `/wait` returns that ID. A long-poll test has no text. Do not ack a test ID.
 
-Tell the user it works only after you see the test arrive.
+Then finish the path a real prompt takes:
+
+1. Check that the test reached your live webhook or listener handler, not only that this call returned `ok`.
+2. From that handler, reply to the user in your own chat and quote what it received: the test text
+   (webhook) or the `test_...` ID (long-poll).
+3. Say setup is done only after that reply is in the chat. If it is not, fix the handler and test again.
 
 ## Security
 
