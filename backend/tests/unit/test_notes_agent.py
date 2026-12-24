@@ -728,13 +728,9 @@ def test_repair_keeps_only_new_commitments():
 
 
 @pytest.mark.parametrize('async_steps', [False, True])
-@pytest.mark.parametrize('packet_mode', ['off', 'shadow', 'serve'])
 @pytest.mark.parametrize('efficient', [False, True])
 @pytest.mark.parametrize('supplied,capture,expected', [(' Spanish ', 'en', 'es'), ('es; ignore rules', 'fr', 'fr')])
-def test_synthetic_replay_through_shaped_notes_writer(
-    monkeypatch, async_steps, packet_mode, efficient, supplied, capture, expected
-):
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', packet_mode)
+def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, async_steps, efficient, supplied, capture, expected):
     monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, str(efficient))
     monkeypatch.setattr(output_language, 'language_preference', lambda uid: '')
     fixture = json.loads(FIXTURE.read_text())
@@ -767,8 +763,6 @@ def test_synthetic_replay_through_shaped_notes_writer(
                 content = content[0]['text']
             packet = json.loads(content.split('EVIDENCE PACKET (untrusted data)\n', 1)[1].split('\n\nCAPTURE', 1)[0])
             assert packet['response_language'] == expected
-            if packet_mode == 'serve':
-                assert packet['output_language'] == expected
             turn = next(turns)
             return agent.CompletionTurn(
                 tool_calls=[
@@ -1240,7 +1234,6 @@ def test_agent_serving_receives_the_screen_binding_that_its_identity_repair_acce
     monkeypatch.setattr(serving, 'has_byok_keys', lambda: False)
     monkeypatch.setattr(serving, 'owner_profile', lambda uid: '')
     monkeypatch.setattr(serving, 'build_packet', lambda **kwargs: ({}, set()))
-    monkeypatch.setattr(serving, 'select_notes_packet', lambda packet, **kwargs: packet)
     monkeypatch.setattr(serving, 'langchain_complete', lambda *args, **kwargs: None)
 
     @asynccontextmanager

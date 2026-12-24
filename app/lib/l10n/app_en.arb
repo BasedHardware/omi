@@ -11116,6 +11116,34 @@
     "@deviceOnboardingStatusTurningOff": {
         "description": "Tutorial step 3 status chip while the device is powering off"
     },
+    "deviceRecordingAfterSetup": "After setup, double tap Omi to start recording.",
+    "@deviceRecordingAfterSetup": {
+        "description": "Manual recording summary. The physical button works after leaving the tutorial."
+    },
+    "deviceRecordingAutomatic": "Always on",
+    "@deviceRecordingAutomatic": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingAutomaticHint": "Omi records automatically.",
+    "@deviceRecordingAutomaticHint": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingChoiceFailed": "Couldn’t confirm the recording state. Check your connection and try again.",
+    "@deviceRecordingChoiceFailed": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingChoiceTitle": "When should Omi record?",
+    "@deviceRecordingChoiceTitle": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingOnDemand": "On demand",
+    "@deviceRecordingOnDemand": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingOnDemandHint": "With your phone connected, double tap Omi to start or pause.",
+    "@deviceRecordingOnDemandHint": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
     "deviceOnboardingDoubleTapTitle": "Customize double tap",
     "@deviceOnboardingDoubleTapTitle": {
         "description": "Tutorial step 4 title — configure the device double-tap action"
@@ -22096,5 +22124,74 @@
     "playRestoreUnavailableTitle": "Restore didn’t finish",
     "@playRestoreUnavailableTitle": {
         "description": "Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support."
+    },
+    "leadAgentTitle": "Lead Agent",
+    "@leadAgentTitle": {
+        "description": "Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name."
+    },
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "@leadAgentDescription": {
+        "description": "Under the Lead Agent switch: what turning it on does. {name} is the agent's product name, such as OpenClaw.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "@leadAgentNeedsSetup": {
+        "description": "In a connected agent's sheet, above the Copy Voice Setup Prompt button. {name} is the agent's product name, such as OpenClaw.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "@leadAgentCopySetupPrompt": {
+        "description": "Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case."
+    },
+    "leadAgentStatusListening": "Lead · Listening",
+    "@leadAgentStatusListening": {
+        "description": "Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot."
+    },
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "@leadAgentStatusWebhook": {
+        "description": "Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook."
+    },
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "@leadAgentStatusQueuing": {
+        "description": "Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot."
+    },
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "@leadAgentStatusVoiceReady": {
+        "description": "Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent."
+    },
+    "leadAgentSentTo": "Sent to {name}",
+    "@leadAgentSentTo": {
+        "description": "Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "@leadAgentSentDelivered": {
+        "description": "Small label under a voice message in chat: the AI agent has received it. {name} is the agent's product name. Keep the middle dot.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentSentQueued": "Sent to {name} · Queued",
+    "@leadAgentSentQueued": {
+        "description": "Small label under a voice message in chat: it is waiting until the AI agent comes online. {name} is the agent's product name. Keep the middle dot.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
     }
 }

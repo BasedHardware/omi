@@ -182,8 +182,6 @@ environments:
             value: 'off'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           TRANSLATION_DEMAND_GATE_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_ONOPEN_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_CACHE_TTL: {value: '86400', category: rollout}
@@ -604,8 +602,6 @@ environments:
             value: 'true'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
           LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
           MEMORY_ENABLED:
@@ -1234,8 +1230,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1668,8 +1662,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2096,8 +2088,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2511,8 +2501,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2776,8 +2764,6 @@ environments:
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
@@ -3223,8 +3209,6 @@ environments:
             value: 'off'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           TRANSLATION_DEMAND_GATE_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_ONOPEN_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_CACHE_TTL: {value: '86400', category: rollout}
@@ -3797,8 +3781,6 @@ environments:
             value: 'true'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
           LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
           MEMORY_ENABLED:
@@ -4536,8 +4518,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4730,8 +4710,6 @@ environments:
             MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
-            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
-            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
             OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
@@ -5297,8 +5275,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6050,8 +6026,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6763,8 +6737,6 @@ environments:
               value: 'true'
               category: ops_kill
             CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -7332,8 +7304,6 @@ environments:
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}

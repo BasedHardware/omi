@@ -45,6 +45,7 @@ from database.privacy_check_metrics import (
     PURGE_COMPLETED,
     observe_post_window_pending,
     observe_session_audio_overdue,
+    observe_session_audio_scan_failure,
 )
 from database._client import get_firestore_client
 from database import rpc_deadline
@@ -196,11 +197,17 @@ def due_jobs(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     queue = client.collection(collection)
     field = 'post_window_due_at' if post_window else 'due_at'
-    query = queue.where(filter=firestore.FieldFilter(field, '<=', now or _now())).order_by(field).limit(limit)
-    rows = list(query.stream())
+    session_audio = collection == SESSION_AUDIO_COLLECTION
+    try:
+        query = queue.where(filter=firestore.FieldFilter(field, '<=', now or _now())).order_by(field).limit(limit)
+        rows = list(query.stream())
+    except Exception:
+        if session_audio:
+            observe_session_audio_scan_failure()
+        raise
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
-    if collection == SESSION_AUDIO_COLLECTION:
+    if session_audio:
         observe_session_audio_overdue(queue, now or _now())
     return rows
 

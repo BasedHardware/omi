@@ -175,6 +175,22 @@ async def test_expired_transient_packet_proof_can_retry_identical_audio(world, m
     assert world.store.rows[alias]['record_content_id']
 
 
+async def test_frame_overlap_uses_pcm_then_bounded_recovery(world, monkeypatch):
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
+    proof = AsyncMock(return_value='frame_overlap')
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', proof)
+    monkeypatch.setattr(live_upload, 'time', lambda: 10000)
+    original = world.bad.read_bytes()
+    pending = await world.upload(audio_end_seconds=6401)
+    assert pending.status_code == 503 and pending.wait_reason == 'audio_coverage_unproven'
+    assert pending.retry_coverage and world.redis.writes == 1
+    expired = await world.upload(audio_end_seconds=6400)
+    assert expired.status_code == 409 and not json.loads(expired.body)['retryable']
+    assert world.bad.read_bytes() == original and proof.await_count == world.counts['decode'] == 1
+    assert (await world.upload(world.good, audio_end_seconds=6400)).status_code == 200
+    assert world.counts['decode'] == 2
+
+
 async def test_different_wal_same_filename_and_conversation_can_prove_coverage(world):
     assert (await world.upload()).status_code == 503
     assert (await world.upload(world.good)).status_code == 200

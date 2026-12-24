@@ -58,6 +58,7 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
                 'env': [
                     *({'name': k, 'value': 'v'} for k in sorted(prod_declared['backend'])),
                     {'name': 'OMI_BACKEND_RELEASE_SHA', 'value': 'deadbeef'},
+                    {'name': 'SYNC_STATUS_READ_DEADLINE_SECONDS', 'value': '0'},
                     {'name': 'BATCH_PIPELINE_UID_ALLOWLIST', 'value': 'sensitive-uid-123'},
                 ]
             },
@@ -94,6 +95,7 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
     assert by_service['backend'].allowlisted_live_only == (
         'BATCH_PIPELINE_UID_ALLOWLIST',
         'OMI_BACKEND_RELEASE_SHA',
+        'SYNC_STATUS_READ_DEADLINE_SECONDS',
     )
     assert by_service['backend'].unallowlisted_live_only == ()
     assert by_service['backend-sync'].allowlisted_live_only == (

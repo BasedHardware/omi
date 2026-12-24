@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -20,20 +21,22 @@ const (
 	publicationBatch   = 32
 	publicationWorkers = 4
 	publicationRetry   = 30 * time.Second
-	// A conversation that never landed is looked for at most this far apart.
+	// A session that keeps failing is tried at most this far apart.
 	publicationRetryMax = 15 * time.Minute
+	publicationForget   = time.Hour
 )
 
-// publicationDelay spaces attempts on a missing conversation by how long the
-// session has waited, so the wait roughly doubles. Other failures retry steadily.
-func publicationDelay(err error, waited time.Duration) time.Duration {
+// publicationDelay doubles the wait with each failure in a row. A missing
+// conversation is spaced by how long the session has waited instead, which
+// survives a restart.
+func publicationDelay(err error, waited time.Duration, failures int) time.Duration {
 	if errors.Is(err, session.ErrMissingBinding) {
 		return min(max(waited, publicationRetry), publicationRetryMax)
 	}
-	return publicationRetry
+	return min(rules.Backoff(publicationRetry, failures), publicationRetryMax)
 }
 
-// One publish loop owns the cursors and cooldowns. Losing them can repeat a
+// One publish loop owns the cursors and holds. Losing them can repeat a
 // fenced attempt, never acknowledge a revision or change its eligibility.
 type publicationSchedule struct {
 	cursor   sessionprivacy.PublicationCursor
@@ -100,8 +103,12 @@ func ownerTurns(rows []sessionprivacy.PublicationCandidate, after string) []sess
 
 func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate, now time.Time) []sessionprivacy.PublicationCandidate {
 	var lanes [2][]sessionprivacy.PublicationCandidate
+	var retries []sessionprivacy.PublicationCandidate
 	for _, row := range page {
-		if _, parked := p.parked[row.PublicationTarget]; parked {
+		if hold, held := p.hold(row); held {
+			if !now.Before(hold.until) {
+				retries = append(retries, row)
+			}
 			continue
 		}
 		lane := 1
@@ -113,27 +120,51 @@ func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate,
 	for i := range lanes {
 		lanes[i] = ownerTurns(lanes[i], p.after[i])
 	}
+	retries = p.retryTurns(retries)
+	budget := publicationBatch - len(retries)
 	var selected []sessionprivacy.PublicationCandidate
 	// Alternate to reserve half the shared budget for each class, borrowing
 	// any unused turns. The attempt cap includes retries and initializations.
-	for len(selected) < publicationBatch && len(lanes[0])+len(lanes[1]) > 0 {
+	for len(selected) < budget && len(lanes[0])+len(lanes[1]) > 0 {
 		for i, rows := range lanes {
-			if len(rows) == 0 || len(selected) == publicationBatch {
+			if len(rows) == 0 || len(selected) == budget {
 				continue
 			}
 			row := rows[0]
 			selected = append(selected, row)
 			p.after[i] = row.UID
 			lanes[i] = rows[1:]
-			if p.wait != nil {
-				p.wait.WithLabelValues([2]string{"fresh", "catch_up"}[i]).Observe(max(0, now.Sub(row.Since).Seconds()))
-			}
 		}
 	}
+	selected = append(selected, retries...)
+	p.observeSelected(selected, now)
 	return selected
 }
 
-// Walk past attempts (success or failure), cooldowns and filtered rows.
+// Retries run last, one per worker, longest overdue first. However many
+// sessions keep failing, they add at most one attempt to a pass.
+func (p *recordPublisher) retryTurns(due []sessionprivacy.PublicationCandidate) []sessionprivacy.PublicationCandidate {
+	slices.SortStableFunc(due, func(a, b sessionprivacy.PublicationCandidate) int {
+		return p.parked[a.PublicationTarget].until.Compare(p.parked[b.PublicationTarget].until)
+	})
+	return due[:min(len(due), publicationWorkers)]
+}
+
+func (p *recordPublisher) observeSelected(selected []sessionprivacy.PublicationCandidate, now time.Time) {
+	if p.wait == nil {
+		return
+	}
+	for _, row := range selected {
+		cohort := "catch_up"
+		if row.Fresh {
+			cohort = "fresh"
+		}
+		p.wait.WithLabelValues(cohort).Observe(max(0, now.Sub(row.Since).Seconds()))
+	}
+}
+
+// Walk past attempts (success or failure), held sessions and filtered rows. A
+// held one is offered again on a later sweep, by when it is longer overdue.
 // Carry any eligible overflow to the next pass instead of skipping it on
 // every sweep when the same 32 hot rows come due between passes.
 func (p *recordPublisher) advance(page, selected []sessionprivacy.PublicationCandidate, next sessionprivacy.PublicationCursor) {
@@ -146,8 +177,8 @@ func (p *recordPublisher) advance(page, selected []sessionprivacy.PublicationCan
 		if !row.Walk {
 			continue
 		}
-		_, parked := p.parked[row.PublicationTarget]
-		if !offered[row.PublicationTarget] && !parked {
+		_, held := p.hold(row)
+		if !offered[row.PublicationTarget] && !held {
 			next.PublicationTarget = last
 			break
 		}
@@ -182,18 +213,21 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 	}
 	var passErr error
 	for i, result := range results {
-		target := targets[i].PublicationTarget
 		switch {
+		case errors.Is(result, queue.ErrDeferred):
+			// Another replica is publishing it. That says nothing about the session.
+			continue
 		case errors.Is(result, batchconv.ErrRecordRollover):
-			s.records.park(target, time.Now())
+			s.records.park(targets[i], time.Now())
 			s.observeHandoff()
 		case errors.Is(result, queue.ErrErased), errors.Is(result, session.ErrAbsent):
-			continue
+			delete(s.records.parked, targets[i].PublicationTarget)
 		default:
 			s.observeStep("publish", result)
-			if result != nil {
-				failed := time.Now()
-				s.records.deferUntil(target, failed.Add(publicationDelay(result, failed.Sub(targets[i].Since))))
+			if result == nil {
+				delete(s.records.parked, targets[i].PublicationTarget)
+			} else {
+				s.records.failed(targets[i], result, time.Now())
 				if s.records.retries != nil {
 					s.records.retries.Inc()
 					s.records.failures.WithLabelValues(sessionFailureCause(result)).Inc()
@@ -211,12 +245,13 @@ func (s *sessionRuntime) publishOne(ctx context.Context, target sessionprivacy.P
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer cancel()
 	return s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-		return scope.Subject(work, "session.publish", target.ID, func() error {
-			refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
-			if err != nil || refused {
-				return err
-			}
-			return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
-		})
+		if err := scope.TrySubject(work, "session.publish", target.ID); err != nil {
+			return err
+		}
+		refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
+		if err != nil || refused {
+			return err
+		}
+		return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
 	})
 }

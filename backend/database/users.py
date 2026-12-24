@@ -15,7 +15,9 @@ from utils.speakers.person_pool import (
     retract_profile,
     remove_sample,
     PersonVoiceQualityError,
+    SPEAKER_EMBEDDING_MODEL,
     shadow_profile,
+    voiceprint_fields,
 )
 from config.firestore_read_levers import lever_enabled
 import uuid
@@ -36,7 +38,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan, stripe_checkout
+from database import go_paid_release, guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -339,11 +341,26 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     return account_cloud_sync_setting(user_data) is True
 
 
-def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):
+def set_user_private_cloud_sync_enabled(
+    uid: str,
+    value: bool,
+    *,
+    operation_id: str | None = None,
+    request_deadline: float | None = None,
+    trace_id: str = '-',
+):
     """Enable or disable private cloud sync for a user."""
-    client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
+    # Let update_privacy pin and time the HTTP write on the scrub worker's data plane.
+    client = None
+    if request_deadline is None:
+        client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
     auto_enroll_db.update_privacy(
-        uid, {'private_cloud_sync_enabled': value}, firestore_client=client, operation_id=operation_id
+        uid,
+        {'private_cloud_sync_enabled': value},
+        firestore_client=client,
+        operation_id=operation_id,
+        request_deadline=request_deadline,
+        trace_id=trace_id,
     )
 
 
@@ -1480,7 +1497,7 @@ def replace_person_speech_profile(
         'speech_samples': [sample_path],
         'speech_sample_transcripts': [transcript],
         'speech_samples_version': 3,
-        'speaker_embedding': embedding,
+        **voiceprint_fields(embedding),
         'speech_sample_source': speech_sample_source(conversation_id, segment_ids, expected_receipt_generation),
         **voice_learning_fields('learned', 'stored', speech_seconds),
     }
@@ -1576,6 +1593,7 @@ def set_user_speaker_embedding(uid: str, embedding: list) -> bool:
     user_ref.update(
         {
             'speaker_embedding': embedding,
+            'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL,
             'speaker_embedding_updated_at': datetime.now(timezone.utc),
         }
     )
@@ -1598,7 +1616,7 @@ def set_person_speaker_embedding(uid: str, person_id: str, embedding: list, *, e
     ref = user_ref.collection('people').document(person_id)
     return (
         _replace_speech_profile_transaction(
-            db.transaction(), ref, expected_updated_at, {'speaker_embedding': embedding}, user_ref=user_ref
+            db.transaction(), ref, expected_updated_at, voiceprint_fields(embedding), user_ref=user_ref
         )
         is not None
     )
@@ -1663,7 +1681,7 @@ def update_person_speech_samples_after_migration(
 
     # Set or clear speaker embedding
     if speaker_embedding is not None:
-        update_data['speaker_embedding'] = speaker_embedding
+        update_data.update(voiceprint_fields(speaker_embedding))
     else:
         update_data['speaker_embedding'] = firestore.DELETE_FIELD
 
@@ -2169,12 +2187,11 @@ def update_user_subscription(
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
-    subscription_data_to_store.pop('features', None)
-    subscription_data_to_store.pop('limits', None)
+    for field in ('features', 'limits', '_first_week_trialing'):
+        subscription_data_to_store.pop(field, None)
     payment_status = subscription_data_to_store.pop('_first_week_payment_status', None)
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
-    subscription_data_to_store.pop('_first_week_trialing', None)
     feature_enabled = first_week_enabled()
     paid_since_input = {
         **subscription_data_to_store,
@@ -2216,7 +2233,7 @@ def update_user_subscription(
     guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None and checkout_token is None:
+        if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
@@ -2257,6 +2274,7 @@ def update_user_subscription(
                     stored_user_pending_paid_start=stored_pending,
                 )
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            go_paid_release.owe_if_plan_changed(transaction, client, uid, stored, subscription_data_to_store)
             transaction.update(
                 user_ref,
                 {

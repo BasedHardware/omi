@@ -9360,6 +9360,29 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'बंद होत आहे…';
 
   @override
+  String get deviceRecordingAfterSetup => 'सेटअपनंतर रेकॉर्डिंग सुरू करण्यासाठी Omi बटण दोनदा दाबा.';
+
+  @override
+  String get deviceRecordingAutomatic => 'नेहमी सुरू';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi आपोआप रेकॉर्ड करते.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'रेकॉर्डिंगच्या स्थितीची खात्री करता आली नाही. कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi ने कधी रेकॉर्ड करावे?';
+
+  @override
+  String get deviceRecordingOnDemand => 'गरजेनुसार';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'फोन जोडलेला असताना रेकॉर्डिंग सुरू करण्यासाठी किंवा विराम देण्यासाठी Omi चे बटण दोनदा दाबा.';
+
+  @override
   String get deviceOnboardingDoubleTapTitle => 'डबल टॅप सानुकूल करा';
 
   @override
@@ -17752,4 +17775,47 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
+
+  @override
+  String get leadAgentTitle => 'मुख्य एजंट';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'तुमच्या पेंडेंटवर टॅप करा आणि बोला. तुम्ही जे म्हणाल ते $name ला मिळते आणि त्याच्या स्वतःच्या चॅटमध्ये त्याचे उत्तर येते.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name कडे व्हॉइस अजून सेटअप झालेली नाही. हा प्रॉम्प्ट कॉपी करून $name कडे पेस्ट करा. त्याआधी तुम्ही जे म्हणाल ते रांगेत राहील.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'व्हॉइस सेटअप प्रॉम्प्ट कॉपी करा';
+
+  @override
+  String get leadAgentStatusListening => 'मुख्य · ऐकत आहे';
+
+  @override
+  String get leadAgentStatusWebhook => 'मुख्य · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'मुख्य · ऑफलाइन रांगेत';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'व्हॉइस तयार आहे';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'पाठवले: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'पाठवले: $name · डिलिव्हर झाले';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'पाठवले: $name · रांगेत';
+  }
 }
