@@ -157,13 +157,17 @@ def _track_listed_hide(
     """Give a hide that is already listed a deadline when its receipt is missing. Never adds a hide."""
     if not any(_same_visible_version(item, version) for item in hidden):
         return
-    if any(
-        entry.get('platform') == platform
-        and entry.get('version_code') == version_code
-        and _same_visible_version(entry.get('version'), version)
-        for entry in entries
-    ):
-        return
+    for entry in entries:
+        if entry.get('platform') != platform or entry.get('state') not in ('active', 'expired'):
+            continue
+        if platform == 'ios' and entry.get('version') == version:
+            return
+        if (
+            platform == 'android'
+            and entry.get('version_code') == version_code
+            and _same_visible_version(entry.get('version'), version)
+        ):
+            return
     entries.append(_new_record(platform, version, version_code, now, 'reconciliation'))
 
 
@@ -220,7 +224,17 @@ def expire_config_entries(config: dict[str, Any], *, now: datetime) -> tuple[dic
         deadline = _parse_time(entry.get('expires_at'))
         if deadline is not None and deadline > now:
             continue
-        _remove_review_hidden(hidden, entry)
+        # An unexpired record of the same version, such as a replacement build, still covers the hide.
+        version = entry.get('version')
+        if not isinstance(version, str) or not any(
+            other is not entry
+            and other.get('platform') == entry.get('platform')
+            and other.get('state') == 'active'
+            and (_parse_time(other.get('expires_at')) or now) > now
+            and _same_visible_version(other.get('version'), version)
+            for other in entries
+        ):
+            _remove_review_hidden(hidden, entry)
         entry['state'] = 'expired'
         expired += 1
     if not expired:

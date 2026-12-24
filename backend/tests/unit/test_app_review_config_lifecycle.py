@@ -201,6 +201,39 @@ def test_listed_hide_without_a_receipt_still_clears_when_its_android_build_compl
     assert clears == 1
 
 
+@pytest.mark.parametrize('state', ['expired', 'unknown'])
+def test_other_records_do_not_stop_a_listed_ios_hide_from_expiring(state):
+    version = '2.1.0+22' if state == 'expired' else '2.1.0'
+    other = {**active_entry('ios', version), 'state': state}
+    config = {'hidden_versions': ['2.1.0'], 'review_submission_entries': [other]}
+
+    tracked, _ = lifecycle.reconcile_ios_config(config, version_states={'2.1.0': 'IN_REVIEW'}, now=NOW)
+    expired, count = lifecycle.expire_config_entries(tracked, now=NOW + timedelta(days=14))
+
+    assert tracked['hidden_versions'] == ['2.1.0']
+    assert expired['hidden_versions'] == []
+    assert count == 1
+
+
+def test_expired_old_android_build_keeps_the_hide_of_an_unexpired_replacement():
+    replacement = active_entry('android', '3.0.0', code='413', expiry=NOW + timedelta(days=5))
+    config = {
+        'hidden_versions': ['3.0.0'],
+        'review_submission_entries': [active_entry('android', '3.0.0', code='412', expiry=NOW), replacement],
+    }
+
+    swept, count = lifecycle.expire_config_entries(config, now=NOW)
+    swept, clears = lifecycle.reconcile_android_config(
+        swept, production_codes={'412'}, pending_versions_by_code={'413': '3.0.0'}, now=NOW
+    )
+    later, _ = lifecycle.expire_config_entries(swept, now=NOW + timedelta(days=5))
+
+    assert (count, clears) == (1, 0)
+    assert swept['hidden_versions'] == ['3.0.0']
+    assert swept['review_submission_entries'] == [replacement]
+    assert later['hidden_versions'] == []
+
+
 def test_listed_hide_without_a_receipt_still_expires_during_ios_review():
     config = {'hidden_versions': ['2.1.0', 'legacy']}
 

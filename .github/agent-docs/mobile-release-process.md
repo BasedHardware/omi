@@ -755,11 +755,10 @@ further human console press (previously: manual developer release on iOS and
 a Play production draft). The Play Publishing overview → Send for review
 press required 2026-10-26 → 10-27, 2026-10-28 → 11-21 and again since 2026-11-21 is part of
 Play's held-changes mode (see "Store and distribution behavior"). The app-review
-lease begins when the successful held submission is recorded, or when the
-sweep first observes its non-completed production release if the receipt is
-missing. It does not begin when an operator later presses Send for review;
-time spent waiting in Publishing overview therefore uses part of the 14-day
-protection window. A held production draft also blocks the rollout brake's
+record's 14-day deadline begins when the held submission is recorded, not when
+an operator later presses Send for review. The record hides nothing. For a
+version that is already in `hidden_versions` and has no record, the deadline
+begins when the sweep first sees its non-completed production release. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
 

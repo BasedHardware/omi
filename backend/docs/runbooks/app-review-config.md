@@ -6,12 +6,17 @@ customers. Do not hide a build by hand because it is in review.
 
 Successful manual promotion and daily-train submissions still emit receipts. A
 receipt records the submission with a 14-day deadline and leaves `hidden_versions`
-unchanged. The sweep never adds a hide either. It drops a listed hide and its record
-once the version is live or terminal. Past the deadline it drops the hide and keeps
-the record as expired. A listed hide without a record gets one, with a fresh
-deadline, when the sweep sees that version in review.
+unchanged. The sweep never adds a hide either. It only clears hides that are already
+listed:
 
-For Android, only a production release with `status == "completed"` counts as live.
+- iOS: when App Store Connect reports the version live, approved or rejected.
+- Android: when a recorded version code is in a production release with
+  `status == "completed"`. A completed code without a record clears nothing.
+- Both: past the 14-day deadline. The record stays as `expired`. The hide stays while
+  another unexpired record covers the same version.
+
+A listed hide without a record gets one, with a fresh deadline, when the sweep sees
+that iOS version in review or that Android release not yet completed.
 
 ## Submission freeze before activation
 
@@ -23,7 +28,7 @@ Codemagic receipt path are only partially active.
 If a submission already happened, stop further submissions and inspect its
 production status and version code. Before the first tick, snapshot both
 `app_review_config/ios` and `app_review_config/android`. A held, non-completed
-Android release keeps its record and stays visible.
+Android release keeps its record. It is visible unless someone already listed it.
 
 ## Pre-merge Codemagic prerequisite
 
