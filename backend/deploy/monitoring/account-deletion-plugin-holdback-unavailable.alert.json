@@ -1,0 +1,58 @@
+{
+  "displayName": "Account deletion plugin holdback store or marker unavailable",
+  "enabled": true,
+  "combiner": "OR",
+  "notificationChannels": [],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Account deletion failed closed because the global `account_deletion_plugin_holdbacks` store was missing, unreadable, or failed count/checksum validation (during a wipe or the <1h periodic health check), OR because an account deletion ran with a missing `account_deletions/{uid}` marker (`reason=marker_missing`). `event=account_deletion_plugin_holdback_unavailable` logs carry `reason`, `source` (`wipe` or `monitor`), a truncated owner hash, and `error_type` (never raw account or app IDs). Bind the production notification channel (`projects/based-hardware/notificationChannels/6614218113203862081`, matching `account-deletion-overdue` and `account-deletion-recheck-failed`) and verify with a test event before relying on <1h alerting. This declaration does not create resources."
+  },
+  "conditions": [
+    {
+      "displayName": "Plugin holdback unavailable (Cloud Run)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/account_deletion_plugin_holdback_unavailable\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.reason",
+              "metric.label.source"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "displayName": "Plugin holdback unavailable (GKE)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/account_deletion_plugin_holdback_unavailable\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.reason",
+              "metric.label.source"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ]
+}

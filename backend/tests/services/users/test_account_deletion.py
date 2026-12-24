@@ -123,7 +123,10 @@ def _default_to_no_legal_hold(monkeypatch):
     monkeypatch.setattr(account_deletion, 'finish_destructive_operation', MagicMock())
     monkeypatch.setattr(account_deletion, 'PluginHoldbackReadError', _PluginHoldbackReadError)
     monkeypatch.setattr(account_deletion, 'PluginHoldbackMarkerMissingError', _PluginHoldbackMarkerMissingError)
-    monkeypatch.setattr(account_deletion, 'read_preserved_plugin_app_ids', MagicMock(return_value=frozenset()))
+    monkeypatch.setattr(
+        account_deletion, 'resolve_preserved_plugin_app_ids_for_account', MagicMock(return_value=frozenset())
+    )
+    monkeypatch.setattr(account_deletion, 'log_plugin_holdback_unavailable', MagicMock())
     # A previously collected test may have imported the real users module
     # before this suite installs its stub finder. Never let a default worker
     # path perform a real Firestore subscription read; billing-specific tests
