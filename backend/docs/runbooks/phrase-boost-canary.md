@@ -1,10 +1,40 @@
 # Batch Parakeet one-replica qualification
 
+**Offline only.** The CLI refuses execution until a separately reviewed
+private reader is installed. No pod proxy or cached-query fallback exists.
+The commands below describe the eventual Release procedure.
+
 Release owns any writes. This procedure requires a separate Release decision,
 batch halt clearance, independent review and batch custody acknowledgment.
 The merged defaults leave the experiment disabled. Never open the owner rule
 against the existing all-true primary. Do not collect transcripts, owners,
 phrases or raw manifests for the report.
+
+## Private reader prerequisites
+
+The reader has no listener or credential loader. A future adapter must authenticate
+the phase-specific client and pod UID, obtain the grant and independent current
+inventory from the authority, and recheck revocation before releasing results.
+Never accept identity, approval or inventory from request parameters. Provision a
+single durable authority ledger per approved run. Reopening it must preserve
+consumed IDs, the qualification claim and incarnation pins across reader restarts.
+Do not provision a replacement ledger on failure. Require isolated system units,
+a verified private route and separate rollback authorization before arming.
+A shared user service cannot establish that isolation.
+
+A qualification grant selects one designated primary once. Watch grants end by
+the original four-hour deadline. Bind trial and restarted rollback observations
+to distinct pod UIDs. Keep rollback permission independent through drain and the
+fresh flag-off evidence check. Authorize cleanup separately after the full hold.
+An uncertain read must stop the gate. If restart evidence fails, the controller
+parks the worker and retains the reservation for Release recovery.
+
+Only a fresh local `GET 127.0.0.1:8080/metrics` can supply the two pump clocks.
+Their maximum age including request time must stay below 60 seconds. Reject a
+round trip reaching five seconds. Only aggregate gate counters may leave the pod.
+Budget the runtime percentage collector's possible flag-store reads before any
+real scrape. Verify the read-only primary, all watch participants, fresh restart
+and cleanup paths on the reviewed revision before enabling live execution.
 
 ## Before the slot exchange
 
@@ -12,8 +42,8 @@ Work from `backend/` on the reviewed revision. Serialize with the production
 GPU deploy lock. Freeze other primary, adapter, image, configuration and T4
 changes through drain and restoration. Use the approved production flag writer
 environment (both OMI_FLAGS_FIRESTORE_PROJECT and OMI_FLAGS_FIRESTORE_DATABASE),
-Monitoring reader and GKE operator context. Verify access to the pod metrics
-proxy, flag deactivation and rollout operations before starting.
+Monitoring reader and GKE operator context. Verify access to the private metrics
+reader, flag deactivation and rollout operations before starting.
 
 1. Confirm the owner rule is absent or inactive. Confirm the new integration
    vocabulary read counter on every traffic revision and the worker counters
