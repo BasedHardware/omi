@@ -3262,7 +3262,9 @@ def test_developer_delete_purges_primary_audio_and_respects_legal_hold_on_emulat
 
     app = FastAPI()
     app.include_router(dev_routes.router)
-    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+    app.dependency_overrides[dev_routes.get_auth_for_conversation_delete] = lambda: dev_routes.ApiKeyAuth(
+        uid=plane.uid, scopes=['conversations:write']
+    )
 
     with TestClient(app) as client:
         resp = client.delete(f'/v1/dev/user/conversations/{target_id}')
@@ -3368,7 +3370,9 @@ def test_developer_delete_arms_deferred_batch_purge_job_on_emulator(monkeypatch,
 
     app = FastAPI()
     app.include_router(dev_routes.router)
-    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+    app.dependency_overrides[dev_routes.get_auth_for_conversation_delete] = lambda: dev_routes.ApiKeyAuth(
+        uid=plane.uid, scopes=['conversations:write']
+    )
 
     with TestClient(app) as client:
         resp = client.delete(f'/v1/dev/user/conversations/{target_id}')
