@@ -220,7 +220,32 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
       final word = TextSelection(baseOffset: title.indexOf('transcribing'), extentOffset: title.length);
       expect(paragraph.getBoxesForSelection(word), hasLength(1));
+      final cardRect = tester.getRect(find.descendant(of: _row, matching: find.byType(Material)).first);
+      final titleRect = tester.getRect(find.text(title));
+      expect(titleRect.left - cardRect.left, 14.0, reason: 'hiding the tile leaves symmetric 14pt left padding');
+      expect(titleRect.top - cardRect.top, 14.0);
       expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the on-phone notice hides the tile and keeps Transcribing whole at AX5', (tester) async {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 53 / 17;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pinPhone();
+      await _pump(tester, _response());
+      const title = 'Transcribing on this phone';
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+      expect(paragraph.didExceedMaxLines, isFalse);
+      const word = TextSelection(baseOffset: 0, extentOffset: 'Transcribing'.length);
+      expect(paragraph.getBoxesForSelection(word), hasLength(1));
+      final cardRect = tester.getRect(find.descendant(of: _row, matching: find.byType(Material)).first);
+      final titleRect = tester.getRect(find.text(title));
+      expect(titleRect.left - cardRect.left, 14.0);
+      expect(find.byIcon(Icons.phone_iphone_rounded), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

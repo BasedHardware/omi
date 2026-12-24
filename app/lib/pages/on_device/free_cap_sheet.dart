@@ -8,6 +8,8 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/pages/settings/transcription/cloud_balance.dart';
+import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
@@ -42,22 +44,28 @@ Future<FreeCapChoice?> showFreeCapSheet(
     title: context.l10n.planChoiceRowTitle,
     padding: EdgeInsets.zero,
     builder: (sheetContext) {
-      FreeCapSheet sheet() => FreeCapSheet(
-            offer: usage == null
-                ? null
-                : freeCapUpgradeOffer(
-                    usage,
-                    superwallPlatformSupported: superwallPlatformSupported,
-                    readSuperwallCached: readSuperwallCached,
-                    settledIdentity: settledIdentity,
-                  ),
-            loading: usage != null && freeCapPricesLoading(usage),
-            onChoice: (choice) {
-              if (popped || ModalRoute.of(sheetContext)?.isCurrent != true) return;
-              popped = true;
-              Navigator.of(sheetContext).pop(choice);
-            },
-          );
+      FreeCapSheet sheet() {
+        final resolvedBody = _freeCapBodyCopy(sheetContext, subscription: subscription, usage: usage);
+        return FreeCapSheet(
+          offer: usage == null
+              ? null
+              : freeCapUpgradeOffer(
+                  usage,
+                  superwallPlatformSupported: superwallPlatformSupported,
+                  readSuperwallCached: readSuperwallCached,
+                  settledIdentity: settledIdentity,
+                ),
+          loading: usage != null && freeCapPricesLoading(usage),
+          body: resolvedBody,
+          omitBody: resolvedBody == null,
+          onChoice: (choice) {
+            if (popped || ModalRoute.of(sheetContext)?.isCurrent != true) return;
+            popped = true;
+            Navigator.of(sheetContext).pop(choice);
+          },
+        );
+      }
+
       return AllowanceBlockObservation(
         subscription: subscription,
         source: AllowanceBlockShownSource.freeCap,
@@ -143,13 +151,43 @@ void loadFreeCapPrices(UsageProvider usage) {
   }
 }
 
+String? _freeCapBodyCopy(
+  BuildContext context, {
+  UserSubscriptionResponse? subscription,
+  UsageProvider? usage,
+}) {
+  final l10n = context.l10n;
+  final sub = usage?.subscription ?? subscription;
+  final issue = sub?.paymentIssue;
+  if (issue != null && issue.isTrialChargeDeclined) {
+    if (usage?.buysThroughPlay == true) {
+      return l10n.playStripePlanPaused(planDisplayName(issue.plan, sub!.availablePlans, l10n));
+    }
+    return l10n.trialChargeDeclinedMessage;
+  }
+  final allowance = sub?.transcriptionAllowance;
+  if (allowance != null && allowance.isManaged && allowance.reason == 'support_credit') {
+    return cloudBalanceOutsidePlan(context, sub!);
+  }
+  return l10n.freeCapBody;
+}
+
 class FreeCapSheet extends StatefulWidget {
-  const FreeCapSheet({super.key, required this.onChoice, this.offer, this.loading = false});
+  const FreeCapSheet({
+    super.key,
+    required this.onChoice,
+    this.offer,
+    this.loading = false,
+    this.body,
+    this.omitBody = false,
+  });
 
   /// What Upgrade opens, from [freeCapUpgradeOffer]. Null: no line, except one held empty while
   /// [loading] so nothing moves when the price arrives.
   final FreeCapOffer? offer;
   final bool loading;
+  final String? body;
+  final bool omitBody;
   final ValueChanged<FreeCapChoice> onChoice;
 
   @override
@@ -187,8 +225,11 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final offer = widget.offer;
-    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
-    final body = Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4));
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
+    final bodyText = widget.omitBody ? null : (widget.body ?? l10n.freeCapBody);
+    final body = bodyText == null
+        ? null
+        : Text(bodyText, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4));
     final benefits = [
       for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
         Padding(
@@ -212,7 +253,14 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!largeText) ...[body, const SizedBox(height: OmiSpacing.lg)],
+                if (!largeText) ...[
+                  if (body != null) ...[
+                    body,
+                    const SizedBox(height: OmiSpacing.lg),
+                  ] else
+                    const SizedBox(height: OmiSpacing.sm),
+                ] else
+                  const SizedBox(height: OmiSpacing.md),
                 Column(
                   key: const Key('free_cap_pro'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -244,9 +292,12 @@ class _FreeCapSheetState extends State<FreeCapSheet> {
                       ),
                     ],
                     if (largeText) ...[
-                      const SizedBox(height: OmiSpacing.md),
-                      body,
-                      const SizedBox(height: OmiSpacing.sm),
+                      if (body != null) ...[
+                        const SizedBox(height: OmiSpacing.md),
+                        body,
+                        const SizedBox(height: OmiSpacing.sm),
+                      ] else
+                        const SizedBox(height: OmiSpacing.md),
                       ...benefits,
                     ],
                   ],

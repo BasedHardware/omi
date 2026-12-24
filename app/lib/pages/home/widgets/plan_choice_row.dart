@@ -130,11 +130,11 @@ class _PlanChoiceRowState extends State<PlanChoiceRow> {
     final onPhone = widget.choice.kind == PlanChoiceKind.onPhone;
     final title = onPhone ? l10n.transcribingOnThisPhone : l10n.planChoiceRowTitle;
     final subtitle = onPhone ? l10n.freeCapPhoneSubtitle : l10n.planChoiceRowSubtitle;
-    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
     return HomeRowShell(
       key: const ValueKey('plan_choice_row'),
-      tile: largeText && !onPhone
-          ? const SizedBox.shrink()
+      tile: largeText
+          ? null
           : HomeRowTile(
               child: Icon(
                 onPhone ? Icons.phone_iphone_rounded : Icons.timelapse_rounded,
