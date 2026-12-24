@@ -14,14 +14,13 @@ import pytest
 
 from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import EnginePin
-from utils.batch_pipeline import go_session, go_session_intake, go_session_repeats
+from utils.batch_pipeline import go_session, go_session_intake, go_session_repeats, recovery_disposition
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.pcm_overlap import pcm
 
 OWNER = 'synthetic-owner'
 CONTENT = 'c' * 64
-SPEECH_SECONDS = go_session_repeats.speech_seconds
 NOW = 1_790_000_000.0  # A past capture time: trusted by the clock checks.
 
 
@@ -39,6 +38,9 @@ class Held:
     def __init__(self):
         self.chunks, self.audio, self.rows, self.requests = [], {}, {}, []
         self.receipt = None
+        self.down: tuple[int, ...] = ()  # Lookups that fail, by position.
+        self.staged_here = True
+        self.speech = 60.0  # The sounds here are noise, so tests say how much speech a leftover has.
         self.fail_read = None
 
     def add(self, name, start, data, *, conversation=''):
@@ -60,6 +62,8 @@ class Held:
 
     def listed(self, uid, request):
         self.requests.append(request)
+        if len(self.requests) - 1 in self.down:
+            raise go_session.GoAdmissionUnavailable('down')
         if self.receipt is not None:
             return [], self.receipt
         return [
@@ -73,6 +77,9 @@ class Held:
         names = ('key', 'capture_start', 'capture_end', 'complete')
         self.receipt = {'committed': committed, 'chunks': [dict(zip(names, piece)) for piece in pieces]}
 
+    def inspect(self, item, wav):
+        return None, None, [{'start': 0.0, 'end': self.speech}] if self.speech else []
+
     def fetch(self, artifacts, item):
         if self.fail_read is not None:
             raise self.fail_read
@@ -84,8 +91,8 @@ def held(monkeypatch):
     state = Held()
     monkeypatch.setattr(go_session, 'repeats', state.listed)
     monkeypatch.setattr(go_session_repeats, 'fetch_session_audio', state.fetch)
-    monkeypatch.setattr(go_session_repeats, 'is_session_item', lambda artifacts, item: True)
-    monkeypatch.setattr(go_session_repeats, 'speech_seconds', lambda unit: 60.0)  # The sounds here are noise.
+    monkeypatch.setattr(go_session_repeats, 'is_session_item', lambda artifacts, item: state.staged_here)
+    monkeypatch.setattr(recovery_disposition, 'inspect_audio', state.inspect)
     return state
 
 
@@ -194,17 +201,13 @@ def test_storage_read_failure_keeps_the_audio(held, failure):
     assert unsure_seconds() - before == (0 if isinstance(failure, NotFound) else 3)
 
 
-def test_lookup_failure_and_foreign_objects_keep_the_audio(held, monkeypatch):
+def test_lookup_failure_and_foreign_objects_keep_the_audio(held):
     b = samples(3, 2)
     held.add('A+B', NOW - 600, samples(2, 1) + b)
     unit = audio_unit(NOW - 598, b)
-    monkeypatch.setattr(go_session_repeats, 'is_session_item', lambda artifacts, item: False)
+    held.staged_here = False
     assert repeats(held).trim(unit) == [unit]
-
-    def unavailable(uid, request):
-        raise go_session.GoAdmissionUnavailable('down')
-
-    monkeypatch.setattr(go_session, 'repeats', unavailable)
+    held.staged_here, held.down = True, (1,)
     assert repeats(held).trim(unit) == [unit]
 
 
@@ -241,15 +244,13 @@ def test_repeats_reply_is_validated(monkeypatch):
 
 class Workerd:
     def __init__(self, held):
-        self.held, self.posts, self.refuse, self.lookup_down = held, [], False, False
+        self.held, self.posts, self.refuse, self.receipt = held, [], False, None
 
     def __call__(self, method, path, uid, body=b'', **kwargs):
         if path == '/internal/batch/session-receipt':
             request = json.loads(body)
-            return {'version': 1, **request, 'receipt': None}
+            return {'version': 1, **request, 'receipt': self.receipt}
         if path == go_session.REPEATS_PATH:
-            if self.lookup_down:
-                raise go_session.GoAdmissionUnavailable('down')
             chunks, receipt = self.held.listed(uid, json.loads(body))
             return {'version': 1, 'chunks': chunks, 'receipt': receipt}
         assert path == go_session.ADMISSION_PATH
@@ -367,22 +368,14 @@ def test_kill_switch_off_and_other_platforms_send_everything(edge, monkeypatch):
     assert all('covered_keys' not in wire and wire['captures'] == [NOW - 598] for wire in edge.workerd.posts)
 
 
-def test_exact_retry_of_a_trimmed_upload_returns_its_first_receipt(edge, monkeypatch):
+def test_exact_retry_of_a_trimmed_upload_returns_its_first_receipt(edge):
     b = samples(3, 2)
     whole = edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
     edge.units.append(audio_unit(NOW - 598, b))
     first = json.loads(edge.admit().body)
-    receipt = {**first, 'job_id': first['job_id']}
-    lookup = edge.workerd.__call__
-
-    def committed(method, path, uid, body=b'', **kwargs):
-        if path == '/internal/batch/session-receipt':
-            return {'version': 1, **json.loads(body), 'receipt': receipt}
-        return lookup(method, path, uid, body, **kwargs)
-
-    monkeypatch.setattr(go_session, '_call', committed)
+    edge.workerd.receipt = first
     requests = len(edge.held.requests)
-    assert json.loads(edge.admit().body) == receipt
+    assert json.loads(edge.admit().body) == first
     assert len(edge.held.requests) == requests and len(edge.workerd.posts) == 1
     assert first['job_id'] == go_session.upload_handle([whole])
 
@@ -448,22 +441,14 @@ def test_unit_with_a_guessed_clock_still_asks_for_the_receipt(held):
 
 
 @pytest.mark.parametrize('failing', [0, 1])
-def test_after_a_failed_lookup_the_rest_goes_whole_without_asking_again(held, monkeypatch, failing):
+def test_after_a_failed_lookup_the_rest_goes_whole_without_asking_again(held, failing):
     b = samples(3, 2)
     held.add('A+B', NOW - 600, samples(2, 1) + b)
+    held.down = (failing,)
     units = [audio_unit(NOW - 900 + 10 * i, samples(1, 7 + i)) for i in range(2)] + [audio_unit(NOW - 598, b)]
-    calls = []
-
-    def flaky(uid, request):
-        calls.append(request)
-        if len(calls) == failing + 1:
-            raise go_session.GoAdmissionUnavailable('down')
-        return held.listed(uid, request)
-
-    monkeypatch.setattr(go_session, 'repeats', flaky)
     plan = repeats(held)
     assert list(plan.prepare(iter(units))) == units and not plan.covered
-    assert len(calls) == failing + 1
+    assert len(held.requests) == failing + 1
 
 
 def test_resend_decodes_the_upload_again_and_leaves_no_file(edge):
@@ -509,17 +494,10 @@ def test_retry_with_an_early_clock_keeps_its_first_time(held):
 
 
 @pytest.mark.parametrize('speech, whole', [(0.0, False), (0.5, True), (1.99, True), (2.0, False)])
-def test_leftover_with_too_little_speech_keeps_the_unit_whole(edge, monkeypatch, speech, whole):
+def test_leftover_with_too_little_speech_keeps_the_unit_whole(edge, speech, whole):
     # By itself a vendor route (under 2 s) or a GPU recovery (under 1 s) would drop it as silent.
-    from utils.batch_pipeline import recovery_disposition
-
     b, c = samples(5, 2), samples(3, 3)
-    monkeypatch.setattr(go_session_repeats, 'speech_seconds', SPEECH_SECONDS)
-    monkeypatch.setattr(
-        recovery_disposition,
-        'inspect_audio',
-        lambda item, wav: (None, None, [{'start': 0.0, 'end': speech}] if speech else []),
-    )
+    edge.held.speech = speech
     edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
     edge.units.append(audio_unit(NOW - 598, b + c))
     before = counted('short')
@@ -529,8 +507,19 @@ def test_leftover_with_too_little_speech_keeps_the_unit_whole(edge, monkeypatch,
     assert counted('short') - before == (8 if whole else 0)
 
 
-def test_too_many_covered_chunks_send_the_upload_whole(edge, monkeypatch):
-    monkeypatch.setattr(go_session, 'MAX_UPLOAD_CHUNKS', 3)
+@pytest.fixture
+def limits(monkeypatch):
+    """Shrink the upload limits so that small audio reaches them."""
+
+    def shrink(**values):
+        for name, value in values.items():
+            monkeypatch.setattr(go_session, name, value)
+
+    return shrink
+
+
+def test_too_many_covered_chunks_send_the_upload_whole(edge, limits):
+    limits(MAX_UPLOAD_CHUNKS=3)
     for i in range(4):  # Four held chunks inside two units: four covered keys, one more than an upload may name.
         edge.held.add(f'held-{i}', NOW - 600 + i, samples(1, 50 + i))
     pairs = [samples(1, 50) + samples(1, 51), samples(1, 52) + samples(1, 53)]
@@ -540,8 +529,8 @@ def test_too_many_covered_chunks_send_the_upload_whole(edge, monkeypatch):
     assert 'covered_keys' not in wire and wire['captures'] == [NOW - 600, NOW - 598]
 
 
-def test_too_many_new_pieces_send_the_upload_whole(edge, monkeypatch):
-    monkeypatch.setattr(go_session, 'MAX_UPLOAD_CHUNKS', 1)
+def test_too_many_new_pieces_send_the_upload_whole(edge, limits):
+    limits(MAX_UPLOAD_CHUNKS=1)
     middle = samples(1, 2)
     edge.held.add('middle', NOW - 597, middle)
     unit = audio_unit(NOW - 598, samples(1, 1) + middle + samples(1, 3))  # Two new pieces around the held one.
@@ -551,22 +540,21 @@ def test_too_many_new_pieces_send_the_upload_whole(edge, monkeypatch):
     assert 'covered_keys' not in wire and wire['captures'] == [NOW - 598]
 
 
-def test_trimmed_upload_that_needs_two_requests_goes_whole(edge, monkeypatch):
+def test_trimmed_upload_that_needs_two_requests_goes_whole(edge, limits):
     # Its first part would fix the trimmed receipt before the second part is known to be accepted.
     b = samples(3, 2)
     edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
     others = [audio_unit(NOW - 400 + 100 * i, samples(4, 10 + i)) for i in range(2)]
     edge.units.extend([audio_unit(NOW - 598, b + samples(1, 3)), *others])
-    monkeypatch.setattr(go_session, 'ENVELOPE_BYTES', 2048)
-    monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', 200_000)  # One 4 s unit fits.
+    limits(ENVELOPE_BYTES=2048, MAX_ADMISSION_BYTES=200_000)  # One 4 s unit fits.
     assert edge.admit().status_code == 202
     assert all('covered_keys' not in wire for wire in edge.workerd.posts)
     assert [wire['captures'] for wire in edge.workerd.posts] == [[NOW - 598], [NOW - 400], [NOW - 300]]
 
 
-def test_one_request_limit_counts_the_metadata_too(monkeypatch):
+def test_one_request_limit_counts_the_metadata_too(limits):
     wav = b'x' * 3000
-    monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', go_session.ENVELOPE_BYTES + 4500)
+    limits(MAX_ADMISSION_BYTES=go_session.ENVELOPE_BYTES + 4500)
     for spans, fits in ((1, True), (100, False)):
         upload = go_session.Upload(OWNER)
         try:

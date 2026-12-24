@@ -6,6 +6,7 @@ from functools import partial
 import hashlib
 import logging
 import time
+from typing import Any
 
 from prometheus_client import Counter
 
@@ -589,8 +590,8 @@ async def admit_session_upload(
 
     async def resend_whole(trimmed):
         trimmed.resent()
-        arguments.update(paths=spares, trim_repeats=False)
-        return await admit_session_upload(**arguments)
+        whole: dict[str, Any] = {**arguments, 'paths': spares, 'trim_repeats': False}
+        return await admit_session_upload(**whole)
 
     if decoder is None:
         from utils.capture.batch_coverage import decode_for_intake
