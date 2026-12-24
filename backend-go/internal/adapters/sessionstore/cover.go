@@ -185,6 +185,11 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 // releaseCoveredOnce answers a key that released something with its first state.
 func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies map[stagedCopy]bool) (PaidRelease, error) {
 	var out PaidRelease
+	// Privacy before admission, as SeedRecording does. A refusal fences pending chunks, then
+	// schedules the cleanup of failed ones: a chunk reopened in between would miss both.
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid); err != nil {
+		return out, err
+	}
 	if err := s.lockAdmission(ctx, tx, uid); err != nil {
 		return out, err
 	}

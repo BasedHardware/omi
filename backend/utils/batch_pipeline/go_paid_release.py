@@ -9,7 +9,7 @@ audio waits for the owner's own Process choice.
 
 ``reconcile`` runs every minute under one lease and does two things:
 - answers each release owed by a saved plan or grant (``database.go_paid_release``);
-- reviews, four times a day, the owners whose held audio expires within a day or already
+- reviews, at least four times a day, the owners whose held audio expires within a day or already
   expired and is still stored, so a writer that never asked cannot lose it.
 """
 
@@ -230,6 +230,8 @@ def review(now: float) -> None:
         totals['covered'] += 1
         for unit in ('chunks', 'seconds', 'reopened', 'over_limit'):
             totals[unit] += int(reply.get(unit, 0))
+        if enabled and reply['chunks'] and reply.get('over_limit'):
+            state['partial'] = True
     state['totals'] = totals
     if not state['owners'] and state['failed'] and state['tries'] < REVIEW_TRIES:
         state.update(owners=state['failed'], failed=[], tries=state['tries'] + 1)
@@ -238,7 +240,9 @@ def review(now: float) -> None:
         logger.info(
             'event=go_cover_review outcome=complete mode=%s totals=%s', mode, json.dumps(totals, sort_keys=True)
         )
-        state = {'next_at': now + REVIEW_EVERY_SECONDS}
+        # One call releases 8 h at most. Look again once workerd has worked through those.
+        wait = CALL_SECONDS / RELEASE_RATE if state.get('partial') else REVIEW_EVERY_SECONDS
+        state = {'next_at': now + wait}
     _save_review(state)
 
 

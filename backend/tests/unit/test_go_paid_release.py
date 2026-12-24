@@ -294,6 +294,19 @@ def test_the_review_walks_every_owner_then_answers_oldest_audio_first_and_rests(
     assert workerd.redis[go_paid_release._released_key(NOW)] == 240
 
 
+def test_the_next_review_comes_sooner_only_while_a_release_left_audio_behind(workerd):
+    workerd.due = ['a']
+    for reply, wait in (
+        ({'state': 'processing', 'chunks': 90, 'seconds': 28800.0, 'over_limit': 40}, 7200),
+        ({'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 40}, 21600),  # a spent allowance
+        ({'state': 'processing', 'chunks': 40, 'seconds': 1200.0, 'over_limit': 0}, 21600),
+    ):
+        workerd.redis.clear()
+        workerd.reply['a'] = reply
+        go_paid_release.reconcile()
+        assert json.loads(workerd.redis[go_paid_release.REVIEW_STATE]) == {'next_at': NOW + wait}
+
+
 def test_an_owner_whose_review_fails_is_asked_again_before_anyone_behind_it(workerd):
     workerd.due, workerd.reply['a'] = ['a', 'b'], GoAdmissionUnavailable('down')
     go_paid_release.reconcile()
