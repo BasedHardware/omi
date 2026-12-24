@@ -222,7 +222,7 @@ def test_streaming_late_chat_iteration_failure_yields_no_completion_marker(monke
 def test_streaming_iterator_close_closes_underlying_seams(monkeypatch):
     closed = []
 
-    def _conversations(_uid, *, include_discarded=True, include_recordings=False):
+    def _conversations(_uid, *, include_discarded=True, include_recordings=False, on_read=None):
         try:
             yield {"id": "conv1"}
         finally:

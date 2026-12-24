@@ -7,6 +7,7 @@ from fastapi import Request
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 from typing import Dict, Mapping, Optional
@@ -16,6 +17,7 @@ from utils.executors import get_executor_metrics
 
 # Leave headroom for Cloud Run's 600-second backend-sync request deadline.
 SYNC_DEADLINE_WARNING_SECONDS = 590
+HELD_AUDIO_DOWNLOAD = re.compile(r'/v2/sync-local-files/held-audio/[^/]+/audio')
 
 
 def _record_sync_timeout(request: Request, timeout: float, started: float, message: str) -> None:
@@ -128,6 +130,9 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
         timeout = (
             path_timeout if path_timeout is not None else self.methods_timeout.get(request.method, self.default_timeout)
         )
+        # Fetching and decrypting an ~88 MB WAV can take over 30s before the first response header.
+        if request.method == 'GET' and HELD_AUDIO_DOWNLOAD.fullmatch(request.scope['path']):
+            timeout = max(timeout, 60)
         if (
             request.method == 'POST'
             and request.url.path in {'/v2/dream-agent/sweep', '/v2/dream-agent/canary', '/v1/dream/runs'}

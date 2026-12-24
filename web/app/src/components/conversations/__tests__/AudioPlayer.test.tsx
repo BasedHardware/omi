@@ -98,3 +98,118 @@ it('cancels the previous poll and ignores late URLs when leaving the conversatio
   expect(container.querySelector('audio')).toBeNull();
   expect(container.textContent).toContain('no longer available');
 });
+
+it('refreshes an expired URL on request and uses the new transcript spans without autoplay', async () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const ref = createRef<AudioPlayerRef>();
+  const { container, getByRole } = render(
+    <AudioPlayer
+      ref={ref}
+      conversationId="first"
+      audioFiles={[
+        { id: 'part', status: 'cached', signed_url: 'https://example.test/expired' },
+      ]}
+    />,
+  );
+  fireEvent.error(container.querySelector('audio')!);
+  expect(getConversationAudioUrlsWithPoll).not.toHaveBeenCalled();
+  vi.mocked(getConversationAudioUrlsWithPoll).mockResolvedValueOnce({
+    files: [combined],
+    pollAfterMs: null,
+  });
+  fireEvent.click(getByRole('button', { name: 'Retry' }));
+  expect(container.querySelector('audio')).toBeNull();
+  await waitFor(() =>
+    expect(container.querySelector('audio')?.src).toBe(combined.signed_url),
+  );
+  expect(getConversationAudioUrlsWithPoll).toHaveBeenCalledExactlyOnceWith(
+    'first',
+    expect.any(AbortSignal),
+  );
+  act(() => ref.current!.playFromTranscript(12));
+  expect(play).not.toHaveBeenCalled();
+  act(() => ref.current!.playFromTranscript(23));
+  expect(container.querySelector('audio')?.currentTime).toBe(7);
+});
+
+it('allows a second manual retry after a failed refresh and respects permanent unavailability', async () => {
+  const { container, getByRole, findByText, queryByRole } = render(
+    <AudioPlayer conversationId="first" audioFiles={[combined]} />,
+  );
+  fireEvent.error(container.querySelector('audio')!);
+  vi.mocked(getConversationAudioUrlsWithPoll)
+    .mockResolvedValueOnce({ files: [], pollAfterMs: null })
+    .mockResolvedValueOnce({
+      files: [{ id: 'conversation', status: 'unavailable' }],
+      pollAfterMs: null,
+    });
+  fireEvent.click(getByRole('button', { name: 'Retry' }));
+  await findByText('Failed to load audio');
+  fireEvent.click(getByRole('button', { name: 'Retry' }));
+  await findByText('Audio is no longer available for this conversation');
+  expect(queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(container.querySelector('audio')).toBeNull();
+  expect(getConversationAudioUrlsWithPoll).toHaveBeenCalledTimes(2);
+});
+
+it('ignores a late manual retry when switching to another playable conversation', async () => {
+  let finish!: () => void;
+  vi.mocked(getConversationAudioUrlsWithPoll).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ files: [combined], pollAfterMs: null });
+      }),
+  );
+  const { container, rerender, getByRole } = render(
+    <AudioPlayer conversationId="old" audioFiles={[combined]} />,
+  );
+  fireEvent.error(container.querySelector('audio')!);
+  fireEvent.click(getByRole('button', { name: 'Retry' }));
+  const signal = vi.mocked(getConversationAudioUrlsWithPoll).mock.calls[0][1];
+  const next = { ...combined, signed_url: 'https://example.test/next' };
+  rerender(<AudioPlayer conversationId="next" audioFiles={[next]} />);
+  await act(async () => finish());
+  expect(signal?.aborted).toBe(true);
+  expect(getConversationAudioUrlsWithPoll).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('audio')?.src).toBe(next.signed_url);
+});
+
+it('does not replace an expired part with a different part', async () => {
+  const { container, getByRole, findByText } = render(
+    <AudioPlayer conversationId="first" audioFiles={[{ ...combined, id: 'one' }]} />,
+  );
+  fireEvent.error(container.querySelector('audio')!);
+  vi.mocked(getConversationAudioUrlsWithPoll).mockResolvedValueOnce({
+    files: [{ ...combined, id: 'two' }],
+    pollAfterMs: null,
+  });
+  fireEvent.click(getByRole('button', { name: 'Retry' }));
+  await findByText('Failed to load audio');
+  expect(container.querySelector('audio')).toBeNull();
+});
+
+it('follows a pending retry to a new file and preserves the selected speed', async () => {
+  const { container, getByRole } = render(
+    <AudioPlayer conversationId="first" audioFiles={[combined]} />,
+  );
+  fireEvent.click(getByRole('button', { name: '1x' }));
+  fireEvent.click(getByRole('button', { name: '1.5x' }));
+  fireEvent.error(container.querySelector('audio')!);
+  vi.mocked(getConversationAudioUrlsWithPoll)
+    .mockResolvedValueOnce({
+      files: [{ id: 'conversation', status: 'pending' }],
+      pollAfterMs: 1,
+    })
+    .mockResolvedValueOnce({
+      files: [{ ...combined, signed_url: 'https://example.test/new' }],
+      pollAfterMs: null,
+    });
+  fireEvent.click(getByRole('button', { name: 'Retry' }));
+  await waitFor(() =>
+    expect(container.querySelector('audio')?.src).toBe('https://example.test/new'),
+  );
+  const audio = container.querySelector('audio')!;
+  fireEvent.loadedMetadata(audio);
+  expect(audio.playbackRate).toBe(1.5);
+  expect(getConversationAudioUrlsWithPoll).toHaveBeenCalledTimes(2);
+});

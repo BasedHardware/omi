@@ -24,6 +24,10 @@ The [retention log](changes/2026-12-18-record-read-cost.md) reports
 `RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
 Neither mode deletes audio.
 
+Empty-row cleanup never deletes a row that carries `sync_batch_session_id`. Go sets that field
+before an upload's first words land and clears it when the upload held none, so the
+[row waits](changes/2026-12-23-go-bound-empty-row.md) for one or the other.
+
 
 ## Conversation ownership after End
 
@@ -66,6 +70,21 @@ runs in the normal conversation processing pass and does not mutate processing
 receipts.
 A persistence loss or losing fanout claim emits no vector or other canonical
 side effect. Completed fanout replays do not repeat the write.
+
+## First task capture
+
+The Python finalizer persists `task_capture_pending_job_id` with eligible first-time notes
+that contain action items. The matching job runs capture after winning the fanout
+claim, before integrations. An exception leaves capture retryable from the saved notes.
+The companion `task_capture_owner_job_id` keeps that job on the eager path even if
+lazy enrichment turns on before a retry, including after the task commit.
+Direct task creation clears the marker in the same transaction, so even deleting every
+task before a later retry cannot cause recreation. Desktop capture reuses each proposal's
+idempotency key and clears the marker after the proposals succeed. Unmarked notes have
+no capture obligation. Reprocessing a marked conversation consumes the same pending
+capture transaction. A stale writer cannot replace the winner's tasks.
+The [change note](changes/2026-12-22-finalization-task-capture.md) covers the rollout
+and regression cases.
 
 ## Duplicate captures across devices
 

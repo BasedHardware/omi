@@ -93,7 +93,7 @@ environments:
             value: 'true'
             category: ops_kill
           BATCH_GO_USAGE_PUBLISH_ENABLED:
-            value: 'false'
+            value: 'true'
             category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
@@ -1120,7 +1120,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -1549,7 +1549,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -1983,7 +1983,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -2395,7 +2395,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -3134,7 +3134,7 @@ environments:
             value: 'true'
             category: ops_kill
           BATCH_GO_USAGE_PUBLISH_ENABLED:
-            value: 'false'
+            value: 'true'
             category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
@@ -3569,7 +3569,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           SONIOX_IDLE_CLOSE_SECONDS: {value: '20', category: rollout}
@@ -3912,7 +3912,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           HOSTED_DIARIZATION_API_URL:
@@ -4422,7 +4422,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -4912,7 +4912,7 @@ environments:
             MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -5178,7 +5178,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -5684,7 +5684,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -5937,7 +5937,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -6647,7 +6647,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -7168,7 +7168,7 @@ environments:
               category: ops_kill
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}

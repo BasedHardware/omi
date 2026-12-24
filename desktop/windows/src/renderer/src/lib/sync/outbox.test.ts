@@ -77,18 +77,28 @@ describe('buildFromSegmentsRequest', () => {
     expect(req.finished_at).toBe('2026-07-10T12:05:00.000Z')
     expect(req.source).toBe('desktop') // the only provenance field that round-trips on prod
     expect(req.client_platform).toBe('windows')
-    expect(req.client_session_id).toBe('local-abc') // ignored on prod today; idempotency later
+    expect(req.client_session_id).toBe('local-abc')
     expect(req.language).toBe('en')
   })
 })
 
 describe('findCloudMatch', () => {
-  const local = { startedAt: Date.UTC(2026, 6, 10, 12, 0, 0), endedAt: Date.UTC(2026, 6, 10, 12, 5, 0), segmentCount: 2 }
+  const local = {
+    id: 'local-abc',
+    syncState: 'unconfirmed' as const,
+    startedAt: Date.UTC(2026, 6, 10, 12, 0, 0),
+    endedAt: Date.UTC(2026, 6, 10, 12, 5, 0),
+    segmentCount: 2
+  }
 
   it('matches on round-tripped started_at/finished_at within tolerance', () => {
     expect(
       findCloudMatch(local, [
-        { id: 'c1', started_at: '2026-07-10T12:00:00.500Z', finished_at: '2026-07-10T12:05:00.000Z' }
+        {
+          id: 'c1',
+          started_at: '2026-07-10T12:00:00.500Z',
+          finished_at: '2026-07-10T12:05:00.000Z'
+        }
       ])
     ).toBe('c1')
   })
@@ -96,18 +106,54 @@ describe('findCloudMatch', () => {
   it('rejects conversations outside the window (no false adoption)', () => {
     expect(
       findCloudMatch(local, [
-        { id: 'far', started_at: '2026-07-10T12:00:10.000Z', finished_at: '2026-07-10T12:05:00.000Z' },
-        { id: 'wrong-end', started_at: '2026-07-10T12:00:00.000Z', finished_at: '2026-07-10T12:09:00.000Z' },
+        {
+          id: 'far',
+          started_at: '2026-07-10T12:00:10.000Z',
+          finished_at: '2026-07-10T12:05:00.000Z'
+        },
+        {
+          id: 'wrong-end',
+          started_at: '2026-07-10T12:00:00.000Z',
+          finished_at: '2026-07-10T12:09:00.000Z'
+        },
         { id: 'no-start', started_at: null }
       ])
     ).toBeNull()
   })
 
+  it('prefers the original session key over a legacy timestamp match', () => {
+    const times = {
+      started_at: '2026-07-10T12:00:00.000Z',
+      finished_at: '2026-07-10T12:05:00.000Z'
+    }
+    expect(
+      findCloudMatch(local, [
+        { id: 'legacy', ...times },
+        {
+          id: 'mine',
+          ...times,
+          source: 'desktop',
+          external_data: { from_segments_client_session_id: local.id }
+        }
+      ])
+    ).toBe('mine')
+  })
+
   it('prefers an exact segment-count match, then the closest started_at', () => {
     expect(
       findCloudMatch(local, [
-        { id: 'close-wrong-count', started_at: '2026-07-10T12:00:00.100Z', transcript_segments: [1, 2, 3] },
-        { id: 'right-count', started_at: '2026-07-10T12:00:01.000Z', transcript_segments: [1, 2] }
+        {
+          id: 'close-wrong-count',
+          started_at: '2026-07-10T12:00:00.100Z',
+          finished_at: '2026-07-10T12:05:00.000Z',
+          transcript_segments: [1, 2, 3]
+        },
+        {
+          id: 'right-count',
+          started_at: '2026-07-10T12:00:01.000Z',
+          finished_at: '2026-07-10T12:05:00.000Z',
+          transcript_segments: [1, 2]
+        }
       ])
     ).toBe('right-count')
   })

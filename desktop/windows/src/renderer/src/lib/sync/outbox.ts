@@ -2,11 +2,8 @@
  * Client-owned outbox for syncing screen-session conversations to Omi via
  * POST /v1/conversations/from-segments.
  *
- * WHY CLIENT-OWNED IDEMPOTENCY (do not simplify this away): prod does NOT honor
- * `client_session_id` — a blind retry of the same payload DUPLICATES the
- * conversation (verified live 2026-07-10). We still send client_session_id (it
- * is harmless today and becomes real idempotency when upstream deploys), but
- * until then the retry discipline below is the only duplicate protection:
+ * The server keys from-segments requests by client_session_id. Older rows can
+ * lack that key, so ambiguous uploads still require reconciliation before retry.
  *
  *   1. An outbox row is persisted BEFORE the first POST (state 'pending').
  *   2. 'posting' marks an in-flight POST; it resolves to exactly one of:
@@ -16,10 +13,8 @@
  *        - 'unconfirmed' AMBIGUOUS: timeout / connection drop after send — the
  *                        server may or may not have created the conversation.
  *   3. A retry from 'unconfirmed' NEVER re-posts blindly. It first fetches the
- *      recent cloud conversations and looks for one whose started_at/finished_at
- *      match ours (we set both exactly in the request, so they round-trip);
- *      segment count breaks ties. Match → adopt it ('done'). No match → the
- *      earlier POST evidently never landed → re-post.
+ *      recent cloud conversations and checks for our session or a legacy
+ *      timestamp match. If neither is present, re-post with the same key.
  *   4. A row found in 'posting' with no in-flight request in this process is a
  *      crash mid-POST — recover it as 'unconfirmed' (ambiguous by definition).
  *
@@ -83,9 +78,7 @@ export type FromSegmentsRequest = {
   client_session_id: string
 }
 
-/** Build the POST body. `source: 'desktop'` is the only provenance field that
- * round-trips on prod; client_platform is accepted but not returned (rely on
- * source), and client_session_id is future idempotency (ignored today). */
+// Keep the same local session ID across retries.
 export function buildFromSegmentsRequest(conv: SyncableConversation, language = 'en'): FromSegmentsRequest {
   return {
     transcript_segments: conv.segments,
@@ -101,6 +94,8 @@ export function buildFromSegmentsRequest(conv: SyncableConversation, language = 
 /** The slice of a cloud conversation the dedupe check needs. */
 export type CloudConversationLite = {
   id: string
+  source?: string | null
+  external_data?: { from_segments_client_session_id?: string | null } | null
   started_at?: string | null
   finished_at?: string | null
   transcript_segments?: unknown[] | null
@@ -108,38 +103,42 @@ export type CloudConversationLite = {
 
 const MATCH_TOLERANCE_MS = 2_000
 
-/**
- * Find the cloud conversation our earlier (unconfirmed) POST may have created.
- * We can't query by client_session_id, so match on the started_at/finished_at we
- * set explicitly in the request (they round-trip). Tolerance absorbs ISO
- * parsing/precision drift; among several in-window candidates, an exact segment
- * count wins, then the closest started_at.
- */
+// Only ambiguous uploads can use legacy rows without a session key. Never
+// let a timestamp match override a different session or a non-desktop source.
 export function findCloudMatch(
-  conv: { startedAt: number; endedAt: number; segmentCount?: number },
+  conv: Pick<SyncableConversation, 'id' | 'startedAt' | 'endedAt' | 'syncState'> & {
+    segmentCount?: number
+  },
   cloud: CloudConversationLite[],
   toleranceMs = MATCH_TOLERANCE_MS
 ): string | null {
   type Candidate = { id: string; startDiff: number; countMatch: boolean }
   const candidates: Candidate[] = []
   for (const c of cloud) {
-    if (!c.started_at) continue
-    const started = Date.parse(c.started_at)
-    if (!Number.isFinite(started) || Math.abs(started - conv.startedAt) > toleranceMs) continue
-    if (c.finished_at) {
-      const finished = Date.parse(c.finished_at)
-      if (Number.isFinite(finished) && Math.abs(finished - conv.endedAt) > toleranceMs) continue
+    if (!c.id || (c.source != null && c.source !== 'desktop')) continue
+    const session = c.external_data?.from_segments_client_session_id
+    if (session != null) {
+      if (session === conv.id) return c.id
+      continue
     }
+    if (conv.syncState !== 'unconfirmed' || !c.started_at || !c.finished_at) continue
+    const started = Date.parse(c.started_at)
+    const finished = Date.parse(c.finished_at)
+    const startDiff = Math.abs(started - conv.startedAt)
+    const endDiff = Math.abs(finished - conv.endedAt)
+    if (!(startDiff <= toleranceMs && endDiff <= toleranceMs)) continue
     candidates.push({
       id: c.id,
-      startDiff: Math.abs(started - conv.startedAt),
+      startDiff,
       countMatch:
         conv.segmentCount !== undefined &&
         Array.isArray(c.transcript_segments) &&
         c.transcript_segments.length === conv.segmentCount
     })
   }
-  candidates.sort((a, b) => Number(b.countMatch) - Number(a.countMatch) || a.startDiff - b.startDiff)
+  candidates.sort(
+    (a, b) => Number(b.countMatch) - Number(a.countMatch) || a.startDiff - b.startDiff
+  )
   return candidates[0]?.id ?? null
 }
 
@@ -215,19 +214,18 @@ export async function syncConversation(
       return { status: 'unconfirmed', error: `dedupe check failed: ${(e as Error).message}` }
     }
     const match = findCloudMatch(
-      { startedAt: conv.startedAt, endedAt: conv.endedAt, segmentCount: conv.segments.length },
+      { ...conv, syncState: state, segmentCount: conv.segments.length },
       cloud
     )
     if (match) {
       await deps.persist(conv.id, { syncState: 'done', cloudId: match, syncError: null })
       return { status: 'done', cloudId: match, deduped: true }
     }
-    // No cloud twin — the earlier POST never landed; safe to re-post.
+    // No visible match. Retry with the original session key.
   }
 
   // CAS: only one driver may flip this row to 'posting'. A stale-snapshot
-  // second driver (or one racing the same row) loses here and backs off — this
-  // is what prevents a duplicate POST when prod ignores client_session_id.
+  // second driver (or one racing the same row) loses here and backs off.
   if (!(await deps.claim(conv.id))) return { status: 'skipped' }
   try {
     const { id: cloudId } = await deps.post(buildFromSegmentsRequest(conv, language))

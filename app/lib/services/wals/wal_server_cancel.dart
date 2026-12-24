@@ -254,9 +254,7 @@ extension _WalServerCancel on LocalWalSyncImpl {
     if (!_isCurrent(generation)) return;
     final candidateJobIds = <String>{
       for (final member in confirmedMembers)
-        if (member.onDeviceConversation != null &&
-            member.reclaimedServerJobId != null &&
-            member.reclaimedServerJobId!.isNotEmpty)
+        if (member.onDeviceSettled && member.reclaimedServerJobId != null && member.reclaimedServerJobId!.isNotEmpty)
           member.reclaimedServerJobId!,
     };
     if (candidateJobIds.isEmpty) return;
@@ -265,7 +263,7 @@ extension _WalServerCancel on LocalWalSyncImpl {
     for (final jobId in candidateJobIds) {
       final hasPendingSibling = _wals.any(
         (w) =>
-            (w.reclaimedServerJobId == jobId && w.onDeviceConversation == null) ||
+            (w.reclaimedServerJobId == jobId && !w.onDeviceSettled) ||
             (w.status == WalStatus.uploaded && w.jobId == jobId),
       );
       if (!hasPendingSibling) readyJobIds.add(jobId);
@@ -299,9 +297,7 @@ extension _WalServerCancel on LocalWalSyncImpl {
       if (!await _serverCancelStore.save(updated)) return <String>[];
       var cleared = false;
       for (final wal in _wals) {
-        if (wal.reclaimedServerJobId != null &&
-            added.contains(wal.reclaimedServerJobId) &&
-            wal.onDeviceConversation != null) {
+        if (wal.reclaimedServerJobId != null && added.contains(wal.reclaimedServerJobId) && wal.onDeviceSettled) {
           wal.reclaimedServerJobId = null;
           cleared = true;
         }

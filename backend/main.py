@@ -46,6 +46,7 @@ install_firebase_auth_mutation_guard()
 
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
+from utils.observability.held_replay import HeldReplayMetricsMiddleware
 from utils.observability import listen_rollout
 
 # app_roles imports every router (the route table) in the original order.
@@ -230,6 +231,7 @@ if listen_rollout.ENABLED:
 from utils.other.response_gzip import GatedGZipMiddleware
 
 app.add_middleware(GatedGZipMiddleware)
+app.add_middleware(HeldReplayMetricsMiddleware)  # Count encoded body bytes outside gzip.
 
 app.add_middleware(DesktopProxyDeadlineMiddleware)
 

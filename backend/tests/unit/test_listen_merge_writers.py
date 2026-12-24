@@ -143,7 +143,15 @@ async def test_merge_preserves_sources_until_retry_commits(recording, attempt, m
     assert attempt(job) == 'merged'
 
 
-def test_pending_regional_route_on_second_source_blocks_all_listing_without_a_socket(recording, attempt):
+def test_pending_writer_on_second_source_blocks_all_listing(recording, attempt):
+    assert writers.register(UID, 'other', 'active')
+    assert attempt(recording.admit()) == 'wait'
+    assert not recording.listed
+
+
+@pytest.mark.parametrize('v3_derived', [False, True])
+def test_pending_regional_route_on_second_source_blocks_all_listing_without_a_socket(recording, attempt, v3_derived):
+    recording.rows[recording.ref.parent.document('other').path]['v3_derived'] = v3_derived
     path = f'raw-live/{UID}/other/pack'
     raw_live_route_writes.reserve(UID, 'other', path, lambda: recording.regional.name)
     assert route(recording)['pending_for'] == 'other'

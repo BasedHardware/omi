@@ -88,6 +88,37 @@ describe('syncLocalConversation — stale-snapshot safety (C1)', () => {
     expect(post).toHaveBeenCalledOnce()
   })
 
+  it('retries the original session when another desktop posted at the same time', async () => {
+    const original = row({ syncState: 'unconfirmed' })
+    store.set(original.id, original)
+    listRecent.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'other',
+          source: 'desktop',
+          external_data: { from_segments_client_session_id: 'other-session' },
+          started_at: new Date(original.startedAt).toISOString(),
+          finished_at: new Date(original.endedAt).toISOString()
+        }
+      ]
+    })
+    expect(await syncLocalConversation(original)).toMatchObject({
+      status: 'done',
+      cloudId: 'cloud-new'
+    })
+    expect(post).toHaveBeenCalledOnce()
+    expect(post.mock.calls[0][1]).toMatchObject({ client_session_id: original.id })
+  })
+
+  it('leaves an ambiguous upload alone on a malformed cloud list', async () => {
+    const original = row({ syncState: 'unconfirmed' })
+    store.set(original.id, original)
+    listRecent.mockResolvedValueOnce({ data: {} })
+    expect(await syncLocalConversation(original)).toMatchObject({ status: 'unconfirmed' })
+    expect(claim).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('a crash-orphaned posting row is recovered to unconfirmed (dedupe runs before any re-post)', async () => {
     store.set('local-1', row({ syncState: 'posting' }))
     listRecent.mockResolvedValueOnce({
