@@ -994,7 +994,18 @@ def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
     if not ids:
         return set()
     check_portability_read()
-    return conversation_markers.deleted_ids(uid, ids, client=db)
+    context = current_portability_read()
+    if context is None:
+        return conversation_markers.deleted_ids(uid, ids, client=db)
+
+    # One deadline spans the probe, all 100-key chunks and their retries.
+    deadline = transcript_multipart.ReadDeadline.start(context.marker_seconds_remaining)
+    try:
+        deleted = conversation_markers.deleted_ids(uid, ids, client=db, read_deadline=deadline, attempt_seconds=5.0)
+        context.marker_seconds_remaining = deadline.remaining()
+        return deleted
+    except transcript_multipart.MultipartReadExpired as exc:
+        raise conversation_markers.ConversationMarkersUnavailable('Export marker deadline expired') from exc
 
 
 def iter_all_conversation_photos(uid: str):

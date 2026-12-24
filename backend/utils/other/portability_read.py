@@ -22,6 +22,9 @@ class PortabilityReadVerificationError(RuntimeError):
 
 class PortabilityReadContext:
     def __init__(self, cancelled: Optional[threading.Event] = None) -> None:
+        # Charge only time spent verifying tombstones. Large exports can spend
+        # minutes sending bytes between batches, even with a healthy database.
+        self.marker_seconds_remaining = 12.0
         self.cancelled = cancelled if cancelled is not None else threading.Event()
 
     def cancel(self) -> None:

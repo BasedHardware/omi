@@ -8,6 +8,7 @@ from itertools import chain
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import Disclosure, disclose
 from utils.conversations.media_disclosure import project_card
 from database import conversations as conversations_db
@@ -317,6 +318,15 @@ def _export_manifest(found: set[str]) -> JsonRecord:
 def _iter_user_data_export_from_spool(
     uid: str, memories_spool: IO[str] | None, audio: ExportAudio | None = None, *, recheck: bool = False
 ) -> Iterator[str]:
+    def marker_failure(*, array_open: bool) -> str:
+        # A marker check runs before an item's comma or bytes are emitted.
+        # Close only the verified prefix and stop before any dependent section.
+        if audio is not None:
+            audio.complete = False
+        prefix = '\n  ]' if array_open else ''
+        error = {'code': 'conversation_markers_unavailable', 'retryable': True}
+        return prefix + ',\n  "export_complete": false,\n  "error": ' + _dumps(error) + '\n}\n'
+
     yield "{\n"
 
     profile = cast(JsonRecord | None, get_user_profile(uid))
@@ -447,6 +457,11 @@ def _iter_user_data_export_from_spool(
             if visible.row is conv and isinstance(conv_id, str) and conv_id:
                 whole_conv_ids.append(conv_id)
             yield "    " + _dumps_record(visible.row, indent=4)
+    except ConversationMarkersUnavailable:
+        if memories_spool is not None or recheck:
+            raise
+        yield marker_failure(array_open=True)
+        return
     finally:
         raw_conversations.close()
     yield "\n  ],\n"
@@ -542,12 +557,16 @@ def _iter_user_data_export_from_spool(
             and str(conversation_id) not in quarantined_conv_ids
             and not _is_hidden_export_record(photo)
         )
+        first_photo = None
         try:
             first_photo = next(photo_rows, None)
             if first_photo is not None:
                 yield ",\n"
                 yield '  "conversation_photo_manifest": '
                 yield from _yield_json_array(chain((first_photo,), photo_rows))
+        except ConversationMarkersUnavailable:
+            yield marker_failure(array_open=first_photo is not None)
+            return
         finally:
             photo_rows.close()
             photo_source.close()
@@ -632,12 +651,18 @@ def _iter_user_data_export_from_spool(
                 close()
 
     frame_rows = frame_request_rows()
+    first_frame = None
     try:
         first_frame = next(frame_rows, None)
         if first_frame is not None:
             yield ",\n"
             yield '  "frame_requests": '
             yield from _yield_json_array(chain((first_frame,), frame_rows))
+    except ConversationMarkersUnavailable:
+        if memories_spool is not None:
+            raise
+        yield marker_failure(array_open=first_frame is not None)
+        return
     finally:
         frame_rows.close()
 

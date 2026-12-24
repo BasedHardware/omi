@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from routers import users as users_router
 from services.users import data_export, data_export_response
 from utils.other.portability_read import (
@@ -465,3 +466,29 @@ def test_source_error_closes_iterator_without_completion(monkeypatch):
     assert closes == [True]
     body = b''.join(m.get('body', b'') for m in sent if m['type'] == 'http.response.body')
     assert b'export_complete' not in body
+
+
+@pytest.mark.parametrize('stream', [False, True])
+def test_export_marker_failure_is_retryable(monkeypatch, stream):
+    monkeypatch.setattr(data_export, 'MemoryService', MagicMock())
+    monkeypatch.setattr(data_export, 'get_user_profile', lambda uid: {})
+
+    def rows(*args, **kwargs):
+        yield {'id': 'verified'}
+        raise ConversationMarkersUnavailable()
+
+    monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversations', rows)
+    response = TestClient(_app_with_export_router()).get('/v1/users/export', params={'stream': stream})
+    error = {'code': 'conversation_markers_unavailable', 'retryable': True}
+    if stream:
+        assert response.status_code == 200
+        assert response.json() == {
+            'profile': {},
+            'conversations': [{'id': 'verified'}],
+            'export_complete': False,
+            'error': error,
+        }
+    else:
+        assert response.status_code == 503
+        assert response.headers['retry-after'] == '5'
+        assert response.json() == {'detail': error}
