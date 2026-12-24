@@ -52,6 +52,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.rollout.runtime_percent import warm_go_intake
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
+from utils.sync import designed_refusal
 from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.sync.record_token_lease import receipt_replayed
@@ -661,6 +662,10 @@ async def admit_session_upload(
             )
         except BatchPrivacyBlocked:
             raise
+        except go_session.AdmissionPrivacyPending:
+            # A designed wait: neither an intake failure nor the final answer a settled deletion gets.
+            designed_refusal.mark_designed_refusal('go_privacy_pending')
+            return sync_unavailable_response('go_privacy_pending')
         except Exception as error:
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
             batch_rollout.go_intake_error(reason).inc()
