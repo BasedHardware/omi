@@ -10,6 +10,7 @@ import os
 import time
 import logging
 import math
+import re
 from typing import Any, Protocol, cast
 
 import google.auth
@@ -193,6 +194,11 @@ class OpenAICompatibleChatCompletionProvider:
                         error_preview,
                         credential_mode=credentials.mode,
                         retry_after_header=response.headers.get('retry-after'),
+                        flex_headers=(
+                            response.headers
+                            if provider_ref.provider == 'openai' and request.get('service_tier') == 'flex'
+                            else None
+                        ),
                     )
                 body = await _read_limited_response(response, max_bytes=_configured_max_response_bytes())
                 parsed = _parse_limited_json_response(body)
@@ -1246,12 +1252,47 @@ def parse_retry_after_seconds(value: str | None) -> float | None:
     return float(int(text))
 
 
+def _flex_429_diagnostics(body: bytes, headers: httpx.Headers) -> str:
+    # The bounded preview can be truncated or echo user input. Never log free text, even for unknown codes.
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        payload = None
+    error = payload.get('error') if isinstance(payload, dict) else None
+    code = error.get('code') if isinstance(error, dict) else None
+    if code not in ('flex_unavailable', 'rate_limit_exceeded', 'insufficient_quota', 'billing_hard_limit_reached'):
+        code = 'unknown'
+
+    def field(name: str, pattern: str) -> str:
+        value = headers.get(name)
+        if value is None:
+            return 'missing'
+        return value if len(value) <= 32 and re.fullmatch(pattern, value) else 'invalid'
+
+    count = r'[0-9]{1,15}'
+    duration = r'(?:[0-9]{1,9}(?:\.[0-9]{1,6})?(?:ms|s|m|h|d)){1,5}'
+    delay = r'[0-9]{1,12}(?:\.[0-9]{1,6})?'
+    fields = [f'code={code}']
+    for kind in ('requests', 'tokens'):
+        for key, pattern in (('limit', count), ('remaining', count), ('reset', duration)):
+            fields.append(f"{key}_{kind}={field(f'x-ratelimit-{key}-{kind}', pattern)}")
+    fields.extend(
+        [
+            f"retry_after={field('retry-after', delay)}",
+            f"retry_after_ms={field('retry-after-ms', delay)}",
+            f"should_retry={field('x-should-retry', 'true|false')}",
+        ]
+    )
+    return ' '.join(fields)
+
+
 def _raise_for_status(
     status_code: int,
     body: bytes = b'',
     *,
     credential_mode: CredentialMode = CredentialMode.OMI_PAID,
     retry_after_header: str | None = None,
+    flex_headers: httpx.Headers | None = None,
 ) -> None:
     byok = credential_mode == CredentialMode.BYOK
     if status_code in {401, 403}:
@@ -1277,6 +1318,9 @@ def _raise_for_status(
             FailureClass.BYOK_RATE_LIMIT if byok else FailureClass.PROVIDER_429_OMI_PAID,
             safe_message=_provider_error_message(status_code, body),
             retry_after_seconds=parse_retry_after_seconds(retry_after_header),
+            flex_429_diagnostics=(
+                _flex_429_diagnostics(body, flex_headers) if flex_headers is not None and not byok else None
+            ),
             upstream_http_status=status_code,
         )
     if status_code >= 500:

@@ -2004,3 +2004,63 @@ async def test_background_effect_timeout_keeps_standard_reserve(monkeypatch, lan
     assert [call.request.get('service_tier') for call in provider.calls] == ['flex', None]
     assert provider.calls[0].timeout_ms == pytest.approx(budget - reserve, abs=1)
     assert reserve <= provider.calls[1].timeout_ms <= budget
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lane', [executor.OUTLINE_LANE, executor.V3_SUMMARY_LANE, 'omi:auto:memory-l1'])
+async def test_flex_429_diagnostics_before_standard_fallback(monkeypatch, caplog, healthy_flex_gate, lane):
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    for switch in (executor.OUTLINE_FLEX_SWITCH, executor.SUMMARY_FLEX_SWITCH, executor.BACKGROUND_FLEX_SWITCH):
+        monkeypatch.setenv(switch, 'on')
+    monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, lane)
+    caplog.set_level('INFO', logger=executor.__name__)
+    resolved = resolve_chat_completion_route(
+        gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+    )
+    tiers = []
+
+    async def openai(request):
+        tiers.append(json.loads(request.content).get('service_tier'))
+        if len(tiers) == 4:
+            return httpx.Response(200, json=fake_success_response(resolved.active_route.primary))
+        code = 'flex_unavailable' if len(tiers) == 1 else 'rate_limit_exceeded'
+        return httpx.Response(
+            429,
+            json={'error': {'code': code, 'message': 'private-text'}},
+            headers={
+                'Retry-After': '2',
+                'retry-after-ms': '2000',
+                'x-should-retry': 'true',
+                'x-ratelimit-limit-requests': '500',
+                'x-ratelimit-remaining-requests': '499',
+                'x-ratelimit-reset-requests': '1m2.5s',
+                'x-ratelimit-limit-tokens': '80000',
+                'x-ratelimit-remaining-tokens': '0',
+                'x-ratelimit-reset-tokens': '500ms',
+                'x-request-id': 'private-id',
+            },
+        )
+
+    active = resolved.active_route
+    resolved = replace(
+        resolved, active_route=active.model_copy(update={'retry': active.retry.model_copy(update={'max_attempts': 2})})
+    )
+    slept = _install_retry_clock(monkeypatch)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(openai)) as client:
+        provider = OpenAICompatibleChatCompletionProvider(http_client=client)
+        await execute_chat_completion(
+            resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=80_000
+        )
+    assert tiers == ['flex', 'flex', None, None]
+    assert slept == [2, 2]
+    assert healthy_flex_gate.fallbacks == 2
+    events = [message for message in caplog.messages if message.startswith('llm_gateway_flex_429 ')]
+    suffix = (
+        'limit_requests=500 remaining_requests=499 reset_requests=1m2.5s '
+        'limit_tokens=80000 remaining_tokens=0 reset_tokens=500ms retry_after=2 retry_after_ms=2000 should_retry=true'
+    )
+    expected = [
+        f'llm_gateway_flex_429 lane={lane} attempt=1 code=flex_unavailable {suffix}',
+        f'llm_gateway_flex_429 lane={lane} attempt=2 code=rate_limit_exceeded {suffix}',
+    ]
+    assert events == ([] if lane == 'omi:auto:memory-l1' else expected)

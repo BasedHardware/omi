@@ -1013,6 +1013,13 @@ async def _attempt_provider(
                 # when it occurs, even if a subsequent Flex retry succeeds.
                 if rejected:
                     flex_admission.gate.fallbacks += 1
+                    if route.lane_id in (OUTLINE_LANE, V3_SUMMARY_LANE) and exc.flex_429_diagnostics:
+                        logger.info(
+                            'llm_gateway_flex_429 lane=%s attempt=%d %s',
+                            route.lane_id,
+                            flex_attempts,
+                            exc.flex_429_diagnostics,
+                        )
                 if single_dispatch_flex:
                     FLEX_FIRST_TOTAL.labels(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
