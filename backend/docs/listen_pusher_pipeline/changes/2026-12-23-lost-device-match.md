@@ -8,7 +8,8 @@ or backfill. Older workers ignore the added timestamps.
 
 Go Batch checks deletion records inside the transaction that would publish a
 reopened upload. New conversation tombstones include `started_at` and mark
-`has_merged_sources` when the survivor may hide an earlier donor. A null start
+`has_merged_sources` when the survivor may hide an earlier donor, including the
+result of a manual merge. A null start
 keeps the text hidden. Only a legacy record without that field can use
 `created_at` more than one hour after capture end. With an exact start, both
 it and `created_at` must be strictly later than capture end, because the first

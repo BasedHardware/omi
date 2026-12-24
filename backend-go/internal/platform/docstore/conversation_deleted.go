@@ -10,6 +10,11 @@ func ConversationTombstone(id string, row map[string]any, now time.Time) map[str
 	if sources, ok := row["sync_merged_from"].([]any); len(sources) > 0 || (!ok && row["sync_merged_from"] != nil) {
 		marker["has_merged_sources"] = true
 	}
+	// A manual merge names its sources here. Its own times come from one
+	// source and cannot exclude the others.
+	if external, _ := row["external_data"].(map[string]any); external["merge_metadata"] != nil {
+		marker["has_merged_sources"] = true
+	}
 	return marker
 }
 

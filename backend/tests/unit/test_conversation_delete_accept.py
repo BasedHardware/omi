@@ -824,6 +824,23 @@ def test_accept_transaction_reads_before_it_writes_and_keeps_the_first_tombstone
     assert owed['audio_source_ids'] == ['donor'] and owed['uid'] == UID
 
 
+@pytest.mark.parametrize(
+    'external, flagged',
+    [({'merge_metadata': {'source_conversation_ids': ['a', 'b']}}, True), ({'recording_session_id': 'r'}, False)],
+)
+def test_accept_marks_a_manual_merge_without_copying_its_sources(monkeypatch, external, flagged):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    start = datetime.now(timezone.utc)
+    row = {'created_at': start, 'started_at': start, 'external_data': external}
+    store = StrictFirestore({('users', UID, 'conversations', 'c1'): row})
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda *a, **k: None)
+    conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store, expected_exists=True)
+    marker = store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')]
+    assert marker.get('has_merged_sources', False) is flagged
+    assert 'merge_metadata' not in str(marker)
+
+
 def test_accept_rejects_a_stale_delete_after_undo_removed_the_observed_copy(monkeypatch):
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
