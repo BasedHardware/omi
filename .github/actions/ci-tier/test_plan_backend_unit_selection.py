@@ -69,6 +69,12 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(values["mode"], "all")
         self.assertEqual(values["reason"], "ci:full label")
 
+    def test_pr_hop_bound_is_reported(self):
+        for value in ("2", "3", "all"):
+            plan, _ = self.plan(EVENT_NAME="pull_request", BACKEND_PR_SELECTION_HOPS=value)
+            self.assertEqual(plan["mode"], "pr")
+            self.assertIn("graph hops: " + value, plan["reason"])
+
     def test_pull_request_label_failure_keeps_selection(self):
         values, _ = self.plan(gh_fail=True, EVENT_NAME="pull_request")
         self.assertEqual(values["mode"], "pr")
@@ -328,7 +334,6 @@ class PlanTests(unittest.TestCase):
             ".github/actions/ci-tier/merge_group_fast_lane.py",
             # Unit tests read these, and no workflow contract selects them.
             ".github/scripts/provision_grafana_dashboards.py",
-            ".github/workflows/openapi-contract.yml",
             ".github/workflows/gcp_storage_lifecycle.yml",
         ):
             with self.subTest(path=path):
@@ -349,6 +354,7 @@ class PlanTests(unittest.TestCase):
             "backend-go/deploy/pushd/test-render.sh",
             # ci_file_readers_* contracts select every unit test that reads these.
             ".github/scripts/deploy_diarizer_batch.py",
+            ".github/workflows/openapi-contract.yml",
             ".github/workflows/backend-emulator-proofs.yml",
             ".github/workflows/gcp_backend.yml",
         ):

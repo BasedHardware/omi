@@ -69,7 +69,9 @@ def scenario(monkeypatch, request):
     monkeypatch.setattr(recovery.redis_db, 'set_credits_invalidation_signal', signal)
     monkeypatch.setattr(recovery.conversations_db, 'update_conversation', write)
     monkeypatch.setattr(routes.conversations_db, 'get_conversation', lambda uid, cid, **kw: deepcopy(rows.get(cid)))
-    request_budget = SimpleNamespace(remaining_seconds=5.75, truncated=False, observe=MagicMock())
+    request_budget = SimpleNamespace(
+        remaining_seconds=5.75, truncated=False, exhaustion_reason=None, observe=MagicMock()
+    )
     monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: request_budget)
 
     def get_person(uid, pid, *, budget):

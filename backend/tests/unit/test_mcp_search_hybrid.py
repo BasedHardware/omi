@@ -76,6 +76,19 @@ def test_merge_ranks_shared_hits_first_then_alternates_the_two_indexes():
     assert search_views.merge_search_ids(['v1', 'v2'], ['k1'], 2) == ['v1', 'k1']
 
 
+def test_marker_error_during_search_is_retryable(indexes, monkeypatch):
+    from database.conversation_markers import ConversationMarkersUnavailable
+
+    def unavailable(*args, **kwargs):
+        raise ConversationMarkersUnavailable()
+
+    indexes['keyword'] = ['k1']
+    monkeypatch.setattr(conversations.conversations_db, 'get_mcp_conversations_by_id', unavailable)
+    with pytest.raises(ToolExecutionError) as error:
+        search()
+    assert error.value.http_status == 503
+
+
 def test_a_semantic_hit_no_longer_hides_exact_title_matches(indexes):
     indexes['vector'] = ['v1', 'both']
     indexes['keyword'] = ['both', 'k1']

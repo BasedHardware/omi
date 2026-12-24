@@ -62,6 +62,9 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        LIVE_AUDIO_HOLD_ENABLED:
+          config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
+          category: ops_kill
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
         CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
         CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -560,6 +563,8 @@ overlay:
           category: rollout
     config_map:
       entries:
+        # Keep the hold off until #29949 serves on every Ready Listen pod.
+        LIVE_AUDIO_HOLD_ENABLED: {source: literal, value: "false"}
         # 2026-12-10 (David): batch GPU final pass off. On David's 97 labelled owner clips the production
         # first pass beat it (right speaker 65 vs 40; owner missed 9 vs 26; noise as speech 3 vs 10) and it
         # completed ~63 corrections/day. Record: omi-workspace data/run-2026-12-10-speaker-firstpass-vs-final.
@@ -774,6 +779,8 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          OMI_DESKTOP_SPARKLE_BRIDGE_BUILD: {value: "12594", category: rollout}
+          OMI_DESKTOP_SPARKLE_BRIDGE_TAG: {value: "v0.12.594+12594-macos", category: rollout}
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -1693,6 +1700,14 @@ overlay:
             category: rollout
           DREAM_AGENT_TOKENS_PER_MINUTE:
             value: '2000000'
+            category: rollout
+          # SCA-3654: Dream evidence-reuse shadow on a stable percent of Dream-eligible owners (David 2026-12-20).
+          # Measurement only: live results stay authoritative and the stored state is fingerprints plus vote booleans.
+          # Rollback: MODE 'off' stops the comparison; PERCENT '0' selects no owner.
+          # Production runs about 17 qualifying scheduled passes a day (Dec 14-20 telemetry), so N starts at 100.
+          DREAM_EVIDENCE_REUSE_MODE: {value: 'shadow', category: rollout}
+          DREAM_EVIDENCE_REUSE_PERCENT:
+            value: '100'
             category: rollout
           DREAM_AGENT_CANARY_UID:
             value: dream-canary-prod-01

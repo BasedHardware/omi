@@ -117,6 +117,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
+	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {

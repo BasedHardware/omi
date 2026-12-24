@@ -13,7 +13,8 @@ window cannot hop twice. Scoped Android submissions require a matching TRAIN_PIN
 review checks Play publication before starting each observation window. If Play requires a held
 edit, a fresh 10% submission can fall back to held mode and any blocked hop parks.
 TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
-same-fraction supersede for a strictly newer gate-pinned candidate.
+same-fraction supersede for a strictly newer gate-pinned candidate. A health breach still
+halts the rollout immediately in that mode.
 
 The operator release gate audits the candidate before dispatching; its audited
 platform/version/build identifiers travel as TRAIN_PIN_IOS / TRAIN_PIN_ANDROID and the train
@@ -2031,7 +2032,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         and os.environ.get("TRAIN_ANDROID_AUTO_SUBMIT", "true").strip().lower() == "true"
     )
     try:
-        client, edit_id = promote.play_edit(release_lifecycle=automatic_review)
+        # Google's bundled schema lacks changesInReviewBehavior, which the brake needs even while parked.
+        client, edit_id = promote.play_edit(release_lifecycle=True)
         tracks = {name: promote.play_track(client, edit_id, name) for name in PLAY_SOURCE_TRACKS}
         production = promote.play_track(client, edit_id, "production")
     except promote.PromotionError as exc:
@@ -2154,6 +2156,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     f"({hop_verdict.summary})"
                 )
             try:
+                # TRAIN_ANDROID_AUTO_SUBMIT=false parks increases, never the brake: a halt always
+                # tries to go live and is held only when Play demands it (2026-12-24, build 1927).
                 halt_held = promote.submit_android(
                     client,
                     edit_id,
@@ -2165,8 +2169,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     extra_codes=codes[1:],
                     base_release=staged,
                     release_name=staged_name,
-                    automatic_review=automatic_review,
-                    retained_releases=retained_base,
+                    automatic_review=True,
+                    hold_if_required=True,
+                    # tracks.update replaces the whole list, so keep the public base release.
+                    retained_releases=tuple(r for r in _releases(production, "production") if r is not staged),
                 )
             except promote.PromotionError as exc:
                 # A rejected automatic brake is an unresolved health breach,

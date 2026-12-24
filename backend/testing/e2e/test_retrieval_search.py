@@ -145,14 +145,21 @@ def test_direct_transcript_recall_finds_unindexed_history_and_new_recording_with
     assert not first.json()['sources']
     text = first.json()['result_text']
     assert 'Search incomplete' in text and 'Do not invent an answer' in text
-    args = json.loads(
-        next(line for line in text.splitlines() if line.startswith('Search incomplete')).split('with: ', 1)[1]
-    )
-    second = client.post('/v1/tools/conversations/search', headers=auth_headers, json=args)
-    assert second.status_code == 200, second.text
-    assert '47 dollars' in second.json()['result_text']
-    assert second.json()['sources'][0]['source_id'] == 'old-052'
-    assert '47 dollars' in second.json()['sources'][0]['preview']
+    cursors = set()
+    for _ in range(2):
+        args = json.loads(
+            next(line for line in text.splitlines() if line.startswith('Search incomplete')).split('with: ', 1)[1]
+        )
+        assert args['transcript_cursor'] not in cursors
+        cursors.add(args['transcript_cursor'])
+        response = client.post('/v1/tools/conversations/search', headers=auth_headers, json=args)
+        assert response.status_code == 200, response.text
+        text = response.json()['result_text']
+        if response.json()['sources']:
+            break
+    assert '47 dollars' in text
+    assert response.json()['sources'][0]['source_id'] == 'old-052'
+    assert '47 dollars' in response.json()['sources'][0]['preview']
 
     fresh = dict(
         data,

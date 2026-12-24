@@ -2,6 +2,7 @@
 
 from typing import Any, Mapping, Optional, List
 from datetime import datetime
+from itertools import combinations
 from time import monotonic
 
 from google.api_core.exceptions import DeadlineExceeded
@@ -9,8 +10,11 @@ from google.api_core.retry import Retry
 from google.cloud.firestore_v1 import FieldFilter
 from fastapi import HTTPException
 
+from config.refactor_modes import default_on
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.sync import bridge_pending
+
+_HOME_AGGREGATE_ENV = 'CONVERSATION_COUNT_AGGREGATE_ENABLED'
 
 # Leave room for the base aggregation and HTTP response within the 30s GET timeout.
 _FILTERED_SECONDS = 24.0
@@ -107,6 +111,12 @@ def count_hidden(
     deadline = monotonic() + _FILTERED_SECONDS
     remaining = _FILTERED_ROWS
 
+    def time_left():
+        seconds = deadline - monotonic()
+        if seconds <= 0:
+            raise HTTPException(503, _BUDGET_ERROR)
+        return seconds
+
     def scan(query, *, limit=None, probe=False):
         nonlocal remaining
         if not filtered:
@@ -115,11 +125,8 @@ def count_hidden(
         # Charge every snapshot, including the probe and overlaps. One extra
         # row distinguishes exact exhaustion from a truncated (wrong) count.
         allowed = min(remaining, limit) if limit is not None else remaining
-        timeout = deadline - monotonic()
-        if timeout <= 0:
-            raise HTTPException(503, _BUDGET_ERROR)
         try:
-            for doc in query.limit(1 if probe else allowed + 1).stream(timeout=timeout, retry=_NO_RETRY):
+            for doc in query.limit(1 if probe else allowed + 1).stream(timeout=time_left(), retry=_NO_RETRY):
                 if allowed == 0 or monotonic() >= deadline:
                     raise HTTPException(503, _BUDGET_ERROR)
                 remaining -= 1
@@ -129,6 +136,63 @@ def count_hidden(
             raise HTTPException(503, _BUDGET_ERROR) from exc
         if monotonic() >= deadline:
             raise HTTPException(503, _BUDGET_ERROR)
+
+    # Four hidden predicates plus the base expand per status. Long lists
+    # stay on the bounded path to avoid Firestore disjunction limits.
+    if (
+        statuses
+        and len(statuses) <= 10
+        and not (
+            include_discarded
+            or hide_home
+            or sources
+            or categories
+            or start_date
+            or end_date
+            or folder_id is not None
+            or starred is not None
+        )
+        and default_on(_HOME_AGGREGATE_ENV)
+    ):
+        # Home's status-only count. Inclusion-exclusion counts the union even
+        # for legacy rows missing some flags. Never require deleted == False.
+        base = collection.where(filter=FieldFilter('discarded', '==', False))
+        base = base.where(filter=FieldFilter('status', 'in', statuses))
+        layers = [
+            FieldFilter('deleted', '==', True),
+            FieldFilter('pre_pairing_quarantined', '==', True),
+            FieldFilter('dream_duplicate_of', '>', ''),
+        ]
+        if not include_recordings:
+            layers.append(FieldFilter('recording', '==', True))
+        for size in range(1, len(layers) + 1):
+            for intersection in combinations(layers, size):
+                query = base
+                for predicate in intersection:
+                    query = query.where(filter=predicate)
+                try:
+                    result = query.count().get(timeout=time_left(), retry=_NO_RETRY)
+                except DeadlineExceeded as exc:
+                    raise HTTPException(503, _BUDGET_ERROR) from exc
+                count = int(result[0][0].value)
+                matching += count if size % 2 else -count
+
+        # Only live holds require the Python user-curation predicate. Exclude
+        # rows already in the union without retaining a history-sized ID set.
+        pending = collection.where(filter=FieldFilter('sync_bridge_pending.expires_at', '>', now))
+        for doc in scan(pending.select(PENDING_LAYER_FIELDS + ('deleted', 'dream_duplicate_of'))):
+            data = doc.to_dict() or {}
+            if (
+                data.get('discarded') is False
+                and data.get('status') in statuses
+                and data.get('deleted') is not True
+                and data.get('pre_pairing_quarantined') is not True
+                and not data.get('dream_duplicate_of')
+                and (include_recordings or data.get('recording') is not True)
+                and bridge_pending.hidden(data, now=now)
+            ):
+                matching += 1
+        return matching
 
     def count_layer(*fields):
         query = collection

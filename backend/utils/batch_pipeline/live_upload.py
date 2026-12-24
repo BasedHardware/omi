@@ -77,7 +77,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, refused_speech
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -387,6 +387,10 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
 
 
 def _covered(paths, jobs, artifacts):
+    return _covered_units(decode_units(paths), jobs, artifacts, _unproven)
+
+
+def _covered_units(units, jobs, artifacts, unproven):
     # Input bundles and raw captures can have different chunk boundaries. Match
     # their actual sample intervals and bytes, never just timestamps or text.
     record = [
@@ -395,7 +399,7 @@ def _covered(paths, jobs, artifacts):
     ]
     # A long recording can have 128 units. Keep one source unit at a time and
     # fetch only intersections, rather than retaining many hours of decoded PCM.
-    for unit in decode_units(paths):
+    for unit in units:
         pcm = _pcm(unit.wav)
         consumed = 0
         for item in record:
@@ -408,20 +412,20 @@ def _covered(paths, jobs, artifacts):
             offset = round((cursor - item.capture_at) * 16000) * 2
             if offset < 0:
                 # The WAL has audio before (or between) the record's units.
-                return _unproven('wal_audio_outside_record')
+                return unproven('wal_audio_outside_record')
             source = _pcm(artifacts.fetch_audio(item))
             length = min(len(source) - offset, len(pcm) - consumed)
             if length <= 0:
-                return _unproven('record_unit_exhausted')
+                return unproven('record_unit_exhausted')
             if memoryview(source)[offset : offset + length] != memoryview(pcm)[consumed : consumed + length]:
-                return _unproven('audio_bytes_differ')
+                return unproven('audio_bytes_differ')
             consumed += length
             del source
             if consumed == len(pcm):
                 break
         if consumed != len(pcm):
             # The record ends (or has no unit) before this WAL unit does.
-            return _unproven('wal_audio_past_record')
+            return unproven('wal_audio_past_record')
     return True
 
 
@@ -1118,6 +1122,25 @@ async def _registered_record_response(
                     )
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            probe = await record_wal_rollover_shadow.observe(
+                *proof_args,
+                first=(binding or {}).get('conversation_id'),
+                paths=paths,
+                artifacts=lambda: artifacts_for(store),
+                covered=_covered_units,
+                excluded=bool(
+                    prior
+                    or coalesced
+                    or positioned
+                    or coverage_recovery_handle
+                    or recovery_file_ids
+                    or claims
+                    or not jobs
+                    or len(jobs) > 4
+                ),
+            )
+            if probe:
+                setattr(response, 'rollover_probe', probe)
             if proof is not None and outcome == 'not_attested':
                 setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(

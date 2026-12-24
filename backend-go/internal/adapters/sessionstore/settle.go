@@ -147,6 +147,12 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	return changed && err == nil, err
 }
 
+// A closed grant can also be an expired attempt. A transcript is durable
+// only at its own revision. Silence and repeated failure reports carry no text.
+const matchingSettlement = `state=$4 AND
+    (CASE WHEN $5 THEN result IS NOT NULL AND result_revision >= 1
+          ELSE result IS NULL AND result_revision IS NULL AND speech_seconds=0 END)`
+
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
@@ -170,9 +176,10 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
-		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks
-			WHERE uid=$1 AND chunk_key=$2`, uid, key, token).Scan(&same)
-		if errors.Is(readErr, pgx.ErrNoRows) || readErr == nil && !same {
+		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
+			  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
+		if readErr == nil && !same {
 			return false, session.ErrLease
 		}
 		return false, readErr

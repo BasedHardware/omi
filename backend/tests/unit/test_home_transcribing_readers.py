@@ -94,6 +94,8 @@ def test_integration_list_uses_presentation_collector(monkeypatch, overdue, gate
 
 
 def mcp_store(monkeypatch, row):
+    monkeypatch.setattr(conversations.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     query = MagicMock()
     for name in ('collection', 'document', 'where', 'order_by', 'select', 'limit', 'offset', 'start_after'):
         getattr(query, name).return_value = query

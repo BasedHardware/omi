@@ -172,6 +172,7 @@ def test_developer_conversation_http_response_resolves_owner(sources, monkeypatc
         ],
     }
     monkeypatch.setattr(developer.conversations_db, 'get_conversation', lambda *a: conversation)
+    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(developer, 'check_conversation_transcript_read_limit', lambda *a, **k: None)
     app = FastAPI()
     app.include_router(developer.router)

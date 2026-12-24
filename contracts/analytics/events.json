@@ -6210,7 +6210,8 @@
       },
       "consumers": [
         "pendant-ring-read-disconnects",
-        "device-link-build-health"
+        "device-link-build-health",
+        "device-link-readiness"
       ],
       "correlation": null
     },

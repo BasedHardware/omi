@@ -14,8 +14,8 @@ Postgres migration checksums. The separate metrics listener serves `GET /metrics
 private scraper. Its stranded gauges count due jobs this replica cannot claim and give the
 age of the oldest. Compare across replicas before concluding that a job has no capable worker.
 A gauge whose database read fails or times out is left out of that scrape while every other
-metric is still served, and the session custody owner counts come from a once-a-minute pass,
-never from the scrape itself.
+metric is still served, and the session custody owner counts and customer-wait gauges come
+from a once-a-minute pass, never from the scrape itself.
 
 SIGTERM or SIGINT stops the listeners and calls `Workers.Stop` within the process shutdown
 budget. The queue returns claims that have not reached a handler and cancels handlers already
@@ -269,6 +269,7 @@ about the wiring. These probes never run from
 | Queue and PostgreSQL failures use closed log fields without remote error text | `TestReportQueueErrorUsesClosedClassification` |
 | Queue observer metrics constrain all labels to declared values and `unknown` | `TestQueueObserverUsesOnlyDeclaredLabels` |
 | The metrics listener counts real Postgres jobs that lack a local handler | `TestMetricsScrapeCountsJobsWithNoHandler` |
+| Customer-wait gauges omit themselves before the first pass and serve the last background read, never a query during the scrape | `TestCustomerWaitCollectorServesLastBackgroundPass`, `TestCustomerWaitCollectorRefreshReadsCurrentCounts` |
 
 ## Keyed finalization notes gateway
 
@@ -332,8 +333,13 @@ same row lock, so a joining chunk keeps the session open, and text that lands on
 a closed one reopens it. A minute pass reopens external uploads that older workers
 closed too early, 32 at a time, and the publish loop does the rest. A closed
 session that was bound to a recording by device no longer knows which one. It
-publishes only while the owner has deleted no conversation since its audio
-arrived, and only within 25 days, because tombstones are kept for 30. It keeps its
+publishes only if every deletion since the audio arrived can be ruled out.
+A deleted recording must start strictly after the upload ends. For old markers
+without a start field, creation must be more than an hour later and no retained
+donor may point to that marker. The same transaction checks redirects in groups
+of up to 30 IDs until each donor has its own deletion record. Missing times,
+possible merged sources and more than 64 retained markers keep the text hidden.
+The check stops after 25 days because tombstones are kept for 30. The session keeps its
 old attempt when it reopens, so after a rollback an older worker leaves it waiting
 and a newer one can still publish it.
 
