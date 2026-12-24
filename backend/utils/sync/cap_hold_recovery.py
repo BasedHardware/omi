@@ -430,6 +430,16 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         await run_blocking(storage_executor, directory.cleanup)
 
 
+def _erase_after_processing(uid: str, snapshot: Any, row: dict) -> bool:
+    # Processing and settlement have committed. Keep the manifest for cleanup without retrying STT.
+    try:
+        _erase(uid, snapshot, row)
+    except Exception as error:
+        logger.warning('event=cap_hold_erasure outcome=deferred exception_type=%s', type(error).__name__)
+        return False
+    return True
+
+
 def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
     if row.get('failed_reconciliation'):
         snapshot.reference.update({'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT})
@@ -449,7 +459,7 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
     if row.get('retain_audio'):
         snapshot.reference.update({'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT})
     else:
-        _erase(uid, snapshot, row)
+        _erase_after_processing(uid, snapshot, row)
 
 
 async def _scope(uid: str, row: dict) -> tuple[str | None, HeldRecoverySkipOutcome | None]:
@@ -552,8 +562,7 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
         return False
     if not job_id.startswith('bp_go_'):
         await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
-    await run_blocking(storage_executor, _erase, uid, snapshot, current)
-    return True
+    return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
 
 
 async def recover_selected(uid: str, snapshot: Any) -> bool:

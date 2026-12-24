@@ -6,7 +6,8 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
-from database import batch_pipeline_purge, user_data_deletion
+from database import batch_pipeline_purge, legal_holds, user_data_deletion
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.other import storage
 from utils.sync import cap_hold_recovery as recovery
 from utils.sync.cap_hold_erasure import terminal_receipts
@@ -20,7 +21,14 @@ def _no_declared_root_stores(monkeypatch):
 
 
 @pytest.fixture
-def artifacts(monkeypatch):
+def authority(monkeypatch):
+    client = StrictFirestore(require_begun=True)
+    monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **kwargs: client)
+    return client
+
+
+@pytest.fixture
+def artifacts(monkeypatch, authority):
     prefix = 'chunks/synthetic/cap-held/'
     row = {
         'audio_path': prefix + 'source.enc',
@@ -116,6 +124,9 @@ class _VersionedBucket:
             SimpleNamespace(
                 name=name,
                 generation=generation,
+                metageneration=1,
+                temporary_hold=False,
+                bucket=SimpleNamespace(name='private'),
                 delete=lambda name=name, generation=generation, **kwargs: self._delete(name, generation, **kwargs),
             )
             for (name, generation), live in sorted(self.live.items())
@@ -126,7 +137,8 @@ class _VersionedBucket:
             self.live.pop(self.vanish_on_list, None)
         return listed
 
-    def _delete(self, name, generation, if_generation_match=None):
+    def _delete(self, name, generation, if_generation_match=None, if_metageneration_match=None, **kwargs):
+        assert if_metageneration_match == 1
         self.deletes.append((name, generation, if_generation_match))
         if generation is None:
             current = [key for key, live in self.live.items() if key[0] == name and live]
@@ -135,14 +147,14 @@ class _VersionedBucket:
             self.live[current[0]] = False
             return
         if (name, generation) not in self.live:
-            raise NotFound('synthetic missing generation')
+            raise NotFound('synthetic missing generation', response=Mock())
         if if_generation_match is not None and if_generation_match != generation:
             raise PreconditionFailed('synthetic generation mismatch')
         del self.live[(name, generation)]
 
 
 @pytest.mark.parametrize('version', [3, 4])
-def test_erasure_deletes_every_stored_generation_not_only_the_live_copy(monkeypatch, version):
+def test_erasure_deletes_every_stored_generation_not_only_the_live_copy(monkeypatch, version, authority):
     prefix = 'chunks/synthetic/cap-held/'
     row = {
         'live_custody_version': version,
@@ -268,3 +280,61 @@ def test_v4_purge_reads_new_ingest_proofs_and_repeated_tombstone_keeps_barrier(a
     current.update(tombstone)
     recovery._erase('synthetic', snapshot, tombstone)
     assert snapshot.reference.set.call_args.args[0] == tombstone
+
+
+@pytest.mark.parametrize('condition', ['active', 'unavailable', 'late', 'late_error', 'temporary'])
+def test_recovery_keeps_source_and_manifest_when_deletion_is_blocked(artifacts, authority, monkeypatch, condition):
+    row, _, _, _, snapshot = artifacts
+    path = row['audio_path']
+    row = {'state': 'completed', 'audio_path': path, 'settled': True}
+    bucket = _VersionedBucket([(path, 1, True)])
+    listing = bucket.list_blobs
+
+    def list_versions(**kwargs):
+        versions = listing(**kwargs)
+        if condition == 'late':
+            # Simulate a hold becoming visible after admission but before the generation is deleted.
+            authority.rows[('legal_holds', 'synthetic')] = {
+                'schema_version': 'legal_hold.v1',
+                'active': True,
+                'issuer': 'admin',
+            }
+        if condition == 'late_error':
+            monkeypatch.setattr(legal_holds, 'mark_remote_erasure', Mock(side_effect=NotFound('authority missing')))
+        if condition == 'temporary':
+            versions[0].temporary_hold = True
+        return versions
+
+    monkeypatch.setattr(bucket, 'list_blobs', list_versions)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
+    if condition == 'active':
+        legal_holds.place_legal_hold('synthetic', issuer='admin')
+    if condition == 'unavailable':
+        monkeypatch.setattr(authority, 'transaction', Mock(side_effect=RuntimeError('unavailable')))
+    recovery._settle_and_erase('synthetic', snapshot, row)
+    assert not bucket.deletes
+    assert (path, 1) in bucket.live
+    snapshot.reference.delete.assert_not_called()
+    snapshot.reference.set.assert_not_called()
+    snapshot.reference.update.assert_not_called()
+
+
+async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_recognition(
+    artifacts, authority, monkeypatch
+):
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='batch_admitted', batch_job_id='bp_done')
+    snapshot.id = 'synthetic'
+    monkeypatch.setattr(recovery.cap_hold_admission, 'handoff_projected', lambda *_: True)
+    release = Mock()
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'release_projected', release)
+    monkeypatch.setattr(recovery, '_recover_row', Mock(side_effect=AssertionError('STT repeated')))
+    legal_holds.place_legal_hold('synthetic', issuer='admin')
+    assert not await recovery.finish_handoff('synthetic', snapshot, row)
+    release.assert_called_once()
+    assert objects == paths
+    snapshot.reference.delete.assert_not_called()
+    legal_holds.place_legal_hold('synthetic', issuer='admin', active=False)
+    assert await recovery.finish_handoff('synthetic', snapshot, row)
+    assert not objects

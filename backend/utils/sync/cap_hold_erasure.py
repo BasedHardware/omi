@@ -5,6 +5,8 @@ from typing import Any
 
 from google.api_core.exceptions import NotFound
 
+from database import audio_purge, legal_holds
+from database.account_deletion_operational_holds import OperationalStorageHoldBlocked, assert_no_protected_object_hold
 from utils.observability.held_content import record_erasure
 from utils.other import storage
 from utils.sync import cap_hold
@@ -74,7 +76,9 @@ def terminal_receipts(row: dict) -> dict:
 
 def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     try:
-        _erase_objects(uid, snapshot, row)
+        # Owner cancellation already holds this gate. Recovery must acquire it independently.
+        with legal_holds.destructive_operation_gate(uid, kind=legal_holds.AUDIO_GATE_KIND, recoverable_audio=True):
+            _erase_objects(uid, snapshot, row)
     except Exception:
         record_erasure('failure')
         raise
@@ -95,7 +99,8 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     for path in {item[key] for item in objects for key in ('audio_path', 'metadata_path') if item.get(key)}:
         if not path.startswith(f'chunks/{uid}/cap-held/'):
             raise ValueError('hold audio owner mismatch')
-        _delete_every_generation(cap_hold.get_private_cloud_sync_bucket(), path)
+        _delete_every_generation(uid, cap_hold.get_private_cloud_sync_bucket(), path)
+    _check_authority(uid)
     if row.get('live_custody_version') == 4:
         # Keep the publication idempotency barrier after source deletion. A lost
         # writer reply must not recreate/retranscribe a capture already recovered.
@@ -113,9 +118,15 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         snapshot.reference.delete()
 
 
-def _delete_every_generation(bucket: Any, path: str) -> None:
+def _check_authority(uid: str) -> None:
+    legal_holds.assert_destructive_gate_still_ours(uid, legal_holds.AUDIO_GATE_KIND)
+    legal_holds.assert_account_deletion_permitted(uid)
+
+
+def _delete_every_generation(uid: str, bucket: Any, path: str) -> None:
     """The sync bucket keeps object versions, so a delete without a generation only hides the audio."""
     if not storage.uses_real_gcs_bucket(bucket):
+        _check_authority(uid)
         try:
             bucket.blob(path).delete()
         except NotFound:
@@ -125,7 +136,15 @@ def _delete_every_generation(bucket: Any, path: str) -> None:
     for blob in list(bucket.list_blobs(prefix=path, versions=True)):
         if blob.name != path:
             continue
+        assert_no_protected_object_hold(blob)
+        if blob.temporary_hold:
+            raise OperationalStorageHoldBlocked('held audio is protected')
+        # Recoverable purges recheck the hold and token transactionally in delete_generation.
+        if legal_holds.audio_purge_authority() is None:
+            _check_authority(uid)
         try:
-            blob.delete(if_generation_match=blob.generation)
-        except NotFound:
-            pass
+            audio_purge.delete_generation(blob)
+        except NotFound as error:
+            # A failed authority lookup is not proof that a storage generation disappeared.
+            if error.response is None:
+                raise
