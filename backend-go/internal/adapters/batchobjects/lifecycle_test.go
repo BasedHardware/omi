@@ -15,8 +15,9 @@ func TestStagingIncidentWindow(t *testing.T) {
 	const prefix = "batch-pipeline/batch_pipeline_prod/session-staging/"
 	const rule = `{"lifecycle":{"rule":[{"action":{"type":"Delete"},"condition":{"age":14,"matchesPrefix":["` + prefix + `"]}}]}}`
 	normal := strings.Replace(rule, "14", "7", 1)
+	longer := strings.Replace(rule, "14", "21", 1)
 	start := time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)
-	end := time.Date(2027, time.January, 6, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		test, name, path, policy string
 		at                       time.Time
@@ -27,6 +28,9 @@ func TestStagingIncidentWindow(t *testing.T) {
 		{"early rollback", bucket, prefix, normal, start, true},
 		{"last instant", bucket, prefix, rule, end.Add(-time.Nanosecond), true},
 		{"expired", bucket, prefix, rule, end, false},
+		{"longer age", bucket, prefix, longer, end.Add(-time.Nanosecond), true},
+		{"longer age expired", bucket, prefix, longer, end, false},
+		{"longer age other bucket", "other", prefix, longer, start, false},
 		{"restored", bucket, prefix, normal, end, true},
 		{"other bucket", "other", prefix, rule, start, false},
 		{"other prefix", bucket, "dev/", strings.Replace(rule, prefix, "dev/", 1), start, false},

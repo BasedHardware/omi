@@ -75,6 +75,8 @@ def legacy_offline_spend_policy():
 # Legacy suites exercise the shipped episode/capture shape. V3 contracts opt
 # in explicitly and verify the per-owner stage/kill-switch matrix.
 os.environ.setdefault('CONVERSATIONS_V3', 'off')
+# Scheduled Dream passes run without the evidence-reuse shadow; test_dream_reuse opts in explicitly.
+os.environ.setdefault('DREAM_EVIDENCE_REUSE_MODE', 'off')
 
 from tests.unit.memory_import_isolation import (  # noqa: F401 — re-export for test modules
     AutoMockModule as _AutoMockModule,
