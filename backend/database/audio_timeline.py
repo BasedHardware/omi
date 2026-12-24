@@ -179,6 +179,12 @@ def join_near_groups(groups: List[List[Dict]]) -> List[List[Dict]]:
     return joined
 
 
+def group_playback_parts(chunks: List[Dict], *, gap_threshold: float) -> List[List[Dict]]:
+    """The parts a conversation's playback list stores: exact coverage groups, joined once there are many."""
+    groups = group_chunks_by_coverage(chunks, gap_threshold=gap_threshold)
+    return join_near_groups(groups) if len(groups) > MAX_EXACT_PARTS else groups
+
+
 def get_extension_for_path(path: str) -> str:
     """Extract the private cloud sync extension from a GCS path."""
     if path.endswith('.batch.enc'):
