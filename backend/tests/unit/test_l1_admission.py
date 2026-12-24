@@ -1,13 +1,16 @@
 """L1 admission: noise rows and short owner speech never buy a model call."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from config.memory_l1_admission import L1_FIRST_DAY_MIN_OWNER_WORDS, L1_MIN_OWNER_WORDS
+from config.on_demand_gates import ACTIVITY_WINDOW_SECONDS
 from models.transcript_segment import TranscriptSegment
 from tests.unit.test_process_conversation_free_tier_branch import _existing_desktop, pc
+from utils import feature_activity
 from utils.conversations import l1_admission
 
 
@@ -208,8 +211,65 @@ def _long_row(cid: str):
 def test_owner_without_mcp_or_chat_activity_is_skipped(monkeypatch):
     seen = []
     monkeypatch.setattr(l1_admission, 'recently_active', lambda uid, features: seen.append(features) or False)
-    assert l1_admission.skip('synthetic', _long_row('inactive')) is True
+    conversation = _long_row('inactive')
+    _signed_up(monkeypatch, conversation, before=timedelta(days=90))
+    assert l1_admission.skip('synthetic', conversation) is True
     assert seen == [('mcp', 'chat')]
+
+
+@pytest.mark.parametrize('words', [L1_FIRST_DAY_MIN_OWNER_WORDS, L1_MIN_OWNER_WORDS + 10])
+@pytest.mark.parametrize(
+    ('before', 'skipped'),
+    [
+        (timedelta(minutes=5), False),
+        (timedelta(hours=23, minutes=59), False),
+        (timedelta(hours=24), True),
+        (timedelta(days=30), True),
+        # Recorded before the account existed: an import, not a first recording.
+        (timedelta(minutes=-1), True),
+    ],
+)
+def test_first_day_extracts_without_mcp_or_chat_activity(monkeypatch, before, skipped, words):
+    monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
+    conversation = _existing_desktop('first-day-inactive')
+    conversation.transcript_segments = [segment('owner', words)]
+    created = _signed_up(monkeypatch, conversation, before=before)
+    assert l1_admission.skip('synthetic', conversation) is skipped
+    created.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ('since_marker_start', 'before', 'skipped'),
+    [
+        (ACTIVITY_WINDOW_SECONDS - 1, timedelta(minutes=5), False),
+        (ACTIVITY_WINDOW_SECONDS, timedelta(minutes=5), False),
+        (ACTIVITY_WINDOW_SECONDS - 1, timedelta(days=2), False),
+        (ACTIVITY_WINDOW_SECONDS, timedelta(days=2), True),
+    ],
+)
+def test_first_day_survives_the_end_of_the_marker_warm_up(monkeypatch, since_marker_start, before, skipped):
+    now = 2_000_000_000.0
+    monkeypatch.setattr(feature_activity, 'time', SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(
+        feature_activity.activity_db, 'read', lambda uid, features: (int(now - since_marker_start), False)
+    )
+    conversation = _long_row('warm-up')
+    _signed_up(monkeypatch, conversation, before=before)
+    assert l1_admission.skip('synthetic', conversation) is skipped
+
+
+def test_unreadable_account_age_keeps_the_activity_gate(monkeypatch):
+    monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=False))
+    monkeypatch.setattr(l1_admission, 'account_created_at', MagicMock(side_effect=ValueError('unavailable')))
+    assert l1_admission.skip('synthetic', _long_row('age-unavailable-inactive')) is True
+
+
+def test_active_owner_never_reads_the_account(monkeypatch):
+    monkeypatch.setattr(l1_admission, 'recently_active', MagicMock(return_value=True))
+    conversation = _long_row('active-no-account-read')
+    created = _signed_up(monkeypatch, conversation, before=timedelta(days=90))
+    assert l1_admission.skip('synthetic', conversation) is False
+    created.assert_not_called()
 
 
 def test_active_owner_still_extracts(monkeypatch):

@@ -1,10 +1,12 @@
 """Why a conversation cannot yield a durable memory, or None to extract.
 
 ``skip_reason`` is pure: no IO, no environment read beyond the kill switch, no
-mutation. ``skip`` reads the account's sign-up time, and only when the row would
-be dropped for short owner speech. It then reads the owner's MCP/Chat activity
-markers (``OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED``): an owner who uses neither reads
-no new memories, so a non-curated row is skipped as ``inactive_owner``.
+mutation. ``skip`` reads the owner's MCP/Chat activity markers
+(``OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED``): an owner who uses neither reads no new
+memories, so a non-curated row is skipped as ``inactive_owner``. A row recorded on
+the owner's first day is exempt, because a new owner has had no time to use either.
+The account's sign-up time is read only when the row would otherwise be dropped for
+short owner speech or an inactive owner.
 
 The verdicts mirror the deterministic noise decision the Home row contract
 already makes (``utils.conversations.home_step``):
@@ -159,9 +161,10 @@ def _inactive_owner(uid: str, conversation: Any) -> bool:
 def skip(uid: str, conversation: Any) -> bool:
     """Count, log and report whether this conversation's L1 call must be skipped."""
     reason = skip_reason(conversation)
-    if reason == SHORT_OWNER_SPEECH and _first_day(uid, conversation):
+    first_day = reason == SHORT_OWNER_SPEECH and _first_day(uid, conversation)
+    if first_day:
         reason = skip_reason(conversation, min_owner_words=L1_FIRST_DAY_MIN_OWNER_WORDS)
-    if reason is None and _inactive_owner(uid, conversation):
+    if reason is None and not first_day and _inactive_owner(uid, conversation) and not _first_day(uid, conversation):
         reason = INACTIVE_OWNER
     if reason is None:
         return False
