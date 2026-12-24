@@ -80,6 +80,7 @@ from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
 )
 from utils.observability.finalization import (
+    RECORD_LIVE_AUDIO_MISSING,
     RECORD_REGISTER_REFUSED,
     classify_finalization_failure,
     finalization_diagnostic_id,
@@ -266,6 +267,7 @@ async def _registration_window(
 
     if not await run_blocking(db_executor, close_missing_window, uid, conversation_id, job_id, generation, epoch):
         return 'wait'
+    RECORD_LIVE_AUDIO_MISSING.inc()
     logger.warning('event=server_batch_finalization outcome=missing_first_window')
     return 'expired'
 

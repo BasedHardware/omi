@@ -92,6 +92,7 @@ async def test_first_window(harness, monkeypatch, initial, scenario):  # noqa: F
             'u', 'n', 1, 58, producer_token='live', firestore_client=store
         )
 
+    missing = finalizer.RECORD_LIVE_AUDIO_MISSING._value.get()
     if scenario != 'stamp_first':
         assert await _finalize(trigger) is finalizer.ConversationFinalizationDisposition.deferred
         assert waits == [True] and not paid and not registrations
@@ -115,6 +116,7 @@ async def test_first_window(harness, monkeypatch, initial, scenario):  # noqa: F
     outcome = await _finalize(trigger)
     assert outcome.value == ('fenced' if scenario == 'silent' else 'completed')
     assert len(paid) == int(initial == ConversationStatus.processing and scenario != 'silent')
+    assert finalizer.RECORD_LIVE_AUDIO_MISSING._value.get() == missing + (scenario == 'timeout')
     if scenario == 'timeout':
         assert not registrations and stamp() is False
         assert store.rows[ROW]['server_batch_audio_received']

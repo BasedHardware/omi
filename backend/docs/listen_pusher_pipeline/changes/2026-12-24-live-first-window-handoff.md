@@ -7,8 +7,9 @@ work. Custom speech owes no batch registration.
 
 The [reconnect contract](../record-seal-and-scheduling.md#mobile-server-batch-reconnect-grace)
 describes the stamp and timeout race. Ten minutes allows ten nominal one-minute
-windows before a lost session would stall notes. On timeout, look for
-`event=server_batch_finalization outcome=missing_first_window` and reconcile
+windows before a lost session would stall notes. Each timeout
+counts in `omi_record_live_audio_missing_total` and logs
+`event=server_batch_finalization outcome=missing_first_window`. Reconcile
 closed rows with received audio and missing bounds against retained chunks.
 The timeout neither deletes audio nor schedules repair. A successful first
 stamp preserves the original finish time. If retained chunks end before that
