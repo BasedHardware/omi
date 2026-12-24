@@ -13,18 +13,23 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
 
-const piecesWindow = `{"conversation_id":"card","source":"omi","client_device_id":"phone","start":1000,"end":2000%s}`
+const piecesWindow = `{"conversation_id":"card","source":"omi","client_device_id":"phone","start":1000,"end":2000}`
 
 type piecesReply struct {
 	Version int                  `json:"version"`
 	Gone    bool                 `json:"gone"`
-	More    bool                 `json:"more"`
+	TooMany bool                 `json:"too_many"`
 	Pieces  []sessionstore.Piece `json:"pieces"`
 }
 
-func (f sessionAudioFixture) pieces(uid, extra string) piecesReply {
+func (f sessionAudioFixture) pieces(uid string) piecesReply {
 	f.t.Helper()
-	code, raw := f.raw(uid, sessionPiecesPath, fmt.Sprintf(piecesWindow, extra))
+	return f.piecesOf(uid, piecesWindow)
+}
+
+func (f sessionAudioFixture) piecesOf(uid, body string) piecesReply {
+	f.t.Helper()
+	code, raw := f.raw(uid, sessionPiecesPath, body)
 	var reply piecesReply
 	if err := json.Unmarshal(raw, &reply); code != http.StatusOK || err != nil || reply.Version != 1 {
 		f.t.Fatalf("pieces = %d %s %v", code, raw, err)
@@ -66,6 +71,7 @@ type seededPiece struct {
 	session, state, metadata string
 	start, end               float64
 	words                    bool
+	result                   string // Another stored result than one good word.
 	revision                 int
 }
 
@@ -73,8 +79,11 @@ func (f sessionAudioFixture) piece(uid, name string, p seededPiece) {
 	f.t.Helper()
 	var result *string
 	if p.words {
-		words := audioFixtureResult
+		words := fmt.Sprintf(`{"audio_seconds":%v,"speech_seconds":1,"words":[{"word":"hi","timestamp":[0,1]}]}`, p.end-p.start)
 		result = &words
+	}
+	if p.result != "" {
+		result = &p.result
 	}
 	if p.metadata == "" {
 		p.metadata = `{"source":"omi","client_device_id":"phone"}`
@@ -90,13 +99,18 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 	f.session("owner", "s", "card", "", 2)
 	want := map[string]string{}
 	for name, p := range map[string]seededPiece{
-		"text":              {state: "complete", words: true, revision: 2},
-		"text old row":      {state: "complete", words: true},
-		"working unwritten": {state: "complete", words: true, revision: 3},
-		"working pending":   {state: "pending"},
-		"working reserved":  {state: "reserved"},
-		"no_words":          {state: "complete"},
-		"failed":            {state: "failed"},
+		"text":             {state: "complete", words: true, revision: 2},
+		"text beside":      {state: "complete", words: true, revision: 1},
+		"working old row":  {state: "complete", words: true},
+		"unknown withheld": {state: "complete", revision: 2},
+		"unknown unread": {state: "complete", revision: 2,
+			result: `{"audio_seconds":100,"speech_seconds":1,"words":[{"word":"hi","timestamp":[0]}]}`},
+		"unknown says nothing": {state: "complete", revision: 2, result: `{"audio_seconds":100,"speech_seconds":1,"words":[{"word":" ","timestamp":[0,1]}]}`},
+		"working unwritten":    {state: "complete", words: true, revision: 3},
+		"working pending":      {state: "pending"},
+		"working reserved":     {state: "reserved"},
+		"no_words":             {state: "complete"},
+		"failed":               {state: "failed"},
 		"unknown refused": {state: "complete", words: true, revision: 2,
 			metadata: `{"source":"omi","client_device_id":"phone","phone_retry":true,"phone_retry_blocked":true}`},
 	} {
@@ -108,19 +122,27 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 	for name := range want {
 		names = append(names, name)
 	}
-	reply := f.pieces("owner", "")
+	reply := f.pieces("owner")
 	if got := f.states(reply, names...); !maps.Equal(got, want) {
 		t.Fatalf("states = %v, want %v", got, want)
 	}
-	if p := reply.Pieces[0]; p.Start != 1100 || p.End != 1200 || reply.More {
-		t.Fatalf("piece = %+v, more = %v", p, reply.More)
+	if p := reply.Pieces[0]; p.Start != 1100 || p.End != 1200 {
+		t.Fatalf("piece = %+v", p)
 	}
-	f.exec("UPDATE sessions SET flushed=0")
-	if got := f.states(f.pieces("owner", ""), names...); got["text"] != "working" || got["text old row"] != "working" {
+	f.exec("UPDATE sessions SET flushed=3,dirty_since=NULL")
+	if got := f.states(f.pieces("owner"), names...); got["working unwritten"] != "text" || got["working old row"] != "text" {
+		t.Fatalf("all is written, but the states are %v", got)
+	}
+	f.exec("UPDATE sessions SET flushed=0,dirty_since=now()")
+	if got := f.states(f.pieces("owner"), names...); got["text"] != "working" || got["working old row"] != "working" {
 		t.Fatalf("nothing is written yet, but the states are %v", got)
 	}
+	f.exec("UPDATE sessions SET flushed=0,revision=0,dirty_since=NULL") // Closed before any word was shown.
+	if got := f.states(f.pieces("owner"), names...); got["text"] != "working" || got["working old row"] != "working" {
+		t.Fatalf("no word was ever shown, but the states are %v", got)
+	}
 	f.exec("UPDATE sessions SET deleted_at=now()")
-	for name, state := range f.states(f.pieces("owner", ""), names...) {
+	for name, state := range f.states(f.pieces("owner"), names...) {
 		if state != "unknown" {
 			t.Errorf("%s in a deleted session = %s", name, state)
 		}
@@ -156,6 +178,10 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		"no device in another card":             {heard("elsewhere", nameless), "unknown"},
 		"another device in another card":        {heard("elsewhere", other), ""},
 		"another device, no card yet":           {heard("loose", other), ""},
+		"matched through a sibling":             {heard("matched", nameless), "no_words"},
+		"matched elsewhere through a sibling":   {heard("matched elsewhere", phone), "unknown"},
+		"siblings that disagree":                {heard("matched twice", phone), "unknown"},
+		"a live card that got lost":             {heard("lost", phone), "unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newSessionAudioFixture(t)
@@ -164,9 +190,19 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 			f.session("owner", "untaken", "", "card", 3)
 			f.session("owner", "loose", "", "", 0)
 			f.session("owner", "elsewhere", "else", "", 3)
+			// Only the first chunk of a session keeps its match, and it can lie outside the window.
+			for session, targets := range map[string][]string{"matched": {"card"}, "matched elsewhere": {"else"}, "matched twice": {"card", "else"}} {
+				f.session("owner", session, "", "", 0)
+				for i, target := range targets {
+					f.piece("owner", session+target, seededPiece{session: session, state: "complete", start: 100 + float64(i), end: 110,
+						metadata: fmt.Sprintf(phone, `,"device_target":"`+target+`"`)})
+				}
+			}
+			f.session("owner", "lost", "", "", 0)
+			f.exec("UPDATE sessions SET live=true WHERE session_id='lost'")
 			c.piece.start, c.piece.end = 1100, 1200
 			f.piece("owner", name, c.piece)
-			if got := f.states(f.pieces("owner", ""), name)[name]; got != c.want {
+			if got := f.states(f.pieces("owner"), name)[name]; got != c.want {
 				t.Fatalf("state = %q, want %q", got, c.want)
 			}
 		})
@@ -206,63 +242,62 @@ func TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner(t *testing.T) {
 	f.piece("other", "of another owner", seededPiece{session: "s", state: "complete", start: 1100, end: 1200})
 	want := map[string]string{"crosses the start": "no_words", "crosses the end": "no_words", "covers all": "no_words",
 		"far, but its time is a guess": "unknown"}
-	if got := f.states(f.pieces("owner", ""), names...); !maps.Equal(got, want) {
+	if got := f.states(f.pieces("owner"), names...); !maps.Equal(got, want) {
 		t.Fatalf("states = %v, want %v", got, want)
 	}
-	if reply := f.pieces("nobody", ""); reply.Gone || reply.Pieces == nil || len(reply.Pieces) != 0 {
+	if reply := f.pieces("nobody"); reply.Gone || reply.Pieces == nil || len(reply.Pieces) != 0 {
 		t.Fatalf("an owner without audio here = %+v, want an empty list", reply)
 	}
 	if err := f.q.EraseQueue(t.Context(), "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if reply := f.pieces("owner", ""); !reply.Gone || len(reply.Pieces) != 0 {
+	if reply := f.pieces("owner"); !reply.Gone || len(reply.Pieces) != 0 {
 		t.Fatalf("an erased owner = %+v", reply)
 	}
 }
 
-func TestSessionPiecesPageFitsTheReader(t *testing.T) {
+func TestSessionPiecesAnswerWholeOrNotAtAll(t *testing.T) {
 	f := newSessionAudioFixture(t)
 	f.session("owner", "s", "card", "", 3)
-	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,metadata)
-		SELECT 'owner',encode(sha256(convert_to('p'||i,'UTF8')),'hex'),'s',1000+i/3.0,1000+i/3.0+0.123456789,'complete','{"source":"omi","client_device_id":"phone"}'
-		FROM generate_series(1,600) i`)
-	seen, after := map[string]bool{}, ""
-	for page := range 3 {
-		_, raw := f.raw("owner", sessionPiecesPath, fmt.Sprintf(piecesWindow, `,"after":"`+after+`"`))
-		reply := f.pieces("owner", `,"after":"`+after+`"`)
-		if len(raw) > 64<<10 || reply.More != (page < 2) {
-			t.Fatalf("page %d has %d bytes, more = %v", page, len(raw), reply.More)
-		}
-		for _, piece := range reply.Pieces {
-			if seen[string(piece.Key)] || string(piece.Key) <= after {
-				t.Fatalf("page %d repeats a piece", page)
-			}
-			after = string(piece.Key)
-			seen[after] = true
-		}
+	seed := func(from, to int, session, state, device string) {
+		f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,metadata)
+			SELECT 'owner',encode(sha256(convert_to('p'||i,'UTF8')),'hex'),NULLIF($3,''),1000+i/3.0,1000+i/3.0+0.123456789,$4,
+				jsonb_build_object('source','omi','client_device_id',$5::text)
+			FROM generate_series($1::int,$2::int) i`, from, to, session, state, device)
 	}
-	if len(seen) != 600 {
-		t.Fatalf("listed %d pieces, want 600", len(seen))
+	seed(1, 200, "s", "complete", "phone")
+	seed(201, 256, "", "silent", "phone")
+	_, raw := f.raw("owner", sessionPiecesPath, piecesWindow)
+	if reply := f.pieces("owner"); reply.TooMany || len(reply.Pieces) != 256 || len(raw) > 64<<10 {
+		t.Fatalf("a full answer has %d pieces in %d bytes, too many = %v", len(reply.Pieces), len(raw), reply.TooMany)
+	}
+	// Audio that is left out counts as well: the bound is on the work.
+	seed(257, 257, "", "silent", "mac")
+	if reply := f.pieces("owner"); !reply.TooMany || reply.Pieces != nil {
+		t.Fatalf("too long a stretch = %d pieces, too many = %v", len(reply.Pieces), reply.TooMany)
+	}
+	half := strings.Replace(piecesWindow, `"end":2000`, `"end":1040`, 1)
+	if reply := f.piecesOf("owner", half); reply.TooMany || len(reply.Pieces) != 119 {
+		t.Fatalf("a shorter stretch = %d pieces, too many = %v", len(reply.Pieces), reply.TooMany)
 	}
 }
 
 func TestSessionPiecesRefuseABadQuestion(t *testing.T) {
 	f := newSessionAudioFixture(t)
 	for name, body := range map[string]string{
-		"no body":          `{}`,
-		"no conversation":  `{"start":1000,"end":2000}`,
-		"no time":          `{"conversation_id":"card"}`,
-		"backwards":        `{"conversation_id":"card","start":2000,"end":1000}`,
-		"more than a week": `{"conversation_id":"card","start":1000,"end":605801}`,
-		"bad key":          `{"conversation_id":"card","start":1000,"end":2000,"after":"x"}`,
-		"another owner":    `{"conversation_id":"card","start":1000,"end":2000,"uid":"other"}`,
-		"two questions":    `{"conversation_id":"card","start":1000,"end":2000}{}`,
+		"no body":         `{}`,
+		"no conversation": `{"start":1000,"end":2000}`,
+		"no time":         `{"conversation_id":"card"}`,
+		"backwards":       `{"conversation_id":"card","start":2000,"end":1000}`,
+		"more than a day": `{"conversation_id":"card","start":1000,"end":87401}`,
+		"another owner":   `{"conversation_id":"card","start":1000,"end":2000,"uid":"other"}`,
+		"two questions":   `{"conversation_id":"card","start":1000,"end":2000}{}`,
 	} {
 		if code, _ := f.raw("owner", sessionPiecesPath, body); code != http.StatusUnprocessableEntity {
 			t.Errorf("%s = %d", name, code)
 		}
 	}
-	if code, _ := f.raw("", sessionPiecesPath, fmt.Sprintf(piecesWindow, "")); code != http.StatusUnauthorized {
+	if code, _ := f.raw("", sessionPiecesPath, piecesWindow); code != http.StatusUnauthorized {
 		t.Errorf("no owner = %d", code)
 	}
 }

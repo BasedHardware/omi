@@ -3,8 +3,6 @@ package sessionstore
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -23,7 +21,8 @@ const (
 	PieceWorking PieceState = "working"
 	// PieceFailed ended without a result.
 	PieceFailed PieceState = "failed"
-	// PieceUnknown may hold this recording's audio, but its time, its conversation or its end is not certain.
+	// PieceUnknown may hold this recording's audio, but its time, its conversation or its end is not certain,
+	// or its words were withheld or could not be read.
 	PieceUnknown PieceState = "unknown"
 )
 
@@ -43,47 +42,94 @@ type Piece struct {
 }
 
 // piecesSQL reads the owner's chunks inside the window, whatever conversation has them, plus the chunks of
-// this conversation whose capture time is a guess and so may belong inside. No chunk is longer than two hours.
+// this conversation whose capture time is a guess and so may belong inside. No chunk is longer than two
+// hours, and a session's range covers all its chunks. Every branch stops at the limit.
 //
 // A silent chunk has no session, and a session without words may have no conversation. Such a chunk belongs
-// to the conversation it named, or to the recording that the same source and device made at that time. Audio
-// of another device is left out: it cannot be this recording.
-const piecesSQL = `WITH found AS MATERIALIZED (
-	SELECT c.chunk_key FROM session_chunks c
-	WHERE c.uid=$1 AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5
+// to the conversation that it, or any chunk of its session, named or was matched to. If none is named, it
+// belongs to the recording that the same source and device made at that time. A live session without a
+// conversation had one and lost it. Audio of another device has an empty state: it cannot be this recording.
+const piecesSQL = `WITH near AS MATERIALIZED (
+	SELECT session_id FROM sessions WHERE uid=$1 AND capture_start_s<$6 AND capture_end_s>$5
+), own AS MATERIALIZED (
+	SELECT session_id FROM sessions WHERE uid=$1 AND conversation_id=$2
+	UNION SELECT session_id FROM sessions WHERE uid=$1 AND target_conversation_id=$2 AND target_conversation_id<>''
+), found AS MATERIALIZED (
+	(SELECT c.chunk_key,c.session_id FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL
+		AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5 LIMIT $7)
 	UNION
-	SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING(uid,session_id)
-	WHERE s.uid=$1 AND (s.conversation_id=$2 OR s.target_conversation_id=$2) AND c.metadata->'untrusted_capture'='true'::jsonb
+	(SELECT c.chunk_key,c.session_id FROM near JOIN session_chunks c ON c.uid=$1 AND c.session_id=near.session_id
+		AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5 LIMIT $7)
+	UNION
+	(SELECT c.chunk_key,c.session_id FROM own JOIN session_chunks c ON c.uid=$1 AND c.session_id=own.session_id
+		AND c.metadata->'untrusted_capture'='true'::jsonb LIMIT $7)
+), named AS MATERIALIZED (
+	SELECT s.session_id,min(name) AS first,max(name) AS last
+	FROM sessions s JOIN session_chunks c ON c.uid=$1 AND c.session_id=s.session_id
+	CROSS JOIN LATERAL (VALUES (c.metadata->>'conversation_id'),(c.metadata->>'device_target')) names(name)
+	WHERE s.uid=$1 AND s.session_id IN (SELECT session_id FROM found) AND name<>''
+		AND COALESCE(s.conversation_id,'')='' AND s.target_conversation_id=''
+	GROUP BY s.session_id
 ), piece AS (
-	SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,c.state,c.result IS NULL AS wordless,COALESCE(c.result_revision,0) AS revision,
-		s.deleted_at,s.flushed,s.conversation_id AS bound,
-		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),NULLIF(c.metadata->>'conversation_id',''),
-			NULLIF(c.metadata->>'device_target',''),'') AS card,
+	SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,c.state,c.result,c.result_revision,c.metadata,c.speech_seconds,
+		s.deleted_at,s.live,s.revision,s.flushed,s.conversation_id AS bound,
+		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),n.first,
+			LEAST(NULLIF(c.metadata->>'conversation_id',''),NULLIF(c.metadata->>'device_target',''))) AS first,
+		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),n.last,
+			GREATEST(NULLIF(c.metadata->>'conversation_id',''),NULLIF(c.metadata->>'device_target',''))) AS last,
 		COALESCE(c.metadata->>'source','') AS source,
 		COALESCE(c.metadata->>'client_device_id','') AS device,
 		COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false) AS guessed,
 		COALESCE(c.metadata ? 'phone_retry_blocked',false) AS refused
 	FROM found f JOIN session_chunks c ON c.uid=$1 AND c.chunk_key=f.chunk_key
-	LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
+	LEFT JOIN sessions s ON s.uid=$1 AND s.session_id=c.session_id
+	LEFT JOIN named n ON n.session_id=c.session_id
+), judged AS (
+	SELECT chunk_key,capture_start_s,capture_end_s,metadata,result,speech_seconds,CASE
+		WHEN (first IS NULL OR first<>$2 OR last<>$2) AND device<>$4 AND device<>'' AND $4<>'' THEN ''
+		WHEN guessed OR refused OR deleted_at IS NOT NULL THEN 'unknown'
+		WHEN NOT (first IS NOT NULL AND first=$2 AND last=$2
+			OR first IS NULL AND live IS NOT TRUE AND source=$3 AND device=$4 AND device<>'') THEN 'unknown'
+		WHEN state='silent' THEN 'silence'
+		WHEN state='failed' THEN 'failed'
+		WHEN state<>'complete' THEN 'working'
+		WHEN result IS NULL THEN CASE WHEN result_revision IS NULL THEN 'no_words' ELSE 'unknown' END
+		WHEN bound=$2 AND flushed>0 AND COALESCE(result_revision<=flushed,revision=flushed) THEN 'text'
+		ELSE 'working' END AS answer
+	FROM piece
 )
-SELECT chunk_key,capture_start_s,capture_end_s,CASE
-	WHEN guessed OR refused OR deleted_at IS NOT NULL OR NOT (card=$2 OR card='' AND source=$3 AND device=$4 AND device<>'') THEN 'unknown'
-	WHEN state='silent' THEN 'silence'
-	WHEN state='failed' THEN 'failed'
-	WHEN state='complete' AND wordless THEN 'no_words'
-	WHEN state='complete' AND bound=$2 AND flushed>0 AND revision<=flushed THEN 'text'
-	ELSE 'working' END
-FROM piece WHERE chunk_key>$7 AND NOT (card<>$2 AND device<>$4 AND device<>'' AND $4<>'')
-ORDER BY chunk_key LIMIT $8`
+SELECT chunk_key,capture_start_s,capture_end_s,answer,
+	CASE WHEN answer='text' THEN metadata END,CASE WHEN answer='text' THEN result END,speech_seconds
+FROM judged ORDER BY capture_start_s,chunk_key`
 
-// Pieces returns a page of the admitted chunks that can hold audio of the window, in key order.
-func (s *Store) Pieces(ctx context.Context, a queue.Admitting, w PieceWindow, after session.IdempotencyKey, limit int) ([]Piece, error) {
+// Pieces returns the admitted chunks that can hold audio of the window, in capture order and as of one
+// moment. It returns false when there are more than limit: ask for a shorter window. Publication leaves out
+// a result it cannot read, so readable must confirm every chunk that counts as text.
+func (s *Store) Pieces(ctx context.Context, a queue.Admitting, w PieceWindow, limit int, readable func(session.Chunk) bool) ([]Piece, bool, error) {
 	if err := a.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	rows, err := s.pool.Query(ctx, piecesSQL, a.Tenant(), w.Conversation, w.Source, w.Device, w.Start, w.End, after, limit)
+	rows, err := s.pool.Query(ctx, piecesSQL, a.Tenant(), w.Conversation, w.Source, w.Device, w.Start, w.End, limit+1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Piece])
+	defer rows.Close()
+	pieces, seen := []Piece{}, 0
+	for rows.Next() {
+		c := session.Chunk{UID: a.Tenant()}
+		var state PieceState
+		if err = rows.Scan(&c.Key, &c.CaptureStart, &c.CaptureEnd, &state, &c.Metadata, &c.Result, &c.SpeechSeconds); err != nil {
+			return nil, false, err
+		}
+		if seen++; seen > limit {
+			return nil, false, nil
+		}
+		if state == PieceText && !readable(c) {
+			state = PieceUnknown
+		}
+		if state != "" {
+			pieces = append(pieces, Piece{Key: c.Key, Start: c.CaptureStart, End: c.CaptureEnd, State: state})
+		}
+	}
+	return pieces, true, rows.Err()
 }

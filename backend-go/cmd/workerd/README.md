@@ -393,25 +393,30 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 
 ## What happened to a recording's audio
 
-`POST /internal/batch/session-pieces` takes `{"conversation_id","source","client_device_id","start","end","after"}`
-under the session owner proof and lists the owner's chunks that can hold audio of that stretch (at most a week)
-of the capture clock: `{"version":1,"pieces":[{"key","start","end","state"}],"more"}`, 256 a page in key order.
-It only reads, and answers with neither words nor audio. An erased owner answers `{"version":1,"gone":true}`.
+`POST /internal/batch/session-pieces` takes `{"conversation_id","source","client_device_id","start","end"}`
+under the session owner proof and lists the owner's chunks that can hold audio of that stretch (at most a day)
+of the capture clock: `{"version":1,"pieces":[{"key","start","end","state"}]}`. It only reads, and answers with
+neither words nor audio. An erased owner answers `{"version":1,"gone":true}`. A stretch with more than 256
+chunks, audio of other devices included, answers `{"version":1,"too_many":true}`: ask for a shorter one. There
+are no pages, because a chunk admitted between two pages could be missed.
 
 `text`: the words are written to the conversation. `silence`: admitted without speech, never recognized.
 `no_words`: recognized, nothing said. `working`: waits for recognition, allowance or writing. `failed`: ended
 without a result. `unknown`: the chunk may hold this recording's audio, but its time is a guess, it belongs to
-another conversation of the same device, it does not say which device made it, or its session was deleted. A caller
-must neither skip nor resend audio on `unknown`. A chunk of another device is not listed unless it is in this
-conversation. Rows that a privacy purge removed are not listed either.
+another conversation of the same device, it does not say which device made it, its session was deleted or lost
+its live recording, or its words were withheld or cannot be read. A caller must neither skip nor resend audio on
+`unknown`. A chunk of another device is not listed unless it is in this conversation.
+
+An empty list does not allow sending audio: rows that a privacy purge removed are not listed, and neither is
+silence at a guessed time outside the stretch. The caller checks deletions itself.
 
 | Rule | Test |
 | --- | --- |
-| Every state; text counts only once written | `TestSessionPiecesNameWhatHappenedToEachPiece` |
-| Silence without a session is listed; uncertain audio is `unknown`; another device is left out | `TestSessionPiecesKeepUncertainAudioApart` |
+| Every state; text counts only once written and readable; withheld words are not "nothing said" | `TestSessionPiecesNameWhatHappenedToEachPiece` |
+| Silence without a session is listed; a card named by any chunk counts for its whole session; uncertain audio is `unknown`; another device is left out | `TestSessionPiecesKeepUncertainAudioApart` |
 | Only the asking owner and only the stretch, plus chunks whose time is a guess | `TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner` |
-| A page fits the 64 KiB Python reads | `TestSessionPiecesPageFitsTheReader` |
-| A large owner's question reads its chunks through an index | `TestPiecesPlan` in sessionstore |
+| An answer is whole or refused, and fits the 64 KiB Python reads | `TestSessionPiecesAnswerWholeOrNotAtAll` |
+| An owner with 41,000 chunks costs a bounded read | `TestPiecesReadABoundedPartOfALargeOwner` in sessionstore |
 
 ## Session cleanup and publication failures
 
