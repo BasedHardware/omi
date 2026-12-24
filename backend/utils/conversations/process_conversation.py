@@ -3437,7 +3437,11 @@ def _process_conversation_steps(
         return conversation
 
     if quiet and not (historical or content_excluded):
-        submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)  # Search and chat find it.
+        # Search and chat find it. Inside the request: a worker exit must not lose it. The notes stand without it.
+        try:
+            save_structured_vector(uid, conversation)
+        except Exception as exc:
+            logger.warning('summary_vector outcome=error exception_type=%s', type(exc).__name__)
     if quiet or historical or content_excluded:
         # Historical and repaired summaries are summary-only. No extraction/reminder, app,
         # goal, webhook, lazy-effects queue or notification can escape this seam.
