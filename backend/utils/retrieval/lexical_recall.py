@@ -19,18 +19,24 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from utils.retrieval.search_lexicon import GROUPS, PHRASES, RECALL_WORDS, STOPWORDS
 
 MAX_QUERY_CHARS = 400
 MAX_CONCEPTS = 8
-MAX_SEARCHES = 8
+# All words together, then pairs: room for every concept, and equivalents fill what a short question leaves.
+MAX_SEARCHES = 5
 MIN_POOL = 30
 MAX_POOL = 100
 
 # How strongly each kind of match counts as evidence for a query word.
-_EXACT, _PREFIX, _RELATED, _TYPO = 1.0, 0.8, 0.7, 0.6
+_EXACT, _PREFIX, _RELATED, _TYPO, _BROAD = 1.0, 0.8, 0.7, 0.6, 0.5
+# How much of the question a word carries: a name most, a verb or adjective least.
+_NAME_WEIGHT, _ACTION_WEIGHT = 2.0, 0.5
+# General-dictionary words tried for one query word.
+MAX_BROAD = 4
 _TITLE_BONUS = 0.15
 RARITY_BACKGROUND = 100
 # A document must cover this share of the question, weighted by how rare each word is.
@@ -53,11 +59,15 @@ class LexicalRecallError(Exception):
 
 
 def fold(text: str) -> str:
+    if text.isascii():  # Same result, without a Python step per character of every candidate.
+        return text.casefold()
     decomposed = unicodedata.normalize('NFKD', text)
     return unicodedata.normalize('NFC', ''.join(c for c in decomposed if not unicodedata.combining(c))).casefold()
 
 
 def words(text: str) -> List[str]:
+    if text.isascii():
+        return _WORD.findall(_APOSTROPHE.sub(' ', text))
     out: List[str] = []
     for word in _WORD.findall(_APOSTROPHE.sub(' ', unicodedata.normalize('NFKC', text))):
         # Hiragana glues ideographs into one unsearchable run; the ideographs carry the meaning.
@@ -111,6 +121,34 @@ _STOP = frozenset(fold(word) for word in STOPWORDS)
 _RECALL = frozenset(fold(word) for word in RECALL_WORDS)
 
 
+@lru_cache(maxsize=1)
+def _thesaurus() -> Tuple[Dict[str, Tuple[str, ...]], FrozenSet[str]]:
+    """WordNet neighbours of a word, and the words used mostly as verbs, adjectives or adverbs."""
+    related: Dict[str, Tuple[str, ...]] = {}
+    actions = set()
+    with (Path(__file__).parent / 'search_thesaurus.txt').open(encoding='ascii') as lines:
+        for line in lines:
+            if line.startswith('#'):
+                continue
+            word, *others = line.split()
+            if word.startswith('*'):
+                word = word[1:]
+                actions.add(word)
+            related[word] = tuple(others)
+    return related, frozenset(actions)
+
+
+def _broad(word: str, word_forms: FrozenSet[str], related: Tuple[str, ...]) -> Tuple[str, ...]:
+    table = _thesaurus()[0]
+    others = next((table[form] for form in (word, *sorted(word_forms)) if table.get(form)), ())
+    usable = [
+        other
+        for other in others
+        if other not in related and other not in _STOP and other not in _RECALL and not forms(other) & word_forms
+    ]
+    return tuple(usable[:MAX_BROAD])
+
+
 @dataclass(frozen=True)
 class Concept:
     """One meaningful query word and the everyday words that count as weaker evidence of it."""
@@ -119,6 +157,9 @@ class Concept:
     key: str  # folded, for scoring
     forms: FrozenSet[str]
     related: Tuple[str, ...]
+    broad: Tuple[str, ...] = ()  # from the general dictionary: weaker still
+    name: bool = False  # capitalised inside the question
+    weight: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -145,8 +186,9 @@ class QueryPlan:
             if c.key.endswith(('ing', 'ed')) and c.forms == frozenset((stem,)) and stem.endswith('e')
         ]
         # One equivalent per concept in turn, so the first word cannot use up the budget.
-        depth = max((len(c.related) for c in self.concepts), default=0)
-        related = [c.related[i] for i in range(depth) for c in self.concepts if i < len(c.related)]
+        others = [(*c.related, *c.broad) for c in self.concepts]
+        depth = max(map(len, others), default=0)
+        related = [group[i] for i in range(depth) for group in others if i < len(group)]
         terms = list(dict.fromkeys([*singles, *related]))
         for at in range(0, len(terms), 2):
             if len(out) >= MAX_SEARCHES:
@@ -159,14 +201,17 @@ class QueryPlan:
 
 
 def plan_query(query: str, *, ignore: Iterable[str] = ()) -> QueryPlan:
-    text = ' '.join(words((query or '')[:MAX_QUERY_CHARS]))
-    folded = f' {fold(text)} '
+    typed = words((query or '')[:MAX_QUERY_CHARS])
+    opening = typed[0] if typed else ''
+    folded = f" {fold(' '.join(typed))} "
     for phrase, replacement in PHRASES.items():
-        if f' {phrase} ' in folded:
-            folded = folded.replace(f' {phrase} ', f' {replacement} ')
-            text = folded.strip()
+        if f' {phrase} ' in folded:  # Replaced word by word, so names elsewhere keep their capitals.
+            parts = phrase.split()
+            for at in reversed(range(len(typed) - len(parts) + 1)):
+                if [fold(word) for word in typed[at : at + len(parts)]] == parts:
+                    typed[at : at + len(parts)] = [replacement]
     skip = {fold(word) for word in ignore}
-    candidates = [(word, fold(word)) for word in text.split()]
+    candidates = [(word, fold(word)) for word in typed]
     meaningful = [
         (w, f)
         for w, f in candidates
@@ -178,7 +223,13 @@ def plan_query(query: str, *, ignore: Iterable[str] = ()) -> QueryPlan:
     for word, folded_word in chosen:
         word_forms = forms(folded_word)
         if not any(word_forms & known.forms for known in concepts.values()):
-            concepts[folded_word] = Concept(word, folded_word, word_forms, _related(word_forms))
+            related = _related(word_forms)
+            # The first word is capitalised in any question, so it says nothing.
+            name = word[:1].isupper() and word != opening
+            action = bool({folded_word, *word_forms} & _thesaurus()[1])
+            weight = _NAME_WEIGHT if name else _ACTION_WEIGHT if action else 1.0
+            broad = _broad(folded_word, word_forms, related)
+            concepts[folded_word] = Concept(word, folded_word, word_forms, related, broad, name, weight)
     # A long question keeps its longest words; order stays as typed.
     kept = set(sorted(concepts, key=len, reverse=True)[:MAX_CONCEPTS])
     return QueryPlan(tuple(concept for key, concept in concepts.items() if key in kept))
@@ -209,25 +260,37 @@ def _one_edit(a: str, b: str) -> bool:
     return any(long[:i] + long[i + 1 :] == short for i in range(len(long)))
 
 
-def _evidence(concept: Concept, keys: FrozenSet[str], text: str) -> float:
-    if concept.forms & keys:
-        return _EXACT
-    if _UNSPACED.search(concept.key):
-        return _EXACT if concept.key in text else 0.0
-    if len(concept.key) >= 5 and any(
-        len(key) >= 5 and (key.startswith(concept.key) or concept.key.startswith(key)) for key in keys
-    ):
-        return _PREFIX
-    if any(forms(word) & keys for word in concept.related):
-        return _RELATED
-    if len(concept.key) >= 5 and any(_one_edit(concept.key, key) for key in keys):
-        return _TYPO
-    return 0.0
+Tiers = Tuple[Tuple[float, FrozenSet[str]], ...]
+
+
+def _tiers(concept: Concept, vocabulary: FrozenSet[str]) -> Tiers:
+    """Which words of ``vocabulary`` are evidence of a query word, strongest kind first.
+
+    Worked out once for all candidates together; each document then costs a few set lookups.
+    """
+    own, size = concept.key, len(concept.key)
+    if _UNSPACED.search(own):
+        return ((_EXACT, concept.forms),)
+    prefix: FrozenSet[str] = frozenset()
+    typo: FrozenSet[str] = frozenset()
+    if size >= 5:
+        prefix = frozenset(k for k in vocabulary if len(k) >= 5 and (k.startswith(own) or own.startswith(k)))
+        typo = frozenset(k for k in vocabulary if -1 <= len(k) - size <= 1 and _one_edit(own, k))
+    related = frozenset(form for word in concept.related for form in forms(word))
+    broad = frozenset(form for word in concept.broad for form in forms(word))
+    return ((_EXACT, concept.forms), (_PREFIX, prefix), (_RELATED, related), (_TYPO, typo), (_BROAD, broad))
+
+
+def _evidence(concept: Concept, tiers: Tiers, keys: FrozenSet[str], text: str) -> float:
+    for strength, accepted in tiers:
+        if not accepted.isdisjoint(keys):
+            return strength
+    return _EXACT if concept.key in text and _UNSPACED.search(concept.key) else 0.0
 
 
 def _keys(text: str) -> Tuple[FrozenSet[str], str]:
     folded = fold(text)
-    return frozenset(form for word in words(folded) for form in forms(word)), folded
+    return frozenset().union(*map(forms, set(words(folded)))), folded
 
 
 def score_documents(plan: QueryPlan, documents: Sequence[Document]) -> List[float]:
@@ -240,16 +303,19 @@ def score_documents(plan: QueryPlan, documents: Sequence[Document]) -> List[floa
         return [0.0] * len(documents)
     titles = [_keys(document.title) for document in documents]
     bodies = [_keys(document.body) for document in documents]
+    vocabulary: FrozenSet[str] = frozenset().union(*(keys for keys, _ in (*titles, *bodies)))
+    tiers = [(c, _tiers(c, vocabulary)) for c in plan.concepts]
     matches = [
-        [(_evidence(c, *title), _evidence(c, *body)) for c in plan.concepts] for title, body in zip(titles, bodies)
+        [(_evidence(c, t, *title), _evidence(c, t, *body)) for c, t in tiers] for title, body in zip(titles, bodies)
     ]
     # Candidates were fetched because they hold these words, so their own frequency makes a
     # rare word look common. Judge rarity against at least a background-sized collection.
     total = max(len(documents), RARITY_BACKGROUND)
     weights = []
-    for index in range(len(plan.concepts)):
+    for index, concept in enumerate(plan.concepts):
         holding = sum(1 for row in matches if max(row[index]))
-        weights.append(math.log(1 + (total - holding + 0.5) / (holding + 0.5)) + 0.5)
+        rarity = math.log(1 + (total - holding + 0.5) / (holding + 0.5)) + 0.5
+        weights.append(rarity * concept.weight)
     ceiling = sum(weights)
     return [
         sum(w * (max(title, body) + _TITLE_BONUS * title) for w, (title, body) in zip(weights, row)) / ceiling
@@ -314,14 +380,19 @@ def recall_documents(
 
 
 def missing_words(query: str, texts: Iterable[str]) -> List[str]:
-    """Meaningful query words that no text holds in any form, as typed; [] when none is missing.
+    """Query words worth a warning that no text holds in any form, as typed.
 
-    Results that share one word with a question look like an answer to it. Naming the words
-    they do not hold lets the reader judge that without another search.
+    Results that share one word with a question look like an answer to it, so when half or more
+    of its words are missing every one is named. When most are there, a missing one is usually
+    just another way to say it: only a missing name is worth stopping for.
     """
     plan = plan_query(query)
     held = [_keys(text) for text in texts]
-    return [c.word for c in plan.concepts if not any(_evidence(c, *keys) for keys in held)]
+    vocabulary: FrozenSet[str] = frozenset().union(*(keys for keys, _ in held))
+    spoken = ' '.join(text for _, text in held)
+    missing = [c for c in plan.concepts if not _evidence(c, _tiers(c, vocabulary), vocabulary, spoken)]
+    mostly_held = 2 * len(missing) < len(plan.concepts)
+    return [c.word for c in missing if c.name or not mostly_held]
 
 
 def conversation_missing_words(query: str, rows: Iterable[Mapping[str, Any]]) -> List[str]:
