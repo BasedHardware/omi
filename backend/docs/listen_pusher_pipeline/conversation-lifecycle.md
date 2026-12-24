@@ -57,6 +57,21 @@ receipts.
 A persistence loss or losing fanout claim emits no vector or other canonical
 side effect. Completed fanout replays do not repeat the write.
 
+## First task capture
+
+The Python finalizer persists `task_capture_pending_job_id` with eligible first-time notes
+that contain action items. The matching job runs capture after winning the fanout
+claim, before integrations. An exception leaves capture retryable from the saved notes.
+The companion `task_capture_owner_job_id` keeps that job on the eager path even if
+lazy enrichment turns on before a retry, including after the task commit.
+Direct task creation clears the marker in the same transaction, so even deleting every
+task before a later retry cannot cause recreation. Desktop capture reuses each proposal's
+idempotency key and clears the marker after the proposals succeed. Unmarked notes have
+no capture obligation. Reprocessing a marked conversation consumes the same pending
+capture transaction. A stale writer cannot replace the winner's tasks.
+The [change note](changes/2026-12-22-finalization-task-capture.md) covers the rollout
+and regression cases.
+
 ## Duplicate captures across devices
 
 Dream's verified `merge_conversations` cleanup is separate from ingest merging.

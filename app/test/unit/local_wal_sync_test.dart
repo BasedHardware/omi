@@ -1509,6 +1509,50 @@ void main() {
       fail('Timed out waiting for $type in DebugLogManager.listLogFiles');
     }
 
+    for (final longPoll in [false, true]) {
+      for (final verdict in ['completed', 'failed', 'processing']) {
+        test('receipt_long_poll=$longPoll applies $verdict only to members still under the polled job', () async {
+          ReliabilityExperiments.overrideForTesting(longPoll ? {'receipt_long_poll'} : {});
+          addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+          final moved = member();
+          final current = member(index: 1);
+          final local = LocalWalSyncImpl(
+            listener,
+            now: () => now,
+            jobStatusFetcher: (id) async {
+              expect(id, 'b4b06584');
+              moved.jobId = 'replacement';
+              return SyncJobFetch(
+                SyncJobFetchOutcome.ok,
+                SyncJobStatusResponse(
+                    jobId: id,
+                    status: verdict,
+                    totalSegments: 2,
+                    reasonCode: verdict == 'processing' ? 'batch_unit_held' : null),
+              );
+            },
+          )..testWals = [moved, current];
+
+          await local.reconcileUploadedWals();
+
+          expect(moved.status, WalStatus.uploaded);
+          expect(moved.jobId, 'replacement');
+          expect(moved.retryCount, 0);
+          expect(moved.needsAudioProofForCleanup, isTrue);
+          expect(moved.serverHeld, isFalse);
+          expect(listener.syncedWals, verdict == 'completed' ? [current] : isEmpty);
+          expect(current.serverHeld, verdict == 'processing');
+          expect(
+              current.status,
+              switch (verdict) {
+                'completed' => WalStatus.synced,
+                'failed' => WalStatus.miss,
+                _ => WalStatus.uploaded,
+              });
+        });
+      }
+    }
+
     for (final longPoll in [true, false]) {
       for (final reassigned in [false, true]) {
         test('mismatched job keeps custody (long poll $longPoll, changed during GET $reassigned)', () async {

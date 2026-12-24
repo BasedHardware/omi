@@ -15,12 +15,24 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
+import '../helpers/conversation_analytics_adapter.dart';
 
 void main() {
+  late ConversationAnalyticsAdapter adapter;
+  setUp(() async {
+    AnalyticsManager.resetForTesting();
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    adapter = ConversationAnalyticsAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+  });
+  tearDown(AnalyticsManager.resetForTesting);
+
   for (final change in ['ready', 'composed', 'legacy ready']) {
     testWidgets('processing confirmation cancels stale $change scope; Delete and Undo touch nothing', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      await SharedPreferencesUtil.init();
       final at = DateTime(2026, 11, 15, 9);
       final members = [
         for (final id in ['a', 'b'])
@@ -103,6 +115,7 @@ void main() {
       expect(history.memoriesToDelete, isEmpty);
       expect(episodes.hiddenHomeMembers, isEmpty);
       expect(find.text('Undo'), findsNothing);
+      expect(await tester.runAsync(adapter.deleteConfirmations), isEmpty);
       expect(find.byKey(const Key('episode_page')), findsOneWidget);
       expect(find.text('Processing changed. Review the list and try again.'), findsOneWidget);
       await tester.pump(const Duration(seconds: 11));
@@ -116,8 +129,6 @@ void main() {
       final undo = outcome == 'undo';
       testWidgets('processing Delete and Undo touch displayed pending only: synthetic=$synthetic outcome=$outcome',
           (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        await SharedPreferencesUtil.init();
         OmiColors.active = OmiColors.forBrightness(Brightness.light);
         final at = DateTime(2026, 11, 15, 9);
         ServerConversation member(String id, String step, {bool discarded = false, bool deleted = false}) =>
@@ -240,6 +251,9 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(calls, undo ? isEmpty : ['pending']);
+        expect(await tester.runAsync(adapter.deleteConfirmations), [
+          {'action': 'delete', 'surface': 'episode', 'count': 1}
+        ]);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -247,8 +261,6 @@ void main() {
   }
   for (final outcome in ['undo', 'commit', 'cancel', 'partial failure', 'member', 'seed loading']) {
     testWidgets('episode Delete includes unloaded discarded members in one Undo window: $outcome', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      await SharedPreferencesUtil.init();
       OmiColors.active = OmiColors.forBrightness(Brightness.light);
       final at = DateTime(2026, 10, 29, 18, 56);
       final visible = [
@@ -308,6 +320,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         await tester.tap(find.byKey(const Key('episode_more')));
+        await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         await tester.tap(find.text('Delete'));
         await tester.pump(const Duration(milliseconds: 400));
@@ -344,6 +357,9 @@ void main() {
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       expect(find.text('Delete 3 Conversations?'), findsOneWidget);
+      expect(find.textContaining('Cloud copies are deleted from your account and all synced devices.'), findsOneWidget);
+      expect(find.textContaining('Deletion is permanent once Undo expires.'), findsOneWidget);
+      expect(find.text("Don't ask me again"), findsNothing);
       expect(history.memoriesToDelete, isEmpty);
       expect(calls, isEmpty);
       await tester.tap(find.text(outcome == 'cancel' ? 'Cancel' : 'Delete').last);
@@ -382,6 +398,13 @@ void main() {
           }
         }
       }
+      expect(
+          await tester.runAsync(adapter.deleteConfirmations),
+          outcome == 'cancel'
+              ? isEmpty
+              : [
+                  {'action': 'delete', 'surface': 'episode', 'count': 3}
+                ]);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });

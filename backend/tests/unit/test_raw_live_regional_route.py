@@ -205,7 +205,7 @@ def test_prod_new_canonical_assignments_and_reader_discovery():
     def collect(node):
         if isinstance(node, dict):
             if 'AUDIO_CANONICAL_REGIONAL_WAL_PERCENT' in node:
-                expected = '100' if node is retired else '0'
+                expected = '100' if node is retired else '25'
                 env = {
                     key: row['value']
                     for key, row in node.items()

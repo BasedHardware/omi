@@ -189,19 +189,24 @@ func LegacyEntries(releases []Release, platform Platform) []Entry {
 		if !live {
 			continue
 		}
-		entries = append(entries, Entry{
-			Channel:         channel,
-			Source:          SourceLegacy,
-			Release:         release,
-			Version:         version,
-			EdSignature:     kv.TextOr("edSignature", ""),
-			BetaEdSignature: trimPy(kv.TextOr("betaEdSignature", "")),
-			Changelog:       kv.Changelog,
-			Mandatory:       strings.ToLower(orDefault(kv.TextOr("mandatory", ""), "false")) == "true",
-		})
+		entries = append(entries, releaseEntry(release, version, channel, kv))
 	}
 	sortEntries(entries)
 	return entries
+}
+
+// releaseEntry is a GitHub release as an entry of a channel, from its body's metadata.
+func releaseEntry(release Release, version DesktopVersion, channel Channel, kv KeyValues) Entry {
+	return Entry{
+		Channel:         channel,
+		Source:          SourceLegacy,
+		Release:         release,
+		Version:         version,
+		EdSignature:     kv.TextOr("edSignature", ""),
+		BetaEdSignature: trimPy(kv.TextOr("betaEdSignature", "")),
+		Changelog:       kv.Changelog,
+		Mandatory:       strings.ToLower(orDefault(kv.TextOr("mandatory", ""), "false")) == "true",
+	}
 }
 
 func orDefault(value, fallback string) string {

@@ -1,7 +1,8 @@
 package accountdeletion
 
 // Target names a required erasure step or a descendant covered by its root.
-// Section and Key are the Python portability allowlist.
+// Section and Key are the Python portability allowlist. A "retained" target
+// holds a plain owner ID and must outlive the wipe until its own runner drains it.
 type Target struct{ Kind, Name, Section, Key string }
 
 // Inventory returns a fresh ordered plan. Keep inputs for remote cleanup until
@@ -78,5 +79,6 @@ func Inventory() []Target {
 		{"owned", "conversation_finalization_jobs", "", ""}, {"owned", "llm_gateway_attempts", "", ""},
 		{"external", "typesense", "", ""}, {"owned", "canonical_memory_maintenance_registry", "", ""},
 		{"external", "lake_upload_drain", "", ""}, {"external", "lake_keys", "", ""},
+		{"retained", "session_audio_purge_jobs", "", ""},
 	}
 }

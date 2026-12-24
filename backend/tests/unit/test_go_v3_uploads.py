@@ -229,6 +229,6 @@ def test_erasing_a_stamped_source_also_tells_go(monkeypatch, bound):
     monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
     row = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
     strict.rows[('users', UID, 'conversations', 'go')] = {**row, **({'sync_batch_session_id': 'go'} if bound else {})}
-    assert store.claim_audio_purge(UID, 'go', firestore_client=strict)
+    assert store.claim_audio_purge(UID, 'go', go_closed={'go'}, firestore_client=strict)
     notices = [value for value in strict.rows.values() if value.get('go_owner')]
     assert [(n['go_owner'], n['conversation_id']) for n in notices] == ([(UID, 'go')] if bound else [])

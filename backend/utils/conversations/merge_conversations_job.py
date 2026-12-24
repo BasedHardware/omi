@@ -65,8 +65,9 @@ async def run(job_id: str, generation: int | None = None) -> str:
         await heartbeat
 
 
-def reconcile(job_id: str, *, firestore_client: Any = None) -> str:
-    job = store.begin_recovery(job_id, firestore_client=firestore_client)
+def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None) -> str:
+    """Recover an expired job, or one whose current worker passes its own ``owner_epoch`` to give up early."""
+    job = store.begin_recovery(job_id, owner_epoch=owner_epoch, firestore_client=firestore_client)
     if job is None:
         return 'fenced'
     if job.get('account_pending_deletion'):

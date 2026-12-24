@@ -36,6 +36,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
@@ -1651,7 +1652,11 @@ def get_conversations(
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
     except ListReadBudgetExhausted as error:
+        if budget.visibility_pending:
+            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
         budget.mark_exhausted(error.reason)
         record_fallback(
             component='firestore_read',
