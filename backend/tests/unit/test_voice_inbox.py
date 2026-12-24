@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import io
 import json
 import socket
 from datetime import datetime, timedelta, timezone
@@ -22,7 +23,7 @@ from routers import api_key_management, voice_inbox as routes
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
 from utils import http_client, voice_inbox
 from utils.other import endpoints as auth_endpoints
-from utils.voice_inbox_guide import LONG_POLL_LISTENER
+from utils.voice_inbox_guide import LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
 
 UID = 'user-a'
 KEY = 'key-1'
@@ -275,6 +276,31 @@ def test_lead_agent_pointing_at_a_deleted_key_reads_as_unset(client, db):
     assert voice_inbox.resolve_lead_agent(UID) is None
 
 
+def test_an_agent_that_cannot_listen_is_refused_as_lead_agent(client, db):
+    db.docs[f'mcp_api_keys/{KEY}']['name'] = 'Instinct (Omi app)'
+    refused = client.put('/v1/users/lead-agent', json={'key_id': KEY}, headers=BETA)
+    assert refused.status_code == 400
+    assert refused.json()['detail'] == 'This agent does not support pendant voice control yet'
+    assert 'lead_agent_key_id' not in db.docs[f'users/{UID}']
+
+
+@pytest.mark.parametrize(
+    'name', ['Hermes (Omi app)', 'OpenClaw (Omi app)', 'Grok Bot (Omi app)', 'My Bot (Omi app)', 'Codex']
+)
+def test_agents_that_can_listen_are_accepted_as_lead_agent(client, db, name):
+    db.docs[f'mcp_api_keys/{KEY}']['name'] = name
+    accepted = client.put('/v1/users/lead-agent', json={'key_id': KEY}, headers=BETA)
+    assert accepted.json() == {'lead_agent_key_id': KEY}
+    assert voice_inbox.resolve_lead_agent(UID).key_id == KEY
+
+
+def test_a_lead_agent_that_cannot_listen_reads_as_unset(client, db):
+    db.docs[f'users/{UID}']['lead_agent_key_id'] = KEY
+    db.docs[f'mcp_api_keys/{KEY}']['name'] = 'Instinct (Omi app)'
+    assert voice_inbox.resolve_lead_agent(UID) is None
+    assert client.get('/v1/users/lead-agent').json() == {'lead_agent_key_id': None}
+
+
 def test_resolved_agent_uses_the_display_name(db):
     db.docs[f'users/{UID}']['lead_agent_key_id'] = KEY
     assert voice_inbox.resolve_lead_agent(UID) == voice_inbox.LeadAgent(key_id=KEY, name='Hermes')
@@ -291,6 +317,33 @@ def test_guide_is_public_markdown_with_a_listener_that_compiles(db):
     assert response.headers['content-type'] == 'text/markdown; charset=utf-8'
     assert LONG_POLL_LISTENER in response.text
     compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec')
+
+
+def test_guide_asks_for_a_reply_that_quotes_the_received_test():
+    test_section = VOICE_INBOX_GUIDE.split('## 3. Test it')[1].split('## Security')[0]
+    assert 'curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test' in test_section
+    assert 'Use `POST`, not `GET`' in test_section
+    assert '`"ok": true` only means Omi sent the test' in test_section
+    assert 'reply to the user in your own chat and quote what it received' in test_section
+
+
+def test_example_listener_passes_the_self_test_to_its_handler(monkeypatch):
+    class Stop(BaseException):
+        pass
+
+    commands = []
+
+    def run(command, check):
+        commands.append(command)
+        raise Stop
+
+    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_test')
+    wake = json.dumps({'cursor': '1-0', 'message_ids': ['test_123']}).encode()
+    monkeypatch.setattr('urllib.request.urlopen', lambda *_a, **_k: io.BytesIO(wake))
+    monkeypatch.setattr('subprocess.run', run)
+    with pytest.raises(Stop):
+        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
+    assert 'test_123' in commands[0][-1]
 
 
 @pytest.mark.parametrize(

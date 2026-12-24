@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -33,8 +36,11 @@ func (s sessionHTTP) receipt(w http.ResponseWriter, r *http.Request, uid string)
 	err := s.admitUpload(ctx, uid, nil, session.CaptureGap.Seconds(), func() error {
 		return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			a := sc.Admitting()
-			handle, err := s.store.ExternalUpload(ctx, a, request.Content, request.Epoch)
+			handle, err := s.store.ReplayUpload(ctx, a, request.Content, request.Epoch)
 			if err != nil || handle == "" {
+				return err
+			}
+			if err = s.store.CheckVendorDeletion(ctx, a, "", handle); err != nil {
 				return err
 			}
 			// A miss sends the phone's retry to admission, which reopens it.
@@ -50,9 +56,79 @@ func (s sessionHTTP) receipt(w http.ResponseWriter, r *http.Request, uid string)
 			return a.Err()
 		})
 	})
+	if errors.Is(err, session.ErrDeleted) {
+		batchComputeError(w, http.StatusConflict)
+		return
+	}
 	if err != nil {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return
 	}
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "epoch": request.Epoch, "content_id": request.Content, "receipt": status})
+}
+
+// Keep the original manifest and proof. Only existing live chunks may
+// be restaged after partial purge, under the usual capture privacy lock.
+func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAdmissionWire, proof sessionOwnerProof, details session.UploadDetails, input []session.Audio, spans []sessionprivacy.Capture) (session.UploadReceipt, bool, error) {
+	var receipt session.UploadReceipt
+	prepare := func() ([]sessionprivacy.Capture, error) {
+		if details.ContentID == "" || len(details.Keys) < 2 {
+			return spans, nil
+		}
+		var keys []session.IdempotencyKey
+		err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+			var e error
+			keys, e = s.store.ReplayKeys(ctx, sc.Admitting(), details)
+			return e
+		})
+		if err != nil || keys == nil {
+			return spans, err
+		}
+		var kept []sessionAudioWire
+		for _, chunk := range wire.Chunks {
+			key := session.Key(uid, chunk.Capture, sha256.Sum256(chunk.Bytes))
+			if !slices.Contains(details.Keys, key) {
+				return nil, session.ErrPrepareManifestKey
+			}
+			if slices.Contains(keys, key) {
+				kept = append(kept, chunk)
+			}
+		}
+		var reason string
+		input, spans, reason, _ = s.admissionChunks(uid, details.Kind, kept, proof.funding)
+		if reason != "" {
+			return nil, session.ErrInvalid
+		}
+		return spans, nil
+	}
+	upload := func() error {
+		if err := s.checkClaim(ctx, wire, proof); err != nil {
+			return err
+		}
+		if len(input) == 0 {
+			receipt.Handle = session.UploadHandle(details.Keys)
+			return s.confirmReplayPage(ctx, uid, details, receipt.Handle)
+		}
+		var err error
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
+		return err
+	}
+	err := s.admitUpload(ctx, uid, prepare, session.CaptureGap.Seconds(), upload)
+	return receipt, len(input) == 0, err
+}
+
+// A page containing only purged keys can be the final page. Acknowledge
+// it as a cache hit only while the surviving upload still owns the epoch.
+func (s sessionHTTP) confirmReplayPage(ctx context.Context, uid string, details session.UploadDetails, handle string) error {
+	return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		committed, err := s.store.ReplayUpload(ctx, a, details.ContentID, details.EngineEpoch)
+		if err != nil {
+			return err
+		}
+		if committed != handle {
+			return session.ErrPrivacyPending
+		}
+		return s.store.CheckVendorDeletion(ctx, a, "", handle)
+	})
 }

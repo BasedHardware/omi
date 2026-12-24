@@ -143,6 +143,7 @@ overlay:
         # cannot recur). Activation gate met: every listen pod has run this code since 2026-11-22.
         # Rollback: set 'false' on backend-listen and backend-sync in one config train.
         LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
+        LISTEN_IDLE_HEARTBEAT_ENABLED: {value: 'false', category: ops_kill}
         BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
         HOME_TRANSCRIPTION_PRESENTATION_GATE: {value: 'true', category: ops_kill}
         HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}

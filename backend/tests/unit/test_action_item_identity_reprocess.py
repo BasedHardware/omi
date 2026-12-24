@@ -935,3 +935,22 @@ def test_telemetry_is_bounded_and_carries_no_ids_or_text(monkeypatch, caplog):
     text = caplog.text
     assert 'event=action_item_identity' in text
     assert not any(secret in text for secret in ('secret-id', 'Call mom', 'Pay rent', 'Buy milk'))
+
+
+@pytest.mark.parametrize(
+    'trigger', [ProcessingTrigger.CAPTURE_END, ProcessingTrigger.SYNC_UPDATE, ProcessingTrigger.FIRST_OPEN]
+)
+def test_a_quiet_repair_makes_no_tasks_and_leaves_the_existing_ones(world, trigger):
+    due = datetime.now(timezone.utc) + timedelta(days=1)
+    world.process('conv-1', [_item(BUDGET, due)])
+    before = deepcopy(world.store.docs)
+    world.reminders.clear()
+    world.external.clear()
+    card = _conversation('conv-1', [_item(BUDGET, due + timedelta(days=1)), _item(VENUE, due)])
+    card.v3_quiet_repair = True
+    process_conversation._save_action_items(UID, card, [], trigger)
+    world.drain()
+    assert world.store.docs == before
+    assert not world.external and not world.reminders and not world.apple_pushes
+    # The notes still list what was said, dates included. The phone sets reminders from saved tasks only.
+    assert [item.due_at for item in card.structured.action_items] == [due + timedelta(days=1), due]

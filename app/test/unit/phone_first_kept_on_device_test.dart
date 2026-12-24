@@ -532,6 +532,14 @@ void main() {
         expect(sync.testWals.where((wal) => wal.onDeviceOnly).map((wal) => wal.filePath), ['linked.bin']);
       });
 
+      test('a phone that can no longer transcribe sends everything it kept on an upgrade', () async {
+        await read(out: false);
+        final unlinked = kept('unlinked.bin')..conversationId = null;
+        final (sync, _) = await ledger([unlinked, kept('linked.bin')]);
+        expect(await sync.releaseLinkedAudioForUpgrade(includeUnlinked: true), 2);
+        expect(sync.testWals.where((wal) => wal.onDeviceOnly), isEmpty);
+      });
+
       test('a server that keeps it again is not asked on every plan read', () async {
         await read(out: false);
         final wal = kept('kept.bin');

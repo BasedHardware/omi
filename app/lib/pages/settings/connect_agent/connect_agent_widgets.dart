@@ -68,7 +68,7 @@ class AgentLogo extends StatelessWidget {
 
 /// What an agent's row says under its name. A key the agent has not used yet means the prompt was
 /// not run, not that it is connected. [leadAgentEnabled] shows how the agent takes pendant voice
-/// instead of when it was last used.
+/// instead of when it was last used, for an agent that can take it.
 String? agentRowSubtitle(
   BuildContext context,
   KeyAgent agent,
@@ -80,11 +80,16 @@ String? agentRowSubtitle(
   if (key == null) return null;
   final lastUsed = key.lastUsedAt;
   if (lastUsed == null) return l10n.connectAgentWaitingToConnect;
-  if (leadAgentEnabled) {
+  if (leadAgentEnabled && agent.supportsLeadAgent) {
     final inbox = key.voiceInbox;
     final ready = inbox?.ready ?? false;
-    if (connections.leadAgent != agent) return ready ? l10n.leadAgentStatusVoiceReady : l10n.connected;
-    if (ready && inbox?.mode == McpVoiceInbox.webhook) return l10n.leadAgentStatusWebhook;
+    final webhook = ready && inbox?.mode == McpVoiceInbox.webhook;
+    if (connections.leadAgent != agent) {
+      if (!ready) return l10n.connected;
+      // Every locale keeps the word Webhook and the middle dot, as in leadAgentStatusWebhook.
+      return webhook ? '${l10n.leadAgentStatusVoiceReady} · Webhook' : l10n.leadAgentStatusVoiceReady;
+    }
+    if (webhook) return l10n.leadAgentStatusWebhook;
     return inbox?.listening == true ? l10n.leadAgentStatusListening : l10n.leadAgentStatusQueuing;
   }
   return l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()));

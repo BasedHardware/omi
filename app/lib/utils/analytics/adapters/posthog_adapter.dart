@@ -247,6 +247,7 @@ class PostHogAnalyticsAdapter
     'Mobile Telemetry Health': 'background',
     'Mobile Render Observation': 'background',
     'App Startup Timing': 'system',
+    'On Device Capability Observed': 'system',
     'desktop_health_event': 'system',
     'fallback_triggered': 'system',
     'authenticated_request_401': 'system',

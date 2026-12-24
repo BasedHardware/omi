@@ -68,7 +68,8 @@ void main() {
     await expectStatus(webhook, lead: true, text: 'Lead · Webhook');
     await expectStatus(away, lead: true, text: 'Lead · Queuing offline');
     await expectStatus(null, lead: true, text: 'Lead · Queuing offline');
-    await expectStatus(webhook, lead: false, text: 'Voice ready');
+    await expectStatus(webhook, lead: false, text: 'Voice ready · Webhook');
+    await expectStatus(listening, lead: false, text: 'Voice ready');
     await expectStatus(null, lead: false, text: 'Connected');
   });
 
@@ -88,7 +89,7 @@ void main() {
     expect(backend.leadAgentWrites, ['key-My Bot']);
     await closeSheet(tester);
     expect(inRow('custom_my bot', 'Lead · Webhook'), findsOneWidget);
-    expect(inRow('openClaw', 'Voice ready'), findsOneWidget);
+    expect(inRow('openClaw', 'Voice ready · Webhook'), findsOneWidget);
     expect(LeadAgentState.instance.isActive, isTrue);
 
     await open(tester, 'custom_my bot');
@@ -96,7 +97,7 @@ void main() {
     await settle(tester);
     expect(backend.leadAgentWrites, ['key-My Bot', null]);
     await closeSheet(tester);
-    expect(inRow('custom_my bot', 'Voice ready'), findsOneWidget);
+    expect(inRow('custom_my bot', 'Voice ready · Webhook'), findsOneWidget);
     expect(LeadAgentState.instance.isActive, isFalse);
   });
 
@@ -112,7 +113,47 @@ void main() {
     await settle(tester);
     expect(copied.single, contains('https://api.omi.me/v1/mcp/voice-inbox/guide'));
     expect(copied.single, startsWith('OpenClaw, '));
+    expect(copied.single, contains('starting with `omi_mcp_ab`'));
     expect(backend.created, isEmpty, reason: 'it uses the key it already has');
+  });
+
+  testWidgets('a key made elsewhere that set up voice can be promoted, demoted and revoked', (tester) async {
+    const row = 'manual_key-Grok bot hosted';
+    final backend = FakeAgentBackend(
+      channel: AppChannel.beta,
+      keys: {'Grok Bot': used, 'Grok bot hosted': used, 'Dev script': used},
+      manualKeys: {'Grok bot hosted', 'Dev script'},
+      leadKeyId: 'key-Grok Bot',
+      voiceInbox: {
+        'Grok bot hosted': {'mode': 'webhook', 'ready': true, 'listening': true},
+      },
+    );
+    await pumpPage(tester, backend);
+    expect(inRow('grokBot', 'Lead · Queuing offline'), findsOneWidget);
+    expect(inRow(row, 'Grok bot hosted'), findsOneWidget);
+    expect(inRow(row, 'Voice ready · Webhook'), findsOneWidget);
+    expect(find.text('Dev script'), findsNothing, reason: 'it never set up voice');
+
+    await open(tester, row);
+    expect(find.byKey(const ValueKey('agent_key_reconnect')), findsNothing, reason: 'it would make a second key');
+    await tester.tap(find.byKey(toggle));
+    await settle(tester);
+    expect(backend.leadAgentWrites, ['key-Grok bot hosted']);
+    await closeSheet(tester);
+    expect(inRow(row, 'Lead · Webhook'), findsOneWidget);
+    expect(inRow('grokBot', 'Connected'), findsOneWidget);
+
+    await open(tester, row);
+    await tester.tap(find.byKey(toggle));
+    await settle(tester);
+    expect(backend.leadAgentWrites, ['key-Grok bot hosted', null]);
+    await tester.tap(find.byKey(const ValueKey('agent_key_revoke')));
+    await settle(tester);
+    await tester.tap(find.text('Revoke').last);
+    await settle(tester);
+    expect(backend.revokedKeys, ['key-Grok bot hosted']);
+    expect(find.text('Grok bot hosted'), findsNothing);
+    expect(backend.created, isEmpty);
   });
 
   testWidgets('a failed promotion says so and turns the switch back', (tester) async {
@@ -146,15 +187,58 @@ void main() {
     }
   });
 
-  testWidgets('the App Store build shows none of it', (tester) async {
+  testWidgets('Instinct cannot listen, so its row, sheet and prompt never mention voice', (tester) async {
     final backend = FakeAgentBackend(
-      keys: {'OpenClaw': used},
-      leadKeyId: 'key-OpenClaw',
+      channel: AppChannel.beta,
+      keys: {'Instinct': used, 'Hermes': used, 'My Bot': used},
+      leadKeyId: 'key-Instinct',
       voiceInbox: {
-        'OpenClaw': {'mode': 'webhook', 'ready': true, 'listening': false}
+        for (final name in ['Instinct', 'Hermes', 'My Bot'])
+          name: {'mode': 'long_poll', 'ready': true, 'listening': true},
       },
     );
     await pumpPage(tester, backend);
+    expect(
+      find.descendant(
+          of: find.byKey(const ValueKey('connect_agent_instinct')), matching: find.textContaining('Last used')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Lead ·'), findsNothing);
+    expect(inRow('hermes', 'Voice ready'), findsOneWidget);
+
+    await open(tester, 'instinct');
+    expect(find.text('Instinct Is Connected'), findsOneWidget);
+    expect(find.byKey(toggle), findsNothing);
+    expect(find.byKey(copySetup), findsNothing);
+    expect(find.text('Lead Agent'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent_key_reconnect')));
+    await settle(tester);
+    expect(find.textContaining('Connect yourself to my Omi account'), findsOneWidget);
+    expect(find.textContaining('voice-inbox'), findsNothing);
+    await closeSheet(tester);
+
+    for (final row in ['hermes', 'custom_my bot']) {
+      await open(tester, row);
+      expect(find.byKey(toggle), findsOneWidget, reason: row);
+      await tester.tap(find.byKey(const ValueKey('agent_key_reconnect')));
+      await settle(tester);
+      expect(find.textContaining('voice-inbox'), findsOneWidget, reason: row);
+      await closeSheet(tester);
+    }
+  });
+
+  testWidgets('the App Store build shows none of it', (tester) async {
+    final backend = FakeAgentBackend(
+      keys: {'OpenClaw': used, 'Grok bot hosted': used},
+      manualKeys: {'Grok bot hosted'},
+      leadKeyId: 'key-OpenClaw',
+      voiceInbox: {
+        for (final name in ['OpenClaw', 'Grok bot hosted'])
+          name: {'mode': 'webhook', 'ready': true, 'listening': false},
+      },
+    );
+    await pumpPage(tester, backend);
+    expect(find.text('Grok bot hosted'), findsNothing);
     expect(find.textContaining('Last used'), findsOneWidget);
     expect(find.textContaining('Lead'), findsNothing);
     await open(tester, 'openClaw');
@@ -203,6 +287,37 @@ void main() {
       await captureRenderFrame(tester, 'lead-agent-list-${brightness.name}');
       await open(tester, 'hermes');
       await captureRenderFrame(tester, 'lead-agent-sheet-${brightness.name}');
+    });
+
+    testWidgets('a voice key made elsewhere renders in ${brightness.name}', (tester) async {
+      final backend = FakeAgentBackend(
+        channel: AppChannel.beta,
+        keys: {'Grok Bot': used, 'Grok bot hosted': used},
+        manualKeys: {'Grok bot hosted'},
+        voiceInbox: {
+          'Grok bot hosted': {'mode': 'webhook', 'ready': true, 'listening': true},
+        },
+      );
+      await pumpRenderApp(tester, ConnectAgentPage(service: backend.service()),
+          brightness: brightness, includeDefaultProviders: false);
+      await settle(tester);
+      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await settle(tester);
+      expect(find.text('Voice ready · Webhook'), findsOneWidget);
+      await captureRenderFrame(tester, 'lead-agent-manual-key-${brightness.name}');
+      await open(tester, 'manual_key-Grok bot hosted');
+      await captureRenderFrame(tester, 'lead-agent-manual-key-sheet-${brightness.name}');
+    });
+
+    testWidgets('connected Instinct renders in ${brightness.name}', (tester) async {
+      final backend = FakeAgentBackend(channel: AppChannel.beta, keys: {'Instinct': used});
+      await pumpRenderApp(tester, ConnectAgentPage(service: backend.service()),
+          brightness: brightness, includeDefaultProviders: false);
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('connect_agent_instinct')), 200);
+      await settle(tester);
+      await open(tester, 'instinct');
+      await captureRenderFrame(tester, 'lead-agent-instinct-sheet-${brightness.name}');
     });
 
     testWidgets('chat label renders in ${brightness.name}', (tester) async {

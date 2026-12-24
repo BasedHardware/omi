@@ -29,6 +29,7 @@ import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/wals.dart';
@@ -1268,7 +1269,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     try {
       await initialized;
       if (!_isCurrent(generation) || _deviceSyncs?.transfersHeldForClear == true) return;
-      final released = await _phoneLedger.releaseLinkedAudioForUpgrade(maxSeconds: maxSeconds);
+      final released = await _phoneLedger.releaseLinkedAudioForUpgrade(
+          maxSeconds: maxSeconds, includeUnlinked: PhoneFirst.active && !PhoneFirst.capable);
       if (released > 0 && _isCurrent(generation)) await syncWals(trigger: WakeTrigger.phoneBacklogReady);
     } catch (_) {} // omi-ux-allow: silent-catch -- nobody asked for it; the audio stays on the phone
   }
