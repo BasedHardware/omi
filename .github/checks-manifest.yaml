@@ -517,7 +517,7 @@ checks:
     reason: "the hermetic dev-harness stack backs local desktop tests; the Jul 22 2026 Typesense runtime must stay behaviorally covered, and the mobile-verify selection/discovery contract (SCA-490) executes here — journey runner, session evidence contract, and Makefile edits must keep it selected"
   - id: windows-release-artifact-tests
     command: ["python3", ".github/scripts/test_verify_windows_release.py"]
-    triggers: [".github/scripts/verify_windows_candidate.py", ".github/workflows/desktop_windows_stable_candidate.yml", ".github/scripts/verify_windows_release.py", ".github/scripts/test_verify_windows_release.py", ".github/workflows/desktop_windows_release.yml", ".github/checks-manifest.yaml"]
+    triggers: ["desktop/windows/scripts/check-packaged-login.ps1", ".github/scripts/verify_windows_candidate.py", ".github/workflows/desktop_windows_stable_candidate.yml", ".github/scripts/verify_windows_release.py", ".github/scripts/test_verify_windows_release.py", ".github/workflows/desktop_windows_release.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "v1.0.1-windows served a different installer from latest.yml after the emergency replacement in #10240. Keep the alias and updater tied to one verified artifact before publication."
   - id: windows-update-feed-probe-tests

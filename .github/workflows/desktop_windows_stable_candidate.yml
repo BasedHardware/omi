@@ -93,6 +93,12 @@ jobs:
           python -m pip install --quiet PyYAML==6.0.3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python ../../validation/.github/scripts/verify_windows_candidate.py dist $env:CANDIDATE_SHA
+      - name: Verify installed ms dependency and launch the exact candidate
+        timeout-minutes: 5
+        shell: powershell
+        env:
+          OMI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ../../validation/desktop/windows/scripts/check-packaged-login.ps1 -StableCandidate
       - uses: actions/upload-artifact@v7
         with:
           name: windows-upgrade-qa-${{ env.CANDIDATE_SHA }}-${{ github.run_attempt }}

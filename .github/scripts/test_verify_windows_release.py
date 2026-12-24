@@ -81,6 +81,24 @@ class WindowsReleaseTests(unittest.TestCase):
                     self.assertTrue(filters)
                     self.assertNotIn(workflow["name"], filters)
 
+    def test_candidate_launches_installed_app_before_upload(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = root / ".github/workflows/desktop_windows_stable_candidate.yml"
+        build = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]["build"]
+        self.assertEqual(build["runs-on"], "windows-latest")
+        check = build["steps"][-2]
+        self.assertEqual(check["env"]["OMI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
+        self.assertEqual(check["run"], "../../validation/desktop/windows/scripts/check-packaged-login.ps1 -StableCandidate")
+        self.assertNotIn("continue-on-error", check)
+        self.assertNotIn("if", check)
+        script = (root / "desktop/windows/scripts/check-packaged-login.ps1").read_text(encoding="utf-8")
+        self.assertIn("'/S /currentuser'", script)
+        install = script.index("Install-Omi $setup $target")
+        probe = script.index("verifyPackagedMainRuntime", install)
+        self.assertLess(script.index("github-hosted"), install)
+        self.assertLess(script.index("$appDir = $target", install), probe)
+        self.assertLess(probe, script.index("Assert-Login $appDir", probe))
+
     def test_matching_release(self):
         self.verify()
 
