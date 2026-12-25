@@ -19,11 +19,14 @@ import (
 //
 // apply must be safe to repeat: Firestore reruns it when the transaction is retried. It
 // reports whether it staged any document change.
-func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, apply func(tx *docstore.Tx) (changed bool, err error)) error {
+//
+// stored is true once the transaction has committed. It can come with an error: settling the
+// effects job fails when the caller leaves, and the write is stored all the same.
+func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, apply func(tx *docstore.Tx) (changed bool, err error)) (stored bool, err error) {
 	owner := call.Tenant()
 	admitted, err := s.admitEffects(ctx, call, plan)
 	if err != nil {
-		return err
+		return false, err
 	}
 	held := s.beginTicket(ctx, owner)
 	var changed bool
@@ -34,16 +37,13 @@ func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, ap
 	})
 	s.finishTicket(ctx, owner, held)
 	if err != nil {
-		return classifyWrite(err)
+		return false, classifyWrite(err)
 	}
 	if changed {
 		s.bumpListVersion(ctx, owner)
 	}
-	if plan.committed != nil {
-		plan.committed()
-	}
 	refreshDescription := plan.mutation == rules.MutationUpdate && len(plan.vectorIDs) > 0
-	return s.settleEffects(ctx, owner, admitted, changed || refreshDescription)
+	return true, s.settleEffects(ctx, owner, admitted, changed || refreshDescription)
 }
 
 // CreateOrder is the unit's create request.
@@ -72,7 +72,7 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 	}
 	var created Created
 	plan := effectsPlan{mutation: order.Mutation, ids: ids, deduplicate: order.IdempotencyKey != ""}
-	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
+	_, err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
 		generation, err := accountGeneration(tx, owner)
 		if err != nil {
 			return false, err
@@ -220,10 +220,7 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 	writes := make([]rules.Write, len(ids))
 	var current []rules.Fields
 	plan := effectsPlan{mutation: mutation, ids: ids, marker: options.CompletionMarker, vectorIDs: options.VectorIDs}
-	// Before the effects job is released: that step fails when the caller leaves, and the
-	// conversation must still show the completion that was stored.
-	plan.committed = func() { s.mirrorWrites(ctx, call, mutation, ids, current, writes) }
-	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
+	stored, err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
 		// Firestore requires every read of a transaction before its first write.
 		current = make([]rules.Fields, len(ids))
 		found := make([]bool, len(ids))
@@ -254,6 +251,9 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 		}
 		return changed, nil
 	})
+	if stored {
+		s.mirrorWrites(ctx, call, mutation, ids, current, writes)
+	}
 	return writes, err
 }
 
@@ -269,7 +269,7 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, mutation rules.Mutat
 	for part, start := 0, 0; start < len(ids); part, start = part+1, start+deleteChunk {
 		chunk := ids[start:min(len(ids), start+deleteChunk)]
 		plan := effectsPlan{mutation: mutation, ids: chunk, part: part}
-		err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
+		_, err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
 			return deleteRows(tx, owner, chunk, screen)
 		})
 		if err != nil {
