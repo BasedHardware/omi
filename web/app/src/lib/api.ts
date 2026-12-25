@@ -3022,6 +3022,8 @@ export async function bulkMoveConversationsToFolder(
     method: 'POST',
     body: JSON.stringify({ conversation_ids: conversationIds }),
   });
+  invalidateCache(invalidationPatterns.folders);
+  invalidateCache(invalidationPatterns.conversations);
 }
 
 // ============================================================================
