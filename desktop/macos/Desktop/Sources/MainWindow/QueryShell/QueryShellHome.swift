@@ -609,21 +609,6 @@ struct QueryShellHome: View {
     chatFirstRichBlockContext.navigation.open(focus: .memory(id: memory.id))
   }
 
-  /// Opens the real Conversations page on the real conversation — never a copy of it here (INV-NAV-1).
-  private func openConversation(_ id: String) {
-    ConversationDetailAutomationState.shared.requestOpen(conversationId: id, showTranscript: false)
-    navigate(.conversation)
-  }
-
-  private func openConversationSource(_ id: String, transcriptSegmentIds: [String]) {
-    ConversationDetailAutomationState.shared.requestOpen(
-      conversationId: id,
-      showTranscript: true,
-      transcriptSegmentIds: transcriptSegmentIds
-    )
-    navigate(.conversation)
-  }
-
   /// Typed citation routing stays at the shell boundary. The inline renderer knows presentation;
   /// this root owns navigation and preserves exact entity identity where the destination supports it.
   private func openCitation(_ reference: ChatCitationReference) {

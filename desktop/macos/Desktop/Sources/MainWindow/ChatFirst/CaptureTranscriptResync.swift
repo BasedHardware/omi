@@ -92,12 +92,6 @@ struct CaptureTranscriptSyncRecord: Codable, Equatable {
   let alignableSegments: Int
   let shiftAtStart: TimeInterval
   let shiftAtEnd: TimeInterval
-
-  var report: CaptureTranscriptSyncReport {
-    CaptureTranscriptSyncReport(
-      matchedSegments: matchedSegments, alignableSegments: alignableSegments,
-      shiftAtStart: shiftAtStart, shiftAtEnd: shiftAtEnd)
-  }
 }
 
 struct CaptureTranscriptSyncStore {

@@ -313,9 +313,6 @@ struct TaskActionItem: Codable, Identifiable, Equatable {
     agentCompletedAt = nil
   }
 
-  /// Categories that trigger Claude agent execution
-  static let agentCategories: Set<String> = ["feature", "bug", "code"]
-
   /// Sources written by AI capture pipelines: desktop screen extraction
   /// ("screenshot"), backend conversation extraction ("conversation"), voice
   /// extraction ("transcription:omi" / "transcription:desktop"), and AI
@@ -347,11 +344,6 @@ struct TaskActionItem: Codable, Identifiable, Equatable {
       return [category]
     }
     return []
-  }
-
-  /// Check if this task should trigger an agent (any task can trigger)
-  var shouldTriggerAgent: Bool {
-    return true
   }
 
   /// Parsed source classification from metadata
@@ -409,13 +401,6 @@ struct TaskActionItem: Codable, Identifiable, Equatable {
     return json
   }
 
-  /// Whether this task has detail metadata worth showing (beyond tags/category already visible as badges)
-  var hasDetailMetadata: Bool {
-    guard let json = parsedMetadata else { return false }
-    let displayedKeys: Set<String> = ["tags", "category", "source_category", "source_subcategory"]
-    return json.keys.contains(where: { !displayedKeys.contains($0) })
-  }
-
   /// Display-friendly source label
   var sourceLabel: String {
     guard let source = source else { return "Task" }
@@ -426,67 +411,6 @@ struct TaskActionItem: Codable, Identifiable, Equatable {
     case "transcription:phone": return "Phone"
     case "manual": return "Manual"
     default: return "Task"
-    }
-  }
-
-  /// Display label: app name for screenshot tasks, generic label otherwise
-  var sourceAppLabel: String {
-    if source == "screenshot", let app = sourceApp {
-      return app
-    }
-    return sourceLabel
-  }
-
-  /// System icon name for source
-  var sourceIcon: String {
-    guard let source = source else { return "list.bullet" }
-    switch source {
-    case "screenshot": return "camera.fill"
-    case "transcription:omi": return "waveform"
-    case "transcription:desktop": return "desktopcomputer"
-    case "transcription:phone": return "iphone"
-    case "manual": return "square.and.pencil"
-    default: return "list.bullet"
-    }
-  }
-
-  /// Display-friendly category label
-  var categoryLabel: String {
-    guard let category = category else { return "" }
-    return category.capitalized
-  }
-
-  /// System icon name for category
-  var categoryIcon: String {
-    guard let category = category else { return "folder.fill" }
-    switch category {
-    case "feature": return "sparkles"
-    case "bug": return "ladybug.fill"
-    case "code": return "chevron.left.forwardslash.chevron.right"
-    case "work": return "briefcase.fill"
-    case "personal": return "person.fill"
-    case "research": return "magnifyingglass"
-    case "communication": return "bubble.left.fill"
-    case "finance": return "dollarsign.circle.fill"
-    case "health": return "heart.fill"
-    default: return "folder.fill"
-    }
-  }
-
-  /// Color for category badge
-  var categoryColor: String {
-    guard let category = category else { return "gray" }
-    switch category {
-    case "feature": return "gray"
-    case "bug": return "red"
-    case "code": return "blue"
-    case "work": return "orange"
-    case "personal": return "green"
-    case "research": return "cyan"
-    case "communication": return "indigo"
-    case "finance": return "yellow"
-    case "health": return "pink"
-    default: return "gray"
     }
   }
 

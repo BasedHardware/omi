@@ -46,19 +46,11 @@ enum DesktopBackendEnvironment {
     return false
   }
 
-  static var shouldUseProductionAuth: Bool {
-    shouldUseProductionAuth(bundleIdentifier: AppBuild.bundleIdentifier)
-  }
-
   static func shouldUseProductionAuth(bundleIdentifier: String) -> Bool {
     // The shared Firebase project and registered OAuth callback live on the
     // production authority. Beta must never inherit a dev auth override while
     // its data-serving endpoints intentionally target development.
     AppBuild.productionFamilyBundleIdentifiers.contains(bundleIdentifier)
-  }
-
-  static var shouldForceDevelopmentServingEndpoints: Bool {
-    shouldForceDevelopmentServingEndpoints(bundleIdentifier: AppBuild.bundleIdentifier)
   }
 
   static func shouldForceDevelopmentServingEndpoints(bundleIdentifier: String) -> Bool {

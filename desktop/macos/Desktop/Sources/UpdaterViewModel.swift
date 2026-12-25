@@ -14,13 +14,6 @@ enum UpdateChannel: String, CaseIterable {
     }
   }
 
-  var description: String {
-    switch self {
-    case .stable: return "Recommended for most users"
-    case .beta: return "Early access to new features"
-    }
-  }
-
   /// App display name from bundle identity: "Omi Beta" only for the sidecar app.
   /// Local hot-swap builds (self-beta.sh) stamp `OMISelfBuild=true` into Info.plist, so
   /// they show a "(dev)" suffix — a clear signal you're on a locally-rebuilt bundle, not a

@@ -135,10 +135,6 @@ enum CalendarFailureClass: String, Equatable {
     }
   }
 
-  var asError: CalendarReaderError {
-    asError(summary: nil)
-  }
-
   func detailFragment(from summary: String?) -> String? {
     guard let raw = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
       return nil

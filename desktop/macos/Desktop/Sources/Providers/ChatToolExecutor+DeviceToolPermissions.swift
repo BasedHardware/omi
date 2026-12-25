@@ -8,14 +8,6 @@ import Photos
 /// surface needs. Onboarding never asks for these, so they stay out of
 /// `onboardingPermissionTypes` and its status payload.
 extension ChatToolExecutor {
-
-  /// TCC statuses, normalized to the vocabulary `check_permission_status`
-  /// already returns for the onboarding permissions.
-  private static func statusString(granted: Bool, determined: Bool) -> String {
-    if !determined { return "not_determined" }
-    return granted ? "granted" : "denied"
-  }
-
   static func contactsPermissionStatus() -> String {
     switch CNContactStore.authorizationStatus(for: .contacts) {
     case .authorized: return "granted"

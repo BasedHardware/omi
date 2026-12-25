@@ -29,17 +29,6 @@ enum MemoryHubDestination: Int, CaseIterable, Identifiable {
     }
   }
 
-  var icon: String {
-    switch self {
-    case .memories: return "brain.head.profile"
-    case .conversations: return "text.bubble"
-    case .brainMap: return "point.3.connected.trianglepath.dotted"
-    // Activity and Rewind used to share `clock.arrow.circlepath`; that glyph belongs to Rewind.
-    case .activity: return "calendar.day.timeline.leading"
-    case .rewind: return "clock.arrow.circlepath"
-    }
-  }
-
   /// Resolves legacy navigation names into the one Memory hub. The raw sidebar
   /// index may differ, but Conversations, Memories, and Rewind must always
   /// select the same hub-owned presentation used by the modern shell.

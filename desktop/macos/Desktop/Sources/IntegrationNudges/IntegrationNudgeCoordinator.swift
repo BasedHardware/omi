@@ -165,18 +165,6 @@ final class IntegrationNudgeCoordinator {
     }
   }
 
-  func stop() {
-    if let activationObserver {
-      NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
-      self.activationObserver = nil
-    }
-    if let ownerObserver {
-      NotificationCenter.default.removeObserver(ownerObserver)
-      self.ownerObserver = nil
-    }
-    cancelPendingWork()
-  }
-
   /// The store resolves the owner per access, so nothing needs re-scoping here
   /// — which is deliberate: `runtimeOwnerDidChange` is posted *during* the
   /// revocation, so any snapshot taken from this handler, immediately or after a

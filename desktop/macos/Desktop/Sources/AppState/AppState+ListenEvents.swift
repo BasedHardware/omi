@@ -782,20 +782,5 @@ extension AppState {
     }
   }
 
-  /// Update the display transcript — no-op since word count is tracked incrementally
-  /// and views use LiveTranscriptMonitor.segments directly
-  func updateTranscriptDisplay() {
-    // Previously rebuilt currentTranscript from all speakerSegments on every incoming segment,
-    // causing O(N^2) string allocations. Word count is now tracked via totalWordCount.
-  }
-
-  /// Append text to transcript (fallback when no word-level data)
-  func appendToTranscript(_ text: String) {
-    if !currentTranscript.isEmpty {
-      currentTranscript += "\n"
-    }
-    currentTranscript += text
-  }
-
   /// Request microphone permission
 }

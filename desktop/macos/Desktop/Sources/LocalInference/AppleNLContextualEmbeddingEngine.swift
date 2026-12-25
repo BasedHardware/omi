@@ -20,7 +20,6 @@ actor AppleNLContextualEmbeddingEngine: LocalEmbeddingService {
   private let prepareOverride: (@Sendable (Bool) async -> LocalEmbeddingAssetStatus)?
   private let vectorsOverride: (@Sendable (String, Bool) throws -> [[Float]])?
 
-  nonisolated static let defaultEngineID = "apple_nlce"
   static let shared = AppleNLContextualEmbeddingEngine()
 
   init(assetTimeout: Duration = .milliseconds(1500)) {

@@ -107,12 +107,6 @@ enum OmiOnboardingCinematic {
     }
   }
 
-  /// Tears the intro down without waiting for it. Used when something else has to take the screen;
-  /// the completion the caller passed to `present` still fires, with `.skipped`.
-  static func dismiss() {
-    director?.skip()
-  }
-
   /// Beat 6's landing: the composition is already at zero opacity by the time a completed run gets
   /// here, so the window can simply go. An abort has *not* faded, so it gets a short one.
   private static func land(
@@ -203,19 +197,5 @@ enum OmiOnboardingCinematic {
 
   static func stopAmbientMusic(fadeOut: TimeInterval = OmiOnboardingMusic.defaultFadeOut) {
     OmiOnboardingSound.music.stop(fadeOut: fadeOut)
-  }
-
-  static var isAmbientMusicPlaying: Bool { OmiOnboardingSound.music.isPlaying }
-
-  /// The persisted mute control. `false` also fades out anything currently playing.
-  static var isAmbientMusicEnabled: Bool {
-    get { OmiOnboardingSound.music.isEnabled }
-    set { OmiOnboardingSound.music.isEnabled = newValue }
-  }
-
-  /// Decode the assets ahead of time so the first cue is not the one that pays for them. Safe to
-  /// call more than once and safe to call when nothing will ever play.
-  static func prepareSound() {
-    OmiOnboardingSound.prepare()
   }
 }

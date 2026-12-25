@@ -203,16 +203,6 @@ struct MemoryAtlasSnapshot {
     neighborIDsByNodeID = indexedNeighbors
   }
 
-  func rankedEdges(for detailLevel: MemoryAtlasDetailLevel) -> [MemoryAtlasEdgePlacement] {
-    switch detailLevel {
-    case .overview: overviewEdges
-    case .neighborhood: neighborhoodEdges
-    case .detail: detailEdges
-    case .focus: detailEdges
-    case .inspect: detailEdges
-    }
-  }
-
   func center(for cluster: MemoryAtlasCluster) -> CGPoint {
     clusterCenters[cluster] ?? MemoryAtlasCluster.starCenter
   }

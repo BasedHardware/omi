@@ -16,10 +16,6 @@ struct ChatDraftKey: Hashable, Sendable {
   static let onboardingMain = Self(scope: "onboarding_chat", contextID: "main")
   static let onboardingFloating = Self(scope: "onboarding_chat", contextID: "floating")
 
-  static func floatingAgent(_ id: UUID) -> Self {
-    Self(scope: "floating_agent", contextID: id.uuidString.lowercased())
-  }
-
   static func taskChat(_ taskID: String) -> Self {
     Self(scope: "task_chat", contextID: taskID)
   }

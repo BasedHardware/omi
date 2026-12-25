@@ -425,23 +425,6 @@ class LiveNotesMonitor: ObservableObject {
     return false
   }
 
-  // MARK: - Computed Properties
-
-  /// Check if there are any notes
-  var isEmpty: Bool {
-    notes.isEmpty
-  }
-
-  /// Get the latest note
-  var latestNote: LiveNote? {
-    notes.last
-  }
-
-  /// Get notes for current session
-  func getNotesForCurrentSession() -> [LiveNote] {
-    return notes
-  }
-
   // MARK: - Diagnostics
 
   /// Word buffer size (for memory diagnostics)

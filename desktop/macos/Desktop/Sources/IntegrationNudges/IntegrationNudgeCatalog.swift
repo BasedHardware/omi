@@ -117,7 +117,6 @@ struct IntegrationNudgeCatalogEntry: Equatable {
   /// entries still supply onboarding copy; they simply never nudge.
   let triggers: [IntegrationNudgeTrigger]
 
-  var connectorID: String { route.identifier }
   var telemetryID: String { route.telemetryID }
   var canNudge: Bool { !triggers.isEmpty }
 }

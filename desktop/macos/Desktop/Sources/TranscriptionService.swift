@@ -260,32 +260,7 @@ class TranscriptionService: @unchecked Sendable {
     )
   }
 
-  /// Initialize for batch (PTT) mode only — uses Python backend `/v2/voice-message/transcribe`
-  /// - Parameters:
-  ///   - apiKey: Ignored (kept for API compatibility with callers)
-  ///   - language: Language code
-  ///   - forBatchOnly: Must be true
-  init(apiKey: String? = nil, language: String = "en", forBatchOnly: Bool) throws {
-    guard forBatchOnly else {
-      throw TranscriptionError.webSocketError("Use init(language:) for streaming mode")
-    }
-    // Batch mode uses Firebase auth + Python backend — no DG key needed
-    self.apiKey = ""
-    self.language = language
-    self.streamingMode = .ptt  // Batch doesn't stream, but PTT is the correct context
-    self.contextKeywords = []
-    self.clientConversationId = nil
-    self.conversationRole = .ambient
-    log("TranscriptionService: Initialized for batch (PTT) mode via Python backend")
-  }
-
   // MARK: - Legacy Streaming API (PTT backward compatibility)
-
-  /// Legacy init with channels parameter — used by PushToTalkManager for PTT live mode.
-  /// Routes to `/v2/voice-message/transcribe-stream` (PTT-only transcription).
-  convenience init(language: String = "en", channels: Int, contextKeywords: [String] = []) throws {
-    try self.init(language: language, mode: .ptt, contextKeywords: contextKeywords)
-  }
 
   /// Flush remaining audio and (for PTT mode) tell the backend to finalize transcription.
   /// PTT live mode calls this to get the final transcript segment before closing.
@@ -676,11 +651,6 @@ class TranscriptionService: @unchecked Sendable {
       return
     }
     handleDisconnection()
-  }
-
-  /// Check if connected
-  var connected: Bool {
-    return isConnected
   }
 
   // MARK: - Private Methods (Connection)

@@ -68,25 +68,11 @@ enum MemoryExportConnectionDetector {
     return scan(files, matchingKey: key)[destination]
   }
 
-  static func scanLocalMCPConnections(matchingKey key: String?) -> Set<MemoryExportDestination> {
-    Set(
-      scanLocalMCPConnectionStates(matchingKey: key).compactMap { destination, state in
-        state == .connected ? destination : nil
-      })
-  }
-
   static func scanLocalMCPConnectionStates(
     matchingKey key: String?
   ) -> [MemoryExportDestination: ConnectionState] {
     guard let key = normalizedKey(key) else { return [:] }
     return scan(ConfigFile.allCases, matchingKey: key)
-  }
-
-  static func scanLocalMCPConnections(
-    for destination: MemoryExportDestination,
-    matchingKey key: String?
-  ) -> Set<MemoryExportDestination> {
-    localMCPConnectionState(for: destination, matchingKey: key) == .connected ? [destination] : []
   }
 
   private static func scan(

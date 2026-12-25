@@ -778,8 +778,6 @@ final class OmiOnboardingMusic {
     set { controller.isMusicEnabled = newValue }
   }
 
-  var isPlaying: Bool { controller.isMusicPlaying }
-
   func start(fadeIn: TimeInterval = OmiOnboardingMusic.defaultFadeIn) {
     controller.startMusic(fadeIn: fadeIn)
   }

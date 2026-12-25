@@ -182,8 +182,6 @@ struct ConversationScreenFrameSet: Codable, Sendable, Equatable {
 
   static let empty = ConversationScreenFrameSet(
     revision: 0, banner: nil, strip: [], adjudicatedAt: nil, selectionFingerprint: nil)
-
-  var isEmpty: Bool { banner == nil && strip.isEmpty }
 }
 
 /// The body of `POST /v1/screen-frame-egress/adjudications`'s response. `outcome` is informational

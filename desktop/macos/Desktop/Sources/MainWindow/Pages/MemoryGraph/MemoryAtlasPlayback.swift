@@ -116,10 +116,6 @@ struct MemoryAtlasTimeline: Equatable {
     return 1 - age / window
   }
 
-  /// Retained for the legacy Date-based preview path. Live replay uses
-  /// `spawnProgress(nodeID:at:)` so dense imports bloom one-at-a-time.
-  var spawnWindow: TimeInterval { span / 26 }
-
   private func firstPlaybackIndex(after fraction: Double) -> Int {
     var lower = 0
     var upper = entries.count

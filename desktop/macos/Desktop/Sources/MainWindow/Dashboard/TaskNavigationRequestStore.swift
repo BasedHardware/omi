@@ -36,16 +36,6 @@ final class TaskNavigationRequestStore {
     pendingCandidate = nil
   }
 
-  func request(candidate: OmiAPI.CandidateRecord) {
-    pendingTarget = .candidate(candidate.candidateId)
-    pendingTask = nil
-    pendingCandidate = candidate
-  }
-
-  func peek() -> Target? {
-    pendingTarget
-  }
-
   func consumeIfAvailable(taskIDs: Set<String>, candidateIDs: Set<String>) -> Target? {
     guard let target = pendingTarget else { return nil }
     let isAvailable: Bool

@@ -162,23 +162,9 @@ package struct ScaledMonospacedDigitFontModifier: ViewModifier {
   }
 }
 
-package struct ScaledMonospacedFontModifier: ViewModifier {
-  @Environment(\.fontScale) private var fontScale
-  let size: CGFloat
-  var weight: Font.Weight = .regular
-
-  package func body(content: Content) -> some View {
-    content.font(.system(size: round(size * fontScale), weight: weight).monospaced())
-  }
-}
-
 extension View {
   package func scaledMonospacedDigitFont(size: CGFloat, weight: Font.Weight = .regular) -> some View {
     modifier(ScaledMonospacedDigitFontModifier(size: size, weight: weight))
-  }
-
-  package func scaledMonospacedFont(size: CGFloat, weight: Font.Weight = .regular) -> some View {
-    modifier(ScaledMonospacedFontModifier(size: size, weight: weight))
   }
 }
 

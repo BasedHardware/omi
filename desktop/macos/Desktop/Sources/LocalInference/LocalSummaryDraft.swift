@@ -168,13 +168,6 @@ struct LocalEventDraft: Codable, Sendable, Equatable {
     case duration
   }
 
-  init(title: String, description: String = "", start: String, duration: Int) {
-    self.title = title
-    self.description = description
-    self.start = start
-    self.duration = duration
-  }
-
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     title = try c.decode(String.self, forKey: .title)

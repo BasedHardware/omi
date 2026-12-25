@@ -38,13 +38,6 @@ class WindowMonitor: @unchecked Sendable {
     callback(appName)
   }
 
-  /// Get the name of the frontmost application (static version)
-  static func getActiveAppName() -> String? {
-    // Refresh run loop to get fresh state
-    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
-    return NSWorkspace.shared.frontmostApplication?.localizedName
-  }
-
   /// Get the active app name, window title, and window ID (static version)
   static func getActiveWindowInfoStatic() -> (appName: String?, windowTitle: String?, windowID: CGWindowID?) {
     return ScreenCaptureService.getActiveWindowInfo()
@@ -53,11 +46,6 @@ class WindowMonitor: @unchecked Sendable {
   /// Async active window lookup with timeout and cache fallback.
   static func getActiveWindowInfoAsync() async -> (appName: String?, windowTitle: String?, windowID: CGWindowID?) {
     return await ScreenCaptureService.getActiveWindowInfoAsync()
-  }
-
-  /// Instance method for getting active window info
-  func getActiveWindowInfo() -> (appName: String?, windowTitle: String?, windowID: CGWindowID?) {
-    return Self.getActiveWindowInfoStatic()
   }
 
   deinit {

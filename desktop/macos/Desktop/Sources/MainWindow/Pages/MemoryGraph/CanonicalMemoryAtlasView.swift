@@ -1991,12 +1991,6 @@ private struct CanonicalMemoryAtlasSurface: View {
     return compact ? 10 : (isFocusMode ? 22 : 13)
   }
 
-  private func nodeMatchesSearch(_ node: KnowledgeGraphNode) -> Bool {
-    guard !searchText.isEmpty else { return true }
-    return node.label.localizedCaseInsensitiveContains(searchText)
-      || node.aliases.contains { $0.localizedCaseInsensitiveContains(searchText) }
-  }
-
   /// The replay filters membership by its density-aware axis. Hit testing and
   /// keyboard search use the same predicate so a future entity cannot be
   /// selected while it is still absent from the canvas.

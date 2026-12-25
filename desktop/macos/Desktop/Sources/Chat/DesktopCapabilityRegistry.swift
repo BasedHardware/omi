@@ -4,12 +4,7 @@ import Foundation
 /// Capability data is generated from the canonical TypeScript tool manifest.
 enum DesktopCapabilityRegistry {
   typealias Surface = GeneratedToolCapabilities.Surface
-  typealias LatencyClass = GeneratedToolCapabilities.LatencyClass
   typealias Capability = GeneratedToolCapabilities.Capability
-
-  static var capabilities: [Capability] {
-    GeneratedToolCapabilities.capabilities
-  }
 
   static func capabilities(for surface: Surface) -> [Capability] {
     GeneratedToolCapabilities.capabilities(for: surface)

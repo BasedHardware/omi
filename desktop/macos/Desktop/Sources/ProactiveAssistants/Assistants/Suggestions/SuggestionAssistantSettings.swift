@@ -229,11 +229,4 @@ class SuggestionAssistantSettings {
   func isAppExcluded(_ appName: String) -> Bool {
     RewindSettings.shared.isAppExcluded(appName)
   }
-
-  func resetToDefaults() {
-    isEnabled = defaultEnabled
-    cooldownInterval = defaultCooldown
-    minConfidence = defaultMinConfidence
-    UserDefaults.standard.removeObject(forKey: analysisPromptKey)
-  }
 }

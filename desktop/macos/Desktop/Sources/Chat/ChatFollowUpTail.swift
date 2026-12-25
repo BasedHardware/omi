@@ -18,7 +18,6 @@ import Foundation
 enum ChatFollowUpTail {
   /// Chosen so it cannot occur in prose, Markdown, or code the model quotes.
   static let delimiter = "<<<FOLLOWUP>>>"
-  static let blockType = "followUp"
 
   /// A chip has to read in one glance. The prompt asks for under ~15 words;
   /// these are the outer bounds a malformed generation cannot cross.
