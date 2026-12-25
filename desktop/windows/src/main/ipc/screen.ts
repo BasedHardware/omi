@@ -1,7 +1,7 @@
 import { ipcMain, desktopCapturer } from 'electron'
 import { helperProcess } from '../ocr/helperProcess'
 import { getPrimarySourceId } from '../rewind/sourceId'
-import { getCurrentScreen, screenCacheFresh } from '../rewind/currentScreen'
+import { CACHE_FRESH_MS, getCurrentScreen, screenCacheFresh } from '../rewind/currentScreen'
 import { rewindRoot } from '../rewind/paths'
 import { readRewindFrame } from '../rewind/frameFile'
 import { latestRewindFrame } from './db'
@@ -58,6 +58,12 @@ async function readScreenText(): Promise<string> {
 
   // Cold cache — never seeded this session — seed from the most-recent stored frame's OCR if present.
   const frame = latestRewindFrame()
+  // Same rule as the cache above: an old frame is not the screen "right now". Send
+  // nothing rather than fall through and photograph the screen while capture is off.
+  if (frame && Date.now() - frame.ts > CACHE_FRESH_MS) {
+    console.log('[screen:readNow] cold cache; latest frame is old, skipping')
+    return ''
+  }
   if (frame?.ocrText && frame.ocrText.trim()) {
     console.log(`[screen:readNow] cold cache; latest frame OCR ${frame.ocrText.length} chars`)
     return frame.ocrText
