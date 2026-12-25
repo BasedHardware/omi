@@ -653,7 +653,6 @@ class ReplayTailSocket:
         # Audio written to a connection that can still refuse it, and that connection's identity.
         self._refusable: deque[TailPacket] = deque()
         self._refusable_opened: tuple[Any, float] | None = None
-        self.resend_origin: int | None = None
         self.source = source if source in REPLAY_RATES else 'unknown'
 
     def __getattr__(self, name: str) -> Any:
@@ -950,14 +949,15 @@ class ReplayTailSocket:
         self.tail.extendleft(reversed(retained))
         self._tail_bytes = sum(len(entry.data) for entry in self.tail)
 
-    def take_tail(self) -> deque[TailPacket]:
+    def take_tail(self, successor: Any = None) -> deque[TailPacket]:
         """Transfer unwritten capture before aborting a leg without a replay ring.
 
         Freeze the pump synchronously so cancellation cannot mutate the handed
         off packets. Confirmed writes are debited; an ambiguous write remains
         owed to the successor, and so is audio written to a connection that was
         then refused before any of it became text. The original capture
-        timestamps stay intact.
+        timestamps stay intact: ``successor`` is the next leg's epoch, told
+        where resent audio starts.
         """
         if getattr(self.connection, 'idle_cost_reselect_requested', False) is True:
             self._retain_idle_onset()
@@ -972,7 +972,8 @@ class ReplayTailSocket:
         self._tail_bytes = 0
         if self._refusable and getattr(raw_transport(self.connection), 'refused_unheard', False) is True:
             tail.extendleft(reversed(self._refusable))
-            self.resend_origin = tail[0].start
+            if successor is not None:
+                successor.replay_origin_sample = tail[0].start
         self._refusable.clear()
         return tail
 
