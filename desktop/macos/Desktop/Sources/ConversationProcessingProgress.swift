@@ -62,7 +62,8 @@ enum ConversationProcessingProgress {
   static func phase(
     for conversation: ServerConversation, restartedAt: Date? = nil, now: Date = Date()
   ) -> ConversationProcessingPhase {
-    phase(elapsed: elapsed(for: conversation, restartedAt: restartedAt, now: now))
+    guard !conversation.isFromCache else { return .summarizing }
+    return phase(elapsed: elapsed(for: conversation, restartedAt: restartedAt, now: now))
   }
 
   /// Minimum words for a segment to be worth quoting as an identity.

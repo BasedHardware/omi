@@ -209,6 +209,7 @@ enum ConversationReconciliationPolicy {
       startedAt: serverConversation.startedAt,
       finishedAt: serverConversation.finishedAt,
       arrivalAt: serverConversation.arrivalAt,
+      isFromCache: serverConversation.isFromCache,
       structured: structured,
       transcriptSegments: serverConversation.transcriptSegments,
       transcriptSegmentsIncluded: serverConversation.transcriptSegmentsIncluded,

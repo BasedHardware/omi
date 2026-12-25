@@ -412,6 +412,9 @@ struct ConversationDetailView: View {
       // Cache rows may drop the deferred flag. Use the initial row for
       // loading presentation, then follow the server's actual admission.
       isEnrichingDeferred = requestedConversation.needsProcessingDetailRefresh
+      if requestedConversation.deferred {
+        AppState.current?.processingWatcher.reprocessStarted(requestedConversation.id)
+      }
       isLoadingConversation = !isEnrichingDeferred
       await ProcessingConversationWatcher.followDetail(
         fetch: { polling in
@@ -1373,7 +1376,6 @@ struct ConversationDetailView: View {
 
     // Track reprocess
     AnalyticsManager.shared.conversationReprocessed(conversationId: conversation.id, appId: app.id)
-    AppState.current?.processingWatcher.reprocessStarted(conversation.id)
 
     // Mobile parity: the backend resolves reprocess targets from the enabled
     // slice (plus defaults), so a not-yet-enabled pick is enabled first —
@@ -1383,6 +1385,7 @@ struct ConversationDetailView: View {
       guard isCurrentDetailRequest(requestGeneration) else { return }
     }
 
+    AppState.current?.processingWatcher.reprocessStarted(conversation.id)
     do {
       // The route returns the updated conversation; adopting it repaints the
       // summary pane with the selected app as primary.
@@ -1394,6 +1397,7 @@ struct ConversationDetailView: View {
       loadedConversation = updated
       AppState.current?.replaceConversation(updated)
     } catch {
+      AppState.current?.processingWatcher.reprocessFailed(conversation.id, error: error)
       logError("Failed to reprocess conversation", error: error)
     }
   }

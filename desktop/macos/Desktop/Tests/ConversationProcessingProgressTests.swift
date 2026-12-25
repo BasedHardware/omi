@@ -10,6 +10,7 @@ final class ConversationProcessingProgressTests: XCTestCase {
     createdAt: Date,
     finishedAt: Date?,
     arrivalAt: Date? = nil,
+    isFromCache: Bool = false,
     segments: [TranscriptSegment] = []
   ) -> ServerConversation {
     ServerConversation(
@@ -19,6 +20,7 @@ final class ConversationProcessingProgressTests: XCTestCase {
       startedAt: nil,
       finishedAt: finishedAt,
       arrivalAt: arrivalAt,
+      isFromCache: isFromCache,
       structured: Structured(title: "", overview: "", emoji: "", category: "", actionItems: [], events: []),
       transcriptSegments: segments,
       transcriptSegmentsIncluded: !segments.isEmpty,
@@ -78,6 +80,12 @@ final class ConversationProcessingProgressTests: XCTestCase {
 
     let noArrival = conversation(createdAt: ended, finishedAt: ended)
     XCTAssertEqual(ConversationProcessingProgress.phase(for: noArrival, now: now), .stalled)
+  }
+
+  func test_aCachedRowIsNeverStuck() {
+    let cached = conversation(createdAt: base, finishedAt: base, isFromCache: true)
+    XCTAssertEqual(
+      ConversationProcessingProgress.phase(for: cached, now: base.addingTimeInterval(86_400)), .summarizing)
   }
 
   func test_aLiveRecordingIsTimedFromItsEnd_notItsArrival() {

@@ -221,6 +221,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     lhs.id == rhs.id && lhs.createdAt == rhs.createdAt && lhs.updatedAt == rhs.updatedAt
       && lhs.startedAt == rhs.startedAt
       && lhs.finishedAt == rhs.finishedAt && lhs.arrivalAt == rhs.arrivalAt && lhs.structured == rhs.structured
+      && lhs.isFromCache == rhs.isFromCache
       && lhs.homeStep == rhs.homeStep
       && lhs.tileState == rhs.tileState
       && lhs.status == rhs.status && lhs.discarded == rhs.discarded && lhs.deleted == rhs.deleted
@@ -245,6 +246,9 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   let finishedAt: Date?
   /// When the recording first reached the server. Nil from an older server and from the local cache.
   let arrivalAt: Date?
+  /// Read from the local cache, which knows neither `arrivalAt` nor `deferred`. Such a row cannot
+  /// tell whether a run is stuck, so only the server's row offers Reprocess.
+  let isFromCache: Bool
 
   var structured: Structured
   /// Attribution for the selected display-only on-device summary.
@@ -333,6 +337,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     finishedAt = try Self.parseOptionalDate(wire.finishedAt, decoder: decoder).map {
       Self.restoringMicroseconds(of: wire.finishedAt, to: $0)
     }
+    isFromCache = false
     arrivalAt = try? Self.parseOptionalDate(wire.arrivalAt, decoder: decoder)
     let rendered = ConversationProjectionRendering.resolve(
       wire, transcriptIncluded: container.contains(.transcriptSegments))
@@ -415,6 +420,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     startedAt: Date?,
     finishedAt: Date?,
     arrivalAt: Date? = nil,
+    isFromCache: Bool = false,
     structured: Structured,
     transcriptSegments: [TranscriptSegment],
     transcriptSegmentsIncluded: Bool,
@@ -447,6 +453,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     self.startedAt = startedAt
     self.finishedAt = finishedAt
     self.arrivalAt = arrivalAt
+    self.isFromCache = isFromCache
     self.structured = structured
     self.localSummary = localSummary
     self.transcriptSegments = transcriptSegments
@@ -584,6 +591,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// recover it by re-running the LLM processing step. Drives the "Reprocess"
   /// affordance in the UI.
   var canReprocess: Bool {
+    guard !isFromCache else { return false }
     switch displayState {
     case .untitledRecoverable, .failed: return true
     default: return false
