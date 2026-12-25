@@ -389,6 +389,10 @@ class CaptureController extends ChangeNotifier
   TranscriptSegmentSocketService? _socket;
   int _socketEventGeneration = 0;
   static const _silencePausedKey = 'uplinkSilencePaused';
+
+  /// The pendant that was out of range when the user paused, so its own mute
+  /// state is older than the pause.
+  static const _undeliveredPauseKey = 'undeliveredPauseDevice';
   bool get silencePaused => _preferences.getBool(_silencePausedKey);
   late final _uplinkSilence = UplinkSilenceTimer(
     scheduling: lifetime,
@@ -1065,6 +1069,12 @@ class CaptureController extends ChangeNotifier
   Future<int> _setCaptureMuted(bool muted) async {
     _uplinkSilence.cancel();
     if (!muted && silencePaused) await _preferences.saveBool(_silencePausedKey, false);
+    final away = _pendantSuspension;
+    if (!muted) {
+      await _preferences.saveString(_undeliveredPauseKey, '');
+    } else if (!isPaused && away?.reason == SuspendReason.reconnect) {
+      await _preferences.saveString(_undeliveredPauseKey, away?.deviceId ?? '');
+    }
     if (muted && !isPaused) {
       final server = verifiedLiveServerRecordingId;
       final client = activeRecordingId;
@@ -4919,8 +4929,18 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<DeviceMuteResolved> _resolveDeviceMute() async =>
-      DeviceMuteResolved(await applyReconnectMute(deviceMuted: await _readDeviceMute()));
+  Future<DeviceMuteResolved> _resolveDeviceMute() async {
+    final device = _recordingDevice;
+    if (device != null && isPaused && _preferences.getString(_undeliveredPauseKey) == device.id) {
+      try {
+        await _writeDeviceMute(true);
+      } catch (e) {
+        Logger.debug('Pause not delivered to the pendant yet: $e');
+      }
+      return DeviceMuteResolved(isPaused);
+    }
+    return DeviceMuteResolved(await applyReconnectMute(deviceMuted: await _readDeviceMute()));
+  }
 
   Future<bool?> _readDeviceMute() async {
     final device = _recordingDevice;
@@ -4942,6 +4962,11 @@ class CaptureController extends ChangeNotifier
   Future<void> _writeDeviceMute(bool muted) async {
     final device = _recordingDevice;
     if (device == null) return;
+    await _sendDeviceMute(device, muted);
+    await _preferences.saveString(_undeliveredPauseKey, '');
+  }
+
+  Future<void> _sendDeviceMute(BtDevice device, bool muted) async {
     if (_deviceMuteWriter != null) {
       await _deviceMuteWriter!(device.id, muted);
       return;
