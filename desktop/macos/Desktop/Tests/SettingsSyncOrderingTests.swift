@@ -46,6 +46,51 @@ final class SettingsSyncOrderingTests: XCTestCase {
       readSettings: read, writeSettings: write, refreshVoice: {})
   }
 
+  func testAnAppExcludedFromMemoriesSurvivesTheNextPull() async {
+    let originalApps = MemoryAssistantSettings.shared.excludedApps
+    defer { MemoryAssistantSettings.shared.excludedApps = originalApps }
+    MemoryAssistantSettings.shared.excludedApps = ["Notes"]
+    var account = ["Notes"]
+    let sync = manager(
+      read: { _ in AssistantSettingsResponse(memory: MemorySettingsResponse(excludedApps: account)) },
+      write: { value, _ in
+        XCTAssertNil(value.memory?.enabled)
+        if let apps = value.memory?.excludedApps { account = apps }
+        return value
+      })
+
+    await sync.setMemoryExtractionExcluded(true, app: "Bank")?.value
+    await sync.syncFromServer()
+    XCTAssertEqual(MemoryAssistantSettings.shared.excludedApps, ["Bank", "Notes"])
+
+    await sync.setMemoryExtractionExcluded(false, app: "Notes")?.value
+    await sync.syncFromServer()
+    XCTAssertEqual(MemoryAssistantSettings.shared.excludedApps, ["Bank"])
+  }
+
+  func testTaskAppsAndBrowserKeywordsReachTheAccount() async {
+    let settings = TaskAssistantSettings.shared
+    let (apps, keywords) = (settings.allowedApps, settings.browserKeywords)
+    defer {
+      settings.allowedApps = apps
+      settings.browserKeywords = keywords
+    }
+    var sent: [TaskSettingsResponse] = []
+    let sync = manager(
+      read: { _ in throw Unavailable() },
+      write: { value, _ in
+        if let task = value.task { sent.append(task) }
+        return value
+      })
+
+    await sync.setTaskExtractionAllowed(true, app: "Fixture App")?.value
+    await sync.setBrowserKeyword("fixture keyword", listed: true)?.value
+    XCTAssertEqual(sent.first?.allowedApps?.contains("Fixture App"), true)
+    XCTAssertNil(sent.first?.browserKeywords)
+    XCTAssertEqual(sent.last?.browserKeywords?.contains("fixture keyword"), true)
+    XCTAssertNil(sent.last?.allowedApps)
+  }
+
   func testLateReadCannotUndoEitherExplicitCaptureChoice() async {
     for enabled in [true, false] {
       let (started, signalStarted) = AsyncStream<Void>.makeStream()
