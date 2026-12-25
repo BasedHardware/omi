@@ -38,18 +38,27 @@ extension _CaptureVoiceQuestions on CaptureController {
 
   /// Sends the questions iOS native recorded on this pendant while no Flutter engine ran, oldest first.
   /// The answer lands in chat; it is not spoken, since the question was asked earlier. A question that
-  /// cannot be sent yet (no answer path, a reply in flight) stays for the next connection.
+  /// cannot be sent yet (no answer path, a reply in flight) stays for the next connection. So does one
+  /// asked under another account, or saved before the file named its account. A deleted account's
+  /// questions are removed.
   Future<void> _sendNativeVoiceQuestions(String deviceId) async {
-    if (_nativeVoiceQuestionsSending) return;
+    final owner = _preferences.uid;
+    if (owner.isEmpty || _nativeVoiceQuestionsSending) return;
     _nativeVoiceQuestionsSending = true;
     try {
       final directory = Directory('${(await getApplicationSupportDirectory()).path}/$_nativeVoiceQuestionDirectory');
       if (!await directory.exists()) return;
       final files = await directory.list().where((e) => e is File && e.path.endsWith('.json')).cast<File>().toList()
         ..sort((a, b) => a.path.compareTo(b.path));
+      final deletedAccounts = await readDeletedAccountUids();
       for (final file in files) {
         if (_captureControllerDisposed || _recordingDevice?.id != deviceId || _voiceCommandSession != null) return;
         final question = _NativeVoiceQuestion.parse(await file.readAsString());
+        if (_preferences.uid != owner) return;
+        if (question != null && question.ownerUid != owner) {
+          if (deletedAccounts.contains(question.ownerUid)) await file.delete();
+          continue;
+        }
         if (question == null || _now().difference(question.createdAt) > _nativeVoiceQuestionMaxAge) {
           _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.noFlutterEngine);
           await file.delete();
@@ -57,6 +66,7 @@ extension _CaptureVoiceQuestions on CaptureController {
         }
         if (question.peripheralUuid.toLowerCase() != deviceId.toLowerCase()) continue;
         final codec = await _getAudioCodec(deviceId).timeout(const Duration(seconds: 10));
+        if (_preferences.uid != owner) return;
         final result = await externalActions.sendVoiceMessageStreamToServer(
           question.frames,
           onFirstChunkRecived: () {},
@@ -66,6 +76,8 @@ extension _CaptureVoiceQuestions on CaptureController {
           source: leadAgentVoice?.uploadSource,
         );
         if (result.failure == VoiceQuestionFailure.unavailable || result.failure == VoiceQuestionFailure.busy) return;
+        // Not asked, and its account has left. One that was asked goes, so it is never asked twice.
+        if (_preferences.uid != owner && result.failure == VoiceQuestionFailure.quota) return;
         await file.delete();
       }
     } catch (error) {
@@ -210,8 +222,10 @@ extension _CaptureVoiceQuestions on CaptureController {
 
 /// A question iOS `OmiPendingVoiceQuestion` saved: headerless audio frames from one pendant.
 class _NativeVoiceQuestion {
-  _NativeVoiceQuestion(this.peripheralUuid, this.createdAt, this.frames);
+  _NativeVoiceQuestion(this.ownerUid, this.peripheralUuid, this.createdAt, this.frames);
 
+  /// Null in a file saved before it named its account.
+  final String? ownerUid;
   final String peripheralUuid;
   final DateTime createdAt;
   final List<List<int>> frames;
@@ -221,11 +235,13 @@ class _NativeVoiceQuestion {
     try {
       final decoded = jsonDecode(json);
       if (decoded is! Map || decoded['version'] != 1) return null;
+      final ownerUid = decoded['owner_uid'];
       final peripheralUuid = decoded['peripheral_uuid'];
       final createdAt = decoded['created_at_ms'];
       final frames = decoded['frames'];
       if (peripheralUuid is! String || createdAt is! int || frames is! List || frames.isEmpty) return null;
       return _NativeVoiceQuestion(
+        ownerUid is String && ownerUid.isNotEmpty ? ownerUid : null,
         peripheralUuid,
         DateTime.fromMillisecondsSinceEpoch(createdAt),
         [for (final frame in frames) base64Decode(frame as String)],

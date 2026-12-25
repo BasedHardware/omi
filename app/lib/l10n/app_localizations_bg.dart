@@ -3240,6 +3240,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get public => 'Публичен';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Достигнат е лимитът за редакции на този транскрипт. Промяната ви не беше запазена.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно запазване. Проверете връзката си.';
 
   @override

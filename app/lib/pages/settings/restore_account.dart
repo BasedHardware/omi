@@ -190,7 +190,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
   @override
   void didUpdateWidget(AccountDeletionGate oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_answered) unawaited(_followNewer());
+    unawaited(_followNewer());
   }
 
   void _watch(Future<ApiResult<AccountDeletionStatus>> status, {bool admits = false}) {

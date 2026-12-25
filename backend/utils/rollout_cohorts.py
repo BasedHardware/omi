@@ -144,6 +144,8 @@ def _in_rollout_cohort(
         if name == policy.V3_HOLDOUT_COHORT:
             # config.conversations_v3 admits (fails open) and records the fallback.
             raise policy.RolloutCohortUnavailable('conversations v3 holdout membership unavailable')
+        if name == policy.V3_FULL_CARDS_COHORT:
+            raise policy.RolloutCohortUnavailable('v3 full cards membership unavailable')
         return False
     try:
         members = members.get(rollout_environment(), {})

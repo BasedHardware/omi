@@ -232,6 +232,24 @@ def present_in(old_segments, *, recordings=None, answered=frozenset()):
     return already_present
 
 
+def append_dedupe(old_segments, lines, recordings, *, answered=frozenset()):
+    """``present_in`` for a segment and its line: what a rebuild of the retained row appends."""
+    already_present = present_in(old_segments, recordings=recordings, answered=answered)
+    # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
+    # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
+    paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
+    matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
+
+    def on_row(segment, line):
+        return already_present(
+            segment,
+            compare_text=not (segment.get('id') and line['conversation_id'] in matched),
+            fuzzy=line['conversation_id'] not in paired,
+        )
+
+    return on_row
+
+
 def word_count(lines):
     """Words the lines show: a sync repeat ``sync_repeats`` hid is not shown, so it does not count."""
     return sum(text_word_count(line.get('text') or '') for line in lines if not line.get(sync_repeats.HIDDEN))
@@ -903,20 +921,8 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        already_present = present_in(old_segments, recordings=recordings, answered=repeated.answered)
-        # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
-        # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
-        paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
-        matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
-        segments = old_segments + [
-            segment
-            for segment, line in zip(segments, shown)
-            if not already_present(
-                segment,
-                compare_text=not (segment.get('id') and line['conversation_id'] in matched),
-                fuzzy=line['conversation_id'] not in paired,
-            )
-        ]
+        on_row = append_dedupe(old_segments, lines, recordings, answered=repeated.answered)
+        segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)

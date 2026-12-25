@@ -21,7 +21,7 @@ from tests.unit.test_conversations_v3_live_passes import T0, decoded, production
 from tests.unit.test_conversations_v3_review import MemoryQuery
 from utils.agent_capabilities.transcripts import apply_entries
 from utils.conversations.final_pass_split import split_segment_id
-from utils.conversations.v3 import locked_append, planner, replaced_text, service, size_check, sync_repeats
+from utils.conversations.v3 import full_card, locked_append, planner, replaced_text, service, size_check, sync_repeats
 from utils.firestore_document_size import estimate_firestore_document_bytes
 
 LETTERS = 'bcdfghjklmnpqrstvwz'
@@ -522,6 +522,27 @@ async def test_a_card_with_little_room_keeps_the_new_words_inside_it(world):
     assert sorted(world.words()) == sorted(' '.join([*heard, *missed, *later]).split())
 
 
+@pytest.mark.asyncio
+async def test_speech_beside_a_card_that_cannot_grow_has_only_its_new_words(world, monkeypatch):
+    """Words the phone missed inside the card would make it too large to store, so it stays as it is and its recording
+    stays owed (``full_card``). The later speech gets its own card, without the words this one shows."""
+    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
+    monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda uid, name, **kw: name == 'v3-full-cards')
+    heard, missed, later = texts(4), speech(40, seed=2), ' '.join(speech(12, seed=3))
+    said = phone(*heard)
+    cid = await world.publish(said)
+    row = world.strict.rows[path(cid)]
+    row.update({planner.CUT_FIELD: row['finished_at'] + timedelta(seconds=280), 'manual_end': True})
+    world.fill(cid, room=0)
+    before = deepcopy(world.lines(cid))
+    said[1] = segment('phone1', 10, 19, ' '.join([heard[1], *missed]))
+    said[3] = segment('phone3', 30, 39.6, f'{heard[3]} {later}')
+    world.record([{**line, 'id': f'srv{i}'} for i, line in enumerate(said)])
+    assert await world.go() == 'committed'
+    assert world.lines(cid) == before and len(world.cards()) == 2
+    assert sorted(world.words()) == sorted(' '.join([*heard, later]).split())
+
+
 # The comparison itself, on one card and its recordings.
 
 
@@ -904,6 +925,19 @@ def test_a_two_word_line_is_a_repeat_only_where_it_was_said():
     assert told(card, [segment('new', 15, 15.8, 'yes okay')]) == {'new': 'yes okay'}
 
 
+def given_away(window, card, recordings):
+    """The lines both ways to split a card at its size limits give away."""
+    late = locked_append.split(window, card, recordings)[2]
+    rebuilt = {'transcript_segments': [*card['transcript_segments'], *(line['segment'] for line in window['lines'])]}
+    for row in recordings.values():  # in one-second pieces no line lies whole in the audio only this card can play
+        row['claims'] = [
+            {**claim, 'start': claim['start'] + timedelta(seconds=i), 'end': claim['start'] + timedelta(seconds=i + 1)}
+            for claim in row['claims']
+            for i in range(int((claim['end'] - claim['start']).total_seconds()))
+        ]
+    return late, full_card.split(window, card, rebuilt, recordings)[1]
+
+
 def test_a_full_card_gives_away_a_sentence_said_again():
     first, said, last = (' '.join(speech(8, seed=i)) for i in range(3))
     card = [segment('old0', 0, 3.2, first), segment('old1', 4, 7.2, said), segment('old2', 12, 15.2, last)]
@@ -912,6 +946,8 @@ def test_a_full_card_gives_away_a_sentence_said_again():
     window = {'lines': lines_of('r', new)}
     _, held, late = locked_append.split(window, card_of(card), {'r': recording_of('r', new)})
     assert [line['segment']['id'] for line in held] == ['new0', 'new1', 'new3'] and [l['text'] for l in late] == [said]
+    late, rest = given_away(window, card_of(card), {'r': recording_of('r', new)})
+    assert rest == late and len(rest) == 1
 
 
 def test_a_full_card_gives_away_only_the_new_words():
@@ -924,6 +960,8 @@ def test_a_full_card_gives_away_only_the_new_words():
     assert [line['segment']['id'] for line in held] == ['new0']
     assert [line['text'].replace('…', '').split() for line in late] == [said[20:]]
     assert [id(line) for line in lines] == [id(line) for line in held + late]  # the pass finds its lines by identity
+    late, rest = given_away(window, card_of(card), {'r': recording_of('r', new)})
+    assert rest == late and len(rest) == 1
 
 
 PILLS = 'please remember to take the blue pills'
