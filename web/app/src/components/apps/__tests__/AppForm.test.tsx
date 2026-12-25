@@ -74,6 +74,27 @@ describe('AppForm screenshots', () => {
   });
 });
 
+describe('AppForm saved fields', () => {
+  beforeEach(() => api.updateApp.mockClear());
+
+  async function save(edited: Partial<App>) {
+    render(<AppForm mode="edit" app={{ ...app, ...edited }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(api.updateApp).toHaveBeenCalled());
+    return api.updateApp.mock.calls[0][1];
+  }
+
+  it('loads the notification scopes and saves them where the server reads them', async () => {
+    const saved = await save({
+      capabilities: ['proactive_notification'],
+      proactive_notification: { scopes: ['user_name'] },
+      source_code_url: 'https://github.com/example/app',
+    });
+    expect(saved.proactive_notification).toEqual({ scopes: ['user_name'] });
+    expect(saved).not.toHaveProperty('proactive_notification_scopes');
+  });
+});
+
 describe('AppForm persona prompt', () => {
   const persona = {
     ...app,

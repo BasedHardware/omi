@@ -286,6 +286,7 @@ export function AppForm({ mode, app }: AppFormProps) {
       setPaymentPlan(app.payment_plan || '');
 
       setSourceCodeUrl(app.source_code_url || '');
+      setSelectedScopes(app.proactive_notification?.scopes || []);
 
       if (app.external_integration) {
         setTriggerEvent(app.external_integration.triggers_on || '');
@@ -491,7 +492,7 @@ export function AppForm({ mode, app }: AppFormProps) {
         };
       }
       if (hasProactiveNotification) {
-        data.proactive_notification_scopes = selectedScopes;
+        data.proactive_notification = { scopes: selectedScopes };
       }
       if ((hasExternalIntegration || hasProactiveNotification) && sourceCodeUrl.trim()) {
         data.source_code_url = sourceCodeUrl.trim();
