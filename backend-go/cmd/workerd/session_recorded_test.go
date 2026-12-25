@@ -114,7 +114,7 @@ func TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour(t *testing.T) {
 	repeat, lost := clipAt(handoverKeyStart), clipAt(handoverKeyStart+7200)
 	upload := f.mustSend(0, repeat, lost).Handle
 	f.expireHolds()
-	f.exec(`UPDATE session_chunks SET object_generation=object_generation-1000 WHERE capture_start_s>` + strconv.Itoa(handoverKeyStart))
+	f.exec(`UPDATE session_chunks SET object_generation=(SELECT min(object_generation) FROM session_chunks)-1000 WHERE capture_start_s>` + strconv.Itoa(handoverKeyStart))
 	f.gpu.store.Copies = copiesFrom(f.one("SELECT max(object_generation) FROM session_chunks"))
 	if got := f.pay("payment"); got.Recorded != 1 || got.Gone != 1 || got.Chunks != 0 {
 		t.Fatalf("release = %+v", got)
