@@ -17,7 +17,11 @@ import pytest
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.sync.assignment import assign_in_transaction, needs_fragment_review
 from utils.sync.absorption_metrics import record_assignment_metrics
-from utils.sync.assignment_errors import SyncAssignmentSuperseded
+from utils.sync.assignment_errors import (
+    SyncAssignmentConflict,
+    SyncAssignmentConflictReason,
+    SyncAssignmentSuperseded,
+)
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 
 
@@ -654,6 +658,39 @@ def test_sync_bridge_donor_targets_still_fall_back_to_temporal_assignment():
     store.rows[('users', 'u', 'conversations', 'p')].pop('smart_merge')
     result, created, _ = intake(store, chunk('wal-other', 1620), target_id='n')
     assert created and result['id'] == 'wal-other'
+
+
+def _sealed_source(store):
+    """A merge has copied this row's words, and replaces the row next."""
+    source = chunk('source', 1000) | {'sync_content_revision': 1, 'status': 'merging', 'merge_job_id': 'job'}
+    source |= {'transcript_corrections_moved_to': 'merged', 'record_lane_owner': 'batch_live_v1'}
+    store.rows[('users', 'u', 'conversations', 'source')] = deepcopy(source)
+    store.rows[('users', 'u', 'conversations', 'merged')] = chunk('merged', 1000)
+    return source
+
+
+@pytest.mark.parametrize('found', ['target_id', 'candidate_id'], ids=['named by the phone', 'found by time'])
+def test_late_words_stay_out_of_a_conversation_a_merge_is_about_to_empty(found):
+    store = StrictFirestore()
+    source = _sealed_source(store)
+    result, created, survivors = intake(store, chunk('late', 1012), **{found: 'source'})
+    assert created and result['id'] == 'late' and len(survivors) == 1
+    assert store.rows[('users', 'u', 'conversations', 'source')] == source
+    # The worker stopped before it recorded the upload, and runs again.
+    result, created, survivors = intake(store, chunk('late', 1012), **{found: 'source'})
+    assert not created and result['id'] == 'late' and not survivors
+    assert store.rows[('users', 'u', 'conversations', 'source')] == source
+
+
+@pytest.mark.parametrize('fence', [{'_batch_redrive_target': True}, {'_batch_replace_live': {'start': 0, 'end': 9e9}}])
+def test_a_recordings_own_batch_words_wait_while_a_merge_empties_it(fence):
+    """Settling them as deleted would drop them for good."""
+    store = StrictFirestore()
+    source = _sealed_source(store)
+    with pytest.raises(SyncAssignmentConflict) as refused:
+        intake(store, chunk('late', 1012) | fence, target_id='source')
+    assert refused.value.subtype == SyncAssignmentConflictReason.RECORD_FINALIZE_PENDING
+    assert store.rows[('users', 'u', 'conversations', 'source')] == source
 
 
 def _tombstone(store, conversation_id):
