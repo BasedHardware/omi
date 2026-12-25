@@ -977,7 +977,7 @@ class WorkflowContractTests(unittest.TestCase):
         helm() {
           case "$*" in
             template*) cat "$RUNNER_TEMP/target" ;;
-            *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
+            *history*) echo "$HISTORY" ;;
             *'get manifest'*) cat "$RUNNER_TEMP/manifest" ;;
             *'get values'*) echo "$VALUES" ;;
             *) return 1 ;;
@@ -1008,12 +1008,17 @@ class WorkflowContractTests(unittest.TestCase):
                          "annotations": {"meta.helm.sh/release-name": release, "meta.helm.sh/release-namespace": namespace}},
             "spec": {"replicas": 2, "template": {"spec": {"serviceAccountName": release, "containers": [worker]}}},
         }
+
+        def history(*statuses):
+            return json.dumps([{"revision": 7 + i, "chart": "workerd-0.1.0", "status": s} for i, s in enumerate(statuses)])
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), GITHUB_STEP_SUMMARY=str(root / "summary"),
                        RELEASE=release, NAMESPACE=namespace, REPOSITORY=repository, WORKERD_DIGEST=target, REVISION="7",
                        CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0",
+                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0", ACTION="install",
+                       SERVING_REVISION=job["env"]["SERVING_REVISION"], HISTORY=history("deployed"),
                        VALUES=json.dumps({"image": {"digest": digest}}))
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
@@ -1041,6 +1046,23 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(container["args"], ["preflight"])
             self.assertEqual(container["image"], repository + "@" + target)
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            # A failed install and its failed restore leave revision 7 serving. It stays the rollback target.
+            before = steps["Record current release"]["run"]
+            revision = {"run": before[before.index('if [[ "$ACTION" == install'):before.index("# A first batchshadow")]
+                        + '\necho "$revision"'}
+            for statuses, allowed in ((("deployed", "failed"), True), (("deployed", "failed", "failed"), True),
+                                      (("deployed", "superseded", "failed"), True), (("superseded", "deployed"), False),
+                                      (("deployed", "pending-upgrade"), False), (("deployed", "failed", "pending-rollback"), False),
+                                      (("superseded", "failed"), False), (("failed",), False)):
+                with self.subTest(statuses=statuses):
+                    state = {"HISTORY": history(*statuses)}
+                    self.assertEqual(run(preflight, **state).returncode == 0, allowed)
+                    self.assertEqual(run(recheck, RECEIPT=receipt, **state).returncode == 0, allowed)
+                    self.assertEqual(run(revision, **state).stdout.strip() == "7", allowed)
+            # A failed install that did reach the Deployment still refuses: the live image is not revision 7's.
+            (root / "live").write_text(json.dumps(live).replace(digest, target))
+            self.assertNotEqual(run(preflight, HISTORY=history("deployed", "failed")).returncode, 0)
+            (root / "live").write_text(json.dumps(live))
             self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
