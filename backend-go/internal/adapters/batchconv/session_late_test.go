@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
-
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -309,17 +307,21 @@ func TestLateUploadNeverTouchesADeletedOrMergedRow(t *testing.T) {
 
 // The owner's deletion arrives after the late flush has read the row and before it writes.
 func TestLateUploadLosesToADeletionBetweenReadAndWrite(t *testing.T) {
-	for name, remove := range map[string]func(*firestore.DocumentRef) error{
-		"removed": func(ref *firestore.DocumentRef) error { _, err := ref.Delete(t.Context()); return err },
-		"deleted": func(ref *firestore.DocumentRef) error {
-			_, err := ref.Update(t.Context(), []firestore.Update{{Path: "deleted", Value: true}})
-			return err
-		},
-	} {
+	for _, name := range []string{"removed", "deleted"} {
 		t.Run(name, func(t *testing.T) {
 			b := openLate(t, lateAge, "en")
 			b.initialize(t)
 			ref := b.Raw.Collection("users").Doc(testSessionOwner).Collection("conversations").Doc("session")
+			deleted := b.fields(t, "session")
+			deleted["deleted"] = true
+			remove := func() error {
+				if name == "removed" {
+					_, err := ref.Delete(t.Context())
+					return err
+				}
+				_, err := ref.Set(t.Context(), deleted)
+				return err
+			}
 			deletion := make(chan error, 1)
 			attempts := 0
 			b.writer.Count = func(path, op string, _ int) {
@@ -327,7 +329,7 @@ func TestLateUploadLosesToADeletionBetweenReadAndWrite(t *testing.T) {
 					return
 				}
 				if attempts++; attempts == 1 {
-					go func() { deletion <- remove(ref) }()
+					go func() { deletion <- remove() }()
 					time.Sleep(200 * time.Millisecond) // It may finish now, or wait for the flush.
 				}
 			}
