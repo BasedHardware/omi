@@ -46,18 +46,34 @@ class PostHogManager {
     // `floating_bar_ptt_ended` and other per-event tracks that previously carried no
     // identity) can be sliced by release cohort without per-event plumbing. These
     // persist across sessions.
-    PostHogSDK.shared.register([
-      "platform": "macos",
-      "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
-      "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-      "update_channel": AppBuild.currentUpdateChannel,
-    ])
+    PostHogSDK.shared.register(Self.releaseIdentity)
 
     isInitialized = true
     log("PostHog: Initialized successfully")
   }
 
+  private static var releaseIdentity: [String: Any] {
+    [
+      "platform": "macos",
+      "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+      "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
+      "update_channel": AppBuild.currentUpdateChannel,
+    ]
+  }
+
   // MARK: - User Identification
+
+  /// The SDK ignores `identify` while another person is identified. A session that ends without an
+  /// explicit sign-out leaves that person in place, so the next account's events would keep going to
+  /// them. `reset` also drops the super-properties, which are registered again here.
+  static func identify(_ uid: String, properties: [String: Any], sdk: PostHogSDK) {
+    let current = sdk.getDistinctId()
+    if current != uid, current != sdk.getAnonymousId() {
+      sdk.reset()
+      sdk.register(releaseIdentity)
+    }
+    sdk.identify(uid, userProperties: properties)
+  }
 
   /// Identify the current user after sign-in
   func identify() {
@@ -67,8 +83,10 @@ class PostHogManager {
     var email: String?
     var name: String?
 
-    // Try Firebase Auth first, but only after Firebase has been configured.
-    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser {
+    // Try Firebase Auth first, but only after Firebase has been configured, and never for an
+    // account other than the one this session saves to.
+    let sessionUserId = AuthState.shared.isSignedIn ? AuthState.shared.userId : nil
+    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser, user.uid == sessionUserId ?? user.uid {
       userId = user.uid
       email = user.email
       name = user.displayName
@@ -85,12 +103,7 @@ class PostHogManager {
       return
     }
 
-    var properties: [String: Any] = [
-      "platform": "macos",
-      "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
-      "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-      "update_channel": AppBuild.currentUpdateChannel,
-    ]
+    var properties = Self.releaseIdentity
 
     if let email = email {
       properties["email"] = email
@@ -104,7 +117,7 @@ class PostHogManager {
       OmiFlagStore.shared.reset()
       flagOwnerID = uid
     }
-    PostHogSDK.shared.identify(uid, userProperties: properties)
+    Self.identify(uid, properties: properties, sdk: PostHogSDK.shared)
     log("PostHog: Identified user \(uid)")
     OmiFlagStore.shared.refresh()
   }
@@ -202,6 +215,7 @@ class PostHogManager {
   func reset() {
     guard isInitialized else { return }
     PostHogSDK.shared.reset()
+    PostHogSDK.shared.register(Self.releaseIdentity)
     OmiFlagStore.shared.reset()
     flagOwnerID = nil
     log("PostHog: Reset user")
@@ -340,12 +354,13 @@ extension PostHogManager {
   }
 
   static func transcriptionStoppedProperties(
-    wordCount: Int, attemptId: String? = nil, reason: String? = nil
+    wordCount: Int, attemptId: String? = nil, reason: String? = nil, uploadQueue: [String: String] = [:]
   ) -> [String: Any] {
     var properties: [String: Any] = [
       "platform": "macos",
       "word_count": wordCount,
     ]
+    properties.merge(uploadQueue) { current, _ in current }
     if let attemptId {
       properties["attempt_id"] = attemptId
     }
@@ -359,7 +374,8 @@ extension PostHogManager {
     track(
       "Desktop Recording Stopped",
       properties: Self.transcriptionStoppedProperties(
-        wordCount: wordCount, attemptId: attemptId, reason: reason))
+        wordCount: wordCount, attemptId: attemptId, reason: reason,
+        uploadQueue: TranscriptionRetryService.shared.uploadQueueProperties()))
   }
 
   // MARK: - Capture Attempt Outcome
