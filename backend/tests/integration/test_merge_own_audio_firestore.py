@@ -92,6 +92,9 @@ def test_two_merges_in_a_row_keep_and_later_erase_every_audio_file(world):
     assert recording['claims'] == [] and recording['v3_audio_purge_pending'] is True
 
 
+DEVICE = {'client_device_id': 'pendant', 'client_platform': 'ios'}
+
+
 class LateUpload:
     """``x`` joined ``s`` by itself. A person merges ``s`` and ``c``. Then a phone uploads audio that names ``x``."""
 
@@ -106,13 +109,17 @@ class LateUpload:
         row = world.documents.document(self.x).get().to_dict()
         assert row['deleted'] and row['sync_merged_into'] == self.s
         merge.copy_sync_bridge_audio(world.uid, self.x, self.s)
-        world.ordinary('c', (2000, 10, 3))
-        world.seed()
+        self.other('c', 2000)
         self.mark = world.documents.parent.collection('deleted_conversations').document(self.x)
+
+    def other(self, cid, start, **device):
+        self.world.ordinary(cid, (start, 10, 3))
+        self.world.rows[cid].update(DEVICE | device)
+        self.world.seed()
 
     def upload(self, cid, start, text, **options):
         at = {'started_at': AT + timedelta(seconds=start), 'finished_at': AT + timedelta(seconds=start + 9.5)}
-        row = {**chunk(cid, 0, text), **at, 'created_at': at['started_at']}
+        row = {**chunk(cid, 0, text), **DEVICE, **at, 'created_at': at['started_at']}
         return conversations.assign_sync_conversation(self.world.uid, row, defer_index=lambda *_: None, **options)[0][
             'id'
         ]
@@ -202,8 +209,7 @@ def test_a_mark_that_does_not_say_where_the_words_are_is_the_owners(phone):
 @pytest.mark.parametrize('then', ['kept', 'the job is gone', 'the owner deletes the last one'])
 def test_a_late_upload_follows_a_third_merge_by_its_job(phone, then):
     merged = phone.world.merge(phone.s, 'c')
-    phone.world.ordinary('d', (2100, 10, 4))
-    phone.world.seed()
+    phone.other('d', 2100)
     last = phone.world.merge(merged, 'd')
     if then == 'kept':
         assert phone.late() == last and phone.times_said(last) == 1
