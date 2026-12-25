@@ -1663,6 +1663,7 @@ async def accept_upload(
                     'content_id': content_id,
                     'conversation_id': conversation_id,
                     'segment_ids': list(binding.segment_ids),
+                    'total_units': len(binding.segment_ids),
                     'total_files': len(paths),
                     'total_audio_seconds': sum(item.duration_seconds for item in items),
                     'lane': lane,

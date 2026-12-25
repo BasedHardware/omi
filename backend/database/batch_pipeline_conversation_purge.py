@@ -314,7 +314,7 @@ def purge_conversations(
                     in_transaction=lambda body: _in_transaction(client, body),
                 )
                 if outcome == 'unlinked':
-                    # Replay this page outside this unit: a link takes the account gate itself.
+                    # Replay this page: links are not made inside a unit, whose time is short.
                     raise PurgeCheckpointed()
                 return
             if table == 'artifacts':

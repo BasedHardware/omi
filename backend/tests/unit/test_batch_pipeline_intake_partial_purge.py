@@ -39,6 +39,7 @@ def shared_intake() -> dict:
         'content_id': 'content',
         'conversation_id': None,
         'segment_ids': [PURGED, SURVIVOR, OTHER],
+        'total_units': 3,
         'total_files': 2,
         'total_audio_seconds': 95.0,
         'lane': 'backfill',
@@ -87,6 +88,7 @@ UPLOAD_FIELDS = {
     'owner_key',
     'content_id',
     'conversation_id',  # None on capture_span intakes; a conversation intake is deleted whole
+    'total_units',  # All that the upload came with. A purge leaves it, so the row shows that units went.
     'total_files',
     'lane',
     'raw_capture_paths',
@@ -161,6 +163,7 @@ def test_trimmed_intake_drops_every_trace_of_the_purged_unit_and_recomputes_the_
         'owner_id',
         'owner_key',
         'content_id',
+        'total_units',
         'total_files',
         'lane',
         'raw_capture_paths',
@@ -260,7 +263,7 @@ def test_a_unit_that_cannot_say_where_it_went_stays_on_the_note(monkeypatch, fir
     for unit, used in ((PURGED, first), (OTHER, last)):
         assert purge.erase_intake_segments(client, NS, reference, {unit}, also_used_by=used) == 'trimmed'
     row = client.rows[(f'{NS}_intakes', 'bp_shared')]
-    assert row[purge.INTAKE_ORIGINALS_USED_BY] is None and purge.noted_users(row) is None
+    assert row[purge.INTAKE_ORIGINALS_USED_BY] is None and purge.noted_users(row, ()) is None
 
 
 @pytest.mark.parametrize(
@@ -355,7 +358,7 @@ def test_conversation_purge_keeps_a_shared_intake_for_the_other_conversations_un
         assert trace not in json.dumps(row, default=str)
     assert (f'{NS}_jobs', SURVIVOR) in client.rows and (f'{NS}_jobs', OTHER) in client.rows
     # The finish of the other units links the files. It also erases them if only the deleted one had speech in them.
-    assert client.linked == [] and row[purge.INTAKE_ORIGINALS_USED_BY] == ['c1']
+    assert client.linked == [] and row[purge.INTAKE_ORIGINALS_USED_BY] == {'units': 1, 'conversations': ['c1']}
 
 
 def test_a_trimmed_intake_names_who_else_needs_its_files(monkeypatch):
@@ -370,9 +373,9 @@ def test_a_trimmed_intake_names_who_else_needs_its_files(monkeypatch):
     placed = {'projection_state': 'ready', 'projection': {**receipts[0], 'size_rollover_outputs': receipts}}
     client.rows[(f'{NS}_results', SURVIVOR)] = {**result_of(SURVIVOR), **placed}
     _purge(client, 'c1')
-    assert used() == ['c1']
+    assert used() == {'units': 1, 'conversations': ['c1']}
     _purge(client, 'c2')
-    assert used() == ['c1', 'c2', 'next'] and client.linked == []
+    assert used() == {'units': 2, 'conversations': ['c1', 'c2', 'next']} and client.linked == []
 
     _purge(client, 'c3')
     assert (f'{NS}_intakes', 'bp_shared') not in client.rows
@@ -413,7 +416,7 @@ def test_conversation_purge_still_deletes_an_intake_whose_units_are_all_purged(m
 
 
 def test_a_purge_that_is_repeated_after_the_jobs_went_still_names_the_conversation(monkeypatch):
-    client = _owner_plane(monkeypatch, {}, {**shared_intake(), 'segment_ids': [PURGED]})
+    client = _owner_plane(monkeypatch, {}, {**shared_intake(), 'segment_ids': [PURGED], 'total_units': 1})
     placed = {'projection_state': 'ready', 'projection': {'conversation_id': 'c1'}}
     client.rows[(f'{NS}_results', PURGED)] = {**result_of(PURGED), **placed}
     _purge(client, 'c1')

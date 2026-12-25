@@ -22,7 +22,7 @@ is kept.
 | --- | --- |
 | The whole upload is finished: every unit is placed, and the phone's result is saved | Every conversation it fed that still exists, or the deleted ones if none does |
 | A purge is about to remove the intake row of an upload that is not linked yet. Also the purge of a new data protection level, which keeps the conversations | Every conversation it fed, and the purged ones its units belong to |
-| A purge takes only some units of an upload | Nothing yet. The row keeps who used the files, deleted conversations too (`originals_also_used_by`), for the finish of the rest |
+| A purge takes only some units of an upload | Nothing yet. The row keeps how many units it lost and which conversations they used, deleted ones too (`originals_also_used_by`), for the finish of the rest |
 | The upload belongs to a recording the server already holds, whether the file is new or stored earlier | That recording's conversation |
 | Every unit is placed, but the finish is refused because a merge removed a conversation the upload fed | Every conversation it fed, or the merged one in its place. The refusal stands |
 
@@ -38,6 +38,13 @@ is kept.
   label (`multiple`, no ids), so nothing erases it. It is counted. This
   is the case when a purge removes an upload while another of its units is not placed or its rows are gone, and when a
   purge stopped after it erased where a unit's speech went. The file of an upload without speech keeps the link it has.
+- **A unit is placed part by part**, and its next part can go to a conversation that nobody knows yet. So a unit that a
+  purge takes between two parts, with a part on hold, or only because an earlier choice of it was deleted
+  (`source_alias_fallback`), counts as not known. A unit without any placed part that names a deleted conversation is
+  never placed, so it counts for that conversation.
+- **Units taken by a server without this change** left no note. The row says how many units it was accepted with
+  (`total_units`), so the finish and the next purge see that some are missing, and the file counts as not known. For a
+  row stored before `total_units`, the units' own rows name the full list while they exist.
 - **The purge of a new data protection level** takes the intake rows first, while their units can still say where the
   speech went. If it stops halfway, the next attempt finds the labels complete.
 - **Two purges on one upload:** the transaction that takes units off the row notes who used the files, null if a unit

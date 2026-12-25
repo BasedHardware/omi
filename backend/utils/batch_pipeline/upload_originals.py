@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 import functools
 import logging
-from typing import Any
+from typing import Any, NamedTuple
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
@@ -28,6 +28,8 @@ from database.batch_pipeline_staging import INTAKE_ORIGINALS_LINKED
 from utils.other import storage
 
 logger = logging.getLogger(__name__)
+
+PLACED = frozenset({'persisted', 'ready', 'completed'})  # Projection states after the last part of a unit.
 
 
 def follow(uid: str, paths: Collection[str], conversation_ids: Collection[str]) -> None:
@@ -70,9 +72,9 @@ def link_finished(store: Any, binding: Any, result: dict[str, Any]) -> None:
     if not paths:
         return
     results = [store.ref('results', unit).get().to_dict() or {} for unit in intake.get('segment_ids') or ()]
-    noted = batch_pipeline_purge.noted_users(intake)
+    noted = batch_pipeline_purge.noted_users(intake, binding.segment_ids)
     if noted is None or any(row.get('projection_state') == 'erased' for row in results):
-        # A purge of that unit stopped before it could say on this row where the unit's speech had gone.
+        # A purged unit did not say on this row where its speech had gone.
         return link(binding.owner_id, paths, None)
     used = {*(result.get('new_memories') or ()), *(result.get('updated_memories') or ())}
     used = used or set().union(*map(batch_pipeline_purge.placed_in, results))
@@ -107,14 +109,30 @@ def owe_waiting(uid: str, paths: Collection[str]) -> None:
             session_audio_purge_jobs.owe_originals(uid, cid)
 
 
-def unit_use(job: dict[str, Any], result: dict[str, Any], deleted: Collection[str]) -> tuple[str | None, set[str]]:
-    """How far one unit got, and its conversations. A purge takes a unit even before its speech is placed."""
+class UnitUse(NamedTuple):
+    state: str | None
+    users: set[str]
+    upload_units: frozenset[str]
+
+
+def unit_use(job: dict[str, Any], result: dict[str, Any], deleted: Collection[str]) -> UnitUse:
+    """How far one unit got, and its conversations. A purge takes a unit even before its speech is placed.
+
+    Speech is placed part by part, and until the last one the next can go to a conversation nobody knows yet. Only a
+    unit without any placed part is certain to stop here, because it names a deleted conversation itself; one that
+    names it as an earlier choice (``source_alias_fallback``) goes on. Both of those that go on count as erased.
+    """
+    parts = result.get('projection_parts') or {}
+    state = result.get('projection_state')
+    waits = state not in PLACED or any(part.get('state') == 'quarantined' for part in parts.values())
+    if waits and (parts or job.get('source_alias_fallback')):
+        state = 'erased'
     placed = {**job, 'projection': result.get('projection')}
     named = {cid for cid in deleted if batch_pipeline_purge.row_belongs(placed, cid)}
-    return result.get('projection_state'), named | batch_pipeline_purge.placed_in(result)
+    return UnitUse(state, named | batch_pipeline_purge.placed_in(result), batch_pipeline_purge.units_of_upload(job))
 
 
-def _unit_use(client: Any, namespace: str, segment_id: str, deleted: Collection[str]) -> tuple[str | None, set[str]]:
+def _unit_use(client: Any, namespace: str, segment_id: str, deleted: Collection[str]) -> UnitUse:
     job, result = (
         client.collection(f'{namespace}_{table}').document(segment_id).get().to_dict() or {}
         for table in ('jobs', 'results')
@@ -129,7 +147,7 @@ def link_before_purge(
     intake: dict[str, Any],
     deleted: Collection[str],
     *,
-    units: Mapping[str, tuple[str | None, set[str]]] | None = None,
+    units: Mapping[str, UnitUse] | None = None,
 ) -> None:
     """Link the files of an upload, before a purge removes the only row that lists them.
 
@@ -143,14 +161,14 @@ def link_before_purge(
         (units or {}).get(segment_id) or _unit_use(client, namespace, segment_id, deleted)
         for segment_id in intake.get('segment_ids') or ()
     ]
-    noted = batch_pipeline_purge.noted_users(intake)
-    finished = intake.get('expires_at') or any(state == 'completed' for state, _ in uses)
+    noted = batch_pipeline_purge.noted_users(intake, frozenset().union(*(use.upload_units for use in uses)))
+    finished = intake.get('expires_at') or any(use.state == 'completed' for use in uses)
     if noted is None or any(
-        state == 'erased' or (state != 'ready' and not users and not finished) for state, users in uses
+        use.state == 'erased' or (use.state != 'ready' and not use.users and not finished) for use in uses
     ):
         # Nobody can say where that unit's speech went, or will go. An erased one is what a purge that stopped left.
         return link(uid, paths, None)
-    link(uid, paths, noted.union(*(users for _, users in uses)))
+    link(uid, paths, noted.union(*(use.users for use in uses)))
 
 
 def still_needed_by(
@@ -161,21 +179,21 @@ def still_needed_by(
     purged: Collection[str],
     deleted: Collection[str],
     *,
-    units: Mapping[str, tuple[str | None, set[str]]] | None = None,
+    units: Mapping[str, UnitUse] | None = None,
 ) -> set[str] | None:
     """Who else needs the files of an upload that loses only the ``purged`` units, to be kept on its row.
 
     Its finish does not see those units any more. One of them can have filled a second conversation, and ``deleted``
     can name a source whose speech a merge has moved. A deleted one stays on the list: if nobody else needs the files,
     that finish finds it and owes their erasure.
-    None: another purge erased one of these units and stopped before it could say.
+    None: one of these units cannot say. More of its speech can go somewhere, or another purge erased it and stopped.
     """
     if not intake.get('raw_capture_paths') or intake.get(INTAKE_ORIGINALS_LINKED):
         return set()
     used: set[str] = set()
     for segment_id in {*(intake.get('segment_ids') or ())} & {*purged}:
-        state, users = (units or {}).get(segment_id) or _unit_use(client, namespace, segment_id, deleted)
-        if state == 'erased':
+        use = (units or {}).get(segment_id) or _unit_use(client, namespace, segment_id, deleted)
+        if use.state == 'erased':
             return None
-        used |= users
+        used |= use.users
     return used

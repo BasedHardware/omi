@@ -1,6 +1,6 @@
 """Bounded, retryable erasure of top-level batch state and referenced objects."""
 
-from collections.abc import Callable, Iterable, Set as AbstractSet
+from collections.abc import Callable, Collection, Iterable, Set as AbstractSet
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -73,22 +73,42 @@ def placed_in(result: dict) -> set[str]:
     return {cid for cid in found if cid}
 
 
-def noted_users(upload: dict) -> set[str] | None:
-    """The conversations that purged units of this upload went to. None: one of the units could not say."""
-    noted = upload.get(INTAKE_ORIGINALS_USED_BY, ())
-    return None if noted is None else set(noted)
+def noted_users(upload: dict, units: Collection[str]) -> set[str] | None:
+    """The conversations that purged units of this upload went to.
+
+    ``units``: all that it came with, as far as its jobs tell. Needed for a row from before ``total_units``.
+    None: a unit that is off the row could not say, or a version without this note purged it.
+    """
+    left = {*(upload.get('segment_ids') or ())}
+    noted = upload.get(INTAKE_ORIGINALS_USED_BY, {'units': 0, 'conversations': ()})
+    # A purge deletes a row that has no units left, so an empty one came with none.
+    if noted is None or (left and len(left) + noted['units'] != upload.get('total_units', len({*units}))):
+        return None
+    return set(noted['conversations'])
+
+
+def units_of_upload(job: dict) -> frozenset[str]:
+    """All the units that the upload of this one came with, also those that a purge took off its row."""
+    return frozenset((job.get('projection_binding') or {}).get('segment_ids') or ())
 
 
 def _users_of(client: Any, namespace: str, upload: dict) -> set[str] | None:
     if upload.get(INTAKE_ORIGINALS_LINKED):
         return set()
-    noted = noted_users(upload)
+    jobs = (
+        client.collection(f'{namespace}_jobs').document(unit).get().to_dict() or {}
+        for unit in upload.get('segment_ids') or ()
+        if 'total_units' not in upload
+    )
+    noted = noted_users(upload, next(filter(None, map(units_of_upload, jobs)), ()))
+    if noted is None:
+        return None
     results = [
         result_document(client, namespace, unit).get().to_dict() or {} for unit in upload.get('segment_ids') or ()
     ]
     states = {result.get('projection_state') for result in results}
     unplaced = states - {'ready'} and not (upload.get('expires_at') or 'completed' in states)
-    if noted is None or 'erased' in states or unplaced:
+    if 'erased' in states or unplaced:
         return None
     return noted.union(*map(placed_in, results))
 
@@ -134,8 +154,8 @@ INTAKE_SEGMENT_MAPS = (
 )
 INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (frame_outcomes.RUNS_FIELD)
 INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
-# The conversations that an upload's purged units went to and that still need its files, null if one of the units could
-# not say (utils.batch_pipeline.upload_originals).
+# {'units': n, 'conversations': [...]}: how many units purges took off an upload with files, and where their speech went.
+# Null if one of them could not say (utils.batch_pipeline.upload_originals).
 INTAKE_ORIGINALS_USED_BY = 'originals_also_used_by'
 INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
 
@@ -241,11 +261,16 @@ def erase_intake_segments(
             job = client.collection(f'{namespace}_jobs').document(segment).get(transaction=transaction)
             durations[segment] = _positive_seconds((job.to_dict() or {}).get('duration_seconds'))
         trimmed = trimmed_intake(intake, segments, durations)
-        noted = noted_users(intake)
-        if noted is None or also_used_by is None:
-            trimmed[INTAKE_ORIGINALS_USED_BY] = None
-        elif also_used_by:
-            trimmed[INTAKE_ORIGINALS_USED_BY] = sorted(noted | also_used_by)
+        if intake.get('raw_capture_paths') and not intake.get(INTAKE_ORIGINALS_LINKED):
+            noted = intake.get(INTAKE_ORIGINALS_USED_BY, {'units': 0, 'conversations': ()})
+            trimmed[INTAKE_ORIGINALS_USED_BY] = (
+                None
+                if noted is None or also_used_by is None
+                else {
+                    'units': noted['units'] + len(segments & set(ids)),
+                    'conversations': sorted({*noted['conversations'], *also_used_by}),
+                }
+            )
         transaction.set(reference, trimmed)
         return 'trimmed'
 
@@ -467,7 +492,7 @@ def purge_batch_owner(
     keeps_originals = conversation_id is not None or reason == 'data_protection'
     for namespace in namespaces:
         segments = set()
-        units: dict[str, tuple[str | None, set[str]]] = {}
+        units: dict[str, upload_originals.UnitUse] = {}
         for table in (
             # First, while their units can still say where the speech of the files went: a stopped purge repeats.
             *(('intakes',) if reason == 'data_protection' and conversation_id is None else ()),

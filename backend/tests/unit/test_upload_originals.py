@@ -25,6 +25,7 @@ from utils.other import storage
 from utils.other.local_storage import LocalBlob
 
 NAMESPACE = 'batch_pipeline_prod'
+BINDING = {'projection_binding': {'segment_ids': ['unit-0', 'unit-1']}}  # What every unit knows of its upload.
 NONE = ('unknown', None)  # What an original says before anybody knows its conversation.
 LOST = ('multiple', '[]')  # And once nobody can say who needs it. Nothing erases it or links it again.
 
@@ -52,7 +53,7 @@ def phone(world, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'standard')
     monkeypatch.setattr(retention, 'expire_completed_segment', lambda *_args: True)
 
-    def upload(job, *seconds, conversation_id=None):
+    def upload(job, *seconds, conversation_id=None, old=False):
         files = []
         for second in seconds:
             path = tmp_path / f'audio_omimobilebatch001_opus_16000_1_fs160_{second}.bin'
@@ -61,7 +62,10 @@ def phone(world, monkeypatch, tmp_path):  # noqa: F811
         details = {'sync_job_id': job, 'conversation_id': conversation_id}
         paths = storage.archive_mobile_batch_raw_files(UID, files, details)
         assert len(paths) == len(seconds)
-        intake = {'segment_ids': ['unit-0', 'unit-1'], 'raw_capture_paths': paths, 'conversation_id': conversation_id}
+        units = ['unit-0', 'unit-1']
+        intake = {'segment_ids': units, 'raw_capture_paths': paths, 'conversation_id': conversation_id}
+        if not old:
+            intake['total_units'] = 2
         rows[f'{NAMESPACE}_intakes', job] = intake
         return paths
 
@@ -74,7 +78,7 @@ def phone(world, monkeypatch, tmp_path):  # noqa: F811
                 else {'projection': receipts}
             )
             rows[f'{NAMESPACE}_results', unit] = {'projection_state': 'ready', **placed}
-            rows[f'{NAMESPACE}_jobs', unit] = {'owner_id': UID}
+            rows[f'{NAMESPACE}_jobs', unit] = {'owner_id': UID, **BINDING}
 
     acknowledged, published = [], []
     ref = lambda table, key: world.firestore.collection(f'{NAMESPACE}_{table}').document(key)
@@ -95,6 +99,12 @@ def phone(world, monkeypatch, tmp_path):  # noqa: F811
         intake = rows[f'{NAMESPACE}_intakes', job]
         upload_originals.link_before_purge(world.firestore, NAMESPACE, UID, intake, deleted)
         del rows[f'{NAMESPACE}_intakes', job]
+
+    def note(job, *conversations, units=1):
+        # A purge took the first units off the row and left this note.
+        row = rows[f'{NAMESPACE}_intakes', job]
+        row['originals_also_used_by'] = {'units': units, 'conversations': list(conversations)}
+        row['segment_ids'] = row['segment_ids'][units:]
 
     def label(path):
         blob = world.bucket.get_blob(path)
@@ -125,6 +135,7 @@ def phone(world, monkeypatch, tmp_path):  # noqa: F811
         finish=finish,
         refuse=refuse,
         purge=purge,
+        note=note,
         label=label,
         delete=delete,
         published=published,
@@ -187,7 +198,7 @@ def test_a_file_stored_before_its_recording_was_known_takes_its_label_on_the_nex
 @pytest.mark.parametrize('last', ['finish', 'purge'])
 def test_a_file_also_names_who_a_purge_of_one_part_left_on_the_row(phone, last):
     (path,) = phone.upload('job', 1000)
-    phone.rows[f'{NAMESPACE}_intakes', 'job']['originals_also_used_by'] = ['merged-source']
+    phone.note('job', 'merged-source')
     phone.merges['merged-source'] = 'merged'
     phone.place(unit_0=part('conversation'), unit_1=part('conversation'))
     phone.finish('job', 'conversation') if last == 'finish' else phone.purge('job', 'conversation')
@@ -197,7 +208,7 @@ def test_a_file_also_names_who_a_purge_of_one_part_left_on_the_row(phone, last):
 def test_a_file_whose_only_speech_was_in_a_part_deleted_earlier_is_erased(phone):
     """The rest of the upload had no speech, so its finish names nobody else."""
     (path,) = phone.upload('job', 1000)
-    phone.rows[f'{NAMESPACE}_intakes', 'job']['originals_also_used_by'] = ['conversation']
+    phone.note('job', 'conversation')
     phone.rows[marker('conversation')] = BY_OWNER
     phone.place(unit_0=part(), unit_1=part())
     phone.finish('job')
@@ -266,7 +277,7 @@ def test_a_purge_links_the_files_of_an_unfinished_upload_before_it_removes_the_l
     phone.delete('conversation')
     phone.place(unit_0=part('conversation'))
     # Not transcribed yet, but the purge takes it because it was planned for the deleted conversation.
-    phone.rows[f'{NAMESPACE}_jobs', 'unit-1'] = {'conversation_id': 'conversation'}
+    phone.rows[f'{NAMESPACE}_jobs', 'unit-1'] = {'conversation_id': 'conversation', **BINDING}
     phone.purge('job', 'conversation')
     assert phone.label(path) == ('conversation', '["conversation"]')
     assert phone.world.run_later() == ['erased'] and phone.label(path) is None
@@ -310,7 +321,7 @@ def test_a_purge_that_cannot_tell_every_conversation_leaves_the_file_and_counts_
     phone.rows[marker('deleted')] = {}
     phone.place(unit_0=part() if other == 'and this one are silent' else part('deleted'))
     if other == 'is not placed':
-        phone.rows[f'{NAMESPACE}_jobs', 'unit-1'] = {'conversation_id': 'somewhere'}
+        phone.rows[f'{NAMESPACE}_jobs', 'unit-1'] = {'conversation_id': 'somewhere', **BINDING}
         phone.rows[f'{NAMESPACE}_results', 'unit-1'] = {'projection_state': 'pending'}
     elif other != 'has no rows':
         phone.place(unit_1=part())
@@ -378,7 +389,7 @@ def test_a_file_waits_for_the_rest_of_its_upload_before_a_deletion_takes_it(phon
 @pytest.mark.parametrize('waits_for, left', [('named', ('next', '["next"]')), ('somewhere', LOST)])
 def test_a_purge_of_a_waiting_upload_keeps_the_file_for_who_else_needs_it(phone, unfinished, waits_for, left):
     phone.delete('named')
-    phone.rows[f'{NAMESPACE}_jobs', 'unit-1'] = {'conversation_id': waits_for}
+    phone.rows[f'{NAMESPACE}_jobs', 'unit-1'] = {'conversation_id': waits_for, **BINDING}
     phone.purge('job', 'named')
     phone.world.run_later()
     assert phone.label(unfinished) == left
@@ -391,7 +402,7 @@ def test_an_upload_that_is_placed_but_never_finishes_names_its_conversations(pho
     """Its finish can be refused for good, so no file may wait for it."""
     phone.place(unit_0=part('named'), unit_1=part('next' if others == 'unit' else None))
     if others == 'purged unit':
-        phone.rows[f'{NAMESPACE}_intakes', 'job']['originals_also_used_by'] = ['next']
+        phone.note('job', 'next')
     phone.delete('named')
     assert phone.label(unfinished) == ('next', '["next"]') and met() == {'still_used': 1}
     phone.delete('next')
@@ -489,6 +500,59 @@ def test_a_purged_unit_that_could_not_say_where_it_went_keeps_the_file(phone, th
         phone.purge('job', 'conversation')
     phone.delete('conversation')
     assert phone.label(path) == (('conversation', None) if then == 'delete' else LOST)
+
+
+@pytest.mark.parametrize('waits', ['next part', 'held part', 'only an earlier choice was deleted', 'nothing'])
+@pytest.mark.parametrize('takes', ['row', 'unit'])
+def test_a_unit_with_speech_left_to_place_keeps_the_file(phone, waits, takes):
+    """One part went to the deleted conversation. The next can still go to one nobody knows yet."""
+    (path,) = phone.upload('job', 1000)
+    phone.place(unit_0=[part('conversation')], unit_1=part('conversation' if takes == 'row' else 'other'))
+    result, job = (phone.rows[f'{NAMESPACE}_{table}', 'unit-0'] for table in ('results', 'jobs'))
+    if waits == 'next part':
+        result.update(projection_state='pending', projection_part_count=2)
+    elif waits == 'held part':
+        result['projection_state'] = 'persisted'
+        result['projection_parts']['1'] = part(state='quarantined')
+    elif waits != 'nothing':
+        del phone.rows[f'{NAMESPACE}_results', 'unit-0']
+        job['source_alias_fallback'] = {'prior_dependencies': ['conversation']}
+    if takes == 'row':
+        phone.purge('job', 'conversation')
+        assert phone.label(path) == (LOST if waits != 'nothing' else ('conversation', '["conversation"]'))
+        return
+    used = upload_originals.still_needed_by(
+        phone.world.firestore, NAMESPACE, UID, phone.rows[f'{NAMESPACE}_intakes', 'job'], {'unit-0'}, {'conversation'}
+    )
+    assert used == (None if waits != 'nothing' else {'conversation'})
+
+
+@pytest.mark.parametrize('row', ['old', 'new'])
+@pytest.mark.parametrize('then', ['finish', 'purge', 'delete'])
+def test_a_unit_that_a_version_without_notes_purged_keeps_the_file(phone, met, row, then):
+    """It can have filled a second conversation, and nothing says so. Also while two versions run side by side."""
+    (path,) = phone.upload('job', 1000, conversation_id='conversation', old=row == 'old')
+    phone.place(unit_1=part('conversation'))
+    phone.rows[f'{NAMESPACE}_intakes', 'job']['segment_ids'] = ['unit-1']
+    if then == 'finish':
+        phone.finish('job', 'conversation')
+    elif then == 'purge':
+        phone.purge('job', 'conversation')
+    phone.delete('conversation')
+    assert phone.label(path) == (('conversation', None) if then == 'delete' else LOST)
+    assert met()['awaited' if then == 'delete' else 'lost'] == 1
+
+
+@pytest.mark.parametrize('then', ['finish', 'purge', 'delete'])
+def test_an_upload_from_before_the_unit_count_still_gives_up_its_file(phone, then):
+    (path,) = phone.upload('job', 1000, conversation_id='conversation', old=True)
+    phone.place(unit_0=part('conversation'), unit_1=part('conversation'))
+    if then == 'finish':
+        phone.finish('job', 'conversation')
+    elif then == 'purge':
+        phone.purge('job', 'conversation')
+    phone.delete('conversation')
+    assert phone.label(path) is None
 
 
 def test_a_purge_says_so_if_another_one_erased_the_unit_and_left_it_on_the_row(phone):

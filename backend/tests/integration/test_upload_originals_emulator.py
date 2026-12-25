@@ -22,7 +22,7 @@ from tests.integration.test_batch_pipeline_projection_firestore import active_ro
 from tests.integration.test_session_audio_purge_emulator import bucket, merge  # noqa: F401  (pytest fixtures)
 from tests.unit.test_conversation_purge_artifact_union import _Progress
 from tests.unit.test_upload_originals import met  # noqa: F401  (pytest fixture)
-from utils.batch_pipeline import go_session_audio, upload_originals
+from utils.batch_pipeline import go_session_audio, projection, upload_originals
 from utils.other import storage
 from utils.other.local_storage import LocalBlob
 
@@ -50,6 +50,7 @@ def phone(lane, bucket, monkeypatch, tmp_path):  # noqa: F811
                 'content_id': batch.binding.content_id,
                 'conversation_id': None,
                 'segment_ids': list(batch.ids),
+                'total_units': len(batch.ids),
                 'raw_capture_paths': [path],
             }
         )
@@ -142,7 +143,10 @@ def test_a_purge_of_one_part_leaves_the_file_to_the_finish_of_the_rest(lane, pho
     [first] = active_rows(lane)
     phone.delete(first['id'])
     intake = lane.projector.store.ref('intakes', batch.binding.job_id).get().to_dict()
-    assert intake['segment_ids'] == [batch.ids[1]] and intake['originals_also_used_by'] == [first['id']]
+    assert intake['segment_ids'] == [batch.ids[1]] and intake['originals_also_used_by'] == {
+        'units': 1,
+        'conversations': [first['id']],
+    }
     # Met by the erasure of the stored audio. The upload has not given the file up.
     assert phone.label(path) == ((first['id'], None) if named else NONE)
     assert met() == {'awaited' if named else 'unnamed': 1}
@@ -315,7 +319,9 @@ def finished(lane, phone):  # noqa: F811
     lane.projector.project(batch.ids[0])
     owner = {'segment_id': batch.ids[1], 'owner_key': privacy_owner_key(lane.uid), 'projection_state': 'ready'}
     lane.projector.store.ref('results', batch.ids[1]).set({**owner, 'projection': {'conversation_id': 'second'}})
-    lane.projector.store.ref('intakes', batch.binding.job_id).update({'expires_at': datetime.now(timezone.utc)})
+    lane.projector.store.ref('intakes', batch.binding.job_id).update(
+        {'expires_at': datetime.now(timezone.utc), 'total_units': firestore.DELETE_FIELD}
+    )
     lane.user.collection('conversations').document('second').set({'id': 'second'})
     return SimpleNamespace(batch=batch, named=named, path=path)
 
@@ -427,6 +433,100 @@ def test_a_deletion_that_resumes_after_another_one_stopped_halfway_keeps_the_fil
     upload_originals.link_finished(lane.projector.store, batch.binding, {'new_memories': ['last']})
     phone.delete('last')
     assert phone.label(path) == ('multiple', '[]')
+
+
+class BetweenTables(_Progress):
+    """``meanwhile`` happens once, after the pass over the upload rows and before the units go."""
+
+    meanwhile = None
+
+    def pending_segments(self, namespace, limit):
+        happens, self.meanwhile = self.meanwhile, None
+        if happens:
+            happens()
+        return super().pending_segments(namespace, limit)
+
+
+def joined(lane, names):  # noqa: F811
+    """A conversation, and an upload whose first speech joins it. Its next speech is too late for that."""
+    old = lane.seed(('old',), capture_at=1000.0)
+    lane.finish(old)
+    lane.projector.project(old.ids[0])
+    [existing] = active_rows(lane)
+    batch = lane.seed(names, capture_at=1060.0, duration_seconds=160)
+    lane.payload.update(
+        audio_seconds=160,
+        speech_seconds=2.0,
+        speech_spans=[{'start': at, 'end': at + 1} for at in (0, 150)],
+        words=[{'word': f'Synthetic {at}.', 'timestamp': [at, at + 1]} for at in (0, 150)],
+        diarization={'turns': [{'start': 0, 'end': 160, 'speaker': 'SPEAKER_00'}]},
+    )
+    lane.finish(batch)
+    return existing['id'], batch
+
+
+@pytest.mark.parametrize('names', [('a',), ('a', 'b')])
+def test_a_deletion_while_the_next_part_of_a_unit_waits_keeps_the_file(
+    lane, phone, met, monkeypatch, names  # noqa: F811
+):
+    """The next part is placed in a new conversation after the purge has read where the unit's speech went."""
+    existing, batch = joined(lane, names)
+    path = phone.upload(batch)
+    build, built = projection.build_incoming, []
+
+    def stops_at_the_second(*args, **kwargs):
+        built.append(1)
+        if len(built) == 2:
+            raise RuntimeError('between two parts')
+        return build(*args, **kwargs)
+
+    with monkeypatch.context() as once:
+        once.setattr(projection, 'build_incoming', stops_at_the_second)
+        with pytest.raises(RuntimeError, match='between two parts'):
+            lane.projector.project(batch.ids[0])
+    assert [row['id'] for row in active_rows(lane)] == [existing]
+    if len(names) == 2:
+        # It belongs to another conversation, so the row stays with a note of the first unit.
+        lane.projector.store.ref('jobs', batch.ids[1]).update({'conversation_id': 'last'})
+    progress = BetweenTables()
+    progress.meanwhile = lambda: lane.projector.project(batch.ids[0])
+    phone.tombstone(existing)
+    conversation_purge.purge_conversation(
+        lane.uid, existing, progress, firestore_client=lane.client, delete_uri=lambda *_: None
+    )
+    [new] = [row['id'] for row in active_rows(lane) if row['id'] != existing]
+    if len(names) == 2:
+        note = lane.projector.store.ref('intakes', batch.binding.job_id).get().to_dict()
+        assert note['originals_also_used_by'] is None and note['total_units'] == 2
+        lane.user.collection('conversations').document('last').set({'id': 'last'})
+        lane.finish(batch, 1)
+        lane.projector.store.ref('results', batch.ids[1]).update(
+            {'projection_state': 'ready', 'projection': {'state': 'ready', 'conversation_id': 'last'}}
+        )
+        upload_originals.link_finished(lane.projector.store, batch.binding, {'new_memories': ['last']})
+        phone.delete('last')
+    phone.delete(existing)
+    phone.run_later()
+    assert phone.label(path) == ('multiple', '[]') and met()['lost'] == 1
+    assert new in {row['id'] for row in active_rows(lane)}
+
+
+def test_a_deletion_of_only_an_earlier_choice_keeps_the_file_of_a_waiting_unit(lane, phone):  # noqa: F811
+    """The purge takes the unit for it, and the projector still places it."""
+    batch = lane.seed(capture_at=1060.0)
+    path = phone.upload(batch)
+    lane.finish(batch)
+    choice = {'source_segment_id': 's', 'started_at': 1.0, 'prior_dependencies': ['earlier'], 'log_slot': {}}
+    lane.projector.store.ref('jobs', batch.ids[0]).update({'source_alias_fallback': choice})
+    phone.tombstone('earlier')
+    progress = BetweenTables()
+    progress.meanwhile = lambda: lane.projector.project(batch.ids[0])
+    conversation_purge.purge_conversation(
+        lane.uid, 'earlier', progress, firestore_client=lane.client, delete_uri=lambda *_: None
+    )
+    phone.delete('earlier')
+    phone.run_later()
+    assert active_rows(lane) and phone.label(path) == ('multiple', '[]')
 
 
 def test_the_end_of_an_account_links_nothing(lane, phone):  # noqa: F811
