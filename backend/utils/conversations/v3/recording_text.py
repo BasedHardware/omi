@@ -11,6 +11,7 @@ from utils import cloud_tasks
 from utils.observability.recording_text_reasons import RecordingTextOutcome as Outcome
 from utils.screen_frames.store import delete_conversation_screen_frames
 
+TEXT_ERASURE_ENV = 'DELETED_RECORDING_TEXT_ERASURE_ENABLED'
 OUTCOMES = Counter(
     'omi_conversations_v3_recording_text_total',
     'What became of the words of recordings, and of the rows merged into them, once no conversation showed them',
@@ -39,7 +40,7 @@ def _counted():
 
 def erase(uid, rid) -> tuple[str, ...]:
     """Empty the rows the owner's deletion covers and return them. Runs under the audio-deletion gate."""
-    if not default_on('DELETED_RECORDING_TEXT_ERASURE_ENABLED'):
+    if not default_on(TEXT_ERASURE_ENV):
         OUTCOMES.labels(Outcome.KEPT_SWITCHED_OFF).inc()
         return ()
     with _counted():

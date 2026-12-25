@@ -14,12 +14,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from utils.conversations.v3 import metrics, recording_text
+
 BACKEND = Path(__file__).resolve().parents[2]
-SOURCES = {
-    'omi_conversations_v3_audio_purges_total': 'utils/conversations/v3/metrics.py',
-    'omi_conversations_v3_recording_text_total': 'utils/conversations/v3/recording_text.py',
+COUNTERS = {
+    'omi_conversations_v3_audio_purges_total': metrics.AUDIO_PURGES,
+    'omi_conversations_v3_recording_text_total': recording_text.OUTCOMES,
 }
-METRICS = pytest.mark.parametrize('metric', SOURCES)
+METRICS = pytest.mark.parametrize('metric', COUNTERS)
 
 
 def _keep_regexes(node):
@@ -40,7 +42,7 @@ def _name_keep_regexes(path):
 
 @METRICS
 def test_purge_counter_is_registered_with_the_expected_name(metric):
-    assert f"'{metric}'" in (BACKEND / SOURCES[metric]).read_text()
+    assert {f'{family.name}_total' for family in COUNTERS[metric].collect()} == {metric}
 
 
 @METRICS

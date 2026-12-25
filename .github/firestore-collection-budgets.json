@@ -1092,6 +1092,19 @@
       "source": "Manual one-time operator script. Each custody check makes four point reads through this site (owners, intakes, coalesce_groups, artifacts). A dry run checks once and an apply or undo twice. No queries, no schedule.",
       "reviewed": "2026-12-22",
       "retention": "Read-only here on existing documents. The script writes only the named sync_content_ledger row."
+    },
+    {
+      "site": "backend/database/batch_shared_units.py",
+      "expression": "f'{self._namespace}_{table}'",
+      "collection_pattern": "batch_pipeline_*_*",
+      "owner": "Goal: Pipeline (deleted recording files)",
+      "unit": "one batch purge pass of a recording whose last conversation its owner deleted",
+      "reads_per_unit_budget": 40,
+      "reads_per_day_budget": 168000,
+      "basis": "planning-bound",
+      "source": "Point reads only: the job and the result of each unit the recording's rows name, each once per pass (memoised), to see whether another recording still needs the unit. Forty reads cover 20 units. The runbook's figure is about 1,400 deletions a day; three passes each (first, delayed, one merged source) x 40 = 168,000. No query and no scan. Remeasure if deletions or units per recording grow.",
+      "retention": "Read-only here: existing job and result rows, no new documents.",
+      "reviewed": "2026-12-25"
     }
   ],
   "exempt": [
