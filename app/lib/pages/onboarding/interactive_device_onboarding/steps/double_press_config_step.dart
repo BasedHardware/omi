@@ -4,6 +4,7 @@ import 'package:omi/ui/ui.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/double_tap_demo_animation.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_step_scaffold.dart';
@@ -12,7 +13,10 @@ import 'package:omi/utils/l10n_extensions.dart';
 class DoublePressConfigStep extends StatefulWidget {
   final VoidCallback onComplete;
 
-  const DoublePressConfigStep({super.key, required this.onComplete});
+  /// Not a replay from settings, where the reader has an action already.
+  final bool firstRun;
+
+  const DoublePressConfigStep({super.key, required this.onComplete, required this.firstRun});
 
   @override
   State<DoublePressConfigStep> createState() => _DoublePressConfigStepState();
@@ -24,9 +28,11 @@ class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !OmiFreshScope.of(context)) return;
-      // Mute is the recommended answer, chosen until the reader picks another.
+      // Mute is the recommended answer, chosen until the reader picks another. A replay shows theirs.
       final tour = context.read<DeviceOnboardingProvider>();
-      if (tour.selectedDoubleTapAction == -1) tour.selectDoubleTapAction(1);
+      if (tour.selectedDoubleTapAction == -1) {
+        tour.selectDoubleTapAction(widget.firstRun ? 1 : SharedPreferencesUtil().doubleTapAction);
+      }
     });
   }
 

@@ -343,7 +343,8 @@ void main() {
       expect(gate.done, [true]);
     });
 
-    testWidgets('is held while the account is being read, and is not asked about again', (tester) async {
+    testWidgets('is held while the account is being read, and is asked about again only on coming back',
+        (tester) async {
       phone(tester);
       final answer = Completer<DeviceGateStanding>();
       gate.standing = () => answer.future;
@@ -353,9 +354,13 @@ void main() {
       await _Gate.settle(tester);
       expect(find.text(_l10n.notNow), findsNothing);
 
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      gate.standing = () async => DeviceGateStanding.newcomer;
       await tester.pump(const Duration(minutes: 30));
       expect(gate.standingReads, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(minutes: 30));
+      expect(gate.standingReads, 2);
+      expect(find.text(_l10n.notNow), findsNothing);
     });
 
     testWidgets('goes on after the last two seconds of a connect, not in the middle of them', (tester) async {
@@ -602,6 +607,16 @@ void main() {
       await tester.pump(const Duration(minutes: 1));
       expect(gate.standingReads, 2);
       answer.complete(DeviceGateStanding.customer);
+      await _Gate.settle(tester);
+      expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
+    });
+
+    testWidgets('a newcomer who began with Omi for Mac meanwhile, once back in the app', (tester) async {
+      phone(tester);
+      await gate.open(tester);
+      expect(_label(tester, _exit('pairing_wake')), _l10n.onboardingNoOmiYet);
+      gate.standing = () async => DeviceGateStanding.customer;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _Gate.settle(tester);
       expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
     });

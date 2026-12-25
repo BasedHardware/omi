@@ -91,10 +91,24 @@ class OnboardingContinueButton extends StatelessWidget {
   const OnboardingContinueButton({super.key, required this.onPressed, this.label});
 
   @override
-  Widget build(BuildContext context) => OmiButton(
-        label: label ?? context.l10n.deviceOnboardingContinue,
-        expand: true,
-        maxLines: null,
+  Widget build(BuildContext context) {
+    final words = label ?? context.l10n.deviceOnboardingContinue;
+    if (OmiFreshScope.of(context)) {
+      return OmiButton(label: words, expand: true, maxLines: null, onPressed: onPressed);
+    }
+    return SizedBox(
+      width: double.infinity,
+      height: 56,
+      child: ElevatedButton(
         onPressed: onPressed,
-      );
+        style: ElevatedButton.styleFrom(
+          backgroundColor: OmiColors.accent,
+          foregroundColor: OmiColors.onAccent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          elevation: 0,
+        ),
+        child: Text(words, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
 }

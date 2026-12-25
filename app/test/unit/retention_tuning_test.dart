@@ -336,6 +336,20 @@ void main() {
       expect(RetentionKnob.quietRowDays.value, 5);
     });
 
+    test('an open screen hears of another account even when nothing is set for it', () async {
+      RetentionTuning.apply({'fresh_look': 1});
+      var heard = 0;
+      void listener() => heard++;
+      RetentionTuning.changes.addListener(listener);
+      addTearDown(() => RetentionTuning.changes.removeListener(listener));
+      await SharedPreferencesUtil().saveString('uid', 'someone-else');
+      expect(RetentionKnob.freshLook.value, 0);
+      RetentionTuning.apply(null);
+      expect(heard, 1);
+      RetentionTuning.apply(null);
+      expect(heard, 1);
+    });
+
     test('an open screen hears a changed answer, and nothing when it is the same one again', () {
       var heard = 0;
       void listener() => heard++;

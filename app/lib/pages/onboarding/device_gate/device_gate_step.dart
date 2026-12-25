@@ -127,6 +127,8 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || _done) return;
     _unansweredReads = 0;
+    // Omi for Mac may have made a newcomer a customer meanwhile.
+    if (_standing == DeviceGateStanding.newcomer) _standing = DeviceGateStanding.unknown;
     unawaited(_readStanding());
     unawaited(widget.refreshTuning());
   }

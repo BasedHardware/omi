@@ -224,6 +224,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
         }
         return DoublePressConfigStep(
           key: const ValueKey(DeviceOnboardingProvider.doublePressStep),
+          firstRun: !widget.allowExit,
           onComplete: () => _onStepComplete('double_press_config'),
         );
       default:

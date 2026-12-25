@@ -361,6 +361,30 @@ void main() {
       expect(find.byType(FirstMemoryStep), findsOneWidget);
     });
 
+    testWidgets('left the training with the Omi off: the first recording waits for it, or Not Now', (tester) async {
+      for (final comesBack in [true, false]) {
+        SharedPreferencesUtil().deviceOnboardingCompleted = false;
+        await _save(DeviceGateFlowStep.training); // and once more from the waiting screen itself
+        final devices = await _open(tester);
+        devices.connect();
+        await _settle(tester);
+        expect(_training, findsOneWidget);
+        devices.drop();
+        await _leaveTraining(tester);
+        expect(_connect, findsOneWidget);
+        expect(find.byType(NameWidget), findsNothing);
+        expect(_mayLeave(tester), isTrue);
+        if (comesBack) {
+          devices.connect();
+        } else {
+          await tester.tap(find.byKey(const Key('pairing_wake_exit')));
+        }
+        await _settle(tester);
+        expect(_training, findsNothing);
+        expect(find.byType(comesBack ? FirstMemoryStep : NameWidget), findsOneWidget);
+      }
+    });
+
     testWidgets('killed in the training, then Not Now: on to the name without the pendant', (tester) async {
       await _save(DeviceGateFlowStep.training);
       await _open(tester);

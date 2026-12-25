@@ -215,12 +215,16 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
 
   bool _leavingConnect = false;
 
+  /// How often the reader was sent back to wait for the Omi: each time is a new Connect screen.
+  int _waits = 0;
+
   /// Out of Connect: the wrapper's offer if it has one here, then the training, then the next step.
   /// Connect stays on screen underneath, so a second call in that time does nothing: one step
   /// completion, one pass. From here on a relaunch never asks for a first connection again.
   Future<void> _leaveConnect(bool connected) async {
     if (_leavingConnect) return;
     _leavingConnect = true;
+    var toured = false;
     try {
       // Waiting for the training after a relaunch is not a second choice.
       if (_step == DeviceGateFlowStep.connect) {
@@ -233,11 +237,19 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
       if (!mounted) return;
       await widget.afterPairing?.call();
       if (!mounted) return;
-      if (_needsTraining()) await routeToPage(context, const InteractiveDeviceOnboardingWrapper(fresh: true));
+      toured = _needsTraining();
+      if (toured) await routeToPage(context, const InteractiveDeviceOnboardingWrapper(fresh: true));
     } finally {
       _leavingConnect = false;
     }
-    if (mounted) _show(_after(DeviceGateFlowStep.training));
+    if (!mounted) return;
+    // The training has the reader turn the Omi off. Left there, the first recording waits for the Omi to
+    // come back, on a screen they may leave.
+    if (toured && !_canTeach && !_skipped('first_memory')) {
+      _waits++;
+      return _show(DeviceGateFlowStep.training);
+    }
+    _show(_after(DeviceGateFlowStep.training));
   }
 
   Future<void> _finish() async {
@@ -318,7 +330,7 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
           child: AnimatedSwitcher(
             duration: OmiMotion.of(context).standard,
             child: OmiFreshChrome(
-              key: ValueKey(_step),
+              key: ValueKey((_step, _waits)),
               progress: _step.progress,
               onBack: _previous == null ? null : _goBack,
               child: _page(),

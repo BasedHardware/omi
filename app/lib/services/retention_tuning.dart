@@ -206,6 +206,9 @@ abstract final class RetentionTuning {
   static String? _owner;
   static bool _consent = true;
   static String? _raw;
+
+  /// The account [changes] last spoke for.
+  static String? _toldFor;
   static bool _started = false;
 
   /// Moves when a fresh answer from the store changed something, for a screen that must follow it while open.
@@ -256,13 +259,19 @@ abstract final class RetentionTuning {
     if (_values == null || _owner != uid || _consent != AnalyticsManager.trackingEnabled) {
       _restore(uid, AnalyticsManager.trackingEnabled);
     }
+    // The app on screen may still be drawn with the previous account's answer.
+    final otherAccount = _toldFor != uid;
+    _toldFor = uid;
     String? raw;
     try {
       raw = payload == null ? null : jsonEncode(payload);
     } catch (_) {
       raw = '';
     }
-    if (raw == _raw) return;
+    if (raw == _raw) {
+      if (otherAccount) changes.value++;
+      return;
+    }
     final fits = raw == null || (raw.isNotEmpty && raw.length <= maxPayloadChars);
     final parsed = fits ? parse(payload) : _refused;
     _values = parsed.values;
@@ -324,6 +333,7 @@ abstract final class RetentionTuning {
     _lists = const {};
     _owner = null;
     _raw = null;
+    _toldFor = null;
     _consent = true;
   }
 }
