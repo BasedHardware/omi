@@ -13309,7 +13309,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get paywallTrialHeadline => 'Ось як працює ваша безкоштовна пробна версія.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Необмежені підсумки, збережені назавжди';
+  String get paywallTrialSlideSummariesTitle => 'Необмежені підсумки, завжди відкриті в Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

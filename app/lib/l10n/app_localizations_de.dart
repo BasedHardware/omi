@@ -13380,7 +13380,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get paywallTrialHeadline => 'So funktioniert Ihre kostenlose Testphase.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unbegrenzte Zusammenfassungen, für immer gespeichert';
+  String get paywallTrialSlideSummariesTitle => 'Unbegrenzte Zusammenfassungen, mit Pro immer zugänglich';
 
   @override
   String get paywallTrialSlideSummariesBody =>

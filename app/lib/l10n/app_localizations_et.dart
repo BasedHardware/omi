@@ -13274,7 +13274,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialHeadline => 'Nii töötab sinu tasuta prooviperiood.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, hoitud igavesti';
+  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, Pro-ga alati avatud';
 
   @override
   String get paywallTrialSlideSummariesBody =>

@@ -666,7 +666,7 @@ class FirestoreStore:
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
-        from database.batch_pipeline_privacy import BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
@@ -694,7 +694,9 @@ class FirestoreStore:
                     from database.pendant_journal_intake import check_journal_generation
 
                     check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if error.reason in STRUCTURAL_REASONS:
+                    return False
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True
