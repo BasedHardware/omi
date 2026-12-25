@@ -300,16 +300,24 @@ def test_retirement_is_declared_on_prod_and_retired_dev_workloads():
             assert 'STT_GPU_FLEET_OFF' not in notifications_job['env']
 
 
-def test_dev_workloads_forbid_retired_hosted_vad_urls_and_live_only_drops_them():
+def test_dev_workloads_forbid_retired_hosted_vad_urls_without_changing_prod():
+    from scripts.runtime_env_validation.common import _job_remove_env_extra
+
     manifest = runtime_manifest()
     dev_cloud_run = manifest['environments']['dev']['cloud_run']
+    prod_cloud_run = manifest['environments']['prod']['cloud_run']
     retired_urls = {'HOSTED_VAD_API_URL', 'HOSTED_SPEECH_PROFILE_API_URL'}
     for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration'):
         assert retired_urls <= set(dev_cloud_run['services'][name]['forbidden_env'])
-    assert retired_urls <= set(dev_cloud_run['jobs']['notifications-job']['forbidden_env'])
-    live_only = yaml.load((ROOT / 'backend/deploy/ops/live_only.yaml').read_text(), Loader=yaml.CSafeLoader)
-    for section in live_only['prod'].values():
-        assert retired_urls.isdisjoint(section)
+        assert retired_urls.isdisjoint(prod_cloud_run['services'][name].get('forbidden_env', []))
+    dev_notifications_job = dev_cloud_run['jobs']['notifications-job']
+    prod_notifications_job = prod_cloud_run['jobs']['notifications-job']
+    assert retired_urls <= set(dev_notifications_job['forbidden_env'])
+    assert _job_remove_env_extra('notifications-job', dev_notifications_job) == (
+        ',HOSTED_SPEECH_PROFILE_API_URL,HOSTED_VAD_API_URL'
+    )
+    assert retired_urls.isdisjoint(prod_notifications_job.get('forbidden_env', []))
+    assert _job_remove_env_extra('notifications-job', prod_notifications_job) == ''
 
 
 @pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
