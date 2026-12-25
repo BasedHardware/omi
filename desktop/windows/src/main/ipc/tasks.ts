@@ -10,11 +10,6 @@
 // ├───────────────────────────────────────────────────────────────────────────┤
 // │ tasks:listIncomplete   { limit?, offset? }        → ActionItemRecord[]      │
 // │ tasks:listCompleted    { limit?, offset? }        → ActionItemRecord[]      │
-// │ tasks:listDeleted      { limit?, offset? }        → ActionItemRecord[] (see │
-// │                                                     engine note: currently  │
-// │                                                     [] — no deleted reader) │
-// │ tasks:dashboardSlices  (none)                     → TaskDashboardSlices     │
-// │                                                     { overdue, today, noDue}│
 // │ tasks:create           TaskCreateFields           → ActionItemRecord        │
 // │ tasks:toggle           { backendId, completed }   → void                    │
 // │ tasks:update           { backendId, fields }      → void                    │
@@ -35,21 +30,14 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import {
   createTask,
-  dashboardSlices,
   deleteTask,
   listCompleted,
-  listDeleted,
   listIncomplete,
   reconcile,
   toggleTask,
   updateTask
 } from '../tasks/taskSyncEngine'
-import type {
-  ActionItemRecord,
-  TaskCreateFields,
-  TaskDashboardSlices,
-  TaskUpdateFields
-} from '../../shared/types'
+import type { ActionItemRecord, TaskCreateFields, TaskUpdateFields } from '../../shared/types'
 
 // --- Arg validation (defense-in-depth at the IPC boundary) -------------------
 // The renderer is first-party, but validating here rejects a malformed call with a
@@ -103,11 +91,6 @@ export function registerTaskHandlers(): void {
     (_e: IpcMainInvokeEvent, opts?: unknown): ActionItemRecord[] =>
       listCompleted(parseListOpts(opts))
   )
-  ipcMain.handle(
-    'tasks:listDeleted',
-    (_e: IpcMainInvokeEvent, opts?: unknown): ActionItemRecord[] => listDeleted(parseListOpts(opts))
-  )
-  ipcMain.handle('tasks:dashboardSlices', (): TaskDashboardSlices => dashboardSlices())
 
   // Writes — optimistic local-first, background REST reconcile/revert.
   ipcMain.handle(

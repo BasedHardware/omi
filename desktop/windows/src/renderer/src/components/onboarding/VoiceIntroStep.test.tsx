@@ -8,7 +8,7 @@
 // `overlay:voiceCaptured`, so Continue — gated on that event — never appeared. A
 // HOLD (>=350ms) produced exactly one voiceCaptured and revealed Continue. The
 // step, meanwhile, told the user to "Press your shortcut", and its only
-// hold-instruction branch was behind `overlay:visibility.active`, which is never
+// hold-instruction branch was behind the bar being focused, which is never
 // true for the non-focusable peek pill. So the screen only ever asked for the one
 // gesture that cannot satisfy its own gate.
 //
@@ -55,8 +55,7 @@ function installOverlayBridge(): Emitters {
     setEnabled,
     onVoiceCaptured: (cb: () => void) => sub(captured, cb),
     onVoiceFailed: (cb: (m: string) => void) => sub(failed, cb),
-    onSummoned: (cb: () => void) => sub(summoned, cb),
-    onVisibilityChange: () => () => {}
+    onSummoned: (cb: () => void) => sub(summoned, cb)
   }
   ;(window as unknown as { omi: unknown }).omi = { getMicPermissionState }
   return {

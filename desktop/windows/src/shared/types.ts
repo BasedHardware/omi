@@ -421,11 +421,6 @@ export type OmiOverlayApi = {
   suspendShortcut: () => void
   /** Re-claim the current accelerator after recording (or cancelling). */
   resumeShortcut: () => Promise<boolean>
-  /** Subscribe to the overlay's open/focused state (broadcast to every window).
-   *  NOTE `active` (focused) is only ever true for the EXPANDED bar — a peek/PTT
-   *  pill is deliberately non-focusable — so no step may gate its instructions on
-   *  it. Returns an unsubscribe fn. */
-  onVisibilityChange: (cb: (state: OverlayVisibility) => void) => () => void
   /** Tell main a push-to-talk transcript was just captured (called from the
    *  overlay), so it can broadcast it to the onboarding window. */
   notifyVoiceCaptured: () => void
@@ -439,16 +434,7 @@ export type OmiOverlayApi = {
   /** Subscribe to push-to-talk failures (broadcast to every window). Returns an
    *  unsubscribe fn. */
   onVoiceFailed: (cb: (message: string) => void) => () => void
-  /** Tell main the user sent a message from the overlay (typed or spoken), so it
-   *  can broadcast it to onboarding. Fired from the overlay's send choke-point. */
-  notifyAsked: () => void
-  /** Subscribe to overlay "asked" events — any message sent from the bar
-   *  (broadcast to every window). Returns an unsubscribe fn. */
-  onAsked: (cb: () => void) => () => void
 }
-
-/** Overlay window state broadcast to all renderers. `active` = visible & focused. */
-export type OverlayVisibility = { open: boolean; active: boolean }
 
 /** Bar presentation modes: peek (edge-hover pill, unfocused, click-through with
  *  interactive islands), expanded (chat, the only focused mode), ptt (expanded
@@ -708,7 +694,6 @@ export type PickedChatFile = {
 
 export type OmiBridgeApi = {
   getCaptureSources: () => Promise<CaptureSource[]>
-  remapConversationId: (fromId: string, toId: string) => Promise<number>
   insertLocalConversation: (c: LocalConversation) => Promise<void>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>
   listLocalConversations: () => Promise<LocalConversation[]>
@@ -839,8 +824,6 @@ export type OmiBridgeApi = {
   localGraphClear: () => Promise<void>
   /** Aggregated local app-usage rows (foreground seconds per app). */
   getAppUsage: () => Promise<AppUsageRecord[]>
-  /** Force-persist the in-memory tally now and return the fresh rows. */
-  usageFlush: () => Promise<AppUsageRecord[]>
   /** Read/write the foreground-monitor opt-out flag. */
   usageGetSettings: () => Promise<UsageSettings>
   usageSetSettings: (next: UsageSettings) => Promise<UsageSettings>
@@ -899,8 +882,6 @@ export type OmiBridgeApi = {
   // sync; subscribe to `onTasksChanged` to re-fetch when the store updates.
   tasksListIncomplete: (opts?: { limit?: number; offset?: number }) => Promise<ActionItemRecord[]>
   tasksListCompleted: (opts?: { limit?: number; offset?: number }) => Promise<ActionItemRecord[]>
-  tasksListDeleted: (opts?: { limit?: number; offset?: number }) => Promise<ActionItemRecord[]>
-  tasksDashboardSlices: () => Promise<TaskDashboardSlices>
   tasksCreate: (fields: TaskCreateFields) => Promise<ActionItemRecord>
   tasksToggle: (args: { backendId: string; completed: boolean }) => Promise<void>
   tasksUpdate: (args: { backendId: string; fields: TaskUpdateFields }) => Promise<void>
@@ -1004,7 +985,6 @@ export type OmiBridgeApi = {
    *  timeline loads through this; `rewindFrames` stays the unsampled primitive for
    *  the small incremental live-append on today. */
   rewindFramesSampled: (from: number, to: number) => Promise<RewindFrame[]>
-  rewindDayBounds: () => Promise<{ min: number; max: number } | null>
   /** Total captured frames, all time — a COUNT(*), not a row fetch. */
   rewindFrameCount: () => Promise<number>
   /** Fires (no payload) each time a frame is actually stored, so a live view of
@@ -1114,7 +1094,6 @@ export type OmiBridgeApi = {
   // for the startup entrance animations back to main.
   perfAnimResult: (stats: Record<string, number>) => void
   isAnimBench: boolean
-  benchEcho: (x: number) => Promise<number>
   // True only under the perf bench (OMI_BENCH=1). Lets the renderer skip the
   // one-time onboarding gate so the bench mounts the authed shell (a returning
   // user is always onboarded), instead of stalling on the wizard.
@@ -1134,7 +1113,6 @@ export type OmiBridgeApi = {
   automationConfirmRun: (
     plan: AutomationPlan
   ) => Promise<{ ok: boolean; canceled?: boolean; message?: string }>
-  onAutomationStep: (cb: (r: StepResult) => void) => () => void
   // --- Track 2 A4: system-audio mute during PTT capture ---
   // Fire-and-forget (never awaited): the PTT hold path must never wait on the
   // native helper. Mute is gated renderer-side on the pttMuteSystemAudio pref;
@@ -1349,13 +1327,9 @@ export type OmiBridgeApi = {
   byokGetAll: () => Promise<ByokKeys>
   /** Encrypt + persist one provider's key. A blank key clears that provider. */
   byokSet: (provider: ByokProvider, key: string) => Promise<void>
-  /** Remove one provider's stored key. */
-  byokClear: (provider: ByokProvider) => Promise<void>
   /** Remove all stored provider keys. */
   byokClearAll: () => Promise<void>
   byokClearCodex: () => Promise<void>
-  /** True when a configured LLM provider has a stored key. */
-  byokIsActive: () => Promise<boolean>
   /** Providers whose stored key still matches the fingerprint the backend
    *  accepted at the last successful enrollment (validated capabilities — not
    *  mere key presence). Empty until an enrollment succeeds. */
@@ -1430,16 +1404,12 @@ export type OmiBridgeApi = {
    * what lets it resolve a dispatch. Returns the raw JSON envelope:
    * `{"ok":true,...}` or `{"ok":false,"error":{"code","message"}}`.
    *
-   * Tool names: see `AGENT_CONTROL_TOOL_NAMES` in shared/agentControlTools.ts.
+   * Tool names: see `AGENT_CONTROL_TOOL_NAMES` in main/agentKernel/controlTools.ts.
    */
   agentControlCall: (name: string, input?: Record<string, unknown>) => Promise<string>
   // There is deliberately no `agentControlSetOwner`. The active owner — the
   // identity every control call's data is scoped to — is main-side host state and
   // is not settable from the renderer. See src/main/ipc/agentControl.ts.
-  /** The control tools this caller may see. */
-  agentControlTools: () => Promise<
-    Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>
-  >
 }
 
 // --- Coding agents ---
@@ -2557,14 +2527,6 @@ export type TaskUpdateFields = {
   dueAt?: number | null
   clearDueAt?: boolean
   completed?: boolean
-}
-
-/** Dashboard slices for the Tasks home (`tasks:dashboardSlices`). All are active
- *  (incomplete, non-deleted) tasks partitioned by due window. */
-export type TaskDashboardSlices = {
-  overdue: ActionItemRecord[]
-  today: ActionItemRecord[]
-  noDue: ActionItemRecord[]
 }
 
 // --- Meeting detection (Phase 5) ---

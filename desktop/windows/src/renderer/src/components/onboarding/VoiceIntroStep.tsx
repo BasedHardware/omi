@@ -33,8 +33,8 @@ export const VOICE_STEP_NUDGE_MS = 8_000
  * Two things it must NOT do, both of which shipped and stranded users on this
  * screen with no Continue button:
  *   - Tell the user to "press" the shortcut. A tap can never satisfy the gate.
- *   - Branch on `overlay:visibility.active`. The peek/PTT pill is deliberately
- *     non-focusable, so `active` is only ever true for the EXPANDED bar; the
+ *   - Branch on the bar being focused. The peek/PTT pill is deliberately
+ *     non-focusable, so only the EXPANDED bar is ever focused; the
  *     hold-Space copy behind it was dead code, and Space typed into this window
  *     anyway.
  *

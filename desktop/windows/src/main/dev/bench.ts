@@ -167,13 +167,6 @@ export function clearStaleGpuCaches(): void {
   }
 }
 
-// Trivial IPC round-trip used to measure raw IPC overhead in bench mode. Gated so
-// it is not a stray always-on IPC surface in production.
-export function registerBenchIpc(): void {
-  if (app.isPackaged) return
-  ipcMain.handle('bench:echo', async (_e, x: number) => x)
-}
-
 // After the renderer loads, wait for the startup marks, flush, and quit. The
 // DB/IPC workload (src/main/bench/workload.ts) was removed for the public release
 // (commit dd1904d), so this now only records the startup-timing marks captured by

@@ -15,7 +15,6 @@ import {
   TASK_TABLES_SCHEMA,
   insertLocalActionItemOn,
   getLocalActionItemsOn,
-  getFilteredActionItemsOn,
   updateCompletionStatusOn,
   updateActionItemFieldsOn,
   deleteActionItemByBackendIdOn,
@@ -165,19 +164,6 @@ describe('action_items insert + read round-trip', () => {
     expect(after.priority).toBe('low')
     expect(after.tags).toEqual(['x'])
     expect(after.updatedAt).toBe(9500)
-  })
-
-  it('getFilteredActionItems slices by due window / no-due', () => {
-    insertLocalActionItemOn(db, ai({ description: 'overdue', backendId: 'o', dueAt: 100 }))
-    insertLocalActionItemOn(db, ai({ description: 'future', backendId: 'f', dueAt: 10000 }))
-    insertLocalActionItemOn(db, ai({ description: 'no-due', backendId: 'n' }))
-
-    const overdue = getFilteredActionItemsOn(db, { dueBefore: 500 })
-    expect(overdue.map((r) => r.description)).toEqual(['overdue'])
-    const noDue = getFilteredActionItemsOn(db, { dueIsNull: true })
-    expect(noDue.map((r) => r.description)).toEqual(['no-due'])
-    const hasDue = getFilteredActionItemsOn(db, { dueIsNull: false })
-    expect(hasDue.map((r) => r.description).sort()).toEqual(['future', 'overdue'])
   })
 })
 

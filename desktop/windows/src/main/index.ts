@@ -437,7 +437,6 @@ if (process.platform === 'linux') {
 
 const icon = nativeImage.createFromPath(iconPath)
 import {
-  remapConversationId,
   insertLocalConversation,
   getLocalConversation,
   listLocalConversations,
@@ -790,11 +789,6 @@ app.whenReady().then(async () => {
         height: 36
       })
     )
-  )
-  // Dev-only bench IPC (bench:echo round-trip). Tree-shaken from packaged main.
-  if (import.meta.env.DEV) devBench.registerBenchIpc()
-  ipcMain.handle('db:remapConversationId', async (_e, fromId: string, toId: string) =>
-    remapConversationId(fromId, toId)
   )
   ipcMain.handle('db:insertLocalConversation', async (_e, c) => insertLocalConversation(c))
   ipcMain.handle('db:getLocalConversation', async (_e, id: string) => getLocalConversation(id))

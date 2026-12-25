@@ -49,7 +49,6 @@ import {
   deleteActionItemByBackendId,
   getActionItemByBackendId,
   getAppMeta,
-  getFilteredActionItems,
   getLocalActionItems,
   getSyncedActionItemIds,
   getUnsentTaskChanges,
@@ -77,7 +76,6 @@ import type {
   ActionItemRecord,
   SyncActionItem,
   TaskCreateFields,
-  TaskDashboardSlices,
   TaskOpFailure,
   TaskUpdateFields
 } from '../../shared/types'
@@ -712,34 +710,6 @@ export function listIncomplete(opts?: { limit?: number; offset?: number }): Acti
 export function listCompleted(opts?: { limit?: number; offset?: number }): ActionItemRecord[] {
   void scheduleBackgroundSync()
   return getLocalActionItems({ completed: true, limit: opts?.limit, offset: opts?.offset })
-}
-
-/** Deleted tasks. NOTE: the Windows storage layer HARD-deletes user deletions and
- *  exposes no reader for `deleted = 1` rows (getLocalActionItems/getFilteredActionItems
- *  all filter `deleted = 0`), and the backend GET has no "deleted" concept. So this
- *  currently returns []. Surfacing a real "recently deleted" list needs a
- *  `getDeletedActionItems` storage wrapper (owned by the storage wave — out of this
- *  PR's scope). The channel is defined now so the renderer wave has the full contract. */
-export function listDeleted(_opts?: { limit?: number; offset?: number }): ActionItemRecord[] {
-  return []
-}
-
-/** Dashboard slices for the Tasks home: overdue / due-today / no-due — all active
- *  tasks, read from local (getFilteredActionItems); the throttled background sync
- *  keeps the store fresh. */
-export function dashboardSlices(): TaskDashboardSlices {
-  void scheduleBackgroundSync()
-  const start = new Date()
-  start.setHours(0, 0, 0, 0)
-  const startToday = start.getTime()
-  const tomorrow = new Date(startToday)
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  const startTomorrow = tomorrow.getTime()
-  return {
-    overdue: getFilteredActionItems({ dueBefore: startToday }),
-    today: getFilteredActionItems({ dueAfter: startToday, dueBefore: startTomorrow }),
-    noDue: getFilteredActionItems({ dueIsNull: true })
-  }
 }
 
 // --- Optimistic write-through ------------------------------------------------

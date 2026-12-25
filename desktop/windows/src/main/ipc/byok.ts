@@ -47,10 +47,6 @@ export function registerByokHandlers(): void {
     getStore().setKey(provider, key)
     broadcastByokChanged()
   })
-  ipcMain.handle('byok:clear', (_e, provider: ByokProvider): void => {
-    getStore().clearKey(provider)
-    broadcastByokChanged()
-  })
   ipcMain.handle('byok:clearAll', (): void => {
     getStore().clearAll()
     broadcastByokChanged()
@@ -58,7 +54,6 @@ export function registerByokHandlers(): void {
   ipcMain.handle('byok:clearCodex', (): void => {
     getStore().clearCodexKey()
   })
-  ipcMain.handle('byok:isActive', (): boolean => getStore().isActive())
   // Providers whose stored key still matches the last successful enrollment —
   // the validated-capability evidence quota suppression and plan UI must use
   // (raw key presence is NOT proof: a rejected key stays stored until edited).

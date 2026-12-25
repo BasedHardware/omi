@@ -40,7 +40,6 @@ import {
   TASK_TABLES_SCHEMA,
   insertLocalActionItemOn,
   getLocalActionItemsOn,
-  getFilteredActionItemsOn,
   updateCompletionStatusOn,
   updateActionItemFieldsOn,
   deleteActionItemByBackendIdOn,
@@ -938,14 +937,6 @@ export async function deleteLocalConversation(id: string): Promise<void> {
   cachedStmt(get(), 'DELETE FROM local_conversation WHERE id = ?').run(id)
 }
 
-export function remapConversationId(fromId: string, toId: string): number {
-  const r = cachedStmt(
-    get(),
-    'UPDATE caption_event SET conversation_id = ? WHERE conversation_id = ?'
-  ).run(toId, fromId)
-  return r.changes
-}
-
 // Load path → modified_at (ms) for the whole index. Drives both the retention
 // diff (which existing paths still exist on disk) and the incremental mtime-skip.
 export function loadIndexedFileMtimes(): Map<string, number> {
@@ -1516,17 +1507,6 @@ export function rewindFrameCount(): number {
   return row.n
 }
 
-export function rewindDayBounds(): { min: number; max: number } | null {
-  const row = cachedStmt(
-    get(),
-    'SELECT MIN(ts) AS min, MAX(ts) AS max FROM rewind_frames'
-  ).get() as {
-    min: number | null
-    max: number | null
-  }
-  return row.min == null || row.max == null ? null : { min: row.min, max: row.max }
-}
-
 /** The single most-recent captured frame (Omi's own windows are never captured),
  *  used by the chat to read "what's on screen right now". null if none yet. */
 export function latestRewindFrame(): RewindFrame | null {
@@ -2079,16 +2059,6 @@ export function insertLocalActionItem(input: ActionItemInput): ActionItemRecord 
 
 export function getLocalActionItems(opts?: ActionItemListOpts): ActionItemRecord[] {
   return getLocalActionItemsOn(taskStoreDb(), opts)
-}
-
-export function getFilteredActionItems(opts?: {
-  dueAfter?: number | null
-  dueBefore?: number | null
-  dueIsNull?: boolean
-  limit?: number
-  offset?: number
-}): ActionItemRecord[] {
-  return getFilteredActionItemsOn(taskStoreDb(), opts)
 }
 
 export function updateCompletionStatus(

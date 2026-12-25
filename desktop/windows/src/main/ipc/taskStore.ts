@@ -502,41 +502,6 @@ export function getLocalActionItemsOn(
   return rows.map(mapAction)
 }
 
-/** Dashboard slices (overdue / today / no-due). Always active (completed = 0,
- *  deleted = 0), filtered by a due_at window. `dueIsNull` true → only tasks with no
- *  due date; false → only tasks with a due date. */
-export function getFilteredActionItemsOn(
-  d: TaskStoreDb,
-  opts: {
-    dueAfter?: number | null
-    dueBefore?: number | null
-    dueIsNull?: boolean
-    limit?: number
-    offset?: number
-  } = {}
-): ActionItemRecord[] {
-  const { dueAfter, dueBefore, dueIsNull, limit = 200, offset = 0 } = opts
-  const params: unknown[] = []
-  let where = 'WHERE deleted = 0 AND completed = 0'
-  if (dueAfter != null) {
-    where += ' AND due_at >= ?'
-    params.push(dueAfter)
-  }
-  if (dueBefore != null) {
-    where += ' AND due_at < ?'
-    params.push(dueBefore)
-  }
-  if (dueIsNull !== undefined)
-    where += dueIsNull ? ' AND due_at IS NULL' : ' AND due_at IS NOT NULL'
-  params.push(limit, offset)
-  const rows = d
-    .prepare(
-      `SELECT ${ACTION_COLUMNS} FROM action_items ${where} ${ACTION_LIST_ORDER} LIMIT ? OFFSET ?`
-    )
-    .all(...params) as ActionItemRow[]
-  return rows.map(mapAction)
-}
-
 /** Optimistically set completion by backend_id, bumping updated_at = now so the 60s
  *  conflict guard in syncTaskActionItems protects it from a stale auto-refresh. */
 export function updateCompletionStatusOn(

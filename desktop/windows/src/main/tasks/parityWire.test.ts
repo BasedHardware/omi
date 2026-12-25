@@ -18,7 +18,6 @@ vi.mock('electron', () => ({
 
 vi.mock('../ipc/db', () => ({
   getLocalActionItems: vi.fn(() => []),
-  getFilteredActionItems: vi.fn(() => []),
   getSyncedActionItemIds: vi.fn(() => []),
   insertLocalActionItem: vi.fn(),
   updateCompletionStatus: vi.fn(),

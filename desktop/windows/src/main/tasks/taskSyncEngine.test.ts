@@ -41,7 +41,6 @@ const h = vi.hoisted(() => {
     netFetch: vi.fn(),
     // storage wrappers
     getLocalActionItems: vi.fn((): ActionItemRecord[] => []),
-    getFilteredActionItems: vi.fn((): ActionItemRecord[] => []),
     getSyncedActionItemIds: vi.fn((): { backendId: string; completed: boolean }[] => []),
     getUnsyncedActionItems: vi.fn((): ActionItemRecord[] => []),
     insertLocalActionItem: vi.fn(),
@@ -74,7 +73,6 @@ vi.mock('electron', () => ({
 
 vi.mock('../ipc/db', () => ({
   getLocalActionItems: h.getLocalActionItems,
-  getFilteredActionItems: h.getFilteredActionItems,
   getSyncedActionItemIds: h.getSyncedActionItemIds,
   getUnsyncedActionItems: h.getUnsyncedActionItems,
   insertLocalActionItem: h.insertLocalActionItem,
@@ -271,7 +269,6 @@ describe('reads + throttled background sync (local-first)', () => {
 
     engine.listIncomplete()
     engine.listCompleted()
-    engine.dashboardSlices()
     await engine.scheduleBackgroundSync()
     expect(censusCalls()).toHaveLength(2) // exactly one census round (one per bucket)
 
@@ -1131,12 +1128,10 @@ describe('steady-state cost guard (scripted 5-min UI session)', () => {
     // completed), Quick Task widget (incomplete).
     engine.listIncomplete()
     engine.listCompleted()
-    engine.dashboardSlices()
     await flush()
-    // User: view incomplete, switch to completed, open the dashboard.
+    // User: view incomplete, switch to completed.
     engine.listIncomplete()
     engine.listCompleted()
-    engine.dashboardSlices()
     await flush()
     // Toggle → broadcast → the three subscribers re-read.
     engine.toggleTask('i0', true)
