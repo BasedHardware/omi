@@ -470,8 +470,11 @@ void main() {
     expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);
   });
 
-  for (final state in ['paid', 'unpaid', 'basic']) {
-    testWidgets('plans recheck a 400 and follow the confirmed $state state', (tester) async {
+  for (final (status, state) in [
+    for (final status in [400, 409])
+      for (final state in ['paid', 'unpaid', 'basic']) (status, state)
+  ]) {
+    testWidgets('plans recheck a $status and follow the confirmed $state state', (tester) async {
       var reads = 0;
       final usage = await _pumpSheet(
         tester,
@@ -482,7 +485,7 @@ void main() {
                 issue: state == 'unpaid' ? const PaymentIssue(status: 'unpaid', plan: PlanType.unlimitedV2) : null),
         onSubscriptionRequest: () => reads++,
         openedFrom: 'usage_page',
-        checkoutAnswer: {'error': true, 'status_code': 400, 'detail': 'Try again'},
+        checkoutAnswer: {'error': true, 'status_code': status, 'detail': 'Try again'},
       );
       await tester.pump(const Duration(milliseconds: 400));
       expect(reads, 1);
@@ -496,15 +499,23 @@ void main() {
     });
   }
 
-  for (final days in [7, 30]) {
-    testWidgets('$days-day trial refusal closes the offer if the server now confirms Pro', (tester) async {
+  for (final (days, answer) in <(int, Map<String, dynamic>)>[
+    for (final days in [7, 30])
+      for (final answer in [
+        {'error': true, 'status_code': 400, 'code': 'trial_unavailable'},
+        {'error': true, 'status_code': 409, 'detail': 'You already have a subscription.'},
+      ])
+        (days, answer)
+  ]) {
+    testWidgets('$days-day trial ${answer['status_code']} closes the offer if the server now confirms Pro',
+        (tester) async {
       var reads = 0;
       final usage = _Usage(subscriptionRequest: () async {
         reads++;
         return _subscription(PlanType.unlimitedV2, _paidAllowance);
       })
         ..debugSetSubscription(_subscription(PlanType.basic, _freeAllowance).withTrialEligible(true))
-        ..checkoutAnswer = {'error': true, 'status_code': 400, 'code': 'trial_unavailable'};
+        ..checkoutAnswer = answer;
       addTearDown(usage.dispose);
       const offer = PaywallOffer(
         tierId: 'unlimited_v2',
