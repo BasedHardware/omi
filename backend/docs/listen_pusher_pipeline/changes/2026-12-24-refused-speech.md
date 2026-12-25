@@ -13,6 +13,18 @@ estimate. Report speech within ten seconds of a covered edge separately.
 Redis deduplicates content for 14 days and admits up to 3,000 samples per UTC day. Each sample has a
 20-document budget across lineage, privacy, intakes, jobs and plan reads. Skip incomplete samples.
 
+## Audio the server cannot match
+
+A late upload of the right session and phone is refused with branch `audio_coverage_unproven` when its audio does not match
+the units of the recording. The same 1% of files, at the final 409 only, is counted in
+`omi_record_wal_handoff_refused_speech_unproven_{seconds,files}_total` with the same kinds of seconds, for Python and Go
+accounts together. An open coverage recovery is not final and is not counted. An upload that names no recording is skipped
+as `unclear_no_recording`.
+
+The coverage check removes the staged files, so a sampled upload keeps hard links from before the check until its answer.
+The links take the one measuring slot of the process for that time, so other samples there can be skipped as `busy`.
+They are removed on every way out.
+
 ## Accounts pinned to Go
 
 Pinned accounts are sampled by account, 5%, then 6% of their files, and counted apart in
