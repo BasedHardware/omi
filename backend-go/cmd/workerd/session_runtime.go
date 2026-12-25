@@ -83,18 +83,20 @@ func newCustodyFailures() *prometheus.CounterVec {
 	return custodyFailures
 }
 
-func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
+// openSessionRuntime builds the session log. google configures its storage, token and task
+// clients; production passes none.
+func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger, google ...option.ClientOption) (*sessionRuntime, error) {
 	s := cfg.session
 	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), logger)
 	if err != nil {
 		return nil, err
 	}
-	storage, err := gcs.NewService(ctx)
+	storage, err := gcs.NewService(ctx, google...)
 	if err != nil {
 		closeRuntime()
 		return nil, errors.New("could not open session object adapter")
 	}
-	validator, err := idtoken.NewValidator(ctx)
+	validator, err := idtoken.NewValidator(ctx, google...)
 	if err != nil {
 		closeRuntime()
 		return nil, errors.New("could not open session compute authentication")
@@ -143,7 +145,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	registerRecordRetention(mux, privacyAuth, store)
 	registerSessionCoverDue(mux, privacyAuth, store)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
-	outbox, err := openSessionOutbox(ctx, s.summary, writer)
+	outbox, err := openSessionOutbox(ctx, s.summary, writer, google...)
 	if err != nil {
 		closeRuntime()
 		return nil, err
@@ -266,13 +268,13 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		pool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session privacy Postgres pool")
 	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
+	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase, Emulator: cfg.firestoreEmulator}, accounting)
 	if err != nil {
 		pool.Close()
 		privacyPool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session document adapter")
 	}
-	deletions, err := docstore.OpenDeletionReader(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
+	deletions, err := docstore.OpenDeletionReader(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase, Emulator: cfg.firestoreEmulator}, accounting)
 	if err != nil {
 		pool.Close()
 		privacyPool.Close()

@@ -32,6 +32,7 @@ type config struct {
 	databaseURL                          string
 	firestoreProject                     string
 	firestoreDatabase                    string
+	firestoreEmulator                    string // only a test sets it; readConfig never does
 	encryptionSecret                     string
 	healthPort                           int
 	metricsPort                          int
