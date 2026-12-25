@@ -598,6 +598,17 @@ class TestRetryReachesOnlyUnansweredApps:
             await deliver('fanout-2')
             assert sorted(calls) == ['down', 'refused', 'saved']
 
+            # Its words could not be stored: the app is not settled, and the retry stores them.
+            calls.clear()
+            add_message.reset_mock()
+            add_message.side_effect = [ConnectionError('sample'), 'message']
+            with pytest.raises(RuntimeError):
+                await deliver('fanout-3')
+            assert await deliver('fanout-3') == ['message']
+            assert calls.count('saved') == 2
+            assert calls.count('refused') == calls.count('down') == 1
+            assert [call.kwargs['delivery_key'] for call in add_message.call_args_list] == ['fanout-3', 'fanout-3']
+
 
 class TestSSRFConfigRejection:
     """A developer-configured webhook URL that resolves to a non-public
