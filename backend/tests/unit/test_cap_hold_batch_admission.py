@@ -130,6 +130,13 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('created_at', [None, 0, 'yesterday'])
+async def test_a_held_file_without_a_usable_time_is_released_all_the_same(held, created_at):
+    result = await adapter.admit_held(UID, held.snapshot, {'state': 'held', 'created_at': created_at})
+    assert result.outcome == 'admitted' and held.calls[0]['backfill'].capture_facts() == {}
+
+
+@pytest.mark.asyncio
 async def test_early_hold_enters_batch_with_frozen_storage_clock_and_raw_identity(held, monkeypatch):
     from utils.capture import coverage
 

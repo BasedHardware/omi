@@ -27,8 +27,14 @@ words.
 Files the server accepted and held until their release follow the same rule in any recording, also one from a phone.
 Their day starts when the server accepted the file, or when its sound ended if that is later. Python sends the first
 time with the held file (`hold_accepted_at`). Go Batch writes it (`v3_held_audio_accepted_at`) and the time the words
-landed (`v3_released_words_landed_at`) together with the words. If a phone brings words after that, the card is
-ordinary. Python sends `hold_accepted_at` in the capture header, so a workerd that does not know it accepts the file
+landed (`v3_released_words_landed_at`) together with the words. The accepted time is never older than the words the
+recording already had, so fresh words from a phone keep the card ordinary. If a phone brings words after that, the card
+is ordinary too. Go writes the same for an upload it parked for more than a day, such as until its owner paid.
+
+The 72-hour tier is as before. An upload with its own row whose recording started over 72 hours ago gets
+`processing_tier=historical`, and its card owes no notes, memories or push until the person opens it.
+
+Python sends `hold_accepted_at` in the capture header, so a workerd that does not know it accepts the file
 and its card is ordinary. Python and Go can deploy or roll back in any order. Held files that Python transcribes itself carry no such times and stay ordinary.
 
 With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on

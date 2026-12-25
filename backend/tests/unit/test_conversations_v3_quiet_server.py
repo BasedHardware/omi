@@ -311,6 +311,39 @@ def test_a_released_file_never_counts_from_before_the_end_of_its_sound(ended_ago
     assert row.get('v3_quiet_repair', False) is quiet
 
 
+@pytest.mark.parametrize(
+    'source',
+    [
+        kept('a', T0, NOW, **left_out_a_part(retry_proof_sha256='proof')),
+        kept('a', T0, NOW, record_retry_partial={'version': 1}),
+        kept('a', T0, NOW, record_wal_handoff_present=True),
+        kept('a', T0, NOW, server_batch_audio_end=None, finished_at=None),
+        kept('a', T0, NOW, server_batch_audio_end=None, finished_at='unknown'),
+    ],
+    ids=['sound the phone returned', 'returned, then repaired', 'the phone log', 'no end', 'unreadable end'],
+)
+def test_a_released_file_is_ordinary_beside_returned_sound_or_without_an_end(source):
+    row = {'finished_at': END, 'v3_recording_ids': ['a']}
+    quiet_server.mark(row, {'a': released(source, END)}, NOW)
+    assert 'v3_quiet_repair' not in row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fresh_ago, quiet', [(2, None), (30, True)])
+async def test_fresh_words_win_when_an_old_file_joins_them(strict, monkeypatch, fresh_ago, quiet):  # noqa: F811
+    """Go never writes an accepted time older than the words that the recording already had."""
+    put(strict, released(synced('late', T0, 1000, NOW), NOW - timedelta(hours=fresh_ago)))
+    (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=30), 'late')
+    assert card['v3_process_pending'] is True and card.get('v3_quiet_repair') is quiet
+
+
+@pytest.mark.asyncio
+async def test_a_released_file_of_the_historical_tier_owes_no_notes_and_no_news(strict, monkeypatch):  # noqa: F811
+    put(strict, released(synced('late', T0, 1000, NOW), END, NOW) | {'processing_tier': 'historical'})
+    (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=30), 'late')
+    assert not card['v3_process_pending'] and not card['v3_memory_pending'] and not card['v3_created_pending']
+
+
 @pytest.mark.asyncio
 async def test_a_backfill_is_not_marked(strict, monkeypatch):  # noqa: F811
     put(strict, kept('old', T0, NOW))

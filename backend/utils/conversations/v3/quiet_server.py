@@ -5,8 +5,8 @@ card then would send a push, webhooks, apps and tasks for an old talk. It takes 
 (``v3_quiet_repair``) instead: notes and memories are written and nothing goes out.
 
 The day is counted from the last sound the server stored, also when it had to leave out a part it could not
-read or found the rest later (``record_audio_partial``). A file it accepted and held until its release is such
-sound too, in any recording: its day starts when the server accepted it, or when the sound ended if that is later.
+read or found the rest later (``record_audio_partial``). A file it accepted and held or parked until its release is
+such sound too, in any recording: its day starts when the server accepted it, or when the sound ended if that is later.
 Everything else keeps its own clock: a recording the phone uploads by itself, sound a phone returned to a lost
 recording, a server recording whose newest words are those of a phone upload that joined it, and a recording that
 is still open.
@@ -43,7 +43,7 @@ def sound_stored_at(source):
 
 
 def _released_file_accepted_at(source):
-    """When the server accepted the held file whose words are the newest, else None."""
+    """When the server had the newest sound, if a released file brought the newest words, else None."""
     released = _clock(source.get(RELEASED_LANDED_FIELD))
     if not released or released != _clock(source.get(SPEECH_LANDED_FIELD)):
         return None  # No such file, or a phone brought words after it.
