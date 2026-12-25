@@ -1052,3 +1052,10 @@ source revisions, prompt, [language](changes/2026-12-09-v3-outline-output-langua
 Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cache, first to evict.
 `off` skips replay and drops reserve rows on the next successful pass. Count hits separately from
 [model dispatches](changes/2026-12-10-v3-outline-call-attribution.md). A miss can still stop at admission.
+
+## V3 Home stall census
+
+`V3_HOME_STALL_CENSUS_ENABLED` defaults on. With the batch census enabled,
+it adds a read-only builder check to the hourly age pass. The internal
+`v3_home` result carries distinct held and new counts, or an empty object
+when unmeasured. See the [runbook](../runbooks/v3-home-stalls.md).

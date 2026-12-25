@@ -3284,6 +3284,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(sum((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) == ignoring(state,reason,scope) group_left() (max_over_time(timestamp(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"})[4h:1m]) >= (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))))) and (count((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) == ignoring(state,reason,scope) group_left() (max_over_time(timestamp(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"})[4h:1m]) >= (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))))) == 4)) or vector(1)",
+      "file": "alerts/v3-home-stalls.json",
+      "issues": [],
+      "metrics": [
+        "omi_v3_home_stalled_people",
+        "omi_v3_home_stalls_observed_at_seconds"
+      ],
+      "owner_title": "V3 Home - new 12h stalls or incomplete census",
+      "owner_uid": "omi-v3-home-stalled",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "histogram_quantile(0.5, sum by (le) (sum_over_time((sum by (le) (increase(omi_sync_seal_to_accept_seconds_bucket[1h])))[24h:1h])))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
@@ -7633,7 +7647,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 494
+    "query_consumers": 495
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

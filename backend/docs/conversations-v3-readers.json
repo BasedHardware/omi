@@ -371,6 +371,10 @@
     "policy": "storage",
     "reason": "Skip-day silence push wearer index: reads only the creation time, end fields and client platform of pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."
   },
+  "backend/database/v3_home_stalls.py:collection": {
+    "policy": "both",
+    "reason": "Hourly aggregate census reads only owner-scoped pending recording clocks and derived card visibility flags for blocked V3 builders."
+  },
   "backend/database/wear_reactivation.py:collection": {
     "policy": "storage",
     "reason": "Wear reactivation owner index: reads only the creation time, end fields, client platform and recording ids of one account's newest pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."

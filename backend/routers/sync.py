@@ -288,7 +288,7 @@ from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive, stuck_people
+from utils.sync import batch_census, cap_hold_redrive, stuck_people, v3_home_stalls
 
 logger = logging.getLogger(__name__)
 
@@ -2880,5 +2880,7 @@ async def run_batch_census(_retry_count: int = Depends(verify_cloud_tasks_oidc),
         ages = await batch_census.hourly_waiting_ages()
         if ages['outcome'] != 'already_run':  # One people count per hour, on the same fleet-wide claim.
             ages['people'] = await stuck_people.measure()
+            if ages['outcome'] != 'disabled':
+                ages['v3_home'] = await v3_home_stalls.measure()
         return JSONResponse(status_code=200, content=ages)
     return JSONResponse(status_code=200, content=await batch_census.snapshot())
