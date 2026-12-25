@@ -28,10 +28,10 @@ type turn struct {
 
 // resolve builds the legacy shaped prefix only where canonical_prompt_segments
 // cannot fold across sources and there are no identities to project.
-func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, map[string]bool, error) {
+func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, []turn, map[string]bool, error) {
 	zone, err := time.LoadLocation(n.Timezone)
 	if err != nil || n.Timezone == "" || n.Timezone == "Local" || n.Language == "" || len(raw) == 0 {
-		return TextEvidence{}, nil, finalization.ErrInvalid
+		return TextEvidence{}, nil, nil, finalization.ErrInvalid
 	}
 	segments := make([]turn, len(raw))
 	ids := make(map[string]bool, len(raw))
@@ -39,13 +39,13 @@ func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, map[string]bool
 		s := &segments[i]
 		if json.Unmarshal(b, s) != nil || s.ID == "" || ids[s.ID] || strings.TrimSpace(s.Text) == "" ||
 			s.Speaker == nil || *s.Speaker < 0 || s.Owner || s.Person != "" || s.Scope != segments[0].Scope {
-			return TextEvidence{}, nil, finalization.ErrInvalid
+			return TextEvidence{}, nil, nil, finalization.ErrInvalid
 		}
 		ids[s.ID] = true
 	}
 	body, speakers, err := renderTurns(segments)
 	if err != nil {
-		return TextEvidence{}, nil, err
+		return TextEvidence{}, nil, nil, err
 	}
 	local := n.StartedAt.In(zone)
 	label := n.Timezone
@@ -65,7 +65,7 @@ func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, map[string]bool
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err = enc.Encode(header); err != nil {
-		return TextEvidence{}, nil, err
+		return TextEvidence{}, nil, nil, err
 	}
 	context := pythonSpacing(buf.String()) + "FULL TRANSCRIPT\n" + body
 	name := strings.Join(strings.FieldsFunc(n.ProfileName, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
@@ -79,10 +79,10 @@ func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, map[string]bool
 	if n.TaskCapture && n.ExplicitReminders {
 		e.reminders, err = n.reminderSource(raw, segments)
 		if err != nil {
-			return TextEvidence{}, nil, err
+			return TextEvidence{}, nil, nil, err
 		}
 	}
-	return e, ids, nil
+	return e, segments, ids, nil
 }
 
 const wakeMarker = "<omi-wake-word-invocation/>"

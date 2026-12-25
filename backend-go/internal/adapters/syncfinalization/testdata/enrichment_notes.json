@@ -1,6 +1,6 @@
 {
   "model": "omi:auto:conv-structure",
-  "system_sha256": "9767cb7e83900bdd525b1bd13829bf0e6ef05e53095221983443bfc47eb793e4",
+  "system_sha256": "f1c3fa851fc75e5089d25997476b4b9ad89a9e24a5e2ef3cdd7d7521741e7856",
   "cases": {
     "basic": {
       "input": {

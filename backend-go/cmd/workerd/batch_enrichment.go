@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
@@ -78,6 +79,15 @@ func (b batchEnrichment) producer(enqueue func(queue.NewJob) (queue.Job, error))
 	return out
 }
 
+// countTaskOutcome uses the event names of backend/config/action_item_counts.py.
+func countTaskOutcome(o syncfinalization.TaskOutcome) {
+	event := "action_item_extraction_changed"
+	if o.Dropped() {
+		event = "action_item_extraction_dropped"
+	}
+	slog.Info(event, "reason", string(o))
+}
+
 type batchTurn struct {
 	snapshot finalization.Conversation
 	revision conversations.Revision
@@ -106,6 +116,16 @@ func (b batchEnrichment) prepare(claim finalization.Claim, source, user map[stri
 		return turn, "", err
 	}
 	prompt.Ref, prompt.SyncRevision, prompt.Clock, prompt.StartedAt = ref, row.SyncContentRevision, b.docs.Clock, row.StartedAt
+	prompt.EndedAt, prompt.Count = row.FinishedAt, countTaskOutcome
+	if ended, ok := source["recorded_end"].(time.Time); ok {
+		prompt.EndedAt = ended
+	}
+	if started, ok := source["recorded_start"].(time.Time); ok {
+		prompt.RecordedStart = started
+	}
+	if zone, ok := source["capture_timezone"].(string); ok {
+		prompt.CaptureTimezone = zone
+	}
 	snapshot := finalization.Conversation{JobID: claim.Intent.JobID, Revision: claim.Intent.Revision, SyncRevision: row.SyncContentRevision, Transcript: row.Transcript, AppPlatform: row.AppPlatform}
 	structured, valid := source["structured"].(map[string]any)
 	if !valid && source["structured"] != nil {

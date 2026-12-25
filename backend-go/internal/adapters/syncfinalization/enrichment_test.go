@@ -101,8 +101,12 @@ func TestEnrichmentClaimBoundaries(t *testing.T) {
 			case "empty":
 				row.Transcript = nil
 			case "actions":
-				if _, err := e.ValidateActions(ctx, g, claim, row, []json.RawMessage{json.RawMessage(`{"description":"wake","reminder_intent":{}}`)}); !errors.Is(err, want) {
-					t.Fatal("unvalidated action accepted")
+				counts := map[string]int{}
+				e.Count = func(o TaskOutcome) { counts[string(o)]++ }
+				raw := []json.RawMessage{json.RawMessage(`{"description":"wake","reminder_intent":{}}`), json.RawMessage(`{}`)}
+				items, err := e.ValidateActions(ctx, g, claim, row, raw)
+				if err != nil || len(items) != 1 || counts[string(ChangedReminder)] != 1 || counts[string(DroppedMalformed)] != 1 {
+					t.Fatalf("a bad tag cost the task: %v, %v, %v", items, counts, err)
 				}
 				return
 			}
@@ -145,7 +149,7 @@ func TestEnrichmentResolvedPythonParity(t *testing.T) {
 			row := finalization.Conversation{JobID: job, Revision: 1, SyncRevision: 2, Transcript: c.Segments}
 			n := TextNotes{Profile: TextProfile, Ref: ref, SyncRevision: 2, Clock: clock.Fixed{T: fixture.Now},
 				StartedAt: c.Started, Timezone: c.Timezone, ProfileName: c.Owner, Language: c.Language, ResponseLanguage: c.Language}
-			e, _, err := n.resolve(row.Transcript)
+			e, _, _, err := n.resolve(row.Transcript)
 			if err != nil || e.Words != c.Words {
 				t.Fatalf("word count %d != %d, %v", e.Words, c.Words, err)
 			}
@@ -183,7 +187,7 @@ func TestEnrichmentRejectsUnsupportedEvidence(t *testing.T) {
 		`{"id":"b","speaker_id":1,"text":"two","person_id":"named"}`,
 		`{"id":"b","text":"two"}`,
 	} {
-		if _, _, err := n.resolve([]json.RawMessage{first, json.RawMessage(v)}); !errors.Is(err, finalization.ErrInvalid) {
+		if _, _, _, err := n.resolve([]json.RawMessage{first, json.RawMessage(v)}); !errors.Is(err, finalization.ErrInvalid) {
 			t.Fatal("accepted unsupported evidence")
 		}
 	}
@@ -203,6 +207,41 @@ func TestEnrichmentLocalDueFold(t *testing.T) {
 	} {
 		if got := parseDue(local, zone).UTC().Format(time.RFC3339); got != utc {
 			t.Errorf("%s: got %s, want %s", local, got, utc)
+		}
+	}
+}
+
+func TestSpokenDueMatchesPython(t *testing.T) {
+	var cases []struct {
+		Token   string         `json:"token"`
+		Words   string         `json:"words"`
+		Heard   string         `json:"heard"`
+		Person  string         `json:"person"`
+		Capture string         `json:"capture"`
+		Started time.Time      `json:"started"`
+		Ended   time.Time      `json:"ended"`
+		Now     time.Time      `json:"now"`
+		IDs     []string       `json:"ids"`
+		Due     map[string]any `json:"due"`
+	}
+	data, err := os.ReadFile("testdata/enrichment_spoken.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &cases); err != nil || len(cases) < 60 {
+		t.Fatalf("oracle: %d, %v", len(cases), err)
+	}
+	a, b := 30.0, 90.0
+	for _, c := range cases {
+		n := TextNotes{Timezone: c.Person, CaptureTimezone: c.Capture, StartedAt: c.Started, EndedAt: c.Ended}
+		clock := n.spokenClock([]turn{{ID: "a", Text: c.Heard, Start: &a}, {ID: "b", Start: &b}}, c.Now)
+		got, err := json.Marshal(clock.resolve(c.Token, c.Words, c.IDs))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := json.Marshal(c.Due)
+		if err != nil || string(got) != string(want) {
+			t.Errorf("%q at %s in %q: got %s, want %s", c.Token, c.Started, c.Heard, got, want)
 		}
 	}
 }

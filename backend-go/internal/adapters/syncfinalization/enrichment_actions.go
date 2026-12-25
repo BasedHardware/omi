@@ -3,19 +3,19 @@ package syncfinalization
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 // ValidateActions implements the ordinary notes-actions projection. Invalid
-// elements are dropped independently. A reminder needs its own source clock
-// and policy, so it blocks this profile instead of losing the reminder.
+// elements are dropped independently and counted. A reminder tag never costs the
+// task: without task capture it stays on the item for the saver to read.
 func (n TextNotes) ValidateActions(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation, raw []json.RawMessage) ([]map[string]any, error) {
 	if err := n.check(ctx, g, claim, row); err != nil {
 		return nil, err
@@ -23,32 +23,29 @@ func (n TextNotes) ValidateActions(ctx context.Context, g queue.Guarded, claim f
 	if len(raw) > 64 {
 		return nil, finalization.ErrInvalid
 	}
-	e, ids, err := n.resolve(row.Transcript)
+	e, turns, ids, err := n.resolve(row.Transcript)
 	if err != nil {
 		return nil, err
 	}
 	if _, err = e.plan(); err != nil {
 		return nil, err
 	}
-	zone, err := time.LoadLocation(n.Timezone)
-	if err != nil {
-		return nil, finalization.ErrInvalid
-	}
 	now := n.Clock.Now().UTC().Truncate(time.Microsecond)
+	said := n.spokenClock(turns, now)
 	items := make([]map[string]any, 0, len(raw))
 	for _, b := range raw {
 		var fields map[string]any
 		if json.Unmarshal(b, &fields) != nil {
+			said.counted(DroppedMalformed)
 			continue
 		}
-		if fields["reminder_intent"] != nil && !e.taskCapture {
-			return nil, finalization.ErrInvalid
-		}
-		item := validateAction(fields, ids, zone, now)
+		item := validateAction(fields, ids, said)
 		if item == nil {
+			said.counted(DroppedMalformed)
 			continue
 		}
-		if fields["reminder_intent"] != nil && (e.reminders == nil || !e.reminders.prepare(item, fields, now)) {
+		if item["reminder_intent"] != nil && e.taskCapture && !e.reminders.prepare(item, said) {
+			said.counted(DroppedNotReminder)
 			continue
 		}
 		items = append(items, item)
@@ -61,13 +58,13 @@ func (n TextNotes) ValidateActions(ctx context.Context, g queue.Guarded, claim f
 
 // Rebuild the persisted fields explicitly. The model cannot supply completion
 // state, timestamps, or identities, even when they are valid JSON.
-func validateAction(f map[string]any, ids map[string]bool, zone *time.Location, now time.Time) map[string]any {
+func validateAction(f map[string]any, ids map[string]bool, said spokenClock) map[string]any {
 	description, ok := f["description"].(string)
 	if !ok {
 		return nil
 	}
-	item := map[string]any{"description": description, "completed": false, "created_at": now, "updated_at": nil,
-		"completed_at": nil, "conversation_id": nil, "due": nil, "reminder_origin": nil, "reminder_intent": nil}
+	item := map[string]any{"description": description, "completed": false, "created_at": said.now, "updated_at": nil,
+		"completed_at": nil, "conversation_id": nil, "due": nil, "due_at": nil, "reminder_origin": nil, "reminder_intent": reminderIntent(f["reminder_intent"], said)}
 	for _, key := range []string{"context", "owner_name", "target_task_id"} {
 		if _, valid := f[key].(string); !valid && f[key] != nil {
 			return nil
@@ -84,13 +81,16 @@ func validateAction(f map[string]any, ids map[string]bool, zone *time.Location, 
 	if !ok {
 		return nil
 	}
-	item["source_segment_ids"], ok = actionIDs(f, ids)
+	cited, ok := actionIDs(f, ids)
 	if !ok {
 		return nil
 	}
-	item["due_at"], ok = actionDue(f["due_at"], zone, now)
-	if !ok {
-		return nil
+	item["source_segment_ids"] = cited
+	// An odd date costs the date at most, never the task.
+	token := as[string](f["due_at"])
+	words := as[string](f["due_words"])
+	if due := said.resolve(token, words, cited); due != nil {
+		item["due"], item["due_at"] = due, due["instant"]
 	}
 	item["capture_kind"] = literal(f["capture_kind"], "explicit_command", "clear_commitment", "direct_request", "inferred_next_step")
 	item["due_certainty"] = literal(f["due_certainty"], "confirmed", "tentative")
@@ -178,31 +178,22 @@ func actionIDs(fields map[string]any, ids map[string]bool) ([]string, bool) {
 	return result, true
 }
 
-func actionDue(value any, zone *time.Location, now time.Time) (any, bool) {
+// reminderIntent keeps a usable tag. A misspelled one costs the tag, never the task.
+func reminderIntent(value any, said spokenClock) any {
 	if value == nil {
-		return nil, true
+		return nil
 	}
-	var due time.Time
-	switch v := value.(type) {
-	case float64:
-		if math.Abs(v) > 2e10 {
-			v /= 1000
-		}
-		secs, frac := math.Modf(v)
-		due = time.Unix(int64(secs), int64(math.Round(frac*1e6))*1000)
-	case string:
-		due = parseDue(v, zone)
-	default:
-		return nil, false
+	fields := as[map[string]any](value)
+	kind := as[string](fields["kind"])
+	if !slices.Contains([]string{"explicit_reminder", "quoted", "hypothetical", "current_session", "status", "waiting_on"}, kind) {
+		said.counted(ChangedReminder)
+		return nil
 	}
-	due = due.UTC().Truncate(time.Microsecond)
-	if due.IsZero() || due.Year() < 1 || due.Year() > 9999 {
-		return nil, false
+	intent := map[string]any{"kind": kind, "due_expression": nil}
+	if words, ok := fields["due_expression"].(string); ok && utf8.RuneCountInString(words) <= 512 {
+		intent["due_expression"] = words
 	}
-	if due.Before(now.Add(-24 * time.Hour)) {
-		return nil, true
-	}
-	return due, true
+	return intent
 }
 
 func parseDue(s string, zone *time.Location) time.Time {
@@ -217,19 +208,23 @@ func parseDue(s string, zone *time.Location) time.Time {
 		if err != nil {
 			continue
 		}
-		// ZoneInfo.replace defaults to fold=0 on an overlap or gap. Try the
-		// previous offset first, then use the new offset after the transition.
-		_, before := dt.Add(-24 * time.Hour).In(zone).Zone()
-		candidate := dt.Add(-time.Duration(before) * time.Second)
-		_, actual := candidate.In(zone).Zone()
-		if actual == before {
-			return candidate
-		}
-		adjusted := dt.Add(-time.Duration(actual) * time.Second)
-		if _, offset := adjusted.In(zone).Zone(); offset != actual {
-			return candidate
-		}
-		return adjusted
+		return wallTime(dt, zone)
 	}
 	return time.Time{}
+}
+
+// wallTime reads a wall clock in zone. ZoneInfo.replace defaults to fold=0 on an
+// overlap or gap: try the previous offset first, then the one after the transition.
+func wallTime(dt time.Time, zone *time.Location) time.Time {
+	_, before := dt.Add(-24 * time.Hour).In(zone).Zone()
+	candidate := dt.Add(-time.Duration(before) * time.Second)
+	_, actual := candidate.In(zone).Zone()
+	if actual == before {
+		return candidate
+	}
+	adjusted := dt.Add(-time.Duration(actual) * time.Second)
+	if _, offset := adjusted.In(zone).Zone(); offset != actual {
+		return candidate
+	}
+	return adjusted
 }

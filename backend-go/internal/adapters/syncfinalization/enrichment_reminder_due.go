@@ -16,9 +16,9 @@ var (
 	reminderSuffix = regexp.MustCompile(`(\d)(?:st|nd|rd|th)$`)
 )
 
-// Mirror reminder_policy.resolve_due. Date-only speech never acquires an hour.
+// Mirror reminder_policy.resolve_due. A date-only phrase gets its hour from fallbackDue.
 func resolveReminderDue(expression string, source time.Time, zoneName string) map[string]any {
-	due := map[string]any{"kind": "none", "date": nil, "instant": nil, "timezone": nil, "expression": nil, "year_basis": nil, "reason": nil}
+	due := emptyDue()
 	if expression == "" {
 		return due
 	}

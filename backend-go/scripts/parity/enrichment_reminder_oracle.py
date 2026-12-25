@@ -103,7 +103,9 @@ def main():
         assert [m['text'] for m in disabled.messages] == [existing, user]
         for value in raw:
             item = ExtractedActionItem.model_validate(value).to_action_item()
-            assert reminder_policy.prepare_reminder(item, conversation=conversation, extracted_at=NOW) is None
+            kept = reminder_policy.prepare_reminder(item, conversation=conversation, extracted_at=NOW)
+            assert (kept is None) == (item.reminder_intent.kind != 'explicit_reminder')
+            assert kept is None or kept.reminder_intent is None
     extra = '\n\n' + reminder_policy.REMINDER_RULES
     assert system.replace(extra, '', 1) == existing
     anchor = system.index(extra)

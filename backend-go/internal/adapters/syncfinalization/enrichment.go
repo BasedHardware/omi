@@ -30,6 +30,8 @@ type TextNotes struct {
 	// ExplicitReminders is the caller-resolved ACTION_ITEM_REMINDER_REDESIGN_ENABLED decision.
 	ExplicitReminders bool
 	RecordedStart     time.Time
+	EndedAt           time.Time
+	Count             func(TaskOutcome) // optional; reasons only, never task text
 	CaptureTimezone   string
 	Profile           string
 	Ref               finalization.Ref
@@ -96,7 +98,7 @@ func (n TextNotes) InlinePlan(row finalization.Conversation) (finalization.Notes
 	if n.Profile != TextProfile || row.AppPlatform == "desktop" || row.Discarded || n.Clock == nil || n.SyncRevision <= 0 || n.SyncRevision != row.SyncRevision {
 		return finalization.NotesPlan{}, finalization.ErrInvalid
 	}
-	evidence, _, err := n.resolve(row.Transcript)
+	evidence, _, _, err := n.resolve(row.Transcript)
 	if err != nil {
 		return finalization.NotesPlan{}, err
 	}

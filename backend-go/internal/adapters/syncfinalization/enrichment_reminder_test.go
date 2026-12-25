@@ -63,8 +63,13 @@ func TestEnrichmentReminderParity(t *testing.T) {
 		t.Fatal("reminder kill changed capture or kept reminder instructions")
 	}
 	disabledItems, err := n.ValidateActions(t.Context(), g, claim, row, fixture.Raw)
-	if err != nil || len(disabledItems) != 0 {
-		t.Fatal("reminder accepted while disabled")
+	if err != nil || len(disabledItems) != len(fixture.Actions) {
+		t.Fatal("a reminder was lost while the policy is off")
+	}
+	for _, item := range disabledItems {
+		if item["reminder_intent"] != nil || item["reminder_origin"] != nil {
+			t.Fatal("reminder accepted while disabled")
+		}
 	}
 	n.ExplicitReminders = true
 	n.RecordedStart = n.StartedAt.Add(-time.Hour)

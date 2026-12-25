@@ -1,0 +1,1553 @@
+[
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "today",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T02:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tonight",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T02:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "wednesday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-11T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next week friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-13T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-09T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of month",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-30T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next month",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-12-01T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 2 hours",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-04T20:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 45 minutes",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-04T18:45:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 3 days",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-07T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 1 week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-11T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 3 months",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2027-02-04T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "2027-01-15",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2027-01-15T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "2026-02-30",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "unreadable"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday 15:00",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T23:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "Friday at 9:05",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T17:05:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next_week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-09T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow 15:00Z",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T15:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "2026-11-06T15:00:00.5-05:00",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T20:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday 25:00",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "unreadable"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday 15:00+25:00",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "unreadable"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday t15:00",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "unreadable"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "2026-11-03",
+    "due": {
+      "kind": "date",
+      "date": "2026-11-03",
+      "timezone": "America/Los_Angeles",
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "2026-03-08 02:30",
+    "due": {
+      "kind": "date",
+      "date": "2026-03-08",
+      "timezone": "America/Los_Angeles",
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "2027-03-14 02:30",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2027-03-14T10:30:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "9999-12-31",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "9999-12-31T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "0001-01-01",
+    "due": {
+      "kind": "date",
+      "date": "0001-01-01",
+      "timezone": "America/Los_Angeles",
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "soon",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "unreadable"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "on friday",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "unreadable"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 1000 days",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "unreadable"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in  2  Hours",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-04T20:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-10-31T08:30:00+00:00",
+    "ended": "2026-10-31T08:30:00+00:00",
+    "now": "2026-10-31T08:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "today",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-10-31T16:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-07T19:00:00+00:00",
+    "ended": "2026-11-07T19:00:00+00:00",
+    "now": "2026-11-07T19:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "today",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-08T02:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-30T12:30:00+00:00",
+    "ended": "2026-11-30T12:30:00+00:00",
+    "now": "2026-11-30T12:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "today",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-30T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-10-31T08:30:00+00:00",
+    "ended": "2026-10-31T08:30:00+00:00",
+    "now": "2026-10-31T08:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-10-31T16:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-07T19:00:00+00:00",
+    "ended": "2026-11-07T19:00:00+00:00",
+    "now": "2026-11-07T19:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-08T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-30T12:30:00+00:00",
+    "ended": "2026-11-30T12:30:00+00:00",
+    "now": "2026-11-30T12:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-12-01T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-10-31T08:30:00+00:00",
+    "ended": "2026-10-31T08:30:00+00:00",
+    "now": "2026-10-31T08:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-07T19:00:00+00:00",
+    "ended": "2026-11-07T19:00:00+00:00",
+    "now": "2026-11-07T19:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-13T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-30T12:30:00+00:00",
+    "ended": "2026-11-30T12:30:00+00:00",
+    "now": "2026-11-30T12:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-12-04T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-10-31T08:30:00+00:00",
+    "ended": "2026-10-31T08:30:00+00:00",
+    "now": "2026-10-31T08:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of week",
+    "due": {
+      "kind": "date",
+      "date": "2026-10-30",
+      "timezone": "America/Los_Angeles",
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-07T19:00:00+00:00",
+    "ended": "2026-11-07T19:00:00+00:00",
+    "now": "2026-11-07T19:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-13T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-30T12:30:00+00:00",
+    "ended": "2026-11-30T12:30:00+00:00",
+    "now": "2026-11-30T12:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-12-04T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-10-31T08:30:00+00:00",
+    "ended": "2026-10-31T08:30:00+00:00",
+    "now": "2026-10-31T08:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of month",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-10-31T16:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-07T19:00:00+00:00",
+    "ended": "2026-11-07T19:00:00+00:00",
+    "now": "2026-11-07T19:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of month",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-30T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-30T12:30:00+00:00",
+    "ended": "2026-11-30T12:30:00+00:00",
+    "now": "2026-11-30T12:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "end of month",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-30T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-10-31T08:30:00+00:00",
+    "ended": "2026-10-31T08:30:00+00:00",
+    "now": "2026-10-31T08:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 1 months",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-30T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-07T19:00:00+00:00",
+    "ended": "2026-11-07T19:00:00+00:00",
+    "now": "2026-11-07T19:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 1 months",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-12-07T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-30T12:30:00+00:00",
+    "ended": "2026-11-30T12:30:00+00:00",
+    "now": "2026-11-30T12:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "in 1 months",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-12-30T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-10-31T08:30:00+00:00",
+    "ended": "2026-10-31T08:30:00+00:00",
+    "now": "2026-10-31T08:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-02T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-07T19:00:00+00:00",
+    "ended": "2026-11-07T19:00:00+00:00",
+    "now": "2026-11-07T19:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-09T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-30T12:30:00+00:00",
+    "ended": "2026-11-30T12:30:00+00:00",
+    "now": "2026-11-30T12:30:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "next week",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-12-07T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "Asia/Shanghai",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "Asia/Shanghai",
+    "ids": [],
+    "token": "friday 15:00",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "Asia/Shanghai",
+      "instant": "2026-11-06T07:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "Nowhere/Else",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-06T17:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "",
+    "capture": "",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "no_clock"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": null,
+    "ended": null,
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "unresolved",
+      "date": null,
+      "timezone": null,
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": "no_clock"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-07T20:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "friday",
+    "due": {
+      "kind": "date",
+      "date": "2026-11-06",
+      "timezone": "America/Los_Angeles",
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-08T20:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "2027-01-15",
+    "due": {
+      "kind": "date",
+      "date": "2027-01-15",
+      "timezone": "America/Los_Angeles",
+      "instant": null,
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T20:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "today",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T02:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-05T03:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "today",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T02:00:00Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Do it then.",
+    "words": "then",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [
+      "a",
+      "b"
+    ],
+    "token": "in 2 hours",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-04T20:01:30Z",
+      "expression": "then",
+      "year_basis": null,
+      "reason": null
+    }
+  },
+  {
+    "heard": "İşi yarın bitir",
+    "words": "yarın",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "yarın",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "YARIN bitir",
+    "words": "yarın",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "yarın",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "내일까지 보내줘",
+    "words": "내일",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "내일",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "我明天去",
+    "words": "明天",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "明天",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "我明天去",
+    "words": "明",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": null
+  },
+  {
+    "heard": "اتصل غدًا",
+    "words": "غدًا",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "غدًا",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "कल फ़ोन करो",
+    "words": "कल",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "कल",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Pay on Mon-\nday",
+    "words": "on Mon day",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "on Mon day",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "Saturday works",
+    "words": "day",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": null
+  },
+  {
+    "heard": "[s1 c0] hello",
+    "words": "s1",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": null
+  },
+  {
+    "heard": "ｔｏｍｏｒｒｏｗ",
+    "words": "tomorrow",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "tomorrow",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "straße",
+    "words": "STRASSE",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": {
+      "kind": "instant",
+      "date": null,
+      "timezone": "America/Los_Angeles",
+      "instant": "2026-11-05T17:00:00Z",
+      "expression": "STRASSE",
+      "year_basis": null,
+      "reason": "day_only"
+    }
+  },
+  {
+    "heard": "hello",
+    "words": "",
+    "started": "2026-11-04T18:00:00+00:00",
+    "ended": "2026-11-04T18:00:00+00:00",
+    "now": "2026-11-04T18:00:00+00:00",
+    "person": "America/Los_Angeles",
+    "capture": "America/Los_Angeles",
+    "ids": [],
+    "token": "tomorrow",
+    "due": null
+  }
+]
