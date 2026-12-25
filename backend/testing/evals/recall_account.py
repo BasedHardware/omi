@@ -299,7 +299,6 @@ class Account:
                             'id': f'{key}-0',
                             'text': _text(row) if spoken else 'Nice weather today.',
                             'speaker': 'SPEAKER_00',
-                            'speaker_id': 0,
                             'is_user': True,
                             'start': 0.0,
                             'end': 4.0,

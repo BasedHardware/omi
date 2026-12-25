@@ -6,6 +6,7 @@ import pytest
 
 from testing.evals import recall_account as account
 from testing.evals import recall_account_corpus as corpus
+from utils.memory.recent_word_candidates import RECENT_SCAN_LIMIT
 
 
 @pytest.fixture(scope='module')
@@ -64,5 +65,5 @@ def test_what_needs_the_index_is_admitted_when_it_is_down(answers):
 
 def test_no_question_reads_more_than_its_bound(answers):
     most = max(answer.reads for answer in answers if answer.group.startswith('memories'))
-    # 1,000 scanned, 200 to resolve duplicates, 60 hydrated, and the account document.
-    assert 100 < most <= 1300
+    # The scan, 200 to resolve duplicates, 60 hydrated, and the account document.
+    assert 100 < most <= RECENT_SCAN_LIMIT + 300
