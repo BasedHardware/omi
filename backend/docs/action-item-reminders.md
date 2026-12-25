@@ -24,7 +24,10 @@ promotes a bare `is_user`, name or cluster number into identity.
 `due` distinguishes none, local date, explicit instant and unresolved expression.
 Date-only reminders keep `due_at=null`; there is no notification hour or scheduling
 intent. Web task rows/cards and note next steps render the all-day date; grouping
-uses that date's IANA timezone. Old clients can ignore additive fields: due_at is explicitly null in storage
+uses that date's IANA timezone. The backend's automatic exports to Todoist, Asana,
+Google Tasks and ClickUp carry the same calendar day, without an hour; the mobile
+app's manual export and Apple Reminders do not receive it yet.
+Old clients can ignore additive fields: due_at is explicitly null in storage
 and on the wire, and notes carry the date in their existing context field.
 Owner-editable task descriptions stay exact. A legacy date edit clears
 old precision; owner edits and completion survive extraction replay.

@@ -5,7 +5,7 @@ without violating the utils → routers import hierarchy.
 """
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Callable, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -257,6 +257,19 @@ async def _due_date_in_user_zone(uid: str, due_date: datetime) -> datetime:
     return due_date.astimezone(ZoneInfo(tz_name))
 
 
+async def _all_day_due_date(uid: str, app_key: str, due_day: date) -> datetime:
+    """Noon of ``due_day``, naive for the providers that are sent only the day.
+
+    ClickUp takes an instant and shows its day in the user's own time zone, so it
+    gets noon there, the hour furthest from both neighbouring days.
+    """
+    noon = datetime.combine(due_day, time(12))
+    if app_key != 'clickup':
+        return noon
+    tz_name = await run_blocking(db_executor, notifications_db.resolve_user_timezone, uid)
+    return noon.replace(tzinfo=ZoneInfo(tz_name))
+
+
 async def create_task_internal(
     uid: str,
     app_key: str,
@@ -265,9 +278,13 @@ async def create_task_internal(
     description: Optional[str] = None,
     due_date: Optional[datetime] = None,
     client: Optional[httpx.AsyncClient] = None,
+    due_day: Optional[date] = None,
 ) -> dict:
     """
     Create task in external service. Used by API endpoint and auto-sync.
+
+    ``due_date`` is an instant. ``due_day`` is an all-day date without an hour, sent
+    as that same day whatever the user's time zone; an instant wins over it.
 
     Returns:
         dict: {"success": bool, "external_task_id": str, "error": str, "error_code": str}
@@ -296,7 +313,9 @@ async def create_task_internal(
     request_sent = False
     try:
         client = client or get_http_client()
-        if due_date and app_key != 'clickup':
+        if due_day and not due_date:
+            due_date = await _all_day_due_date(uid, app_key, due_day)
+        elif due_date and app_key != 'clickup':
             due_date = await _due_date_in_user_zone(uid, due_date)
 
         if app_key == 'todoist':
