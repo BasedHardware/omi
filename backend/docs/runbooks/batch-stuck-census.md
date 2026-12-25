@@ -171,8 +171,8 @@ the undated legacy claimed projection have no waiting-age buckets.
 
 The stocks above count rows. `omi_stuck_people{symptom,cause,age}` counts distinct
 people, so judge a fix by this number. The hourly request measures it after the
-waiting ages (`backend/utils/sync/stuck_people.py`). The dashboard panel and the
-`omi-stuck-people-rising` alert follow once the metric serves in production.
+waiting ages (`backend/utils/sync/stuck_people.py`); panel "People with stuck
+recordings", alert `omi-stuck-people-rising`.
 [Why it exists](../listen_pusher_pipeline/changes/2026-12-22-stuck-people-count.md).
 
 | symptom | a person counts when |
@@ -186,7 +186,7 @@ Plan holds, rate limits and day caps are excluded. Refusal causes come from the 
 answer attribution of `POST` and `PUT /v2/sync-local-files` and
 `POST /v2/capture-receipts/upload`. Held causes group job states in `HELD_CAUSES`.
 
-- **Read the newest observation per symptom.** A failed measurement
+- **Read the newest observation per symptom**, as the panel does. A failed measurement
   leaves the old observation to go stale; it never publishes zero.
 - **`refused_upload` is absent for the first 24 hours** after the recorder ships, and ages
   start at that moment, so the 30-day bucket fills only after 30 days.
