@@ -38,6 +38,7 @@ from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations import lifecycle as conversation_lifecycle
+from utils.conversations.cloud_sync import setting_at_creation
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -370,6 +371,7 @@ def default_persist_create(
         source=ConversationSource.omi,
         language=language or 'en',
         discarded=False,
+        private_cloud_sync_enabled=setting_at_creation(uid),
         structured=Structured(title=title, overview=overview),
         transcript_segments=[TranscriptSegment(**seg) for seg in merged_segments],
     )
