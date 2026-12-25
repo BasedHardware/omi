@@ -200,7 +200,7 @@ func (s *snapshot) read(tx *docstore.Tx, b Binding, now time.Time) error {
 	}
 	s.producer = get[row](s.capture, field)
 	if b.proof != nil {
-		if err := s.revalidate(tx, b); err != nil {
+		if err := s.revalidate(tx, b, now); err != nil {
 			return err
 		}
 	}

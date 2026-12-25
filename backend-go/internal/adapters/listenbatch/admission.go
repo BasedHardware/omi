@@ -126,7 +126,7 @@ func (svc *Service) prepareReconnect(tx *docstore.Tx, b *Binding, root row) erro
 	b.Generation = s.generation
 	b.proof = &proof{previous: get[string](s.producer, "token"), encrypted: s.user["data_protection_level"] != "standard",
 		version: get[int64](s.session, "lifecycle_version"), sequence: get[int64](s.session, "lifecycle_sequence")}
-	if !s.policyMatches(*b) || !s.claimable(*b, svc.Clock.Now()) {
+	if !s.policyMatches(*b, svc.Clock.Now()) || !s.claimable(*b, svc.Clock.Now()) {
 		return listen.ErrBatchFenced
 	}
 	return nil
@@ -143,7 +143,7 @@ func matches(root row, b Binding) bool {
 	return current["conversation_id"] == b.Conversation && current["recording_session_id"] == b.Recording
 }
 
-func (s *snapshot) revalidate(tx *docstore.Tx, b Binding) error {
+func (s *snapshot) revalidate(tx *docstore.Tx, b Binding, now time.Time) error {
 	root := s.session
 	if b.Origin != b.Recording {
 		_, original, err := load(tx, true, "users", b.Owner, "recording_sessions", b.Origin)
@@ -152,7 +152,7 @@ func (s *snapshot) revalidate(tx *docstore.Tx, b Binding) error {
 		}
 		root = original
 	}
-	if !matches(root, b) || !s.policyMatches(b) {
+	if !matches(root, b) || !s.policyMatches(b, now) {
 		return listen.ErrBatchFenced
 	}
 	return nil
@@ -160,9 +160,9 @@ func (s *snapshot) revalidate(tx *docstore.Tx, b Binding) error {
 
 // Never expand a learned multilingual profile, change protection mode, or
 // adjust the quiet policy negotiated by the existing recording.
-func (s *snapshot) policyMatches(b Binding) bool {
+func (s *snapshot) policyMatches(b Binding, now time.Time) bool {
 	proof := b.proof
-	if first := proof.fresh; first != nil && (!freshProfile(s.user, b.Policy.Platform, first.appVersion) || (s.capture["recording"] == true) != first.recording) {
+	if first := proof.fresh; first != nil && (!freshProfile(s.user, b.Policy.Platform, first.appVersion, now) || (s.capture["recording"] == true) != first.recording) {
 		return false
 	}
 	seconds := b.Timeout.Seconds()

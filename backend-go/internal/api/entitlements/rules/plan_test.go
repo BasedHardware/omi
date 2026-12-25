@@ -152,6 +152,8 @@ func TestCatalogDrift(t *testing.T) {
 func TestObserveAccountPlan(t *testing.T) {
 	now := time.Unix(1800000000, 0)
 	end := now.Unix() + 3600
+	// The grant rule itself is TestPromoFloorCountsAGrantOnlyWhileNothingPaidIsRunning.
+	granted := map[string]any{"plan": "unlimited_v2", "status": "active", "expires_at": end}
 	for name, c := range map[string]struct {
 		user map[string]any
 		want AccountPlan
@@ -161,6 +163,7 @@ func TestObserveAccountPlan(t *testing.T) {
 		"grant":     {map[string]any{"new_free_transcription_grant": true}, AccountPlan{ID: Basic, NewFree: true}, false},
 		"paid":      {map[string]any{"new_free_transcription_grant": true, "subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": end}}, AccountPlan{ID: "unlimited", PaidUntil: end}, false},
 		"lapsed":    {map[string]any{"subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": now.Unix() - 1}}, AccountPlan{ID: Basic}, false},
+		"prepaid":   {map[string]any{"subscription_promo": granted}, AccountPlan{ID: "unlimited_v2", PaidUntil: end}, false},
 		"malformed": {map[string]any{"subscription": "x"}, AccountPlan{}, true},
 	} {
 		got, err := ObserveAccountPlan(c.user, now)

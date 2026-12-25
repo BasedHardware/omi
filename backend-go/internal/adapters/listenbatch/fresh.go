@@ -36,7 +36,7 @@ func (i *initial) check(ctx context.Context, tx *docstore.Tx, s *snapshot, b Bin
 	if err := s.privacy(tx, b, now); err != nil {
 		return false, err
 	}
-	if !freshProfile(s.user, b.Policy.Platform, i.appVersion) {
+	if !freshProfile(s.user, b.Policy.Platform, i.appVersion, now) {
 		return false, listen.ErrBatchFenced
 	}
 	var err error

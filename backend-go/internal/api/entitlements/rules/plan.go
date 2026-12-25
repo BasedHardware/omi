@@ -327,10 +327,13 @@ type AccountPlan struct {
 	NewFree   bool
 }
 
-// ObserveAccountPlan resolves a users document at now. A plan without a paid
-// period is Basic, and only then does the new-free grant apply.
+// ObserveAccountPlan resolves a users document at now, prepaid grant included. A plan
+// without a paid period is Basic, and only then does the new-free grant apply.
 func ObserveAccountPlan(user map[string]any, now time.Time) (AccountPlan, error) {
 	sub, err := ParseSubscription(user, false)
+	if err == nil {
+		sub, err = PromoFloor(sub, user["subscription_promo"], now)
+	}
 	if err != nil {
 		return AccountPlan{}, err
 	}

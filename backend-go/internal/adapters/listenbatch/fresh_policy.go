@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	plans "github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen"
@@ -164,7 +165,7 @@ func (f *FreshPolicy) capable(ctx context.Context, redis *redisx.Client, uid str
 
 var firstRunBuild = regexp.MustCompile(`^0*1\.0+\.0*60([3-6])(?:[^0-9]|$)`)
 
-func freshProfile(user row, platform, version string) bool {
+func freshProfile(user row, platform, version string, now time.Time) bool {
 	if !englishOnly(user["live_stt_language_sessions_v2"]) {
 		return false
 	}
@@ -174,8 +175,12 @@ func freshProfile(user row, platform, version string) bool {
 			return false
 		}
 	}
-	// Plus's remaining-minute warning is owned by the Python bootstrap.
-	if get[row](user, "subscription")["plan"] == "plus" {
+	// Plus's remaining-minute warning is owned by the Python bootstrap, whether Plus was bought or granted.
+	plan, err := plans.ParseSubscription(user, false)
+	if err == nil {
+		plan, err = plans.PromoFloor(plan, user["subscription_promo"], now)
+	}
+	if err != nil || plan.Plan == "plus" {
 		return false
 	}
 	build := firstRunBuild.FindStringSubmatch(strings.TrimSpace(version))

@@ -168,6 +168,11 @@ func TestBatchFreshRefusesChangesBeforeClaim(t *testing.T) {
 			t.Helper()
 			m.set(t, m.user, row{"time_zone": "UTC", "private_cloud_sync_enabled": true, "byok": row{"active": true}})
 		},
+		"granted Plus": func(t *testing.T, m mobile) {
+			t.Helper()
+			m.set(t, m.user, row{"time_zone": "UTC", "private_cloud_sync_enabled": true, "subscription": row{"plan": "basic", "status": "active"},
+				"subscription_promo": row{"plan": "plus", "status": "active", "granted_at": now.Add(-time.Hour), "expires_at": now.Add(time.Hour)}})
+		},
 		"cohort": func(t *testing.T, m mobile) {
 			t.Helper()
 			m.set(t, "rollout_cohorts/"+m.req.UID, row{"cohorts": row{"prod": row{"conversations-v3": true}}})
@@ -248,4 +253,43 @@ func TestBatchFreshLongSessionRetainsReconnectGrace(t *testing.T) {
 		t.Fatal("committed activity after the original quiet deadline lost reconnect grace")
 	}
 	m.verifyHandoff(t)
+}
+
+// Python owns Plus's remaining-minute warning, so Go takes a session only while Plus is not the plan in effect.
+func TestFreshProfileLeavesPlusToPython(t *testing.T) {
+	stored := func(plan string, end any) row {
+		return row{"plan": plan, "status": "active", "current_period_end": end}
+	}
+	grant := func(plan, status string, end time.Time) row {
+		return row{"plan": plan, "status": status, "granted_at": now.Add(-time.Hour), "expires_at": end}
+	}
+	later, past := now.Add(time.Hour), now.Add(-time.Minute)
+	for name, c := range map[string]struct {
+		subscription, promo row
+		takes               bool
+	}{
+		"free":                   {nil, nil, true},
+		"Plus":                   {stored("plus", later.Unix()), nil, false},
+		"Pro":                    {stored("unlimited_v2", later.Unix()), nil, true},
+		"granted Plus":           {nil, grant("plus", "active", later), false},
+		"granted Plus on lapsed": {stored("unlimited_v2", past.Unix()), grant("plus", "active", later), false},
+		"granted Plus no end":    {stored("unlimited_v2", nil), grant("plus", "active", later), false},
+		"granted Plus under Pro": {stored("unlimited_v2", later.Unix()), grant("plus", "active", later), true},
+		"granted Pro on lapsed":  {stored("plus", past.Unix()), grant("unlimited_v2", "active", later), true},
+		"granted Pro":            {nil, grant("unlimited_v2", "active", later), true},
+		"ended":                  {nil, grant("plus", "active", past), true},
+		"revoked":                {nil, grant("plus", "revoked", later), true},
+		"malformed":              {row{"plan": 7}, nil, false},
+	} {
+		user := row{}
+		if c.subscription != nil {
+			user["subscription"] = c.subscription
+		}
+		if c.promo != nil {
+			user["subscription_promo"] = c.promo
+		}
+		if got := freshProfile(user, "ios", "1.0.700+1", now); got != c.takes {
+			t.Errorf("%s: takes %v, want %v", name, got, c.takes)
+		}
+	}
 }

@@ -74,11 +74,9 @@ PYTHON_STORED_ROW_CALLERS = {
 GO_STORED_ONLY = {
     'internal/adapters/gatewaystore/ledger.go': 'cost label only',
     'internal/adapters/listenbatch/fresh_capture.go': 'commercial first week only',
-    'internal/adapters/listenbatch/fresh_policy.go': 'Plus warning route only',
     'internal/adapters/paymentstailstore/store.go': 'Stripe and referral row',
     'internal/adapters/reviewstore/changes.go': 'apid leaves the Dream audience at its default, everyone',
     'internal/adapters/speakerstailstore/custody.go': 'journal custody, same rule as Python; not routed',
-    'internal/api/entitlements/rules/plan.go': 'parses the stored row; PromoFloor applies the grant',
     'internal/api/payments/rules/plan.go': 'parses the stored row',
 }
 
