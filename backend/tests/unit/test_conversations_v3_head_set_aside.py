@@ -514,19 +514,24 @@ def test_a_parked_owners_closed_window_is_loaded_only_for_a_recording_that_still
 
 
 @pytest.mark.parametrize(
-    'window, read',
+    'window, parked, refusal',
     [
-        ({'status': 'in_progress'}, True),
-        ({'status': 'completed', 'v3_unlocked': True}, True),  # Provisional: this pass may still move its edges.
-        ({'status': 'completed'}, False),
+        ({'status': 'in_progress'}, 1, store.TranscriptBlobAbsent),
+        # Provisional: this pass may still move its edges.
+        ({'status': 'completed', 'v3_unlocked': True}, 1, store.TranscriptBlobAbsent),
+        # Its admission can still be rolled back to an open window.
+        ({'status': 'processing'}, 1, store.TranscriptBlobAbsent),
+        # A commit made for an opened card ends the park and keeps the pointer. This refusal parks the owner again.
+        ({'status': 'completed'}, 0, Conflict),
+        ({'status': 'completed'}, 1, None),
     ],
 )
-def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatch, window, read):
+def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatch, window, parked, refusal):
     rows = {}
     healthy(rows)
     open_window(rows, heavy=False)
     rows[C + 'do'].update(window)
-    rows[LEASE]['v3_blocked_count'] = 1
+    rows[LEASE]['v3_blocked_count'] = parked
     decode = store.decode_row
 
     def unreadable(uid, snapshot, **options):
@@ -536,8 +541,8 @@ def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatc
 
     monkeypatch.setattr(store, 'decode_row', unreadable)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
-    if read:
-        with pytest.raises(store.TranscriptBlobAbsent):
+    if refusal:
+        with pytest.raises(refusal):
             store.load('u', firestore_client=MemoryQuery(rows))
     else:
         recordings, existing, _ = store.load('u', firestore_client=MemoryQuery(rows))

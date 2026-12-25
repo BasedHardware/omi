@@ -1590,11 +1590,18 @@ def load(
         # beside a root. A recording it still owes brings it in through its own claims and time. An owner who is not
         # parked loads it once more, which settles its Home fields.
         snapshot = coll.document(state['open_id']).get()
-        if state.get('v3_blocked_count') and locked_claimant(snapshot.to_dict() or {}):
+        window = snapshot.to_dict() or {}
+        closed = locked_claimant(window) and window['status'] != 'processing'  # its admission can be rolled back
+        if closed and state.get('v3_blocked_count'):
             if unlocked_page is not None:
                 unlocked_page.closed_window = snapshot.id
         else:
-            opened = _decode_builder_candidate(uid, snapshot, defer_multipart=defer_multipart)
+            try:
+                opened = _decode_builder_candidate(uid, snapshot, defer_multipart=defer_multipart)
+            except (TranscriptBlobAbsent, TranscriptShredded) as error:
+                if not closed:
+                    raise
+                raise Conflict('recording_decode_unavailable') from error  # parks once; then it is left out
         if opened:
             existing[opened['id']] = opened
             if unlocked_page is not None:
