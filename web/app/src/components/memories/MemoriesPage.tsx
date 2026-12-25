@@ -226,6 +226,13 @@ export function MemoriesPage() {
     return result;
   }, [deferredMemories, searchQuery, selectedTag, activeCategories, sortBy]);
 
+  // A selection survives a search or filter change, but bulk actions reach only the
+  // selected memories the list still shows.
+  const visibleSelectedIds = useMemo(() => {
+    const visibleIds = new Set(filteredMemories.map((m) => m.id));
+    return selectedIds.filter((id) => visibleIds.has(id));
+  }, [filteredMemories, selectedIds]);
+
   // Handle node selection from graph
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const handleNodeSelect = useCallback((_nodeId: string, _memoryIds: string[]) => {
@@ -310,20 +317,20 @@ export function MemoriesPage() {
 
   // Handle select all visible memories
   const handleSelectAll = useCallback(() => {
-    if (selectedIds.length === filteredMemories.length) {
+    if (visibleSelectedIds.length === filteredMemories.length) {
       // Deselect all
       setSelectedIds([]);
     } else {
       // Select all filtered memories
       setSelectedIds(filteredMemories.map((m) => m.id));
     }
-  }, [filteredMemories, selectedIds.length]);
+  }, [filteredMemories, visibleSelectedIds.length]);
 
   // Handle bulk delete - show confirmation dialog
   const handleBulkDeleteClick = useCallback(() => {
-    if (selectedIds.length === 0) return;
+    if (visibleSelectedIds.length === 0) return;
     setShowDeleteConfirm(true);
-  }, [selectedIds.length]);
+  }, [visibleSelectedIds.length]);
 
   // Execute bulk delete after confirmation
   const executeBulkDelete = useCallback(async () => {
@@ -334,7 +341,7 @@ export function MemoriesPage() {
       // on partial failure only the not-yet-deleted ids stay selected, so a retry never
       // re-sends ids the server already removed (which the all-or-nothing endpoint
       // would 404 on).
-      const { success, deletedIds } = await removeMemories(selectedIds);
+      const { success, deletedIds } = await removeMemories(visibleSelectedIds);
       if (success) {
         setSelectedIds([]);
         setIsSelectMode(false);
@@ -348,21 +355,21 @@ export function MemoriesPage() {
     } finally {
       setIsDeleting(false);
     }
-  }, [selectedIds, removeMemories]);
+  }, [visibleSelectedIds, removeMemories]);
 
   // Handle copy to clipboard
   const handleCopy = useCallback(async () => {
-    const selected = memories.filter((m) => selectedIds.includes(m.id));
+    const selected = memories.filter((m) => visibleSelectedIds.includes(m.id));
     await copyMemoriesToClipboard(selected);
-  }, [memories, selectedIds]);
+  }, [memories, visibleSelectedIds]);
 
   // Handle export
   const handleExport = useCallback(
     (format: 'csv' | 'json' | 'markdown') => {
-      const selected = memories.filter((m) => selectedIds.includes(m.id));
+      const selected = memories.filter((m) => visibleSelectedIds.includes(m.id));
       downloadMemories(selected, format);
     },
-    [memories, selectedIds],
+    [memories, visibleSelectedIds],
   );
 
   // Clear selection
@@ -542,7 +549,7 @@ export function MemoriesPage() {
                 {isSelectMode && (
                   <BulkActionBar
                     inline
-                    selectedCount={selectedIds.length}
+                    selectedCount={visibleSelectedIds.length}
                     onDelete={handleBulkDeleteClick}
                     onClear={clearSelection}
                     onCopy={handleCopy}
@@ -550,7 +557,7 @@ export function MemoriesPage() {
                     onSelectAll={handleSelectAll}
                     onDone={toggleSelectMode}
                     allSelected={
-                      selectedIds.length === filteredMemories.length &&
+                      visibleSelectedIds.length === filteredMemories.length &&
                       filteredMemories.length > 0
                     }
                     totalCount={filteredMemories.length}
@@ -870,8 +877,8 @@ export function MemoriesPage() {
         open={showDeleteConfirm}
         onOpenChange={setShowDeleteConfirm}
         title="Delete Memories"
-        description={`Are you sure you want to delete ${selectedIds.length} ${
-          selectedIds.length === 1 ? 'memory' : 'memories'
+        description={`Are you sure you want to delete ${visibleSelectedIds.length} ${
+          visibleSelectedIds.length === 1 ? 'memory' : 'memories'
         }? This action cannot be undone.`}
         confirmLabel={isDeleting ? 'Deleting...' : 'Delete'}
         cancelLabel="Cancel"

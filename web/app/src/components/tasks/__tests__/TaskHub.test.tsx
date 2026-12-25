@@ -134,4 +134,16 @@ describe('TaskHub list view shortcuts under a search', () => {
     expect(mocks.bulkComplete).toHaveBeenCalledTimes(1);
     expect(mocks.bulkComplete).toHaveBeenCalledWith(['task-email']);
   });
+
+  it('deletes only the selected tasks the search shows from the toolbar', async () => {
+    const user = userEvent.setup();
+    render(<TaskHub />);
+
+    await user.click(screen.getByRole('button', { name: 'Select' }));
+    await user.click(screen.getByRole('button', { name: /Select all/i }));
+    search('email');
+    await user.click(screen.getByRole('button', { name: /Delete/ }));
+
+    expect(mocks.bulkDelete).toHaveBeenCalledWith(['task-email']);
+  });
 });

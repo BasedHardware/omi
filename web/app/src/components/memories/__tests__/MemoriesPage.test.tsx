@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoriesPage } from '@/components/memories/MemoriesPage';
 
@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   hasMore: false,
   truncated: false,
   activeCategories: [] as string[],
+  memories: [] as Array<{ id: string; content: string; created_at: string }>,
+  error: null as string | null,
+  removeMemories: vi.fn(async (ids: string[]) => ({ success: true, deletedIds: ids })),
   loadMore: vi.fn<() => Promise<void>>(),
   refresh: vi.fn<() => Promise<void>>(),
 }));
@@ -49,9 +52,9 @@ vi.mock('framer-motion', async () => {
 
 vi.mock('@/hooks/useMemories', () => ({
   useMemories: () => ({
-    memories: [],
+    memories: mocks.memories,
     loading: mocks.loading,
-    error: null,
+    error: mocks.error,
     hasMore: mocks.hasMore,
     truncated: mocks.truncated,
     loadMore: mocks.loadMore,
@@ -59,7 +62,7 @@ vi.mock('@/hooks/useMemories', () => ({
     addMemory: vi.fn(),
     editMemory: vi.fn(),
     removeMemory: vi.fn(),
-    removeMemories: vi.fn(),
+    removeMemories: mocks.removeMemories,
     toggleVisibility: vi.fn(),
     acceptMemory: vi.fn(),
     rejectMemory: vi.fn(),
@@ -81,8 +84,23 @@ vi.mock('@/components/chat/ChatContext', () => ({
 }));
 
 vi.mock('@/components/layout/PageToolbar', () => ({
-  PageToolbar: ({ controls }: { controls?: React.ReactNode }) => (
-    <div data-testid="memories-toolbar">{controls}</div>
+  PageToolbar: ({
+    controls,
+    search,
+  }: {
+    controls?: React.ReactNode;
+    search?: { value: string; onChange: (value: string) => void };
+  }) => (
+    <div data-testid="memories-toolbar">
+      {search && (
+        <input
+          aria-label="Search"
+          value={search.value}
+          onChange={(event) => search.onChange(event.target.value)}
+        />
+      )}
+      {controls}
+    </div>
   ),
 }));
 
@@ -104,6 +122,9 @@ describe('MemoriesPage list layout', () => {
     mocks.hasMore = false;
     mocks.truncated = false;
     mocks.activeCategories = [];
+    mocks.memories = [];
+    mocks.error = null;
+    mocks.removeMemories.mockClear();
     mocks.loadMore.mockReset();
     mocks.refresh.mockReset();
   });
@@ -179,5 +200,23 @@ describe('MemoriesPage list layout', () => {
     expect(screen.getByRole('status')).toHaveTextContent('memory view is partial');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(mocks.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('deletes only the selected memories a search still shows', async () => {
+    const created_at = '2026-01-01T00:00:00Z';
+    mocks.memories = [
+      { id: 'tea', content: 'Likes tea', created_at },
+      { id: 'dog', content: 'Has a dog', created_at },
+    ];
+    render(<MemoriesPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('button', { name: /Select all/i }));
+    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'tea' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('delete 1 memory');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
+    await waitFor(() => expect(mocks.removeMemories).toHaveBeenCalledWith(['tea']));
   });
 });
