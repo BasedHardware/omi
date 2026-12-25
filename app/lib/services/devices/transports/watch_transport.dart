@@ -275,6 +275,7 @@ class WatchTransport extends DeviceTransport {
   }
 
   Future<void> stopRecording() async {
+    AppleWatchFlutterBridge.stopAsked = true;
     try {
       await _hostAPI.stopRecording();
     } catch (e) {

@@ -12,18 +12,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_step.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -100,11 +104,18 @@ class _Watch {
       });
       addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMessageHandler(channel, null));
     }
-    // Disconnecting a device that never connected still tells the Bluetooth layer to let it go.
-    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
-      'dev.flutter.pigeon.omi_pigeon.BleHostApi.unmanageDevice',
-      (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]),
-    );
+    const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(permissions, (call) async => call.method == 'checkPermissionStatus' ? 0 : true);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null));
+    // Disconnecting a device that never connected still tells the Bluetooth layer to let it go, and so
+    // does the service when the app closes.
+    for (final method in ['unmanageDevice', 'stopScan', 'configureSavedReconnect']) {
+      tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+        'dev.flutter.pigeon.omi_pigeon.BleHostApi.$method',
+        (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]),
+      );
+    }
   }
 }
 
@@ -122,6 +133,18 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
     streamed.add(device?.type);
   }
 
+  /// Nothing is said yet.
+  @override
+  List<TranscriptSegment> get segments => const [];
+  @override
+  bool get isPaused => false;
+  @override
+  bool suppressShortCaptureNotice = false;
+  @override
+  Future<void> suspendBatchModeForOnboarding() async {}
+  @override
+  Future<void> restoreBatchModeAfterOnboarding() async {}
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -129,6 +152,16 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   @override
   Future<void> refresh({bool force = false}) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Conversations extends ChangeNotifier implements ConversationProvider {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Usage extends ChangeNotifier implements UsageProvider {
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -143,11 +176,12 @@ class _Pairing {
   final _Watch watch;
   final _Order order;
   final done = <bool>[];
-  final capture = _Capture();
-  late final DeviceProvider devices = DeviceProvider()..bindProviders(capture, _Recordings());
-  late final OnboardingProvider onboarding = OnboardingProvider()..setDeviceProvider(devices);
+  _Capture capture = _Capture();
+  late DeviceProvider devices = DeviceProvider()..bindProviders(capture, _Recordings());
+  late OnboardingProvider onboarding = OnboardingProvider()..setDeviceProvider(devices);
 
-  Future<void> open({Size viewport = const Size(393, 852), bool listed = false}) async {
+  /// The iPhone with its Watch; iOS 18+, with nothing set up for the app unless [listed].
+  Future<void> _iPhone({bool listed = false}) async {
     watch.install(tester);
     RetentionTuning.apply({'onboarding_connect_first': 100});
     addTearDown(RetentionTuning.resetForTesting);
@@ -170,6 +204,57 @@ class _Pairing {
     );
     addTearDown(() => AccessorySetup.instance = previous);
     await AccessorySetup.instance.isActive();
+  }
+
+  /// All of connect-first onboarding, from the step it was left at.
+  Future<void> openFlow() async {
+    await _iPhone();
+    await pumpRenderApp(
+      tester,
+      DeviceGateFlow(
+        onComplete: ({required bool paywallShown}) async => true,
+        onUseDifferentAccount: () async {},
+        onAlreadyFinished: () {},
+        readStanding: () async => DeviceGateStanding.newcomer,
+      ),
+      brightness: Brightness.light,
+      viewport: const Size(393, 852),
+      includeDefaultProviders: false,
+      providers: [
+        ChangeNotifierProvider<OnboardingProvider>.value(value: onboarding),
+        ChangeNotifierProvider<DeviceProvider>.value(value: devices),
+        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+        ChangeNotifierProvider<ConversationProvider>(create: (_) => _Conversations()),
+        ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
+        ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
+      ],
+    );
+    await settleRenderFrames(tester, frames: 12);
+  }
+
+  /// The app closes and is opened again: only what it wrote to storage is left.
+  Future<void> restart() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    devices.dispose();
+    onboarding.dispose();
+    await tester.runAsync(() async {
+      final service = ServiceManager.instance().device;
+      await service.stop();
+      service
+        ..savedDeviceReleased = false
+        ..start();
+      await (await SharedPreferences.getInstance()).reload();
+      await SharedPreferencesUtil.init();
+    });
+    watch.calls.clear();
+    capture = _Capture();
+    devices = DeviceProvider()..bindProviders(capture, _Recordings());
+    onboarding = OnboardingProvider()..setDeviceProvider(devices);
+    await openFlow();
+  }
+
+  Future<void> open({Size viewport = const Size(393, 852), bool listed = false}) async {
+    await _iPhone(listed: listed);
     await pumpRenderApp(
       tester,
       order == _Order.connectFirst
@@ -402,10 +487,77 @@ void main() {
     });
   }
 
+  group('the whole flow, with a Watch', () {
+    final step = DeviceGateFlow.resumeKey('newcomer');
+    final onConnect = find.byType(DeviceGateStep);
+    final firstRecording = find.byType(FirstMemoryStep);
+
+    /// From Connect, where the steps before it lead.
+    Future<_Pairing> tapWatch(WidgetTester tester) async {
+      await SharedPreferencesUtil().saveString(step, DeviceGateFlowStep.connect.name);
+      final flow = _Pairing(tester, watch, _Order.connectFirst);
+      await flow.openFlow();
+      await tester.tap(find.byKey(const Key('pairing_wake_next')));
+      await settleRenderFrames(tester, frames: 12);
+      await flow.tapRow();
+      return flow;
+    }
+
+    testWidgets('Connect leads to the first recording, without the button training', (tester) async {
+      final flow = await tapWatch(tester);
+      expect(firstRecording, findsOneWidget);
+      expect(find.text(_l10n.listening), findsOneWidget);
+      expect(SharedPreferencesUtil().getString(step), DeviceGateFlowStep.firstMemory.name);
+      expect(SharedPreferencesUtil().btDevice.type, DeviceType.appleWatch);
+      expect(flow.capture.streamed, contains(DeviceType.appleWatch));
+      expect(watch.records, isTrue);
+      await flow.close();
+    });
+
+    testWidgets('a restart while a silent Watch connects: still on Connect, nothing saved', (tester) async {
+      watch.sound = false;
+      final flow = await tapWatch(tester);
+      expect(flow.devices.isConnectedForAccount && watch.records, isTrue);
+
+      await flow.restart();
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        expect(onConnect, findsOneWidget);
+        expect(firstRecording, findsNothing);
+      }
+      expect(tester.widget<DeviceGateStep>(onConnect).mayLeave, isFalse);
+      expect(flow.devices.isConnected, isFalse);
+      expect(watch.calls, isNot(contains('startRecording')));
+      expect(SharedPreferencesUtil().btDevice.id, isEmpty);
+      expect(SharedPreferencesUtil().savedDeviceOwnership?.paired, isNot(true));
+      await flow.close();
+    });
+
+    testWidgets('a restart at the first recording: the saved Watch comes back and records', (tester) async {
+      final flow = await tapWatch(tester);
+      expect(firstRecording, findsOneWidget);
+
+      watch.reachable = false;
+      await flow.restart();
+      expect(onConnect, findsOneWidget, reason: 'waits for the Watch');
+      expect(tester.widget<DeviceGateStep>(onConnect).mayLeave, isTrue);
+      expect(SharedPreferencesUtil().btDevice.type, DeviceType.appleWatch);
+      expect(firstRecording, findsNothing);
+
+      watch.reachable = true;
+      await flow.restart();
+      await settleRenderFrames(tester, frames: 45);
+      expect(firstRecording, findsOneWidget);
+      expect(watch.records, isTrue, reason: 'asked again: the iPhone takes no sound before the Watch says so');
+      expect(flow.capture.streamed, contains(DeviceType.appleWatch));
+      await flow.close();
+    });
+  });
+
   group('the first recording says what listens', () {
-    for (final (type, instruction, source) in [
-      (DeviceType.appleWatch, _l10n.firstMemoryFreeTalkWatch, _l10n.firstMemoryListeningWatch),
-      (DeviceType.omi, _l10n.firstMemoryFreeTalkDevice, _l10n.firstMemoryListeningDevice),
+    for (final (type, source, namesOmi) in [
+      (DeviceType.appleWatch, _l10n.listening, false),
+      (DeviceType.omi, _l10n.firstMemoryListeningDevice, true),
     ]) {
       testWidgets(type.name, (tester) async {
         await SharedPreferencesUtil().btDeviceSet(BtDevice(name: 'Device', id: 'device', type: type, rssi: 0));
@@ -431,7 +583,8 @@ void main() {
             ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
           ],
         );
-        expect(find.text(instruction), findsOneWidget);
+        expect(find.text(_l10n.firstMemoryFreeTalkTitle), findsOneWidget);
+        expect(find.text(_l10n.firstMemoryFreeTalkDevice), namesOmi ? findsOneWidget : findsNothing);
         expect(find.text(source), findsOneWidget);
         await precacheRenderImages(tester); // the page's background picture
         await settleRenderFrames(tester);

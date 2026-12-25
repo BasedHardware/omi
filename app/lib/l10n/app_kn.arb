@@ -1786,6 +1786,10 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
+    "recordingStartedSuccessfully": "ರೆಕಾರ್ಡಿಂಗ್ ಯಶಸ್ವಿಯಾಗಿ ಪ್ರಾರಂಭವಾಗಿದೆ!",
+    "@recordingStartedSuccessfully": {
+        "description": "Success message"
+    },
     "permissionNotGrantedYet": "ಅನುಮತಿ ಇನ್ನೂ ನೀಡಲಾಗಿಲ್ಲ. ದಯವಿಟ್ಟು ನೀವು ಮೈಕ್ರೋಫೋನ್ ಪ್ರವೇಶ ಅನುಮತಿ ನೀಡಿದ್ದೀರಿ ಮತ್ತು ನಿಮ್ಮ ವಾಚ್‌ನಲ್ಲಿ ಅ್ಯಪ್ ಪುನರಾವರ್ತಿತ ತೆರೆದ್ದೀರಿ ಖಚಿತ ಮಾಡಿ.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12305,7 +12309,6 @@
     "localAudioKeepRecentConfirmMessage": "7 ದಿನಗಳಿಗಿಂತ ಹಳೆಯ ಆಡಿಯೊವನ್ನು ಈ ಫೋನ್‌ನಿಂದ ತೆಗೆದುಹಾಕಲಾಗುತ್ತದೆ. ನಿಮ್ಮ ಸಂಭಾಷಣೆಗಳು ಉಳಿಯುತ್ತವೆ ಮತ್ತು Omi ಕ್ಲೌಡ್‌ನಲ್ಲಿ ಇಟ್ಟಿರುವ ಆಡಿಯೊವೂ ಅಲ್ಲಿಯೇ ಉಳಿಯುತ್ತದೆ.",
     "speakerClipPlay": "{time}ರಲ್ಲಿ ಕ್ಲಿಪ್ ಪ್ಲೇ ಮಾಡಿ",
     "syncDetailsCouldNotUpload": "ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
-    "firstMemoryFreeTalkWatch": "ಮಾತನಾಡಲು ಪ್ರಾರಂಭಿಸಿ. ನಿಮ್ಮ Apple Watch ಈಗಾಗಲೇ ಆಲಿಸುತ್ತಿದೆ.",
     "firstMemoryFreeTalkPhone": "ಮಾತನಾಡಲು ಪ್ರಾರಂಭಿಸಿ. ಸದ್ಯಕ್ಕೆ Omi ನಿಮ್ಮ ಫೋನ್ ಮೂಲಕ ಆಲಿಸುತ್ತದೆ.",
     "consentPromiseEncrypted": "ಕಳುಹಿಸುವಾಗ ಮತ್ತು ಸಂಗ್ರಹಿಸುವಾಗ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗುತ್ತದೆ.",
     "deviceUploadingQueue": "{duration} ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತಿದೆ",
@@ -12319,7 +12322,6 @@
     "firstMemoryMicrophoneNeeded": "ನಿಮ್ಮ ಮಾತು ಕೇಳಲು Omi ಗೆ ಮೈಕ್ರೋಫೋನ್ ಅಗತ್ಯವಿದೆ.",
     "firstMemoryAllowMicrophone": "ಮೈಕ್ರೋಫೋನ್‌ಗೆ ಅನುಮತಿ ನೀಡಿ",
     "permissionPrimingLocationSample": "Sam ಜೊತೆ ಕಾಫಿ · ಡೌನ್‌ಟೌನ್",
-    "firstMemoryListeningWatch": "ನಿಮ್ಮ Apple Watch ಮೂಲಕ ಆಲಿಸಲಾಗುತ್ತಿದೆ",
     "firstMemoryListeningPhone": "ನಿಮ್ಮ ಫೋನ್ ಮೂಲಕ ಆಲಿಸಲಾಗುತ್ತಿದೆ",
     "permissionPrimingLocationTitle": "ವಿಷಯಗಳು ನಡೆದ ಸ್ಥಳವನ್ನು ನೆನಪಿಡಿ",
     "firstMemoryFreeTalkTitle": "ನಿಮ್ಮ ವಾರದ ಬಗ್ಗೆ Omi ಗೆ ತಿಳಿಸಿ",

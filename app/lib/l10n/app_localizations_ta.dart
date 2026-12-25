@@ -1907,6 +1907,9 @@ class AppLocalizationsTa extends AppLocalizations {
       'சிக்கலைத் தீர்க்க:\n\n1. Omi உங்கள் கடிகாரத்தில் நிறுவப்பட்டுள்ளதை உறுதிசெய்யவும்\n2. உங்கள் கடிகாரத்தில் Omi பயன்பாட்டை திறக்கவும்\n3. அனுமதி பாப்அப்பைத் தேடவும்\n4. பணிக்குறிப்பு செய்யப்பட்டு \"அனுமதி\" ஐ தட்டவும்\n5. உங்கள் கடிகாரத்தில் பயன்பாடு மூடும் - மீண்டும் திறக்கவும்\n6. உங்கள் iPhone இல் திரும்பி \"தொடரவும்\" ஐ தட்டவும்';
 
   @override
+  String get recordingStartedSuccessfully => 'பதிவு வெற்றிகரமாக தொடங்கியுள்ளது!';
+
+  @override
   String get permissionNotGrantedYet =>
       'அனுமதி இன்னும் வழங்கப்படவில்லை. உங்கள் கடிகாரத்தில் மைக்ரோபோன் அணுகல் அனுமதி செய்தீர்கள் என்பதை உறுதிசெய்து மீண்டும் திறந்துவிட்டீர்கள்.';
 
@@ -16037,9 +16040,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get firstMemoryListeningDevice => 'உங்கள் Omi மூலம் கேட்கிறது';
 
   @override
-  String get firstMemoryListeningWatch => 'உங்கள் Apple Watch மூலம் கேட்கிறது';
-
-  @override
   String get firstMemoryListeningPhone => 'உங்கள் ஃபோன் மூலம் கேட்கிறது';
 
   @override
@@ -16057,9 +16057,6 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get firstMemoryFreeTalkDevice =>
       'பேசத் தொடங்குங்கள். உங்கள் Omi ஏற்கனவே கேட்கிறது; பொத்தான்கள் எதையும் அழுத்த வேண்டியதில்லை.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'பேசத் தொடங்குங்கள். உங்கள் Apple Watch ஏற்கனவே கேட்கிறது.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'பேசத் தொடங்குங்கள். இப்போதைக்கு Omi உங்கள் ஃபோன் மூலம் கேட்கிறது.';

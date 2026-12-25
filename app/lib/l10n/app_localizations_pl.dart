@@ -1894,6 +1894,9 @@ class AppLocalizationsPl extends AppLocalizations {
       'Rozwiązywanie problemów:\n\n1. Upewnij się, że Omi jest zainstalowane na Twoim zegarku\n2. Otwórz aplikację Omi na zegarku\n3. Poszukaj okna z prośbą o uprawnienie\n4. Dotknij \"Zezwól\" po wyświetleniu monitu\n5. Aplikacja na zegarku zostanie zamknięta - otwórz ją ponownie\n6. Wróć i dotknij \"Kontynuuj\" na iPhone';
 
   @override
+  String get recordingStartedSuccessfully => 'Nagrywanie rozpoczęte pomyślnie!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Uprawnienie nie zostało jeszcze przyznane. Upewnij się, że zezwoliłeś na dostęp do mikrofonu i ponownie otworzyłeś aplikację na zegarku.';
 
@@ -15968,9 +15971,6 @@ class AppLocalizationsPl extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Słuchanie przez Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'Słuchanie przez Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'Słuchanie przez telefon';
 
   @override
@@ -15988,9 +15988,6 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get firstMemoryFreeTalkDevice =>
       'Po prostu mów. Twoje Omi już słucha, nie musisz naciskać żadnych przycisków.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Po prostu mów. Twój Apple Watch już słucha.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Po prostu mów. Na razie Omi słucha przez telefon.';

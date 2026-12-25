@@ -1888,6 +1888,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Troubleshooting:\n\n1. Ensure Omi is installed on your watch\n2. Open the Omi app on your watch\n3. Look for the permission popup\n4. Tap \"Allow\" when prompted\n5. App on your watch will close - reopen it\n6. Come back and tap \"Continue\" on your iPhone';
 
   @override
+  String get recordingStartedSuccessfully => 'Recording started successfully!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Permission not granted yet. Please make sure you allowed microphone access and reopened the app on your watch.';
 
@@ -15904,9 +15907,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Listening through your Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'Listening through your Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'Listening through your phone';
 
   @override
@@ -15923,9 +15923,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Just talk. Your Omi is already listening, no buttons needed.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Just talk. Your Apple Watch is already listening.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';

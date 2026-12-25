@@ -1897,6 +1897,9 @@ class AppLocalizationsTr extends AppLocalizations {
       'Sorun giderme:\n\n1. Omi\'nin saatinizde yüklü olduğundan emin olun\n2. Saatinizdeki Omi uygulamasını açın\n3. İzin açılır penceresini arayın\n4. İstendiğinde \"İzin Ver\"e dokunun\n5. Saatinizdeki uygulama kapanacak - yeniden açın\n6. Geri gelin ve iPhone\'unuzda \"Devam Et\"e dokunun';
 
   @override
+  String get recordingStartedSuccessfully => 'Kayıt başarıyla başladı!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Henüz izin verilmedi. Lütfen mikrofon erişimine izin verdiğinizden ve saatinizdeki uygulamayı yeniden açtığınızdan emin olun.';
 
@@ -15937,9 +15940,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Omi\'niz üzerinden dinleniyor';
 
   @override
-  String get firstMemoryListeningWatch => 'Apple Watch\'unuz üzerinden dinleniyor';
-
-  @override
   String get firstMemoryListeningPhone => 'Telefonunuz üzerinden dinleniyor';
 
   @override
@@ -15956,9 +15956,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Konuşmanız yeterli. Omi\'niz zaten dinliyor, düğmelere basmanız gerekmiyor.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Konuşmanız yeterli. Apple Watch\'unuz zaten dinliyor.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Konuşmanız yeterli. Şimdilik Omi telefonunuz üzerinden dinliyor.';

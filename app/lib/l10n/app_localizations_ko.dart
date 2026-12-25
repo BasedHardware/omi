@@ -1858,6 +1858,9 @@ class AppLocalizationsKo extends AppLocalizations {
       '문제 해결:\n\n1. 워치에 Omi가 설치되어 있는지 확인\n2. 워치에서 Omi 앱 열기\n3. 권한 팝업 찾기\n4. 메시지가 나타나면 \"허용\" 탭\n5. 워치의 앱이 닫힙니다 - 다시 열기\n6. 돌아와서 iPhone에서 \"계속\" 탭';
 
   @override
+  String get recordingStartedSuccessfully => '녹음이 성공적으로 시작되었습니다!';
+
+  @override
   String get permissionNotGrantedYet => '아직 권한이 부여되지 않았습니다. 마이크 접근을 허용하고 워치에서 앱을 다시 열었는지 확인하세요.';
 
   @override
@@ -15690,9 +15693,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Omi로 듣는 중';
 
   @override
-  String get firstMemoryListeningWatch => 'Apple Watch로 듣는 중';
-
-  @override
   String get firstMemoryListeningPhone => '휴대폰으로 듣는 중';
 
   @override
@@ -15709,9 +15709,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => '편하게 말씀하세요. Omi가 이미 듣고 있으니 버튼을 누를 필요가 없습니다.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => '편하게 말씀하세요. Apple Watch가 이미 듣고 있습니다.';
 
   @override
   String get firstMemoryFreeTalkPhone => '편하게 말씀하세요. 지금은 휴대폰을 통해 Omi가 듣고 있습니다.';

@@ -1896,6 +1896,9 @@ class AppLocalizationsNl extends AppLocalizations {
       'Probleemoplossing:\n\n1. Zorg dat Omi op je horloge is geïnstalleerd\n2. Open de Omi-app op je horloge\n3. Zoek naar de toestemmingspopup\n4. Tik op \"Toestaan\" wanneer gevraagd\n5. App op je horloge sluit - heropen deze\n6. Kom terug en tik op \"Doorgaan\" op je iPhone';
 
   @override
+  String get recordingStartedSuccessfully => 'Opname succesvol gestart!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Toestemming nog niet verleend. Zorg dat je microfoontoestemming hebt gegeven en de app op je horloge hebt heropend.';
 
@@ -15968,9 +15971,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Luistert via je Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'Luistert via je Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'Luistert via je telefoon';
 
   @override
@@ -15987,9 +15987,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Praat gewoon. Je Omi luistert al, je hoeft niet op knoppen te drukken.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Praat gewoon. Je Apple Watch luistert al.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Praat gewoon. Voorlopig luistert Omi via je telefoon.';

@@ -1786,6 +1786,10 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
+    "recordingStartedSuccessfully": "பதிவு வெற்றிகரமாக தொடங்கியுள்ளது!",
+    "@recordingStartedSuccessfully": {
+        "description": "Success message"
+    },
     "permissionNotGrantedYet": "அனுமதி இன்னும் வழங்கப்படவில்லை. உங்கள் கடிகாரத்தில் மைக்ரோபோன் அணுகல் அனுமதி செய்தீர்கள் என்பதை உறுதிசெய்து மீண்டும் திறந்துவிட்டீர்கள்.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12305,7 +12309,6 @@
     "localAudioKeepRecentConfirmMessage": "7 நாட்களுக்கும் பழைய ஆடியோ இந்த ஃபோனிலிருந்து அகற்றப்படும். உங்கள் உரையாடல்களும் Omi கிளவுடில் வைத்திருக்கும் ஆடியோவும் அப்படியே இருக்கும்.",
     "speakerClipPlay": "{time} நேரத்தில் கிளிப்பை இயக்கு",
     "syncDetailsCouldNotUpload": "பதிவேற்ற முடியவில்லை",
-    "firstMemoryFreeTalkWatch": "பேசத் தொடங்குங்கள். உங்கள் Apple Watch ஏற்கனவே கேட்கிறது.",
     "firstMemoryFreeTalkPhone": "பேசத் தொடங்குங்கள். இப்போதைக்கு Omi உங்கள் ஃபோன் மூலம் கேட்கிறது.",
     "consentPromiseEncrypted": "அனுப்பும்போதும் சேமிக்கும்போதும் குறியாக்கம் செய்யப்படும்.",
     "deviceUploadingQueue": "{duration} பதிவேற்றப்படுகிறது",
@@ -12319,7 +12322,6 @@
     "firstMemoryMicrophoneNeeded": "உங்களைக் கேட்க Omi-க்கு மைக்ரோஃபோன் தேவை.",
     "firstMemoryAllowMicrophone": "மைக்ரோஃபோனை அனுமதி",
     "permissionPrimingLocationSample": "Sam உடன் காபி · நகர மையம்",
-    "firstMemoryListeningWatch": "உங்கள் Apple Watch மூலம் கேட்கிறது",
     "firstMemoryListeningPhone": "உங்கள் ஃபோன் மூலம் கேட்கிறது",
     "permissionPrimingLocationTitle": "நிகழ்வுகள் நடந்த இடத்தை நினைவில் கொள்ளுங்கள்",
     "firstMemoryFreeTalkTitle": "இந்த வாரம் எப்படி இருந்தது என்று Omi-யிடம் சொல்லுங்கள்",

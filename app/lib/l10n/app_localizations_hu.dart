@@ -1907,6 +1907,9 @@ class AppLocalizationsHu extends AppLocalizations {
       'Hibaelhárítás:\n\n1. Győződj meg róla, hogy az Omi telepítve van az órádon\n2. Nyisd meg az Omi alkalmazást az órádon\n3. Keresd az engedély felugró ablakot\n4. Érintsd meg az \"Engedélyezés\" gombot, amikor megjelenik\n5. Az óra alkalmazás bezárul - nyisd meg újra\n6. Térj vissza, és érintsd meg a \"Folytatás\" gombot az iPhone-odon';
 
   @override
+  String get recordingStartedSuccessfully => 'Felvétel sikeresen elindult!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Az engedély még nincs megadva. Kérlek, győződj meg róla, hogy engedélyezted a mikrofon hozzáférést, és újra megnyitottad az alkalmazást az órádon.';
 
@@ -15979,9 +15982,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Hallgatás az Omin keresztül';
 
   @override
-  String get firstMemoryListeningWatch => 'Hallgatás az Apple Watchodon keresztül';
-
-  @override
   String get firstMemoryListeningPhone => 'Hallgatás a telefonodon keresztül';
 
   @override
@@ -15998,9 +15998,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Csak beszélj. Az Omid már hallgat, nem kell gombot nyomnod.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Csak beszélj. Az Apple Watchod már hallgat.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Csak beszélj. Egyelőre az Omi a telefonodon keresztül hallgat.';

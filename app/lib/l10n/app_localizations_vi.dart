@@ -1900,6 +1900,9 @@ class AppLocalizationsVi extends AppLocalizations {
       'Khắc phục sự cố:\n\n1. Đảm bảo Omi được cài đặt trên đồng hồ của bạn\n2. Mở ứng dụng Omi trên đồng hồ của bạn\n3. Tìm cửa sổ bật lên yêu cầu quyền\n4. Nhấn \"Cho phép\" khi được nhắc\n5. Ứng dụng trên đồng hồ của bạn sẽ đóng - mở lại\n6. Quay lại và nhấn \"Tiếp tục\" trên iPhone của bạn';
 
   @override
+  String get recordingStartedSuccessfully => 'Đã bắt đầu ghi âm thành công!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Quyền chưa được cấp. Vui lòng đảm bảo bạn đã cho phép quyền microphone và mở lại ứng dụng trên đồng hồ của bạn.';
 
@@ -15924,9 +15927,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Đang nghe qua Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'Đang nghe qua Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'Đang nghe qua điện thoại';
 
   @override
@@ -15943,9 +15943,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Cứ nói tự nhiên. Omi đã nghe rồi, không cần bấm nút nào.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Cứ nói tự nhiên. Apple Watch đã nghe rồi.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Cứ nói tự nhiên. Hiện Omi đang nghe qua điện thoại của bạn.';

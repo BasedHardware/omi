@@ -180,7 +180,7 @@ Future<void> _letGo(BtDevice watch, DeviceProvider devices) async {
   // The Watch itself saved before may still come back on its own.
   final saved = SharedPreferencesUtil().btDevice.id == watch.id;
   await ServiceManager.instance().device.disconnectDevice(watch.id, userInitiated: !saved);
-  await _until(devices, _dropLimit, () => !devices.isConnected || devices.connectedDevice?.id != watch.id);
+  await _until(devices, _dropLimit, () => devices.connectedDevice?.id != watch.id);
 }
 
 /// Waits for [state], checked on each of the [changes]; false when it does not come within [limit]. What

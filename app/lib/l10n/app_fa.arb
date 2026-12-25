@@ -1786,6 +1786,10 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
+    "recordingStartedSuccessfully": "ضبط با موفقیت شروع شد!",
+    "@recordingStartedSuccessfully": {
+        "description": "Success message"
+    },
     "permissionNotGrantedYet": "اجازه هنوز اعطا نشده است. لطفاً مطمئن شوید که دسترسی میکروفن را اجازه داده‌اید و برنامه را روی ساعت خود دوباره باز کرده‌اید.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12305,7 +12309,6 @@
     "localAudioKeepRecentConfirmMessage": "صدای قدیمی‌تر از ۷ روز از این گوشی حذف می‌شود. گفتگوهایتان باقی می‌مانند و هر صدایی که Omi در فضای ابری نگه داشته نیز همان‌جا می‌ماند.",
     "speakerClipPlay": "پخش کلیپ در {time}",
     "syncDetailsCouldNotUpload": "بارگذاری نشد",
-    "firstMemoryFreeTalkWatch": "فقط صحبت کنید. Apple Watch شما از قبل گوش می‌دهد.",
     "firstMemoryFreeTalkPhone": "فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.",
     "consentPromiseEncrypted": "داده‌ها هنگام انتقال و ذخیره‌سازی رمزگذاری می‌شوند.",
     "deviceUploadingQueue": "در حال بارگذاری {duration}",
@@ -12319,7 +12322,6 @@
     "firstMemoryMicrophoneNeeded": "Omi برای شنیدن صدای شما به میکروفون نیاز دارد.",
     "firstMemoryAllowMicrophone": "اجازه دسترسی به میکروفون",
     "permissionPrimingLocationSample": "قهوه با Sam · مرکز شهر",
-    "firstMemoryListeningWatch": "در حال گوش‌دادن از طریق Apple Watch",
     "firstMemoryListeningPhone": "در حال گوش‌دادن از طریق گوشی",
     "permissionPrimingLocationTitle": "به خاطر بسپارید هر اتفاق کجا افتاد",
     "firstMemoryFreeTalkTitle": "درباره هفته‌تان به Omi بگویید",

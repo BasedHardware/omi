@@ -1786,6 +1786,10 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
+    "recordingStartedSuccessfully": "Запіс пачаўся паспяхова!",
+    "@recordingStartedSuccessfully": {
+        "description": "Success message"
+    },
     "permissionNotGrantedYet": "Дазвол яшчэ не дадзены. Калі ласка, пераканайцеся, што вы дадзілі доступ мікрафона і адкрылі прыкладанне на вашым гадзінніку.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12305,7 +12309,6 @@
     "localAudioKeepRecentConfirmMessage": "Аўдыя, старэйшае за 7 дзён, будзе выдалена з гэтага тэлефона. Вашы размовы застануцца, як і ўсе копіі ў воблаку, якія захоўвае Omi.",
     "speakerClipPlay": "Прайграць фрагмент з {time}",
     "syncDetailsCouldNotUpload": "Не ўдалося загрузіць",
-    "firstMemoryFreeTalkWatch": "Проста гаварыце. Ваш Apple Watch ужо слухае.",
     "firstMemoryFreeTalkPhone": "Проста гаварыце. Пакуль Omi слухае праз ваш тэлефон.",
     "consentPromiseEncrypted": "Шыфруюцца пры перадачы і захоўванні.",
     "deviceUploadingQueue": "Загружаецца {duration}",
@@ -12319,7 +12322,6 @@
     "firstMemoryMicrophoneNeeded": "Omi патрэбны мікрафон, каб вас чуць.",
     "firstMemoryAllowMicrophone": "Дазволіць доступ да мікрафона",
     "permissionPrimingLocationSample": "Кава з Sam · Цэнтр горада",
-    "firstMemoryListeningWatch": "Слухае праз ваш Apple Watch",
     "firstMemoryListeningPhone": "Слухае праз ваш тэлефон",
     "permissionPrimingLocationTitle": "Памятайце, дзе што адбывалася",
     "firstMemoryFreeTalkTitle": "Раскажыце Omi пра свой тыдзень",

@@ -1786,6 +1786,10 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
+    "recordingStartedSuccessfully": "ریکارڈنگ کامیابی سے شروع ہو گئی!",
+    "@recordingStartedSuccessfully": {
+        "description": "Success message"
+    },
     "permissionNotGrantedYet": "اختیار ابھی نہیں دیا گیا۔ براہ کرم یقینی بنائیں کہ آپ نے مائیکروفون رسائی کی اجازت دی ہے اور اپنی گھڑی پر ایپ دوبارہ کھولی ہے۔",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12305,7 +12309,6 @@
     "localAudioKeepRecentConfirmMessage": "7 دن سے پرانا آڈیو اس فون سے ہٹا دیا جائے گا۔ آپ کی گفتگوئیں برقرار رہیں گی، اور Omi کے کلاؤڈ میں محفوظ آڈیو بھی وہیں رہے گا۔",
     "speakerClipPlay": "{time} پر کلپ چلائیں",
     "syncDetailsCouldNotUpload": "اپ لوڈ نہیں ہو سکا",
-    "firstMemoryFreeTalkWatch": "بس بات کریں۔ آپ کی Apple Watch پہلے ہی سن رہی ہے۔",
     "firstMemoryFreeTalkPhone": "بس بات کریں۔ فی الحال Omi آپ کے فون کے ذریعے سن رہا ہے۔",
     "consentPromiseEncrypted": "منتقلی اور محفوظ ہونے کے دوران خفیہ کردہ۔",
     "deviceUploadingQueue": "{duration} اپ لوڈ ہو رہا ہے",
@@ -12319,7 +12322,6 @@
     "firstMemoryMicrophoneNeeded": "آپ کو سننے کے لیے Omi کو مائیکروفون درکار ہے۔",
     "firstMemoryAllowMicrophone": "مائیکروفون کی اجازت دیں",
     "permissionPrimingLocationSample": "Sam کے ساتھ کافی · شہر کا مرکز",
-    "firstMemoryListeningWatch": "آپ کی Apple Watch کے ذریعے سن رہا ہے",
     "firstMemoryListeningPhone": "آپ کے فون کے ذریعے سن رہا ہے",
     "permissionPrimingLocationTitle": "یاد رکھیں کہ باتیں کہاں ہوئیں",
     "firstMemoryFreeTalkTitle": "Omi کو اپنے ہفتے کے بارے میں بتائیں",

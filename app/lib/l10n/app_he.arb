@@ -1786,6 +1786,10 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
+    "recordingStartedSuccessfully": "הקלטה התחילה בהצלחה!",
+    "@recordingStartedSuccessfully": {
+        "description": "Success message"
+    },
     "permissionNotGrantedYet": "הרשאה עדיין לא ניתנה. בבקשה ודא שאפשרת גישת מיקרופון ופתחת את האפליקציה בשעון שלך מחדש.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12305,7 +12309,6 @@
     "localAudioKeepRecentConfirmMessage": "שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.",
     "speakerClipPlay": "הפעלת הקטע ב־{time}",
     "syncDetailsCouldNotUpload": "לא ניתן להעלות",
-    "firstMemoryFreeTalkWatch": "פשוט דברו. Apple Watch כבר מקשיב.",
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",
     "consentPromiseEncrypted": "המידע מוצפן בזמן העברה ובזמן אחסון.",
     "deviceUploadingQueue": "{duration} בהעלאה",
@@ -12319,7 +12322,6 @@
     "firstMemoryMicrophoneNeeded": "Omi זקוק למיקרופון כדי לשמוע אתכם.",
     "firstMemoryAllowMicrophone": "אישור גישה למיקרופון",
     "permissionPrimingLocationSample": "קפה עם Sam · מרכז העיר",
-    "firstMemoryListeningWatch": "מקשיב דרך Apple Watch",
     "firstMemoryListeningPhone": "מקשיב דרך הטלפון",
     "permissionPrimingLocationTitle": "זכרו איפה הדברים קרו",
     "firstMemoryFreeTalkTitle": "ספרו ל-Omi על השבוע שלכם",

@@ -340,7 +340,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       }
     }
     final fresh = OmiFreshScope.of(context);
-    final instruction = _throughWatch ? l10n.firstMemoryFreeTalkWatch : l10n.firstMemoryFreeTalkDevice;
+    // The sentence names the Omi, and there is none for a Watch yet.
+    final instruction = _throughWatch ? null : l10n.firstMemoryFreeTalkDevice;
     // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
     final talk = _phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice;
     return widget.frame(
@@ -356,11 +357,13 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         else
           Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
         if (talk && !fresh) ...[
-          const SizedBox(height: OmiSpacing.xs),
-          Text(
-            instruction,
-            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
-          ),
+          if (instruction != null) ...[
+            const SizedBox(height: OmiSpacing.xs),
+            Text(
+              instruction,
+              style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
+            ),
+          ],
           const SizedBox(height: OmiSpacing.xs),
           Text(
             l10n.firstMemoryFreeTalkHints,
@@ -392,7 +395,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             text: _capture.liveText,
             level: _capture.level,
             listening: _phase == _Phase.listening,
-            source: _throughWatch ? l10n.firstMemoryListeningWatch : l10n.firstMemoryListeningDevice,
+            source: _throughWatch ? l10n.listening : l10n.firstMemoryListeningDevice,
           ),
       ],
       [

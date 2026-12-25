@@ -1899,6 +1899,9 @@ class AppLocalizationsMk extends AppLocalizations {
       'Отстранување на проблеми:\n\n1. Осигурајте се дека Omi е инсталирана на вашиот часовник\n2. Отворете ја апликацијата Omi на вашиот часовник\n3. Барајте го popup за дозвола\n4. Притиснете \"Дозволи\" кога ќе се барате\n5. Апликацијата на вашиот часовник ќе се затвори - отворете ја повторно\n6. Вратете се и притиснете \"Продолжи\" на вашиот iPhone';
 
   @override
+  String get recordingStartedSuccessfully => 'Снимката е успешно започната!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Дозволата сеуште не е дозволена. Ве молиме осигурајте се дека сте дозволиле пристап на микрофон и отворивте ја апликацијата на вашиот часовник.';
 
@@ -15988,9 +15991,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Слуша преку вашиот Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'Слуша преку вашиот Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'Слуша преку вашиот телефон';
 
   @override
@@ -16007,9 +16007,6 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Само зборувајте. Вашиот Omi веќе слуша, не се потребни копчиња.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Само зборувајте. Вашиот Apple Watch веќе слуша.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Само зборувајте. Засега Omi слуша преку вашиот телефон.';

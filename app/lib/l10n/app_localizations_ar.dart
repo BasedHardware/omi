@@ -1875,6 +1875,9 @@ class AppLocalizationsAr extends AppLocalizations {
       'استكشاف الأخطاء وإصلاحها:\n\n1. تأكد من تثبيت Omi على ساعتك\n2. افتح تطبيق Omi على ساعتك\n3. ابحث عن نافذة الإذن المنبثقة\n4. اضغط على \"السماح\" عند المطالبة\n5. سيغلق التطبيق على ساعتك - أعد فتحه\n6. ارجع واضغط على \"متابعة\" على iPhone الخاص بك';
 
   @override
+  String get recordingStartedSuccessfully => 'بدأ التسجيل بنجاح!';
+
+  @override
   String get permissionNotGrantedYet =>
       'لم يتم منح الإذن بعد. يرجى التأكد من أنك سمحت بالوصول إلى الميكروفون وأعدت فتح التطبيق على ساعتك.';
 
@@ -15831,9 +15834,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get firstMemoryListeningDevice => 'يستمع عبر Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'يستمع عبر Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'يستمع عبر هاتفك';
 
   @override
@@ -15850,9 +15850,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'تحدّث فقط. يستمع Omi بالفعل، ولا حاجة إلى الضغط على أي زر.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'تحدّث فقط. تستمع Apple Watch بالفعل.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'تحدّث فقط. يستمع Omi عبر هاتفك في الوقت الحالي.';

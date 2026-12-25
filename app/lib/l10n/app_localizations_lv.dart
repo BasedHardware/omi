@@ -1897,6 +1897,9 @@ class AppLocalizationsLv extends AppLocalizations {
       'Problēmu novēršana:\n\n1. Pārliecinieties, ka Omi ir instalēts jūsu pulkstenī\n2. Atveriet Omi lietotni savā pulkstenī\n3. Meklējiet atļaujas uznirstošo logu\n4. Piespiediet \"Atļaut\", kad tiek piedāvāts\n5. Lietotne jūsu pulkstenī aizvērsies - atkārtoti atveriet to\n6. Atgriezieties un piespiediet \"Turpināt\" savā iPhone';
 
   @override
+  String get recordingStartedSuccessfully => 'Ierakstīšana veiksmīgi sākta!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Atļauja vēl nav piešķirta. Lūdzu, pārliecinieties, ka atļāvāt mikrofona piekļuvi un atkārtoti atvērāt lietotni savā pulkstenī.';
 
@@ -15955,9 +15958,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Klausās caur jūsu Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'Klausās caur jūsu Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'Klausās caur jūsu tālruni';
 
   @override
@@ -15974,9 +15974,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Vienkārši runājiet. Jūsu Omi jau klausās, pogas nav jāspiež.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Vienkārši runājiet. Jūsu Apple Watch jau klausās.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Vienkārši runājiet. Pagaidām Omi klausās caur jūsu tālruni.';

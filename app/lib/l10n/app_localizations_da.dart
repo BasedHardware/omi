@@ -1878,6 +1878,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get troubleshootingSteps => 'Fejlfindingstrin';
 
   @override
+  String get recordingStartedSuccessfully => 'Optagelse startet';
+
+  @override
   String get permissionNotGrantedYet => 'Tilladelse ikke givet endnu';
 
   @override
@@ -15914,9 +15917,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Lytter via din Omi';
 
   @override
-  String get firstMemoryListeningWatch => 'Lytter via dit Apple Watch';
-
-  @override
   String get firstMemoryListeningPhone => 'Lytter via din telefon';
 
   @override
@@ -15933,9 +15933,6 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Bare tal. Din Omi lytter allerede, så du behøver ikke trykke på noget.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Bare tal. Dit Apple Watch lytter allerede.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Bare tal. Indtil videre lytter Omi via din telefon.';

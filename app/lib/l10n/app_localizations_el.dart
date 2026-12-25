@@ -1909,6 +1909,9 @@ class AppLocalizationsEl extends AppLocalizations {
       'Αντιμετώπιση προβλημάτων:\n\n1. Βεβαιωθείτε ότι το Omi είναι εγκατεστημένο στο ρολόι σας\n2. Ανοίξτε την εφαρμογή Omi στο ρολόι σας\n3. Αναζητήστε το αναδυόμενο παράθυρο άδειας\n4. Πατήστε \"Επιτρέπεται\" όταν σας ζητηθεί\n5. Η εφαρμογή στο ρολόι σας θα κλείσει - ανοίξτε την ξανά\n6. Επιστρέψτε και πατήστε \"Συνέχεια\" στο iPhone σας';
 
   @override
+  String get recordingStartedSuccessfully => 'Η εγγραφή ξεκίνησε επιτυχώς!';
+
+  @override
   String get permissionNotGrantedYet =>
       'Η άδεια δεν έχει χορηγηθεί ακόμα. Παρακαλώ βεβαιωθείτε ότι επιτρέψατε την πρόσβαση στο μικρόφωνο και ανοίξατε ξανά την εφαρμογή στο ρολόι σας.';
 
@@ -16032,9 +16035,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Ακούει μέσω του Omi σου';
 
   @override
-  String get firstMemoryListeningWatch => 'Ακούει μέσω του Apple Watch σου';
-
-  @override
   String get firstMemoryListeningPhone => 'Ακούει μέσω του τηλεφώνου σου';
 
   @override
@@ -16052,9 +16052,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Μίλησε απλώς. Το Omi σου ακούει ήδη, δεν χρειάζεται να πατήσεις κουμπιά.';
-
-  @override
-  String get firstMemoryFreeTalkWatch => 'Μίλησε απλώς. Το Apple Watch σου ακούει ήδη.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Μίλησε απλώς. Προς το παρόν, το Omi ακούει μέσω του τηλεφώνου σου.';

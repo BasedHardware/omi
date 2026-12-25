@@ -1786,6 +1786,10 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
+    "recordingStartedSuccessfully": "Snemanje je uspešno začeto!",
+    "@recordingStartedSuccessfully": {
+        "description": "Success message"
+    },
     "permissionNotGrantedYet": "Dovoljenka še ni odobrena. Prosimo prepričajte se, da ste dovolili dostop do mikrofona in ponovno odprli aplikacijo na uri.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12305,7 +12309,6 @@
     "localAudioKeepRecentConfirmMessage": "Zvok, starejši od 7 dni, bo odstranjen iz tega telefona. Pogovori bodo ostali, prav tako zvok, ki ga Omi hrani v oblaku.",
     "speakerClipPlay": "Predvajaj izsek pri {time}",
     "syncDetailsCouldNotUpload": "Nalaganje ni uspelo",
-    "firstMemoryFreeTalkWatch": "Samo govorite. Vaša ura Apple Watch že posluša.",
     "firstMemoryFreeTalkPhone": "Samo govorite. Za zdaj Omi posluša prek telefona.",
     "consentPromiseEncrypted": "Šifrirano med prenosom in shranjevanjem.",
     "deviceUploadingQueue": "{duration} se nalaga",
@@ -12319,7 +12322,6 @@
     "firstMemoryMicrophoneNeeded": "Omi potrebuje dostop do mikrofona, da vas lahko sliši.",
     "firstMemoryAllowMicrophone": "Dovoli mikrofon",
     "permissionPrimingLocationSample": "Kava s Samom · Središče mesta",
-    "firstMemoryListeningWatch": "Poslušanje prek ure Apple Watch",
     "firstMemoryListeningPhone": "Poslušanje prek telefona",
     "permissionPrimingLocationTitle": "Zapomnite si, kje so se stvari zgodile",
     "firstMemoryFreeTalkTitle": "Povejte Omi, kakšen je bil vaš teden",

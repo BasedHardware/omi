@@ -1784,12 +1784,10 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'firstMemoryFreeTalkHints',
     'firstMemoryFreeTalkPhone',
     'firstMemoryFreeTalkTitle',
-    'firstMemoryFreeTalkWatch',
     'firstMemoryGotYourVoice',
     'firstMemoryKeepTalking',
     'firstMemoryListeningDevice',
     'firstMemoryListeningPhone',
-    'firstMemoryListeningWatch',
     'firstMemoryMicrophoneNeeded',
     'firstMemoryTranscriptPlaceholder',
     'flashCustomFirmware',
@@ -3386,6 +3384,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'recordingInfo',
     'recordingMode',
     'recordingOfflineTranscriptWillCatchUp',
+    'recordingStartedSuccessfully',
     'recordingWithYourPhone',
     'recordings',
     'recordingsDeleted',
@@ -12809,10 +12808,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('firstMemoryFreeTalkTitle', localeName) ?? super.firstMemoryFreeTalkTitle;
 
   @override
-  String get firstMemoryFreeTalkWatch =>
-      RemoteCopy.active?.text('firstMemoryFreeTalkWatch', localeName) ?? super.firstMemoryFreeTalkWatch;
-
-  @override
   String get firstMemoryGotYourVoice =>
       RemoteCopy.active?.text('firstMemoryGotYourVoice', localeName) ?? super.firstMemoryGotYourVoice;
 
@@ -12827,10 +12822,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get firstMemoryListeningPhone =>
       RemoteCopy.active?.text('firstMemoryListeningPhone', localeName) ?? super.firstMemoryListeningPhone;
-
-  @override
-  String get firstMemoryListeningWatch =>
-      RemoteCopy.active?.text('firstMemoryListeningWatch', localeName) ?? super.firstMemoryListeningWatch;
 
   @override
   String get firstMemoryMicrophoneNeeded =>
@@ -19340,6 +19331,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get recordingOfflineTranscriptWillCatchUp =>
       RemoteCopy.active?.text('recordingOfflineTranscriptWillCatchUp', localeName) ??
       super.recordingOfflineTranscriptWillCatchUp;
+
+  @override
+  String get recordingStartedSuccessfully =>
+      RemoteCopy.active?.text('recordingStartedSuccessfully', localeName) ?? super.recordingStartedSuccessfully;
 
   @override
   String get recordingWithYourPhone =>
