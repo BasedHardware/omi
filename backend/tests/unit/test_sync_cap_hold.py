@@ -125,68 +125,6 @@ def test_recovery_pins_checkpointed_provider_only_with_enforcement(tmp_path, mon
     selection.assert_not_called()
 
 
-@pytest.mark.parametrize('enforce', [False, True])
-async def test_full_capture_hold_precedes_vad_and_has_default_off_parity(tmp_path, monkeypatch, enforce):
-    from utils.sync import cap_hold
-    from models.conversation_enums import ConversationSource
-
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', str(enforce))
-    monkeypatch.setattr(
-        cap_hold,
-        'funded_allowance',
-        Mock(return_value=SimpleNamespace(managed=False, reason='plan_allowance_exhausted')),
-    )
-    hold = AsyncMock()
-    monkeypatch.setattr(cap_hold, '_hold_capture', hold)
-    paths = [str(tmp_path / '1792152000.wav')]
-    assert await cap_hold.hold_capture_if_exhausted('synthetic', paths, ConversationSource.omi) is enforce
-    if enforce:
-        assert hold.call_args.args[2] == {
-            'timestamp': 1792152000,
-            'source': 'omi',
-            'origin': 'sync',
-            'full_capture': True,
-            'file_name': '1792152000.wav',
-            'source_frame_map': None,
-        }
-    else:
-        hold.assert_not_called()
-        cap_hold.funded_allowance.assert_not_called()
-
-
-async def test_full_capture_hold_keeps_each_raw_identity_and_normalized_clock(tmp_path, monkeypatch):
-    from models.conversation_enums import ConversationSource
-    from utils.sync.capture_clock import early_capture_clock_offsets
-
-    paths = [str(tmp_path / '788918400.wav'), str(tmp_path / '1685577600.wav')]
-    offsets = early_capture_clock_offsets(
-        [(paths[0], 788918400.0, 2.0), (paths[1], 1685577600.0, 1.0)], now=1800000000.0
-    )
-    monkeypatch.setattr(cap_hold, 'enabled', lambda *_a: True)
-    monkeypatch.setattr(
-        cap_hold,
-        'funded_allowance',
-        lambda *_a, **_k: SimpleNamespace(managed=False, reason='plan_allowance_exhausted'),
-    )
-    hold = AsyncMock()
-    monkeypatch.setattr(cap_hold, '_hold_capture', hold)
-    assert await cap_hold.hold_capture_if_exhausted(
-        'synthetic', paths, ConversationSource.omi, early_capture_offsets=offsets
-    )
-    metadata = [call.args[2] for call in hold.call_args_list]
-    assert [item['timestamp'] for item in metadata] == [788918400, 1685577600]
-    assert [item['file_name'] for item in metadata] == ['788918400.wav', '1685577600.wav']
-    assert [item['timestamp'] - item['early_capture_offset'] for item in metadata] == [1799999997, 1799999999]
-    assert [cap_hold.hold_started_at(item) for item in metadata] == [1799999997, 1799999999]
-    for path, item in zip(paths, metadata):
-        from pathlib import Path
-
-        Path(path).write_bytes(b'opaque-source-bytes')
-        assert cap_hold.capture_identity(path, item) == cap_hold.capture_identity(
-            path, {**item, 'early_capture_offset': item['early_capture_offset'] + 60}
-        )
-
-
 def test_hold_manifest_fences_concurrent_recovery_and_stale_release(monkeypatch):
     from contextlib import nullcontext
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -366,39 +304,6 @@ def test_large_hold_streams_bounded_authenticated_chunks(tmp_path, monkeypatch, 
         with output.open('rb') as recovered:
             assert recovered.read() == expected
     blob.delete.assert_not_called()
-
-
-async def test_capture_hold_coordinates_db_and_storage_leaves(monkeypatch):
-    from models.conversation_enums import ConversationSource
-
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
-    monkeypatch.setattr(
-        cap_hold, 'funded_allowance', Mock(return_value=SimpleNamespace(managed=False, reason='allowance_unavailable'))
-    )
-    monkeypatch.setattr(cap_hold, 'describe', Mock(return_value=('held', 20, {'source': 'omi'})))
-    monkeypatch.setattr(cap_hold, '_exists', Mock(return_value=False))
-    monkeypatch.setattr(cap_hold, 'upload_held_audio', Mock(return_value={'audio_path': 'synthetic'}))
-    monkeypatch.setattr(cap_hold, '_publish', Mock(return_value=True))
-    calls = []
-
-    async def leaf(pool, fn, *args, **kwargs):
-        calls.append((pool, fn))
-        return fn(*args, **kwargs)
-
-    monkeypatch.setattr(cap_hold, 'run_blocking', leaf)
-    receipts, admission = {}, {}
-    assert await cap_hold.hold_capture_if_exhausted(
-        'synthetic', ['1792152000.wav'], ConversationSource.omi, receipts=receipts, admission=admission
-    )
-    assert calls == [
-        (cap_hold.db_executor, cap_hold.funded_allowance),
-        (cap_hold.storage_executor, cap_hold.describe),
-        (cap_hold.db_executor, cap_hold._exists),
-        (cap_hold.storage_executor, cap_hold.upload_held_audio),
-        (cap_hold.db_executor, cap_hold._publish),
-    ]
-    assert admission == {'reason': 'allowance_unavailable'}
-    assert receipts['held']['reason'] == 'allowance_unavailable'
 
 
 @pytest.mark.parametrize('payload_bytes', [20, 100 * 1024, 900 * 1024])

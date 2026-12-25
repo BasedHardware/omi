@@ -6,47 +6,17 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from google.cloud import firestore
-
 from database import conversations as conversations_db
 from utils import byok
 from utils.llm import clients as llm_clients
 from utils.stt.outcomes import TranscriptionFailure, sync_failure_from_exception
-from utils.sync import minimal_redrive, legacy_segment_core as pipeline
+from utils.sync import minimal_redrive
 
 PARAKEET = ('parakeet', 'multi', 'parakeet')
 BASE = datetime(2026, 10, 16, 12, 0, tzinfo=timezone.utc)
 
 
-# --- payload parsing and kill switch -------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    'payload,expected',
-    [
-        ({'redrive_mode': 'minimal'}, 'minimal'),
-        ({'redrive_mode': 'MINIMAL'}, None),
-        ({'redrive_mode': 'full'}, None),
-        ({'redrive_mode': True}, None),
-        ({'redrive_mode': None}, None),
-        ({}, None),
-        ('minimal', None),
-        (None, None),
-    ],
-)
-def test_only_the_exact_minimal_value_selects_the_mode(payload, expected):
-    assert minimal_redrive.parse_mode(payload) == expected
-
-
-@pytest.mark.parametrize(
-    'value,expected', [(None, True), ('true', True), ('false', False), ('0', False), ('off', False)]
-)
-def test_kill_switch_defaults_on(monkeypatch, value, expected):
-    if value is None:
-        monkeypatch.delenv('SYNC_MINIMAL_REDRIVE_ENABLED', raising=False)
-    else:
-        monkeypatch.setenv('SYNC_MINIMAL_REDRIVE_ENABLED', value)
-    assert minimal_redrive.enabled() is expected
+# --- payload key ---------------------------------------------------------------------
 
 
 def test_redrive_mode_is_a_valid_optional_task_payload_key():
@@ -146,120 +116,6 @@ def test_normal_candidate_query_keeps_two_minute_window(monkeypatch):
     query.where.return_value.where.return_value.order_by.return_value.stream.return_value = []
     inspect.unwrap(conversations_db.get_closest_conversation_to_timestamps)('uid-1', 1000, 1060)
     assert query.where.call_args.kwargs['filter'].value == datetime.fromtimestamp(1000 - 120, tz=timezone.utc)
-
-
-# --- minimal finalize -----------------------------------------------------------------
-
-
-def _finalize_fixture(monkeypatch, rows, reply='{"title": "Lunch plans", "overview": "Agreed to meet at noon."}'):
-    monkeypatch.setattr(minimal_redrive.conversations_db, 'get_conversation', lambda uid, cid: rows.get(cid))
-    persist = Mock(return_value=True)
-    monkeypatch.setattr(minimal_redrive.lifecycle_service, 'persist_processed_conversation', persist)
-    llm = Mock()
-    llm.invoke = Mock(side_effect=reply) if isinstance(reply, Exception) else Mock(return_value=Mock(content=reply))
-    get_llm = Mock(return_value=llm)
-    monkeypatch.setattr(llm_clients, 'get_llm', get_llm)
-    return persist, llm, get_llm
-
-
-def _stored(conversation_id, **extra):
-    return {
-        'id': conversation_id,
-        'status': 'completed',
-        'sync_relevance': 'keep',
-        'sync_content_revision': 3,
-        'data_protection_level': 'standard',
-        'structured': {'title': 'Hello there', 'overview': '', 'title_provenance': 'server_minimum'},
-        'transcript_segments': [{'text': 'Hello there'}],
-        **extra,
-    }
-
-
-def test_new_row_gets_exactly_one_cheap_llm_call_and_lifecycle_persist(monkeypatch):
-    persist, llm, get_llm = _finalize_fixture(monkeypatch, {'new': _stored('new')})
-    response = {'new_memories': {'new'}, 'updated_memories': set(), '_merged': {'new': 'en'}}
-    minimal_redrive.finalize('uid-1', response)
-    get_llm.assert_called_once_with('sync_redrive_title', uid='uid-1')
-    llm.invoke.assert_called_once()
-    payload = persist.call_args.args[1]
-    # Title and overview only: no memories, action items, apps, folders or other effects.
-    assert payload == {
-        'id': 'new',
-        'status': 'completed',
-        'structured': {
-            'title': 'Lunch plans',
-            'overview': 'Agreed to meet at noon.',
-            'title_provenance': firestore.DELETE_FIELD,
-        },
-        'sync_content_revision': 3,
-        'data_protection_level': 'standard',  # Stored level, never re-stamped.
-    }
-    assert '_merged' not in response
-
-
-def test_updated_rows_get_zero_llm_calls_and_no_writes(monkeypatch):
-    persist, llm, _ = _finalize_fixture(monkeypatch, {'old': _stored('old')})
-    minimal_redrive.finalize('uid-1', {'new_memories': set(), 'updated_memories': {'old'}, '_merged': {'old': 'en'}})
-    llm.invoke.assert_not_called()
-    persist.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    'row',
-    [
-        _stored('new', structured={'title': 'Done', 'overview': 'Already titled.'}),
-        _stored('new', deleted=True),
-        _stored('new', discarded=True, sync_relevance='review'),
-        None,
-    ],
-)
-def test_repeat_or_unavailable_new_row_creates_no_new_work(monkeypatch, row):
-    persist, llm, _ = _finalize_fixture(monkeypatch, {'new': row})
-    minimal_redrive.finalize('uid-1', {'new_memories': {'new'}, 'updated_memories': set()})
-    llm.invoke.assert_not_called()
-    persist.assert_not_called()
-
-
-@pytest.mark.parametrize('reply', [RuntimeError('gateway down'), 'not json', '{"title": "", "overview": ""}'])
-def test_llm_failure_keeps_deterministic_minimum_with_no_write(monkeypatch, reply):
-    persist, llm, _ = _finalize_fixture(monkeypatch, {'new': _stored('new')}, reply=reply)
-    minimal_redrive.finalize('uid-1', {'new_memories': {'new'}, 'updated_memories': set()})
-    llm.invoke.assert_called_once()
-    persist.assert_not_called()
-
-
-def test_fenced_new_row_is_not_titled(monkeypatch):
-    persist, llm, _ = _finalize_fixture(monkeypatch, {'new': _stored('new')})
-    minimal_redrive.finalize(
-        'uid-1', {'new_memories': {'new'}, 'updated_memories': set(), '_fenced_conversation_ids': {'new'}}
-    )
-    llm.invoke.assert_not_called()
-
-
-def test_finalize_never_enters_full_post_processing(monkeypatch):
-    reprocess = Mock(side_effect=AssertionError('full post-processing'))
-    monkeypatch.setattr(pipeline, '_reprocess_conversation_after_update', reprocess)
-    monkeypatch.setattr(pipeline, 'process_conversation', reprocess)
-    _finalize_fixture(monkeypatch, {'new': _stored('new')})
-    minimal_redrive.finalize('uid-1', {'new_memories': {'new'}, 'updated_memories': {'old'}, '_merged': {}})
-    reprocess.assert_not_called()
-
-
-# --- coordinator wiring ----------------------------------------------------------------
-
-
-@pytest.fixture(scope='module')
-def coordinator():
-    from pathlib import Path
-
-    from testing.import_isolation import load_module_fresh, stub_modules
-    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
-
-    with stub_modules(_build_pipeline_fakes()):
-        yield load_module_fresh(
-            'utils.sync.legacy_segment_core',
-            str(Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'),
-        )
 
 
 def test_explicit_or_lineage_bound_targets_are_never_replaced(monkeypatch):

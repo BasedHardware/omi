@@ -60,10 +60,6 @@ def finalization_notes_operation(job_id: str, protocol: int | None, created_at: 
         _job_created_at.reset(clock)
 
 
-def notes_prompt_time() -> datetime | None:
-    return _job_created_at.get()
-
-
 @contextmanager
 def notes_input_revision(revision: int | None):
     token = _input_revision.set(revision)

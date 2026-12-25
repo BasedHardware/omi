@@ -28,10 +28,8 @@ from utils.sync.assignment_errors import (
     bounded_sync_assignment_subtype,
 )
 from utils.sync.failure_reason import (
-    job_failure_reason,
     outcome_label,
     persistence_failure_fingerprint,
-    stamped_failure_kwargs,
     sync_failure_error_code,
     sync_failure_reason,
 )
@@ -81,11 +79,7 @@ def test_rate_limit_and_contention_get_their_own_job_error_codes():
     assert sync_failure_error_code(SyncFailureReason.FINALIZE_ERROR, 'finalize') == 'sync_finalize_failed'
 
 
-def test_job_is_internal_only_when_no_segment_failed_at_the_vendor():
-    internal = ['sync_storage_rate_limited', 'sync_persistence_failed']
-    assert job_failure_reason(internal, 'finalize', 'TooManyRequests') is SyncFailureReason.STORAGE_RATE_LIMITED
-    assert job_failure_reason([*internal, 'stt_timeout'], 'finalize', 'TooManyRequests') is SyncFailureReason.NONE
-    assert job_failure_reason([], 'none', 'none') is SyncFailureReason.NONE
+def test_only_an_internal_reason_changes_the_outcome_label():
     assert outcome_label('upstream_error', SyncFailureReason.FIRESTORE_CONTENTION) == 'internal_error'
     assert outcome_label('upstream_error', SyncFailureReason.NONE) == 'upstream_error'
 
@@ -207,19 +201,6 @@ def test_record_projection_conflicts_name_their_reason(row, reason):
     with pytest.raises(SyncAssignmentConflict) as exc_info:
         replace_record(row, {'transcript_segments': []}, {'start': 0.0, 'end': 1.0})
     assert exc_info.value.subtype == reason
-
-
-def test_task_mode_reraise_carries_the_internal_cause_to_the_final_attempt():
-    error = FirestoreContentionExhausted('busy')
-    setattr(error, 'sync_failure_reason', SyncFailureReason.FIRESTORE_CONTENTION)
-    setattr(error, 'sync_failure_phase', 'persistence')
-    assert stamped_failure_kwargs(error) == {
-        'failure_phase': 'persistence',
-        'failure_class': 'FirestoreContentionExhausted',
-        'failure_reason': SyncFailureReason.FIRESTORE_CONTENTION,
-    }
-    unstamped = stamped_failure_kwargs(RuntimeError('provider'))
-    assert unstamped['failure_reason'] is SyncFailureReason.NONE and unstamped['failure_phase'] is None
 
 
 @pytest.mark.parametrize('phase', ['postprocess', 'usage'])

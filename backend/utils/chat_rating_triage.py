@@ -28,7 +28,6 @@ RATING_REASON_CODES = frozenset(
     }
 )
 
-RATING_REASON_PATTERN = r'^(' + '|'.join(sorted(RATING_REASON_CODES)) + r')$'
 
 _NOTIFICATION_KEY_RE = re.compile(r'^notification:(?:(?P<kind>[A-Za-z0-9_]+):)?(?P<id>[0-9a-fA-F-]{8,})$')
 

@@ -29,8 +29,7 @@ unchanged — clients already receive the correct remediation hint; only the
 severity classification is fixed.
 
 These tests drive the REAL ``_verify_ws_auth`` boundary and the REAL FastAPI
-dependencies (``get_current_user_uid_ws_listen`` / ``get_current_user_uid_ws``)
-through the sanctioned ``stub_modules`` isolation pattern used by
+dependency ``get_current_user_uid_ws_listen`` through the sanctioned ``stub_modules`` isolation pattern used by
 ``test_ws_auth_handshake.py``, asserting on captured log records and the wire
 close codes the client receives.
 """
@@ -84,7 +83,6 @@ class CertificateFetchError(Exception):
 # resolve them at call time (after the fixture has run).
 _verify_ws_auth = None
 get_current_user_uid_ws_listen = None
-get_current_user_uid_ws = None
 ENDPOINTS_LOGGER = "utils.other.endpoints"
 
 
@@ -111,7 +109,6 @@ def _build_fakes():
 
     database_redis_stub = types.ModuleType("database.redis_db")
     database_redis_stub.check_rate_limit = MagicMock(return_value=True)
-    database_redis_stub.try_acquire_listen_lock = MagicMock(return_value=True)
     database_redis_stub.try_acquire_user_platform_write_lock = MagicMock(return_value=True)
 
     directory_pkg = types.ModuleType("database.directory")
@@ -154,7 +151,6 @@ def _ws_auth_rejection_logging_isolation():
         mod = sys.modules[__name__]
         mod._verify_ws_auth = endpoints._verify_ws_auth
         mod.get_current_user_uid_ws_listen = endpoints.get_current_user_uid_ws_listen
-        mod.get_current_user_uid_ws = endpoints.get_current_user_uid_ws
         yield
 
 
@@ -368,49 +364,6 @@ class TestSeverityThroughListenDep(_SeverityAssertions):
         self.assertEqual(ctx.exception.code, 1008)
         errors = [r for r in captured.records if r.levelname == "ERROR"]
         self.assertTrue(errors, "unexpected errors must keep logging at ERROR")
-
-
-class TestSeverityThroughRateLimitedDep(_SeverityAssertions):
-    """The rate-limited WS dependency funnels through the same boundary."""
-
-    def setUp(self):
-        self.app = FastAPI()
-
-        @self.app.websocket("/ws-ratelimited")
-        async def ws_ratelimited(websocket: WebSocket, uid: str = Depends(get_current_user_uid_ws)):
-            await websocket.accept()
-            await websocket.send_json({"uid": uid})
-            await websocket.close()
-
-        self.client = TestClient(self.app)
-
-    def test_expired_token_close_4001_and_warning(self):
-        with patch.object(
-            sys.modules["utils.other.endpoints"], "verify_token", side_effect=InvalidIdTokenError(EXPIRED_MESSAGE)
-        ):
-            with self.assertLogs(ENDPOINTS_LOGGER, level="WARNING") as captured:
-                with self.assertRaises(WebSocketDisconnect) as ctx:
-                    with self.client.websocket_connect(
-                        "/ws-ratelimited", headers={"Authorization": "Bearer expired_token"}
-                    ):
-                        self.fail("Expected WebSocket to be closed by server")
-        self.assertEqual(ctx.exception.code, 4001)
-        self._assert_client_rejection_warns(captured, expected_code=4001)
-
-    def test_certificate_fetch_failure_stays_error(self):
-        with patch.object(
-            sys.modules["utils.other.endpoints"],
-            "verify_token",
-            side_effect=CertificateFetchError("Could not fetch certificates", RuntimeError("network unavailable")),
-        ):
-            with self.assertLogs(ENDPOINTS_LOGGER, level="WARNING") as captured:
-                with self.assertRaises(WebSocketDisconnect) as ctx:
-                    with self.client.websocket_connect(
-                        "/ws-ratelimited", headers={"Authorization": "Bearer cert_fetch_token"}
-                    ):
-                        self.fail("Expected WebSocket to be closed by server")
-        self.assertEqual(ctx.exception.code, 4001)
-        self._assert_server_fault_errors(captured, expected_code=4001)
 
 
 class TestErrorFeedPollutionContract(_SeverityAssertions):

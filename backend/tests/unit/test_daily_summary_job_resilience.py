@@ -133,7 +133,6 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
     notification_db = _module(
         'database.notifications',
         get_users_for_daily_summary_indexed=no_db_work,
-        get_users_token_in_timezones=no_db_work,
     )
 
     # The paged engine reads through the same per-test selector: uid order from the frontier.
@@ -189,7 +188,6 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         ),
         'utils.notifications': _module(
             'utils.notifications',
-            send_bulk_notification=no_async_work,
             send_notification_result=lambda *_a, **_k: 1,
         ),
         'utils.observability.fallback': _module('utils.observability.fallback', record_fallback=fallbacks),
@@ -734,7 +732,6 @@ def _loaded_send_path(
         'database.notifications': _module(
             'database.notifications',
             get_users_for_daily_summary_indexed=lambda *_a, **_k: [],
-            get_users_token_in_timezones=lambda *_a, **_k: [],
         ),
         'database.redis_db': _module(
             'database.redis_db',
@@ -757,7 +754,6 @@ def _loaded_send_path(
         ),
         'utils.notifications': _module(
             'utils.notifications',
-            send_bulk_notification=no_async_work,
             send_notification_result=lambda *args, **kwargs: sends.append((args, kwargs)) or 1,
         ),
         'utils.observability.fallback': _module('utils.observability.fallback', record_fallback=RecordedFallbacks()),

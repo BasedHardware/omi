@@ -47,9 +47,6 @@ def _require_rapid_api_credentials() -> None:
         raise SocialCredentialsError('RAPID_API_KEY/RAPID_API_HOST not configured')
 
 
-defaultTimeoutSec = 15
-
-
 class TwitterTweet(BaseModel):
     text: str
     created_at: str

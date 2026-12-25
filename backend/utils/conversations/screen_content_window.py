@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 CONTENT_WINDOW_POLICY = 'meeting-content-v1'
 LEGACY_CONTENT_WINDOW_TOLERANCE_SECONDS = 30
@@ -20,6 +20,16 @@ def ensure_aware(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value
+
+
+def aware_or_none(value: Any) -> Optional[datetime]:
+    """Attach UTC to a naive datetime and keep any other zone; None for anything else."""
+    return ensure_aware(value) if isinstance(value, datetime) else None
+
+
+def as_utc(value: Any) -> Optional[datetime]:
+    """Convert a datetime to UTC, reading a naive one as UTC; None for anything else."""
+    return ensure_aware(value).astimezone(timezone.utc) if isinstance(value, datetime) else None
 
 
 def selection_fingerprint(lower: datetime, upper: datetime) -> str:

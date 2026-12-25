@@ -13,7 +13,6 @@ from database import api_key_cache
 from database.api_key_metadata import (
     DEV_API_KEY_AUTH_CONTEXT_VERSION,
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
-    ApiKeyCacheReadMode,
     ApiKeyCacheReadResult,
 )
 
@@ -258,12 +257,6 @@ def is_username_taken(username: str) -> bool:
     return True
 
 
-def get_uid_by_username(username: str) -> Optional[str]:
-    """Get the UID that owns this username"""
-    uid = r.get(f'username:{username}:uid')
-    return uid.decode() if uid else None
-
-
 # username:{name}:uid is a 24h latch in front of the persona docs that own each name: it
 # serializes two accounts claiming one name, and a missing key never means "free".
 USERNAME_LATCH_TTL_SECONDS = 24 * 60 * 60
@@ -326,34 +319,6 @@ def get_app_money_made_amount_cache(app_id: str) -> Optional[float]:
     if isinstance(loaded, (int, float)):
         return float(loaded)
     return None
-
-
-def set_app_usage_history_cache(app_id: str, usage: List[Dict[str, Any]]) -> None:
-    _cache_set_fail_open(f'apps:{app_id}:usage', json.dumps(usage, default=str), 60 * 10)  # 10 minutes
-
-
-def get_app_usage_history_cache(app_id: str) -> List[Dict[str, Any]]:
-    raw = r.get(f'apps:{app_id}:usage')
-    if raw is None:
-        return []
-    loaded: object = json.loads(raw)
-    if not loaded:
-        return []
-    return cast(List[Dict[str, Any]], loaded)
-
-
-def get_app_money_made_cache(app_id: str) -> Dict[str, Any]:
-    raw = r.get(f'apps:{app_id}:money')
-    if raw is None:
-        return {}
-    loaded: object = json.loads(raw)
-    if not loaded:
-        return {}
-    return cast(Dict[str, Any], loaded)
-
-
-def set_app_money_made_cache(app_id: str, money: Dict[str, Any]) -> None:
-    _cache_set_fail_open(f'apps:{app_id}:money', json.dumps(money, default=str), 60 * 10)  # 10 minutes
 
 
 # Two reviewers of the same app race on this one key: a plain GET-modify-SET lets
@@ -521,10 +486,6 @@ def disable_app(uid: str, app_id: str) -> bool:
     return bool(r.srem(f'users:{uid}:enabled_plugins', app_id))
 
 
-def is_app_enabled(uid: str, app_id: str) -> bool:
-    return r.sismember(f'users:{uid}:enabled_plugins', app_id)
-
-
 def get_enabled_apps(uid: str) -> List[str]:
     val = r.smembers(f'users:{uid}:enabled_plugins')
     if not val:
@@ -556,10 +517,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
         loaded = _deserialize_cache_value(review)
         result[app_id] = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
     return result
-
-
-def set_app_installs_count(app_id: str, count: int) -> None:
-    r.set(f'plugins:{app_id}:installs', count)
 
 
 def increase_app_installs_count(app_id: str) -> None:
@@ -974,11 +931,6 @@ def get_user_data_protection_level(uid: str) -> Optional[str]:
 # ******************************************************
 
 
-@try_catch_decorator
-def cache_mcp_api_key(hashed_key: str, user_id: str, ttl: int = 3600) -> None:
-    api_key_cache.fill_if_active(r, "mcp", hashed_key, [(f'mcp_api_key:{hashed_key}', user_id)], ttl)
-
-
 def claim_mcp_key_first_use(key_id: str, ttl: int = 7 * 24 * 60 * 60) -> bool:
     """True for the first caller to report this MCP key's first use (telemetry only).
 
@@ -1028,22 +980,9 @@ def cache_mcp_api_key_auth_context(
     )
 
 
-@try_catch_decorator
-def get_cached_mcp_api_key_user_id(hashed_key: str) -> Optional[str]:
-    """Retrieves the user_id for a given hashed MCP API key from cache."""
-    auth_context = get_cached_mcp_api_key_auth_context(hashed_key)
-    return auth_context.get("user_id") if auth_context else None
-
-
 def read_cached_mcp_api_key_auth_context(hashed_key: str) -> ApiKeyCacheReadResult:
     """Read auth context while distinguishing cache absence from failure."""
     return api_key_cache.read_context(r, "mcp", hashed_key)
-
-
-def get_cached_mcp_api_key_auth_context(hashed_key: str) -> Optional[Dict[str, Any]]:
-    """Compatibility adapter returning data only for a successful cache hit."""
-    result = read_cached_mcp_api_key_auth_context(hashed_key)
-    return result.data if result.mode == ApiKeyCacheReadMode.HIT else None
 
 
 def delete_cached_mcp_api_key_strict(hashed_key: str) -> bool:
@@ -1086,12 +1025,6 @@ def read_cached_dev_api_key_data(hashed_key: str) -> ApiKeyCacheReadResult:
     return api_key_cache.read_context(r, "dev", hashed_key)
 
 
-def get_cached_dev_api_key_data(hashed_key: str) -> Optional[Dict[str, Any]]:
-    """Compatibility adapter returning data only for a successful cache hit."""
-    result = read_cached_dev_api_key_data(hashed_key)
-    return result.data if result.mode == ApiKeyCacheReadMode.HIT else None
-
-
 def delete_cached_dev_api_key_strict(hashed_key: str) -> bool:
     """Confirm the revocation fence, then purge the Developer positive cache."""
     api_key_cache.mark_revoked(r, "dev", hashed_key)
@@ -1102,25 +1035,6 @@ def delete_cached_dev_api_key_strict(hashed_key: str) -> bool:
 # ******************************************************
 # **************** DATA MIGRATION STATUS ***************
 # ******************************************************
-
-
-def set_migration_status(
-    uid: str,
-    status: str,
-    processed: Optional[int] = None,
-    total: Optional[int] = None,
-    error: Optional[str] = None,
-) -> None:
-    key = f"migration_status:{uid}"
-    data: Dict[str, Any] = {"status": status}
-    if processed is not None:
-        data["processed"] = processed
-    if total is not None:
-        data["total"] = total
-    if error is not None:
-        data["error"] = error
-
-    r.set(key, json.dumps(data), ex=3600)  # Expire after 1 hour
 
 
 # ******************************************************
@@ -1509,12 +1423,6 @@ def check_tts_rate_limit_for_user(
     )
 
 
-def try_acquire_listen_lock(uid: str, ttl: int = 7) -> bool:
-    """Atomically try to acquire listen rate limit lock. Returns True if acquired (not rate limited), False if already rate limited."""
-    result = r.set(f'users:{uid}:listen_rate_limit', '1', ex=ttl, nx=True)
-    return result is not None
-
-
 def try_acquire_client_device_write_lock(uid: str, client_device_id: str, ttl: int = 600) -> bool:
     """Throttle client_devices registry upserts to once per (uid, device) every `ttl` seconds."""
     try:
@@ -1724,12 +1632,6 @@ def finish_ai_profile_auto_retry(uid: str, token: str, *, clear: bool) -> None:
 
 def release_ai_profile_refresh_lock(uid: str) -> None:
     r.delete(f'users:{uid}:ai_profile_refresh_lock')
-
-
-def try_acquire_daily_wear_lock(uid: str, date: str, ttl: int = 60 * 60 * 24) -> bool:
-    """At most one wear FCM per uid per UTC day. True iff this caller may send."""
-    result = r.set(f'users:{uid}:daily_wear_lock:{date}', '1', ex=ttl, nx=True)
-    return result is not None
 
 
 def try_mark_capture_day(uid: str, day: str, ttl: int = 8 * 24 * 60 * 60) -> bool:

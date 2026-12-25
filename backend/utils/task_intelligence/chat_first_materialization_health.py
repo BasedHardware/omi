@@ -66,10 +66,7 @@ def _documents(
     ``min_created_at``, when given, adds one ``created_at >=`` inequality
     filter. A lone filter on a single field needs no explicit index -- it is
     served by Firestore's automatic per-field index -- so this stays index-free
-    exactly like ``llm_usage.get_global_top_features``'s
-    ``collection_group("llm_usage").where("date", ">=", cutoff_id)``, the
-    existing precedent for a single-field range filter on a collection-group
-    query in this codebase. A *composite* (multi-field or field+order) shape
+    even on a collection group. A *composite* (multi-field or field+order) shape
     would need a registered index (see database/firestore_index_registry.py);
     this query never grows past one filter, so it never needs one.
 

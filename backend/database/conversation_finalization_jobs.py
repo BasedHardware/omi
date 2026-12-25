@@ -61,7 +61,6 @@ from database.firestore_index_registry import (
     FINALIZATION_BYOK_RECLAIM_QUERY,
     FINALIZATION_BYOK_ABANDONMENT_QUERY,
     FINALIZATION_STALE_IN_PROGRESS_QUERY,
-    MEETING_RECEIPTS_DUE_QUERY,
 )
 from database.people_stats_cache import invalidate_people_stats_cache
 from models.client_processing import PROJECTION_FAMILY_FIELDS
@@ -2524,164 +2523,6 @@ def record_meeting_receipt(
     return result
 
 
-def mark_meeting_receipt_intent_persisted(job_id: str, intent_id: str, *, firestore_client: Any = None) -> bool:
-    client = _client(firestore_client)
-    job_ref = _job_ref(client, job_id)
-    transaction = client.transaction()
-
-    @firestore.transactional
-    def apply(write_transaction: Any) -> bool:
-        snapshot = job_ref.get(transaction=write_transaction)
-        if not getattr(snapshot, 'exists', False):
-            return False
-        job = snapshot.to_dict() or {}
-        existing = job.get('meeting_receipt_intent_id')
-        if isinstance(existing, str):
-            return existing == intent_id
-        now = _now()
-        write_transaction.update(
-            job_ref,
-            {
-                'meeting_receipt_intent_id': intent_id,
-                'meeting_receipt_intent_persisted_at': now,
-                'meeting_receipt_updated_at': now,
-            },
-        )
-        return True
-
-    return apply(transaction)
-
-
-def mark_meeting_receipt_materialized(
-    uid: str,
-    conversation_id: str,
-    intent_id: str,
-    *,
-    materialized_at: datetime,
-    firestore_client: Any = None,
-) -> bool:
-    client = _client(firestore_client)
-    conversation_ref = _conversation_ref(client, uid, conversation_id)
-    transaction = client.transaction()
-
-    @firestore.transactional
-    def apply(write_transaction: Any) -> bool:
-        conversation_snapshot = conversation_ref.get(transaction=write_transaction)
-        if not getattr(conversation_snapshot, 'exists', False):
-            return False
-        job_id = (conversation_snapshot.to_dict() or {}).get('finalization_job_id')
-        if not isinstance(job_id, str) or not job_id:
-            return False
-        job_ref = _job_ref(client, job_id)
-        job_snapshot = job_ref.get(transaction=write_transaction)
-        if not getattr(job_snapshot, 'exists', False):
-            return False
-        job = job_snapshot.to_dict() or {}
-        if job.get('meeting_receipt_intent_id') != intent_id:
-            return False
-        if job.get('meeting_receipt_materialized_at') is None:
-            write_transaction.update(
-                job_ref,
-                {
-                    'meeting_receipt_materialized_at': materialized_at,
-                    'meeting_receipt_updated_at': materialized_at,
-                },
-            )
-        return True
-
-    return apply(transaction)
-
-
-def get_meeting_receipt_reconcile_candidates(
-    *, limit: int = 100, now: datetime | None = None, firestore_client: Any = None
-) -> list[dict[str, Any]]:
-    """Return eligible receipts old enough to repair and still missing an intent id."""
-    client = _client(firestore_client)
-    cutoff = now or _now()
-    query = MEETING_RECEIPTS_DUE_QUERY.build(
-        client.collection(FINALIZATION_JOBS_COLLECTION),
-        {
-            'meeting_treatment_eligible': True,
-            'meeting_receipt_intent_id': None,
-            'meeting_receipt_reconcile_after_at': cutoff,
-        },
-        field_filter_factory=FieldFilter,
-    )
-    query = query.limit(max(1, min(limit, 100)))
-    candidates: list[dict[str, Any]] = []
-    for snapshot in query.stream():
-        job = snapshot.to_dict() or {}
-        candidates.append(job | {'job_id': snapshot.id})
-    return candidates
-
-
-def get_meeting_receipt_backfill_candidates(
-    *,
-    limit: int = 100,
-    max_scan: int = 2000,
-    resume_after_path: str | None = None,
-    firestore_client: Any = None,
-) -> dict[str, Any]:
-    """Scan completed conversations fairly for legacy desktop meetings without receipts."""
-    client = _client(firestore_client)
-    page_size = max(1, min(limit, 100))
-    collected: list[dict[str, Any]] = []
-    scanned = 0
-    last_path: str | None = None
-    exhausted = False
-    cursor_snapshot: Any = None
-    if resume_after_path:
-        fetched = client.document(resume_after_path).get()
-        if getattr(fetched, 'exists', False):
-            cursor_snapshot = fetched
-
-    while len(collected) < limit and scanned < max_scan:
-        query = client.collection_group(CONVERSATIONS_COLLECTION).where(
-            filter=firestore.FieldFilter('status', '==', 'completed')
-        )
-        query = query.limit(page_size)
-        if cursor_snapshot is not None:
-            query = query.start_after(cursor_snapshot)
-        page = list(query.stream())
-        if not page:
-            exhausted = True
-            break
-        for snapshot in page:
-            scanned += 1
-            if scanned > max_scan:
-                break
-            last_path = snapshot.reference.path
-            uid = uid_from_conversation_path(snapshot.reference.path)
-            if uid is None:
-                continue
-            data = snapshot.to_dict() or {}
-            external_data = data.get('external_data') or {}
-            source = data.get('source')
-            source = getattr(source, 'value', source)
-            if (
-                source != 'desktop'
-                or not isinstance(external_data, Mapping)
-                or external_data.get('conversation_role') != 'meeting'
-                or data.get('meeting_treatment_reason')
-            ):
-                continue
-            collected.append({'uid': uid, 'conversation_id': snapshot.id, 'conversation': data | {'id': snapshot.id}})
-            if len(collected) >= limit:
-                break
-        if scanned > max_scan:
-            break
-        if len(page) < page_size:
-            exhausted = True
-            break
-        cursor_snapshot = page[-1]
-
-    return {
-        'candidates': collected,
-        'resume_after_path': None if exhausted else last_path,
-        'exhausted': exhausted,
-    }
-
-
 def _claim_finalization_replay_txn(
     transaction: Any,
     job_ref: Any,
@@ -3223,7 +3064,6 @@ def get_stale_processing_orphan_candidates(
 
 STALE_PROCESSING_SWEEP_STATE_COLLECTION = 'conversation_recovery_state'
 STALE_PROCESSING_SWEEP_STATE_DOC = 'stale_processing_sweep'
-MEETING_RECEIPT_SWEEP_STATE_DOC = 'meeting_receipt_backfill_sweep'
 BYOK_ABANDONMENT_SWEEP_STATE_DOC = 'byok_abandonment_sweep'
 IN_PROGRESS_CONTENT_SWEEP_STATE_DOC = 'in_progress_content_sweep'
 IN_PROGRESS_QUIET_SWEEP_STATE_DOC = 'in_progress_quiet_sweep'
@@ -3485,6 +3325,21 @@ def _advance_stale_processing_sweep_cursor_txn(
     return True
 
 
+def _advance_sweep_cursor(
+    state_doc: str, expected_generation: int, new_resume_after_path: str | None, firestore_client: Any
+) -> bool:
+    client = _client(firestore_client)
+    transaction = client.transaction()
+    transactional = firestore.transactional(_advance_stale_processing_sweep_cursor_txn)
+    return transactional(
+        transaction,
+        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(state_doc),
+        expected_generation,
+        new_resume_after_path,
+        _now(),
+    )
+
+
 def advance_stale_processing_sweep_cursor(
     expected_generation: int, new_resume_after_path: str | None, *, firestore_client: Any = None
 ) -> bool:
@@ -3496,45 +3351,8 @@ def advance_stale_processing_sweep_cursor(
     — but the cursor does not advance from this pod's perspective, so the next sweep
     safely re-scans the same window.
     """
-    client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_advance_stale_processing_sweep_cursor_txn)
-    return transactional(
-        transaction,
-        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(STALE_PROCESSING_SWEEP_STATE_DOC),
-        expected_generation,
-        new_resume_after_path,
-        _now(),
-    )
-
-
-def get_meeting_receipt_backfill_cursor(*, firestore_client: Any = None) -> dict[str, Any]:
-    client = _client(firestore_client)
-    snapshot = (
-        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(MEETING_RECEIPT_SWEEP_STATE_DOC).get()
-    )
-    if not getattr(snapshot, 'exists', False):
-        return {'resume_after_path': None, 'generation': 0}
-    data = snapshot.to_dict() or {}
-    path = data.get('resume_after_path')
-    return {
-        'resume_after_path': path if isinstance(path, str) else None,
-        'generation': int(data.get('generation', 0)),
-    }
-
-
-def advance_meeting_receipt_backfill_cursor(
-    expected_generation: int, new_resume_after_path: str | None, *, firestore_client: Any = None
-) -> bool:
-    client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_advance_stale_processing_sweep_cursor_txn)
-    return transactional(
-        transaction,
-        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(MEETING_RECEIPT_SWEEP_STATE_DOC),
-        expected_generation,
-        new_resume_after_path,
-        _now(),
+    return _advance_sweep_cursor(
+        STALE_PROCESSING_SWEEP_STATE_DOC, expected_generation, new_resume_after_path, firestore_client
     )
 
 
@@ -3935,15 +3753,8 @@ def advance_byok_abandonment_sweep_cursor(
     expected_generation: int, new_resume_after_path: str | None, *, firestore_client: Any = None
 ) -> bool:
     """Atomically advance the BYOK sweep cursor; ``None`` rotates the next sweep to the top."""
-    client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_advance_stale_processing_sweep_cursor_txn)
-    return transactional(
-        transaction,
-        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(BYOK_ABANDONMENT_SWEEP_STATE_DOC),
-        expected_generation,
-        new_resume_after_path,
-        _now(),
+    return _advance_sweep_cursor(
+        BYOK_ABANDONMENT_SWEEP_STATE_DOC, expected_generation, new_resume_after_path, firestore_client
     )
 
 

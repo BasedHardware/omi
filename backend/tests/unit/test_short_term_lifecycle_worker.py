@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
 from jobs.short_term_lifecycle_worker import (
-    InMemoryShortTermLifecycleTransitionStore,
+    ShortTermLifecyclePersistResult,
+    ShortTermLifecycleTransitionRecord,
     process_short_term_lifecycle_items,
 )
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState, SourceStateReason
@@ -9,6 +10,36 @@ from models.product_memory import MemoryItemStatus, MemoryTier, ProcessingState,
 from utils.memory.short_term_lifecycle import DEFAULT_SHORT_TERM_TTL_DAYS, ShortTermDisposition
 
 NOW = datetime(2026, 6, 19, 12, 0, tzinfo=timezone.utc)
+
+
+class InMemoryShortTermLifecycleTransitionStore:
+    """Fake store that rejects same-key, different-payload writes."""
+
+    def __init__(self) -> None:
+        self._records_by_key: dict[str, ShortTermLifecycleTransitionRecord] = {}
+
+    def persist_short_term_lifecycle_transition(
+        self, record: ShortTermLifecycleTransitionRecord
+    ) -> ShortTermLifecyclePersistResult:
+        existing = self._records_by_key.get(record.idempotency_key)
+        if existing is not None:
+            if existing.fingerprint != record.fingerprint:
+                raise ValueError(f'short-term lifecycle idempotency key collision for {record.idempotency_key}')
+            return ShortTermLifecyclePersistResult(record=existing, created=False)
+        self._records_by_key[record.idempotency_key] = record
+        return ShortTermLifecyclePersistResult(record=record, created=True)
+
+    def count(self) -> int:
+        return len(self._records_by_key)
+
+    def records(self) -> list[ShortTermLifecycleTransitionRecord]:
+        return list(self._records_by_key.values())
+
+    def record_for_memory_id(self, memory_item_id: str) -> ShortTermLifecycleTransitionRecord:
+        matches = [record for record in self._records_by_key.values() if record.memory_item_id == memory_item_id]
+        if len(matches) != 1:
+            raise KeyError(memory_item_id)
+        return matches[0]
 
 
 def _evidence(evidence_id='ev1', source_id='conv1', source_state=SourceState.active):

@@ -81,8 +81,6 @@ def test_success_posts_to_the_gateway_lane_and_returns_typed_answers(gateway):
 
     assert answers is not None
     assert answers.noul('worth_keeping') == pytest.approx(0.12)
-    assert answers.choice_probability('owner', 'user') == pytest.approx(0.93)
-    assert answers.choice_probability('owner', 'general_knowledge') == 0.0
     assert answers.served_model == 'typesafe/jev-1.13-20260917'
     (request,) = requests
     assert str(request.url) == 'http://gateway.test/v1/systemone'

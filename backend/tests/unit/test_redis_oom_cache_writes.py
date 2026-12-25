@@ -21,8 +21,6 @@ CACHE_WRITES = [
     (redis_db.set_app_cache_by_id, ('app', {'id': 'app'})),
     (redis_db.set_app_usage_count_cache, ('app', 5)),
     (redis_db.set_app_money_made_amount_cache, ('app', 1.5)),
-    (redis_db.set_app_usage_history_cache, ('app', [{'count': 5}])),
-    (redis_db.set_app_money_made_cache, ('app', {'amount': 1.5})),
     (redis_db.cache_signed_url, ('blob', 'https://example.test/signed')),
     (redis_db.set_user_data_protection_level, ('uid', 'standard')),
     (redis_db.set_speech_profile_duration, ('uid', 12.5)),

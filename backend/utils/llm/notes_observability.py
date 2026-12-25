@@ -50,11 +50,6 @@ class NotesRun:
         self.model_errors = 0
         self.vacuity = False
 
-    def configure_episode(self, settings):
-        self.effort, self.claims_enabled = settings.effort, settings.claims
-        self.requested_effort = settings.effort
-        self.thinking_max_input_bytes = settings.thinking_max_input_bytes
-
     def remaining(self, budget: float) -> float:
         return max(0.0, budget - (monotonic() - self.started))
 
@@ -87,15 +82,6 @@ class NotesRun:
         else:
             self.usage['reasoning_tokens'] += reasoning
         return response
-
-    def instrument(self, model):
-        run = self
-
-        class ObservedModel:
-            def invoke(self, messages):
-                return run.invoke(model, messages)
-
-        return ObservedModel()
 
     def emit(self):
         logger.info(

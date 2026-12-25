@@ -5,7 +5,6 @@ from utils.translation_core.quality import output_rejection_reason
 from utils.translation_language import expected_foreign_language
 
 from utils.translation import (
-    detect_language,
     detect_language_with_confidence,
     CONFIDENCE_TARGET_SKIP,
     CONFIDENCE_FOREIGN_TRANSLATE,
@@ -39,45 +38,6 @@ class TranscriptSegmentLanguageCache:
 
     def __init__(self):
         self.cache: Dict[str, Optional[bool]] = {}
-
-    def is_in_target_language(self, segment_id: str, text: str, target_language: str) -> bool:
-        was_in_target_language = self.cache.get(segment_id, None)
-        if was_in_target_language is False:
-            return False
-
-        if not text:
-            return True
-
-        # Use free local langdetect only (no paid API calls)
-        # target_language should already be base-normalized (e.g. "en" not "en-US")
-        detected_lang = detect_language(text, remove_non_lexical=True, hint_language=target_language)
-        if detected_lang and detected_lang != target_language:
-            self.cache[segment_id] = False
-            return False
-
-        if detected_lang and detected_lang == target_language:
-            self.cache[segment_id] = True
-            return True
-
-        # Detection inconclusive (None) — don't assume target language, let translate API decide
-        # Don't cache unknown state; segment will be sent to translate API which detects for free
-        return False
-
-    def update_from_translate_response(self, segment_id: str, detected_lang: str, target_language: str):
-        """Update cache using detected_language_code from translate API response (free).
-        target_language should be base-normalized (e.g. "en" not "en-US").
-        """
-        # Normalize detected_lang to base tag for comparison
-        detected_base = _normalize_base_language(detected_lang)
-        target_base = _normalize_base_language(target_language)
-        if detected_base and target_base and detected_base == target_base:
-            self.cache[segment_id] = True
-        elif detected_base:
-            self.cache[segment_id] = False
-
-    def delete_cache(self, segment_id: str) -> None:
-        if segment_id in self.cache:
-            del self.cache[segment_id]
 
 
 class ConversationLanguageState:
@@ -186,7 +146,3 @@ class ConversationLanguageState:
             self.last_probe_time = now
             return True
         return False
-
-    def is_speaker_foreign(self, speaker_id: int) -> bool:
-        """Check if a specific speaker was last detected as foreign."""
-        return self.speaker_state.get(speaker_id, False)

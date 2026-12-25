@@ -37,7 +37,7 @@ def _is_finite_seconds(value: object) -> TypeGuard[int | float]:
     return math.isfinite(value)
 
 
-def _valid_capture_root(root: object) -> bool:
+def valid_capture_root(root: object) -> bool:
     if not isinstance(root, str):
         return False
     try:
@@ -51,7 +51,7 @@ def _validate_claim(claim: Mapping) -> bool:
     raw: Any = claim
     if not isinstance(raw, Mapping):
         return False
-    if not _valid_capture_root(raw.get('capture_root')):
+    if not valid_capture_root(raw.get('capture_root')):
         return False
     epoch: Any = raw.get('clock_epoch')
     start: Any = raw.get('source_frame_start')
@@ -76,7 +76,7 @@ def _validated_history_entry(entry: object) -> Mapping | None:
     raw: Any = entry
     if not isinstance(raw, Mapping):
         return None
-    if not _valid_capture_root(raw.get('capture_root')):
+    if not valid_capture_root(raw.get('capture_root')):
         return None
     epoch: Any = raw.get('clock_epoch')
     start: Any = raw.get('source_frame_start')

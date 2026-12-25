@@ -22,7 +22,6 @@ PRIVATE_CLOUD_PENDING_MAX_CONVERSATIONS = PRIVATE_CLOUD_QUEUE_MAX_SIZE
 # pusher->listen acknowledgment opcode with a fixed version. No new
 # listen->pusher opcode exists during negotiation because an old pusher
 # rejects unknown opcodes outright.
-AUDIO_TIMELINE_QUERY_PARAM = 'audio_timeline'
 AUDIO_TIMELINE_PROTOCOL = 2
 PUSHER_AUDIO_TIMELINE_ACK_OPCODE = 202
 PUSHER_AUDIO_CUSTODY_ACK_OPCODE = 203

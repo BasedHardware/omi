@@ -1078,7 +1078,6 @@ def test_closeout_writes_the_durable_aggregate_with_the_outcome(monkeypatch):
 
     assert result == ('summarized', 'monthly')
     assert conversation.data['first_week_outcome'] == 'summarized'
-    assert closeout.durable_outcome_counts(client=client) == {('summarized', 'monthly'): 1}
 
 
 def test_closeout_classifies_from_the_outbox_attempt_receipt(monkeypatch):

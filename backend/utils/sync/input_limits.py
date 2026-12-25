@@ -110,23 +110,6 @@ def _validate(streams: Iterable[tuple[str, BinaryIO]], *, probe_only: bool = Fal
         raise BackfillInputLimitExceeded('backfill batch empty')
 
 
-def validate_language_probe_paths(paths: list[str]) -> None:
-    """Refuse a large upload before duplicate decode; never qualify a truncated prefix.
-
-    The same codec-aware expansion proof as backfill, with a smaller closed
-    resource profile. Accepted files still use the unchanged canonical decoder.
-    """
-    if len(paths) > PROBE_MAX_FILES or sum(os.path.getsize(path) for path in paths) > PROBE_MAX_RAW_BYTES:
-        raise BackfillInputLimitExceeded('language qualification encoded input limit exceeded')
-
-    def streams():
-        for path in paths:
-            with open(path, 'rb') as file:
-                yield os.path.basename(path), file
-
-    _validate(streams(), probe_only=True)
-
-
 def validate_backfill_uploads(files: list[UploadFile]) -> None:
     """413 before local staging, content claims, 202, or client custody release."""
     try:

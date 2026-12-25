@@ -1,13 +1,11 @@
 """Versioned workflow association and recurrence-consumption contracts."""
 
-from datetime import datetime
 from enum import Enum
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.action_item import EvidenceRef
-from models.memory_recurrence import CanonicalRecurrenceSignal
 from models.task_intelligence import StableId
 
 
@@ -105,42 +103,6 @@ class WorkstreamIndexRebuildReport(BaseModel):
     failed_workstream_ids: list[StableId] = Field(default_factory=list)
 
 
-class RecurrenceOutcomeKind(str, Enum):
-    workflow_disabled = 'workflow_disabled'
-    below_threshold = 'below_threshold'
-    would_create = 'would_create'
-    candidate_created = 'candidate_created'
-
-
-class RecurrenceConsumptionOutcome(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
-
-    outcome: RecurrenceOutcomeKind
-    signal_id: StableId
-    candidate_id: Optional[StableId] = None
-    idempotency_key: Optional[StableId] = None
-
-
-class RecurrenceInboxStatus(str, Enum):
-    pending = 'pending'
-    completed = 'completed'
-
-
-class RecurrenceInboxReceipt(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
-
-    receipt_id: StableId
-    loop_key: StableId
-    account_generation: int = Field(ge=0)
-    status: RecurrenceInboxStatus
-    signal: CanonicalRecurrenceSignal
-    attempts: int = Field(default=0, ge=0)
-    last_outcome: Optional[RecurrenceOutcomeKind] = None
-    last_error_code: Optional[StableId] = None
-    created_at: datetime
-    updated_at: datetime
-
-
 __all__ = [
     'AssociationAdjudicationInput',
     'AssociationCandidateView',
@@ -149,9 +111,5 @@ __all__ = [
     'AssociationOutcome',
     'AssociationOutcomeKind',
     'AssociationReason',
-    'RecurrenceConsumptionOutcome',
-    'RecurrenceInboxReceipt',
-    'RecurrenceInboxStatus',
-    'RecurrenceOutcomeKind',
     'WorkstreamIndexRebuildReport',
 ]

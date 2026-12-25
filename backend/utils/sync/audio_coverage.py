@@ -8,11 +8,10 @@ conflicting, or out-of-bounds evidence never removes audio.
 from __future__ import annotations
 
 import math
-import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from utils.sync.committed_coverage import validated_committed_ranges
+from utils.sync.committed_coverage import valid_capture_root, validated_committed_ranges
 
 MAX_DECODED_FRAMES = 360000
 MAX_RECEIVED_INTERVALS = 32
@@ -29,21 +28,11 @@ def _is_int(value: object) -> bool:
     return type(value) is int
 
 
-def _valid_capture_root(root: object) -> bool:
-    if not isinstance(root, str):
-        return False
-    try:
-        uuid.UUID(root)
-    except (ValueError, AttributeError):
-        return False
-    return True
-
-
 def _validate_claim(claim: Mapping) -> bool:
     raw: Any = claim
     if not isinstance(raw, Mapping):
         return False
-    if not _valid_capture_root(raw.get('capture_root')):
+    if not valid_capture_root(raw.get('capture_root')):
         return False
     epoch: Any = raw.get('clock_epoch')
     start: Any = raw.get('source_frame_start')

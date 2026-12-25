@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-import database.chat_first_intents as intents_db
 from models.task_intelligence import TaskWorkflowControl
 import routers.chat_first as chat_first_router
 
@@ -70,15 +69,6 @@ def test_chat_open_serves_no_daily_cold_start_capture_or_queued_intents(monkeypa
     def forbidden(*args, **kwargs):
         raise AssertionError('automatic producer store must remain untouched')
 
-    for name in (
-        'create_intent',
-        'get_or_create_cold_start_intent',
-        'fetch_ready_intent_batch',
-        'release_due_deferrals',
-        'acknowledge_materialization',
-        'record_materialization_rejection',
-    ):
-        monkeypatch.setattr(intents_db, name, forbidden)
     monkeypatch.setattr(chat_first_router.goals_db, 'get_user_goal', forbidden)
     monkeypatch.setattr(chat_first_router.action_items_db, 'get_action_items', forbidden)
     response = _client().post(
@@ -90,9 +80,6 @@ def test_chat_open_serves_no_daily_cold_start_capture_or_queued_intents(monkeypa
 
 def test_retired_deferral_acknowledges_without_scheduling_a_chat_entry(monkeypatch):
     _enable_chat_first(monkeypatch)
-    monkeypatch.setattr(
-        intents_db, 'record_deferral', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not persist'))
-    )
     body = {
         'source_surface': 'main_chat',
         'control_generation': 7,

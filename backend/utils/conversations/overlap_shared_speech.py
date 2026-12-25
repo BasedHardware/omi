@@ -45,17 +45,6 @@ def field(row: Any, name: str) -> Any:
     return row.get(name) if isinstance(row, Mapping) else getattr(row, name, None)
 
 
-def pair_category(first: Any, second: Any) -> str:
-    if field(first, 'source') != field(second, 'source'):
-        return 'cross_source'
-    external_a, external_b = field(first, 'external_data'), field(second, 'external_data')
-    a = field(first, 'client_device_id') or (external_a.get('device_id') if isinstance(external_a, Mapping) else None)
-    b = field(second, 'client_device_id') or (external_b.get('device_id') if isinstance(external_b, Mapping) else None)
-    if not a or not b:
-        return 'same_source_unknown_device'
-    return 'same_source_same_device' if a == b else 'same_source_different_device'
-
-
 @dataclass(frozen=True)
 class OverlapSharedSpeech:
     would_join: bool = False

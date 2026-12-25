@@ -2,7 +2,6 @@
 Tools for accessing Gmail messages.
 """
 
-import base64
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional, cast
 
@@ -115,7 +114,7 @@ def parse_gmail_message(message: Dict[str, Any], clock: Optional[DisplayClock] =
         message: Gmail API message object
 
     Returns:
-        Parsed message dict with subject, from, to, date, snippet, body
+        Parsed message dict with subject, from, to, date, snippet
     """
     payload = message.get('payload', {})
     headers = payload.get('headers', [])
@@ -123,28 +122,6 @@ def parse_gmail_message(message: Dict[str, Any], clock: Optional[DisplayClock] =
     # Extract headers
     header_dict = {h['name'].lower(): h['value'] for h in headers}
 
-    # Extract body
-    body_text = ''
-    if 'parts' in payload:
-        # Multipart message
-        for part in payload['parts']:
-            if part.get('mimeType') == 'text/plain':
-                data = part.get('body', {}).get('data', '')
-                if data:
-                    body_text = base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
-                    break
-            elif part.get('mimeType') == 'text/html':
-                # Fallback to HTML if plain text not available
-                data = part.get('body', {}).get('data', '')
-                if data:
-                    body_text = base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
-                    break
-    else:
-        # Single part message
-        if payload.get('mimeType') == 'text/plain':
-            data = payload.get('body', {}).get('data', '')
-            if data:
-                body_text = base64.urlsafe_b64decode(data).decode('utf-8', errors='ignore')
     date_str: str = header_dict.get('date', '')
     # Parse date
     date_parsed = None
@@ -166,7 +143,6 @@ def parse_gmail_message(message: Dict[str, Any], clock: Optional[DisplayClock] =
             else 'unknown time (email date could not be parsed)'
         ),
         'snippet': message.get('snippet', ''),
-        'body': body_text,
     }
 
 

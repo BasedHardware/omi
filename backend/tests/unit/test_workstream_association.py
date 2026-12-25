@@ -1,13 +1,12 @@
 import json
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope
-from models.memory_recurrence import CanonicalRecurrenceSignal
 from models.task_intelligence import TaskWorkflowControl, TaskWorkflowMode
 from models.workstream import Workstream, WorkstreamStatus
 from models.workstream_association import (
@@ -15,9 +14,6 @@ from models.workstream_association import (
     AssociationJudgment,
     AssociationOutcomeKind,
     AssociationReason,
-    RecurrenceOutcomeKind,
-    RecurrenceInboxReceipt,
-    RecurrenceInboxStatus,
 )
 from utils.task_intelligence import workstream_association as association
 from utils.task_intelligence import workstream_index
@@ -266,7 +262,7 @@ def test_adjudication_reason_requires_consistent_selection_shape():
         AssociationJudgment(material=False, reason=AssociationReason.immaterial)
 
 
-def test_universal_user_executes_retrieval_and_recurrence_mutation(enabled):
+def test_universal_user_executes_retrieval(enabled):
     calls: list[str] = []
     evidence = AssociationEvidence(
         evidence_id='memory-1',
@@ -278,179 +274,9 @@ def test_universal_user_executes_retrieval_and_recurrence_mutation(enabled):
         evidence,
         retrieve_ids=lambda *args, **kwargs: calls.append('retrieve') or [],
     )
-    recurrence = association.consume_recurrence_signal(
-        'uid-1',
-        _recurrence_signal(distinct_days=3),
-        account_generation=7,
-        create_candidate=lambda *args, **kwargs: calls.append('candidate')
-        or SimpleNamespace(candidate_id='candidate-1'),
-    )
 
     assert outcome.outcome == AssociationOutcomeKind.no_candidates
-    assert recurrence.outcome == RecurrenceOutcomeKind.candidate_created
-    assert calls == ['retrieve', 'candidate']
-
-
-def _recurrence_signal(*, distinct_days: int) -> CanonicalRecurrenceSignal:
-    return CanonicalRecurrenceSignal(
-        signal_id='signal-1',
-        title='Investor update',
-        objective='Send Sarah the revised investor update',
-        anchor_task_description='Prepare the revised investor email',
-        occurrence_count=distinct_days,
-        distinct_day_count=distinct_days,
-        unresolved=True,
-        confidence=0.9,
-        first_seen_at=NOW - timedelta(days=max(0, distinct_days - 1)),
-        last_seen_at=NOW,
-        evidence_refs=[EvidenceRef(kind=EvidenceKind.memory_item, id='memory-1', scope=EvidenceScope.canonical)],
-    )
-
-
-def test_recurrence_requires_multiple_days_and_is_idempotent_across_retries(enabled):
-    created: dict[str, SimpleNamespace] = {}
-
-    def create(uid, proposal, *, idempotency_key, account_generation):
-        assert proposal.subject_kind.value == 'workstream'
-        assert account_generation == 7
-        return created.setdefault(idempotency_key, SimpleNamespace(candidate_id=f'candidate-{len(created) + 1}'))
-
-    one_off = association.consume_recurrence_signal(
-        'uid-1',
-        _recurrence_signal(distinct_days=1),
-        account_generation=7,
-        firestore_client=object(),
-        create_candidate=create,
-    )
-    first = association.consume_recurrence_signal(
-        'uid-1',
-        _recurrence_signal(distinct_days=3),
-        account_generation=7,
-        firestore_client=object(),
-        create_candidate=create,
-    )
-    second = association.consume_recurrence_signal(
-        'uid-1',
-        _recurrence_signal(distinct_days=3),
-        account_generation=7,
-        firestore_client=object(),
-        create_candidate=create,
-    )
-
-    assert one_off.outcome == RecurrenceOutcomeKind.below_threshold
-    assert first.outcome == RecurrenceOutcomeKind.candidate_created
-    assert first.candidate_id == second.candidate_id
-    assert len(created) == 1
-
-
-def test_persisted_shadow_mode_cannot_suppress_canonical_recurrence_candidate(monkeypatch):
-    monkeypatch.setattr(
-        association.workstreams_db,
-        'get_task_workflow_control',
-        lambda uid, firestore_client=None: TaskWorkflowControl(
-            workflow_mode=TaskWorkflowMode.shadow,
-            account_generation=7,
-        ),
-    )
-    calls = []
-
-    result = association.consume_recurrence_signal(
-        'uid-1',
-        _recurrence_signal(distinct_days=3),
-        account_generation=7,
-        create_candidate=lambda *args, **kwargs: calls.append('candidate')
-        or SimpleNamespace(candidate_id='candidate-1'),
-    )
-
-    assert result.outcome == RecurrenceOutcomeKind.candidate_created
-    assert result.candidate_id == 'candidate-1'
-    assert result.idempotency_key
-    assert calls == ['candidate']
-
-
-def test_durable_recurrence_inbox_retries_failures_and_continues(enabled, monkeypatch):
-    first = _recurrence_signal(distinct_days=3)
-    second = first.model_copy(
-        update={
-            'signal_id': 'signal-2',
-            'evidence_refs': [
-                EvidenceRef(kind=EvidenceKind.memory_item, id='memory-second', scope=EvidenceScope.canonical)
-            ],
-        }
-    )
-    receipts = [
-        RecurrenceInboxReceipt(
-            receipt_id=f'receipt-{index}',
-            loop_key=signal.stable_loop_key,
-            account_generation=7,
-            status=RecurrenceInboxStatus.pending,
-            signal=signal,
-            created_at=NOW,
-            updated_at=NOW,
-        )
-        for index, signal in enumerate((first, second), start=1)
-    ]
-    enqueued = []
-    completed = []
-    retried = []
-
-    def consume(uid, signal, **kwargs):
-        if signal.stable_loop_key == first.stable_loop_key:
-            raise RuntimeError('transient')
-        return SimpleNamespace(outcome=RecurrenceOutcomeKind.candidate_created)
-
-    monkeypatch.setattr(association, 'consume_recurrence_signal', consume)
-    created = association.consume_recurrence_signals_for_maintenance(
-        'uid-1',
-        [first, second],
-        firestore_client=object(),
-        enqueue=lambda uid, signal, **kwargs: enqueued.append(signal.stable_loop_key) or receipts[0],
-        list_pending=lambda *args, **kwargs: receipts,
-        complete=lambda uid, receipt_id, **kwargs: completed.append(receipt_id),
-        retry=lambda uid, receipt_id, **kwargs: retried.append(receipt_id),
-    )
-
-    assert enqueued == [first.stable_loop_key, second.stable_loop_key]
-    assert retried == ['receipt-1']
-    assert completed == ['receipt-2']
-    assert created == 1
-
-
-def test_recurrence_identity_is_stable_across_independent_evolving_signals(enabled):
-    first = _recurrence_signal(distinct_days=2)
-    later = CanonicalRecurrenceSignal(
-        signal_id='later-observation',
-        title='Revised investor note',
-        objective='Deliver the latest investor note after pricing changed',
-        anchor_task_description='Revise and send the investor email',
-        occurrence_count=3,
-        distinct_day_count=3,
-        unresolved=True,
-        confidence=0.95,
-        first_seen_at=first.first_seen_at,
-        last_seen_at=first.last_seen_at + timedelta(days=1),
-        evidence_refs=[
-            first.evidence_refs[0],
-            EvidenceRef(kind=EvidenceKind.memory_item, id='memory-2', scope=EvidenceScope.canonical),
-        ],
-    )
-    keys = []
-
-    def create(uid, proposal, *, idempotency_key, account_generation):
-        keys.append(idempotency_key)
-        return SimpleNamespace(candidate_id='candidate-1')
-
-    association.consume_recurrence_signal('uid-1', first, account_generation=7, create_candidate=create)
-    association.consume_recurrence_signal('uid-1', later, account_generation=7, create_candidate=create)
-
-    assert keys[0] == keys[1]
-
-
-def test_recurrence_contract_rejects_impossible_temporal_counts():
-    payload = _recurrence_signal(distinct_days=3).model_dump()
-    payload['occurrence_count'] = 2
-    with pytest.raises(ValueError, match='distinct_day_count'):
-        CanonicalRecurrenceSignal.model_validate(payload)
+    assert calls == ['retrieve']
 
 
 def test_index_rebuild_resets_and_indexes_only_open_authoritative_workstreams(monkeypatch):

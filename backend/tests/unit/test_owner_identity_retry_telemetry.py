@@ -168,7 +168,6 @@ def test_empty_does_not_invent_acoustic_exit(env, pass_name):
 def test_eligibility_uses_existing_precedence(overrides, reason):
     raw = {'status': 'completed', 'private_cloud_sync_enabled': True, 'updated_at': 'revision', **overrides}
     assert stage.completed_identity_retry_skip_reason(raw) == reason
-    assert not stage.completed_identity_retry_eligible(raw)
 
 
 def test_batch_pass_cap_and_skips_preserve_reads_and_attempts(monkeypatch):

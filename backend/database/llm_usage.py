@@ -89,8 +89,8 @@ def nest_usage_fields(update: Dict[str, Any]) -> Dict[str, Any]:
     usage documents are written with ``set(merge=True)`` because they must be created on first use, so a
     key like ``chat.gpt-4o.input_tokens`` lands as ONE top-level field whose name contains dots — the
     counter still increments correctly, but nothing is nested, and every reader that walks
-    ``feature -> model -> counter`` (``get_usage_summary``, ``_aggregate_summary``,
-    ``get_plan_usage_report``) skips it and reports empty usage.
+    ``feature -> model -> counter`` (``get_usage_summary``, ``_aggregate_summary``)
+    skips it and reports empty usage.
 
     Every dot in these keys is a separator by construction: the model name, the cost-exclusion label and
     the plan id are each sanitised of ``.`` before being interpolated, and the remaining segments are
@@ -449,30 +449,6 @@ def release_chat_quota_question(
     return _release_chat_quota_question_transaction(transaction, usage_ref, event_ref, doc_id)
 
 
-def get_daily_usage(uid: str, date: Optional[datetime] = None) -> Dict[str, Any]:
-    """
-    Get LLM usage for a specific day.
-
-    Args:
-        uid: User ID
-        date: Date to query (defaults to today)
-
-    Returns:
-        Dict with usage data by feature and model
-    """
-    if date is None:
-        date = datetime.now(timezone.utc)
-
-    doc_id = f"{date.year}-{date.month:02d}-{date.day:02d}"
-    user_ref = db.collection("users").document(uid)
-    usage_ref = user_ref.collection("llm_usage").document(doc_id)
-
-    doc = usage_ref.get()
-    if getattr(doc, "exists", False):
-        return _typed_doc(doc)
-    return {}
-
-
 def _aggregate_summary(data: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
     summary: Dict[str, Dict[str, int]] = {}
     for feature, models in data.items():
@@ -564,40 +540,6 @@ def get_top_features(uid: str, days: int = 30, limit: int = 3) -> List[Dict[str,
     """
     summary = get_usage_summary(uid, days)
     return _features_from_summary(summary, limit)
-
-
-def get_global_top_features(days: int = 30, limit: int = 3) -> List[Dict[str, Any]]:
-    """
-    Get top features across all users by total token usage.
-
-    Args:
-        days: Number of days to aggregate
-        limit: Number of top features to return
-
-    Returns:
-        List of dicts with feature name and total tokens
-    """
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    cutoff_id = f"{cutoff.year}-{cutoff.month:02d}-{cutoff.day:02d}"
-
-    # Query all users' llm_usage subcollections
-    # Note: This is a collection group query; use 'date' field instead of __name__
-    # since __name__ comparisons don't work reliably for collection-group queries
-    usage_query = db.collection_group("llm_usage").where("date", ">=", cutoff_id)
-
-    global_summary: Dict[str, Dict[str, int]] = {}
-
-    for doc in usage_query.stream():
-        data = _typed_doc(doc)
-        partial = _aggregate_summary(data)
-        for feature, tokens in partial.items():
-            if feature not in global_summary:
-                global_summary[feature] = {"input_tokens": 0, "output_tokens": 0, "call_count": 0}
-            global_summary[feature]["input_tokens"] += tokens["input_tokens"]
-            global_summary[feature]["output_tokens"] += tokens["output_tokens"]
-            global_summary[feature]["call_count"] += tokens["call_count"]
-
-    return _features_from_summary(global_summary, limit)
 
 
 # ============================================================================
@@ -745,131 +687,3 @@ def record_llm_cost_exclusion(
     update: Dict[str, Any] = {'date': today, 'last_updated': datetime.now(timezone.utc)}
     _record_plan_metadata(update, plan_key, cost_status='excluded', cost_exclusion=cost_exclusion)
     ref.set(nest_usage_fields(update), merge=True)
-
-
-def _merge_cost_status(existing: str | None, observed: str) -> str:
-    statuses = {existing, observed} - {None}
-    if statuses == {'complete'} or (statuses and statuses <= {'complete', 'excluded'} and 'complete' in statuses):
-        return 'complete'
-    if statuses == {'excluded'}:
-        return 'excluded'
-    if 'partial' in statuses:
-        return 'partial'
-    if 'missing' in statuses:
-        return 'missing'
-    return observed
-
-
-def _accumulate_plan_data(row: Dict[str, Any], value: Dict[str, Any]) -> None:
-    """Collect metrics from both bucket and feature/model plan layouts."""
-    for key, child in value.items():
-        if key == '_metadata':
-            continue
-        if isinstance(child, dict):
-            _accumulate_plan_data(row, child)
-            continue
-        if key == 'input_tokens':
-            row['input_tokens'] += int(child or 0)
-        elif key == 'output_tokens':
-            row['output_tokens'] += int(child or 0)
-        elif key == 'total_tokens':
-            row['total_tokens'] += int(child or 0)
-        elif key == 'quota_questions':
-            row['questions'] += int(child or 0)
-        elif key == 'cost_usd':
-            row['cost_usd'] = (row['cost_usd'] or 0.0) + float(child or 0.0)
-
-
-def get_plan_usage_report(uid: str, days: int = 30) -> Dict[str, Dict[str, Any]]:
-    """Return usage/cost rows keyed by catalog plan without zero-filling cost.
-
-    Legacy rows that predate plan attribution are retained under
-    ``_unattributed``. A missing cost field is represented by ``None`` and a
-    status, so a real zero and an unmeasured cost cannot be confused.
-    """
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    cutoff_id = f'{cutoff.year}-{cutoff.month:02d}-{cutoff.day:02d}'
-    usage_collection = db.collection('users').document(uid).collection('llm_usage')
-    report: Dict[str, Dict[str, Any]] = {}
-
-    # A `__name__` filter takes a Key, not a string (see get_usage_summary above).
-    for doc in usage_collection.where('__name__', '>=', usage_collection.document(cutoff_id)).stream():
-        data = _typed_doc(doc)
-        plan_usage = data.get('plan_usage')
-        if isinstance(plan_usage, dict):
-            for plan_key, plan_data in plan_usage.items():
-                if not isinstance(plan_data, dict):
-                    continue
-                row = report.setdefault(
-                    str(plan_key),
-                    {
-                        'input_tokens': 0,
-                        'output_tokens': 0,
-                        'total_tokens': 0,
-                        'questions': 0,
-                        'cost_usd': None,
-                        'cost_status': None,
-                        'cost_exclusions': {},
-                    },
-                )
-                metadata = plan_data.get('_metadata')
-                if isinstance(metadata, dict):
-                    counts = metadata.get('cost_status_counts')
-                    if isinstance(counts, dict):
-                        for status, count in counts.items():
-                            if int(count or 0) > 0:
-                                row['cost_status'] = _merge_cost_status(row['cost_status'], str(status))
-                    exclusions = metadata.get('cost_exclusions')
-                    if isinstance(exclusions, dict):
-                        for exclusion, count in exclusions.items():
-                            row['cost_exclusions'][str(exclusion)] = row['cost_exclusions'].get(
-                                str(exclusion), 0
-                            ) + int(count or 0)
-                _accumulate_plan_data(row, plan_data)
-
-        # A document with only legacy fields cannot be safely joined to a
-        # catalog plan. Mark that fact explicitly rather than assigning basic.
-        if not isinstance(plan_usage, dict) and any(
-            key == 'desktop_chat' or key.startswith('desktop_chat.') or key.startswith('chat.') for key in data
-        ):
-            row = report.setdefault(
-                _UNATTRIBUTED_PLAN,
-                {
-                    'input_tokens': 0,
-                    'output_tokens': 0,
-                    'total_tokens': 0,
-                    'questions': 0,
-                    'cost_usd': None,
-                    'cost_status': 'missing',
-                    'cost_exclusions': {},
-                },
-            )
-            for key, value in data.items():
-                if isinstance(value, dict) and (key == 'desktop_chat' or key.startswith('chat')):
-                    _accumulate_plan_data(row, value)
-                elif isinstance(value, (int, float)):
-                    if key.endswith('.quota_questions') or (key.startswith('chat.') and key.endswith('.call_count')):
-                        row['questions'] += int(value)
-            row['cost_exclusions']['plan_snapshot_missing'] = row['cost_exclusions'].get('plan_snapshot_missing', 0) + 1
-            row['cost_status'] = 'missing'
-
-    for row in report.values():
-        row['cost_status'] = row['cost_status'] or 'missing'
-    return report
-
-
-def get_total_llm_cost(uid: str, bucket: str = 'desktop_chat') -> float:
-    """Sum cost_usd from the given bucket.
-
-    When the bucket dual-writes to both ``{bucket}`` and ``{bucket}_{account}``,
-    this reads only the primary bucket to avoid double-counting.
-    """
-    col = db.collection("users").document(uid).collection("llm_usage")
-    total = 0.0
-    for doc in col.stream():
-        data = _typed_doc(doc)
-        dc = data.get(bucket)
-        if isinstance(dc, dict):
-            dc_dict: Dict[str, Any] = cast(Dict[str, Any], dc)
-            total += float(dc_dict.get('cost_usd', 0.0) or 0.0)
-    return round(total, 6)

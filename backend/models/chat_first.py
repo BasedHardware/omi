@@ -252,19 +252,6 @@ class ProactiveIntent(_StrictModel):
             raise ValueError('only sparse cold-start intents may carry a terminal receipt')
         return self
 
-    @property
-    def consumes_turn_budget(self) -> bool:
-        return self.source == 'agent_judgment'
-
-
-class DeadLetteredProactiveIntent(ProactiveIntent):
-    """Full terminal record stored outside the rolling reader's collection."""
-
-    delivery_state: Literal['dead_letter'] = 'dead_letter'  # pyright: ignore[reportIncompatibleVariableOverride]
-    dead_letter_reason: str = Field(  # pyright: ignore[reportIncompatibleVariableOverride]
-        default='unknown', min_length=1, max_length=128, pattern=r'^[a-z0-9_:.-]+$'
-    )
-
 
 class MaterializableProactiveIntent(_StrictModel):
     """Wire-safe intent state; terminal dead letters never leave the store."""
@@ -288,19 +275,6 @@ class MaterializableProactiveIntent(_StrictModel):
     dead_letter_reason: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[a-z0-9_:.-]+$')
     cold_start_sequence_terminal_state: ColdStartSequenceTerminalState | None = None
     cold_start_sequence_terminal_receipt_id: StableId | None = None
-
-
-class ProactiveBudgetReservation(_StrictModel):
-    intent_id: StableId
-    expires_at: datetime
-
-
-class ProactiveBudgetState(_StrictModel):
-    """Private server accounting for proactive agent turns only."""
-
-    account_generation: int = Field(ge=0)
-    materialized_at: list[datetime] = Field(default_factory=list, max_length=64)
-    reservations: list[ProactiveBudgetReservation] = Field(default_factory=list, max_length=16)
 
 
 class ProactiveMaterializationReceipt(_StrictModel):
@@ -439,20 +413,6 @@ class DeferralCreateRequest(_StrictModel):
         return self
 
 
-class ProactiveDeferral(_StrictModel):
-    """Durable, server-side record delivered by the kernel's deferral outbox."""
-
-    deferral_id: StableId
-    continuity_key: StableId
-    account_generation: int = Field(ge=0)
-    subject: ChatFirstSubject
-    question: QuestionCardSpec
-    created_at: datetime
-    due_at: datetime
-    state: Literal['pending', 'released'] = 'pending'
-    released_intent_id: StableId | None = None
-
-
 class DeferralReceipt(_StrictModel):
     deferral_id: StableId
     due_at: datetime
@@ -486,9 +446,6 @@ __all__ = [
     'MemoryLinkSpec',
     'MemoryReviewCardSpec',
     'MemoryReviewItemSpec',
-    'ProactiveBudgetReservation',
-    'ProactiveBudgetState',
-    'ProactiveDeferral',
     'ProactiveIntent',
     'ProactiveMaterializationReceipt',
     'ProactiveMaterializationRejection',

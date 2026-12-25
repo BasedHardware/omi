@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import json
 import os
 import runpy
@@ -723,43 +722,23 @@ def test_canonical_maintenance_harness_replaces_ambient_environment(monkeypatch)
         os.environ.update(original_env)
 
 
-def test_canonical_maintenance_harness_serializes_recurrence_signals() -> None:
+def test_canonical_maintenance_harness_serializes_nested_models() -> None:
     pytest.importorskip("pydantic")
     module = runpy.run_path(
         str(REPO_ROOT / "scripts/dev-harness/run-canonical-maintenance.py"),
         run_name="run_canonical_maintenance_serialization_test",
     )
     from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope
-    from models.memory_recurrence import CanonicalRecurrenceSignal
 
-    now = datetime(2026, 7, 28, 12, 0, tzinfo=timezone.utc)
-    signal = CanonicalRecurrenceSignal(
-        signal_id="loop-investor-update",
-        title="Investor update",
-        objective="Send the revised investor update",
-        anchor_task_description="Prepare the investor email",
-        occurrence_count=2,
-        distinct_day_count=2,
-        unresolved=True,
-        confidence=0.9,
-        first_seen_at=now - timedelta(days=1),
-        last_seen_at=now,
-        evidence_refs=[
-            EvidenceRef(
-                kind=EvidenceKind.memory_item,
-                id="mem-investor-update",
-                scope=EvidenceScope.canonical,
-            )
-        ],
-    )
+    ref = EvidenceRef(kind=EvidenceKind.memory_item, id="mem-investor-update", scope=EvidenceScope.canonical)
 
     @dataclass
     class _Report:
-        recurrence_signals: list[CanonicalRecurrenceSignal]
+        evidence_refs: list[EvidenceRef]
 
-    payload = module["_jsonable"](_Report(recurrence_signals=[signal]))
+    payload = module["_jsonable"](_Report(evidence_refs=[ref]))
 
-    assert json.loads(json.dumps(payload))["recurrence_signals"][0]["signal_id"] == signal.signal_id
+    assert json.loads(json.dumps(payload))["evidence_refs"][0]["id"] == ref.id
 
 
 def test_canonical_maintenance_harness_fails_on_outbox_delivery_errors(monkeypatch, capsys) -> None:

@@ -10,7 +10,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from utils.conversations.media_disclosure import audio_allowed
 from utils import backfill_hours_cap
-from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
+from utils.sync import future_capture_request, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
@@ -22,7 +22,6 @@ import json
 import logging
 import os
 import shutil
-import threading
 import time
 import uuid as _uuid
 from dataclasses import replace
@@ -30,7 +29,6 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import Any, Dict, List, Optional
 
-from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
 from config.request_clock import context_fields, parse_upload_age_ms, silence_fields, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
@@ -74,7 +72,7 @@ from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
-from utils.sync import capture_end, upload_retry_mark as retry_mark
+from utils.sync import capture_end, pre_connection_gate, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
 from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
@@ -84,7 +82,6 @@ from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_read_origin import read_origin
 from database.sync_jobs import (
     SyncLedgerFenceMode,
-    RUN_LOCK_TTL_SECONDS,
     create_sync_job,
     delete_sync_job_run_lock_epoch,
     get_sync_ledger_fence_mode,
@@ -92,37 +89,29 @@ from database.sync_jobs import (
     get_sync_job,
     is_sync_job_stale,
     mark_job_completed,
-    mark_job_failed,
     sync_job_uses_ledger_fence,
     try_acquire_sync_job_run_lock,
     try_acquire_job_run_lock,
     release_job_run_lock,
-    update_sync_job,
 )
 from database.sync_ledger import (
     claim_sync_content,
     release_sync_content_claim,
     release_sync_content_claim_after_job_retired,
 )
-from models.conversation_enums import ConversationSource
 from models.sync_contract import SYNC_LOCAL_FILES_V2_RESPONSES
 from models.geolocation import geolocation_from_private_header
 from models.sync_audio import AudioPrecacheResponse, AudioUrlsResponse
 from routers.listen.contracts import persisted_started_seconds
 from config.go_batch import byok_held_on_python, session_log_configured
-from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
-from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.batch_pipeline.intake_support import sync_unavailable_response
-from utils.sync.assignment_errors import SyncAssignmentSuperseded
-from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
     delete_rejected_upload_archives,
     archive_mobile_batch_raw_files,
-    link_archive_captures,
     get_playback_artifact_signed_url,
     upload_playback_artifact,
     mark_playback_unavailable,
@@ -131,7 +120,6 @@ from utils.other.storage import (
     mark_conversation_playback_unavailable,
 )
 from utils.byok import has_byok_keys
-from google.api_core import exceptions as google_api_exceptions
 from utils.cloud_tasks import (
     DISPATCH_DEADLINE_SECONDS,
     enqueue_sync_job,
@@ -151,17 +139,8 @@ from utils.executors import (
     start_background_task,
 )
 from utils.fair_use import (
-    FAIR_USE_ENABLED,
-    FAIR_USE_RESTRICT_DAILY_DG_MS,
-    check_soft_caps,
-    get_enforcement_stage,
     get_hard_restriction_status,
-    get_rolling_speech_ms,
     is_daily_audio_ceiling_exceeded,
-    is_dg_budget_exhausted,
-    record_dg_usage_ms,
-    record_speech_ms,
-    trigger_classifier_if_needed,
 )
 from utils.observability.fallback import record_fallback
 from utils.multipart import MultipartMaxPartSizeRoute, SYNC_AUDIO_MAX_PART_SIZE, max_part_size
@@ -187,7 +166,7 @@ from utils.sync.repeat_work_metrics import (
 )
 from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
-from utils.client_device import resolve_client_device, resolve_client_device_from_request
+from utils.client_device import resolve_client_device
 from config.policy.kill_switches import cloud_admission_upload_scope
 from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal, record_phone_first_upload
 from config.firestore_read_levers import lever_enabled
@@ -209,7 +188,6 @@ from utils.sync.files import (
     detect_source_from_filenames,
     observed_upload_names,
     get_timestamp_from_path,
-    get_wav_duration,
     retrieve_file_paths,
 )
 from utils.sync.legacy_segment_core import finalize_sync_job_failure_now
@@ -235,7 +213,7 @@ from utils.sync.receipt_clock import (
     require_future_upload,
     retained_source_offsets,
 )
-from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
+from utils.stt.outcomes import TranscriptionOutcome
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
     bounded_fair_use_retry_after,
@@ -245,11 +223,7 @@ from utils.sync.rate_limit import (
     retry_after_until_next_utc_day,
     validated_correlation_id,
 )
-from utils.sync.backfill import (
-    release_backfill_slot,
-    reserve_backfill_speech,
-    retry_after_next_utc_day,
-)
+from utils.sync.backfill import release_backfill_slot
 from config.batch_pipeline_coverage_wait import (
     coverage_precheck_enabled,
     coverage_recovery_enabled,
@@ -986,6 +960,10 @@ async def sync_local_files_v2(
                 'detail': 'Sync is briefly pausing safely; local audio was not consumed',
             },
         )
+    if repair_identity is None:
+        if stored := await pre_connection_gate.answer(uid, files, supplied_conversation_id, capture_received_at):
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            return stored
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.

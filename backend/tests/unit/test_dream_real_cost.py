@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from config.dream_agent import Caps, admission_for, dream_journal_key
-from database import dream_store, review_changes, review_store
+from database import dream_store
 from llm_gateway.gateway.accounting import rate_card_for
 from tests.unit.test_dream_harness_runtime import UID, runtime, store
 from utils.dream_cost import (
@@ -259,36 +259,5 @@ def test_review_hides_dream_journal_and_proposals_from_ineligible_owners(monkeyp
     shown = review.get_items(OWNER, include_agent_proposals=True)
     assert [row.kind for row in shown.items] == ['agent_proposal']
 
-    created = NOW
-    rows = [
-        {
-            'phase': 'applied',
-            'edit_key': 'agent:close:toy',
-            'change': {'change_id': 'dream-change', 'kind': 'other', 'title': 'Dream', 'created_at': created},
-        },
-        {
-            'phase': 'applied',
-            'edit_key': 'user:transcript:toy',
-            'change': {'change_id': 'user-change', 'kind': 'other', 'title': 'User', 'created_at': created},
-        },
-    ]
-
-    class Query:
-        def order_by(self, *args, **kwargs):
-            return self
-
-        def limit(self, count):
-            return self
-
-        def stream(self):
-            return [SimpleNamespace(to_dict=lambda row=row: row) for row in rows]
-
-    monkeypatch.setattr(
-        review_changes.review_queries, 'CHANGES', SimpleNamespace(build=lambda *args, **kwargs: Query())
-    )
-    monkeypatch.setattr(review_store, 'user', lambda uid: _Doc())
-    monkeypatch.setattr(review_store, 'require_doc', lambda uid, data: data)
-    page = review_changes.list_changes('other-owner', now=NOW)
-    assert [change.change_id for change in page.changes] == ['user-change']
     assert dream_journal_key('agent:close:toy') and dream_journal_key('dream:close:toy')
     assert not dream_journal_key('user:transcript:toy')

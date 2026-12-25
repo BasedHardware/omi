@@ -17,8 +17,6 @@ from llm_gateway.gateway.accounting import rate_card_for
 from utils.conversations import notes_agent_tools as tools
 from utils.conversations.screen_people_leads import screen_people_leads
 from utils.conversations.meeting_participants import MeetingRoster, RosterEntry
-from utils.conversations.processing_steps import run_async
-from utils.executors import postprocess_executor
 from utils.llm import conversation_processing as notes
 from utils.llm import notes_agent as agent
 from utils.llm import notes_agent_policy as policy
@@ -727,10 +725,9 @@ def test_repair_keeps_only_new_commitments():
 # ---------------------------------------------------------------- synthetic replay through the writer
 
 
-@pytest.mark.parametrize('async_steps', [False, True])
 @pytest.mark.parametrize('efficient', [False, True])
 @pytest.mark.parametrize('supplied,capture,expected', [(' Spanish ', 'en', 'es'), ('es; ignore rules', 'fr', 'fr')])
-def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, async_steps, efficient, supplied, capture, expected):
+def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, efficient, supplied, capture, expected):
     monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, str(efficient))
     monkeypatch.setattr(output_language, 'language_preference', lambda uid: '')
     fixture = json.loads(FIXTURE.read_text())
@@ -803,11 +800,7 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, async_steps, 
         roster=MeetingRoster((RosterEntry('Maya Okafor', None, None, 'human', 'screen_activity'),), None, False),
         rich_context_enabled=False,
     )
-    if async_steps:
-        monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
-        structured = asyncio.run(run_async(notes.conversation_notes_steps(prefix, **options), postprocess_executor))
-    else:
-        structured = notes._get_shaped_conversation_notes(prefix, **options)
+    structured = notes._get_shaped_conversation_notes(prefix, **options)
     assert structured.title.startswith('Maya Okafor')
     assert [participant.name for participant in structured.participants] == ['Maya Okafor']
     assert structured.participants[0].evidence.startswith('Zoom tile')

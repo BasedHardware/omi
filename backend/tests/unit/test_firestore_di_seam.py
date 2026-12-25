@@ -106,7 +106,7 @@ def fake_firestore():
         teardown_fake_firestore()
 
 
-def test_create_memory_uses_injected_firestore_for_data_protection(monkeypatch, fake_firestore):
+def test_save_memories_uses_injected_firestore_for_data_protection(monkeypatch, fake_firestore):
     uid = "uid-injected-memory"
     fake_firestore.collection("users").document(uid).set({"data_protection_level": "standard"})
 
@@ -131,10 +131,9 @@ def test_create_memory_uses_injected_firestore_for_data_protection(monkeypatch, 
         "created_at": "2026-06-30T00:00:00+00:00",
     }
 
-    returned = memories_db.create_memory(uid, memory, firestore_client=fake_firestore)
+    memories_db.save_memories(uid, [memory], firestore_client=fake_firestore)
 
     saved = fake_firestore.collection("users").document(uid).collection("memories").document("mem-1").get().to_dict()
-    assert returned is memory
     assert memory["data_protection_level"] == "standard"
     assert saved["data_protection_level"] == "standard"
     assert saved["content"] == memory["content"]

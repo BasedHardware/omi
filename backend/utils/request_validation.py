@@ -84,16 +84,6 @@ def validate_calendar_date(value: str | None, field_name: str = 'date') -> str |
     return value
 
 
-def parse_timezone_aware_datetime(value: str, field_name: str) -> datetime:
-    try:
-        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    except ValueError as e:
-        raise ValueError(f'{field_name} must be a valid ISO 8601 datetime') from e
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError(f'{field_name} must include a timezone offset')
-    return parsed
-
-
 MAX_IMAGE_CHUNK_TOTAL = 4096
 # 10000-01-01 UTC, the first instant beyond datetime's range, in the finest accepted unit.
 _SYNC_TIMESTAMP_MS_LIMIT = 253_402_300_800_000

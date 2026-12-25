@@ -42,8 +42,6 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
     notification_db = _module(
         'database.notifications',
         get_users_for_daily_summary_indexed=no_db_work,
-        get_users_token_in_timezones=no_db_work,
-        get_users_id_in_timezones=no_db_work,
         get_daily_summary_recipients_by_uid=no_db_work,
     )
     notification_message = type(
@@ -66,7 +64,6 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
             # Declines before the LLM call hand the day back instead of sitting on the 2h key.
             release_daily_summary_lock=lambda *_args: None,
             try_acquire_notifications_job_run_lock=lambda *_args, **_kwargs: True,
-            try_acquire_daily_wear_lock=lambda *_args, **_kwargs: True,
             release_notifications_job_run_lock=lambda *_args, **_kwargs: None,
         ),
         'models.notification_message': _module(
@@ -84,7 +81,6 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
         ),
         'utils.notifications': _module(
             'utils.notifications',
-            send_bulk_notification=no_async_work,
             send_notification_result=lambda *_args, **_kwargs: 1,
         ),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
@@ -159,35 +155,6 @@ def test_daily_summary_user_read_runs_off_loop_and_preserves_empty_result(monkey
             )
             assert result.ok is True
             assert calls == [(['UTC'], 8)]
-
-        asyncio.run(exercise())
-
-
-def test_timezone_token_read_runs_off_loop_and_returns_tokens() -> None:
-    with _loaded_other_notifications() as (notifications, notification_db):
-
-        async def exercise() -> None:
-            entered = asyncio.Event()
-            release = threading.Event()
-            loop = asyncio.get_running_loop()
-            calls: list[list[str]] = []
-
-            def blocking_read(timezones: list[str]) -> list[Any]:
-                calls.append(timezones)
-                loop.call_soon_threadsafe(entered.set)
-                assert release.wait(timeout=2)
-                return [('u1', ['token-a', 'token-b'], 'Asia/Kolkata')]
-
-            notifications._get_timezones_at_time = lambda _target: ['Asia/Kolkata']
-            notification_db.get_users_id_in_timezones = blocking_read
-
-            result = await _assert_loop_responsive_while_worker_waits(
-                notifications._get_wear_recipients('08:00'),
-                entered,
-                release,
-            )
-            assert result == [('u1', ['token-a', 'token-b'], 'Asia/Kolkata')]
-            assert calls == [['Asia/Kolkata']]
 
         asyncio.run(exercise())
 

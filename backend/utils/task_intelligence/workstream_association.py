@@ -3,20 +3,15 @@
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any, Optional, Protocol, cast
 
 from config.llm_spend import pinecone_enabled
-import database.recurrence_inbox as recurrence_inbox_db
 import database.workstreams as workstreams_db
-from database.durable_queue import ProcessOutcome, drain_isolated
 from database.vector_db import (
     delete_workstream_association_vector,
     query_workstream_association_candidates,
 )
-from models.action_item import TaskCreatePayload
-from models.candidate import CandidateCreate, WorkstreamCreateCandidate, WorkstreamProposal
-from models.memory_recurrence import CanonicalRecurrenceSignal
 from models.workstream import (
     Workstream,
     WorkstreamEventCreate,
@@ -32,24 +27,14 @@ from models.workstream_association import (
     AssociationOutcome,
     AssociationOutcomeKind,
     AssociationReason,
-    RecurrenceConsumptionOutcome,
-    RecurrenceInboxReceipt,
-    RecurrenceOutcomeKind,
 )
 from utils.llm.gateway_client import invoke_chat_structured_gateway
 from utils.metrics import TASK_WORKSTREAM_ASSOCIATION_TOTAL
-from utils.observability.fallback import record_fallback
-from utils.task_intelligence import candidate_service
 from utils.retrieval.token_overlap import rank_by_overlap
 from utils.task_intelligence.workstream_index import rebuild_workstream_association_index
 
 ASSOCIATION_POLICY_VERSION = 'association.v1'
-ASSOCIATION_INDEX_VERSION = 'workstream-association-v2'
 ASSOCIATION_TOP_K = 5
-RECURRENCE_POLICY_VERSION = 'recurrence.v1'
-RECURRENCE_MIN_OCCURRENCES = 2
-RECURRENCE_MIN_DISTINCT_DAYS = 2
-RECURRENCE_MIN_CONFIDENCE = 0.7
 
 AssociationTelemetry = Callable[[AssociationOutcomeKind], None]
 logger = logging.getLogger(__name__)
@@ -277,188 +262,11 @@ def associate_workflow_evidence(
     )
 
 
-def _recurrence_idempotency_key(signal: CanonicalRecurrenceSignal) -> str:
-    payload = f'{RECURRENCE_POLICY_VERSION}:{signal.stable_loop_key}'
-    return f'recurrence_{hashlib.sha256(payload.encode("utf-8")).hexdigest()[:40]}'
-
-
-def consume_recurrence_signal(
-    uid: str,
-    signal: CanonicalRecurrenceSignal,
-    *,
-    account_generation: int = 0,
-    firestore_client: Any = None,
-    create_candidate: Callable[..., Any] = candidate_service.create_candidate,
-) -> RecurrenceConsumptionOutcome:
-    control = workstreams_db.get_task_workflow_control(uid, firestore_client=firestore_client)
-    if control.account_generation != account_generation:
-        raise recurrence_inbox_db.RecurrenceGenerationMismatchError('account generation mismatch')
-    if (
-        not signal.unresolved
-        or signal.occurrence_count < RECURRENCE_MIN_OCCURRENCES
-        or signal.distinct_day_count < RECURRENCE_MIN_DISTINCT_DAYS
-        or signal.confidence < RECURRENCE_MIN_CONFIDENCE
-    ):
-        return RecurrenceConsumptionOutcome(
-            outcome=RecurrenceOutcomeKind.below_threshold,
-            signal_id=signal.signal_id,
-        )
-
-    idempotency_key = _recurrence_idempotency_key(signal)
-    proposal = CandidateCreate(
-        root=WorkstreamCreateCandidate(
-            capture_confidence=signal.confidence,
-            ownership_confidence=0.5,
-            evidence_refs=signal.evidence_refs,
-            source_surface='memory_recurrence',
-            workstream_proposal=WorkstreamProposal(
-                title=signal.title,
-                objective=signal.objective,
-                anchor_task=TaskCreatePayload(description=signal.anchor_task_description),
-            ),
-        )
-    )
-    candidate = create_candidate(
-        uid,
-        proposal,
-        idempotency_key=idempotency_key,
-        account_generation=account_generation,
-    )
-    return RecurrenceConsumptionOutcome(
-        outcome=RecurrenceOutcomeKind.candidate_created,
-        signal_id=signal.signal_id,
-        candidate_id=candidate.candidate_id,
-        idempotency_key=idempotency_key,
-    )
-
-
-def persist_recurrence_signals_for_maintenance(
-    uid: str,
-    signals: Iterable[CanonicalRecurrenceSignal],
-    *,
-    firestore_client: Any = None,
-    enqueue: Callable[..., RecurrenceInboxReceipt] = recurrence_inbox_db.enqueue_recurrence_signal,
-) -> int:
-    """Durably hand off a consolidation batch before its memory watermark advances."""
-    control = workstreams_db.get_task_workflow_control(uid, firestore_client=firestore_client)
-    signal_list = list(signals)
-
-    persisted = 0
-    for signal in signal_list:
-        try:
-            enqueue(
-                uid,
-                signal,
-                account_generation=control.account_generation,
-                firestore_client=firestore_client,
-            )
-            persisted += 1
-        except Exception:
-            record_fallback(
-                component='other',
-                from_mode='recurrence_signal',
-                to_mode='recurrence_inbox_retry',
-                reason='enqueue_failed',
-                outcome='degraded',
-            )
-            raise
-    return persisted
-
-
-def drain_recurrence_inbox_for_maintenance(
-    uid: str,
-    signals: Iterable[CanonicalRecurrenceSignal] = (),
-    *,
-    firestore_client: Any = None,
-    list_pending: Callable[..., list[RecurrenceInboxReceipt]] = recurrence_inbox_db.list_pending_recurrence_receipts,
-    complete: Callable[..., None] = recurrence_inbox_db.complete_recurrence_receipt,
-    retry: Callable[..., None] = recurrence_inbox_db.retry_recurrence_receipt,
-) -> int:
-    control = workstreams_db.get_task_workflow_control(uid, firestore_client=firestore_client)
-
-    created = 0
-    receipts = list_pending(
-        uid,
-        account_generation=control.account_generation,
-        firestore_client=firestore_client,
-    )
-
-    def process_one(receipt: RecurrenceInboxReceipt) -> ProcessOutcome:
-        nonlocal created
-        try:
-            result = consume_recurrence_signal(
-                uid,
-                receipt.signal,
-                account_generation=receipt.account_generation,
-                firestore_client=firestore_client,
-            )
-            complete(
-                uid,
-                receipt.receipt_id,
-                outcome=result.outcome,
-                account_generation=receipt.account_generation,
-                firestore_client=firestore_client,
-            )
-            created += int(result.outcome == RecurrenceOutcomeKind.candidate_created)
-            return ProcessOutcome.ack()
-        except recurrence_inbox_db.RecurrenceGenerationMismatchError:
-            return ProcessOutcome.reject('generation mismatch', reason='generation_mismatch')
-        except Exception as exc:
-            retry(
-                uid,
-                receipt.receipt_id,
-                error_code=type(exc).__name__,
-                account_generation=receipt.account_generation,
-                firestore_client=firestore_client,
-            )
-            record_fallback(
-                component='other',
-                from_mode='recurrence_inbox',
-                to_mode='recurrence_inbox_retry',
-                reason='other',
-                outcome='degraded',
-            )
-            return ProcessOutcome.retry(type(exc).__name__, reason='retryable')
-
-    drain_isolated(receipts, process_one)
-    return created
-
-
-def consume_recurrence_signals_for_maintenance(
-    uid: str,
-    signals: Iterable[CanonicalRecurrenceSignal],
-    *,
-    firestore_client: Any = None,
-    enqueue: Callable[..., RecurrenceInboxReceipt] = recurrence_inbox_db.enqueue_recurrence_signal,
-    list_pending: Callable[..., list[RecurrenceInboxReceipt]] = recurrence_inbox_db.list_pending_recurrence_receipts,
-    complete: Callable[..., None] = recurrence_inbox_db.complete_recurrence_receipt,
-    retry: Callable[..., None] = recurrence_inbox_db.retry_recurrence_receipt,
-) -> int:
-    persist_recurrence_signals_for_maintenance(
-        uid,
-        signals,
-        firestore_client=firestore_client,
-        enqueue=enqueue,
-    )
-    return drain_recurrence_inbox_for_maintenance(
-        uid,
-        firestore_client=firestore_client,
-        list_pending=list_pending,
-        complete=complete,
-        retry=retry,
-    )
-
-
 __all__ = [
-    'ASSOCIATION_INDEX_VERSION',
     'ASSOCIATION_POLICY_VERSION',
     'ASSOCIATION_PROMPT_V1',
     'associate_workflow_evidence',
     'associate_canonical_evidence',
-    'consume_recurrence_signal',
-    'consume_recurrence_signals_for_maintenance',
-    'drain_recurrence_inbox_for_maintenance',
-    'persist_recurrence_signals_for_maintenance',
     'rebuild_workstream_association_index',
 ]
 

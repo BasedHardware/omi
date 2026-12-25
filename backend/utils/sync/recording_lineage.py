@@ -235,11 +235,6 @@ def parse_s1_upload_claims(value: Optional[str], filenames: Sequence[str]) -> di
     return claims
 
 
-def emit_s1_mapping_refusal(mapped_count: int, wav_count: int) -> None:
-    """Coordinator refused incomplete decoded position maps for surviving WAVs."""
-    emit_s1_refusal('count_mismatch', stage='coordinator', claim_count=mapped_count, file_count=wav_count)
-
-
 def lineage_resolution_requested(
     uid: Optional[str],
     recording_session_id: Optional[str],
@@ -284,43 +279,6 @@ def lineage_resolution_requested(
         )
         return False
     return True
-
-
-# Durable refresh debt is distinct from permission to append more live content.
-_PENDING_ENRICHMENT = 'lineage_enrichment_pending'
-
-
-def merge_lineage_partial_results(*partials: dict) -> dict:
-    keys = ('new_memories', 'updated_memories', 'fenced_conversation_ids', _PENDING_ENRICHMENT)
-    result = {key: sorted({cid for partial in partials for cid in partial.get(key) or []}) for key in keys}
-    if not result[_PENDING_ENRICHMENT]:
-        result.pop(_PENDING_ENRICHMENT)
-    return result
-
-
-def restore_lineage_enrichment_intent(response: dict, partial: dict, requested: bool, language: str) -> None:
-    pending = set(partial.get(_PENDING_ENRICHMENT) or []) & response['updated_memories']
-    if requested:
-        pending.update(response['updated_memories'])  # pre-marker admitted receipts
-    if pending:
-        response['_lineage_enrichment_pending'] = pending
-    if requested or pending:
-        response['_merged'] = {cid: language for cid in pending}
-
-
-def lineage_partial_result(response: dict, active_for_uid: bool) -> dict:
-    partial = {
-        'new_memories': sorted(response['new_memories']),
-        'updated_memories': sorted(response['updated_memories']),
-        'fenced_conversation_ids': sorted(response['_fenced_conversation_ids']),
-    }
-    pending = set(response.get('_lineage_enrichment_pending') or [])
-    if active_for_uid:
-        pending.update(response.get('_merged') or {})
-    pending &= response['updated_memories'] - response['_fenced_conversation_ids']
-    if pending:
-        partial[_PENDING_ENRICHMENT] = sorted(pending)
-    return partial
 
 
 def _chain_end(row_id: str, redirects: Mapping[str, str]) -> str:
@@ -874,34 +832,6 @@ def plan_segment_targets(
         binding_reasons.clear()
         binding_reasons.update(pass_reasons)
     return targets
-
-
-def fallback_segment_targets(
-    keys: Sequence[str],
-    stamped_target: Optional[str],
-    *,
-    job_id: Optional[str] = None,
-    binding_reasons: Optional[dict] = None,
-) -> dict[str, Optional[str]]:
-    """Fail-open at the coordinator boundary, including span/executor failures."""
-    plan = LineagePlan(
-        targets={key: stamped_target for key in keys},
-        outcome='lookup_failed',
-        reason='lookup_failed',
-        counts={'stamp_fallback' if stamped_target else 'unbound': len(keys)},
-        binding_reasons={key: 'stamp_fallback' if stamped_target else 'unbound' for key in keys},
-    )
-    if binding_reasons is not None:
-        binding_reasons.update(plan.binding_reasons)
-    record_fallback(
-        component='other',
-        from_mode='sync_lineage',
-        to_mode='stamp' if stamped_target else 'temporal',
-        reason='other',
-        outcome='degraded',
-    )
-    _emit(plan, job_id)
-    return plan.targets
 
 
 def _emit(plan: LineagePlan, job_id: Optional[str], diagnostics: Optional[bool] = None) -> None:

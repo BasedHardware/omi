@@ -256,19 +256,6 @@ async def run_loop(
         return LoopResult(value, 'deadline', turns, used, tokens, accounted)
 
 
-def serve_notes(uid: str | None, old: Callable[[], Any], new: Callable[[], Any]) -> Any:
-    route = route_for_uid(uid)
-    if route == 'new':
-        return new()
-    result = old()
-    if route == 'shadow':
-        try:
-            new()
-        except Exception as error:
-            logger.warning('Shaped notes shadow failed error_type=%s', type(error).__name__)
-    return result
-
-
 # ---------------------------------------------------------------------------
 # Tool design rules shared by every agent on the loop
 # ---------------------------------------------------------------------------

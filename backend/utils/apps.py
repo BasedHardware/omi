@@ -23,7 +23,6 @@ from database.apps import (
     get_public_approved_apps_cached_db,
     invalidate_public_approved_apps_cache,
     get_app_by_id_db,
-    get_app_usage_history_db,
     set_app_review_in_db,
     get_app_usage_count_db,
     get_app_memory_created_integration_usage_count_db,
@@ -60,10 +59,6 @@ from database.redis_db import (
     fill_app_reviews_cache,
     get_generic_cache,
     set_generic_cache,
-    set_app_usage_history_cache,
-    get_app_usage_history_cache,
-    get_app_money_made_cache,
-    set_app_money_made_cache,
     get_apps_installs_count,
     get_app_cache_by_id,
     set_app_cache_by_id,
@@ -87,8 +82,7 @@ from database.users import get_stripe_connect_account_id
 from models.app import (
     GENERATED_PROMPT_MARK,
     App,
-    UsageHistoryItem,
-    UsageHistoryType,
+    AppReview,
     has_mcp_integration,
     is_persona,
     redact_app_credentials,
@@ -604,6 +598,69 @@ def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[s
     return app
 
 
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _review_for_viewer(review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
+    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
+    if isinstance(review, AppReview):
+        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
+            return review
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
+    if isinstance(review, dict):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
+            return dict(review)
+        projected = dict(review)
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
+        return projected
+    return review
+
+
+def reviews_for_viewer(
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> list[Any]:
+    return [
+        _review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
+    ]
+
+
+# No client reads these, so a response leaves them out for everyone. Buying an app takes only `payment_link`.
+_UNREAD_APP_FIELDS = (
+    'email',
+    'money_made',
+    'usage_count',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
+
+
+def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
+    """The whole App one signed-in person may read, or None if there is none for them.
+
+    Every route that returns an App to someone who may not own it builds it here. Other people's apps must be
+    public and approved, and come without their owner's fields. Chat, prompts and summaries use the stored record.
+    Chat and persona prompts stay readable: the desktop client applies them when chatting with the app.
+    """
+    app = _safe_build_app(record) if record else None
+    if not app:
+        return None
+    hidden: Dict[str, Any] = dict.fromkeys(_UNREAD_APP_FIELDS)
+    if app.uid != uid:
+        if app.private or not app.approved:
+            return None
+        hidden['memory_prompt'] = None
+        hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
+    return app.model_copy(update=hidden)
+
+
 def get_public_unapproved_apps(uid: str) -> List[Dict[str, Any]]:
     return get_public_unapproved_apps_db(uid)
 
@@ -723,73 +780,6 @@ def get_app_money_made_amount(app_id: str) -> float:
     amount = round((type1_usage * t1multiplier) + (type2_usage * t2multiplier) + (type3_usage * t3multiplier), 2)
     set_app_money_made_amount_cache(app_id, amount)
     return amount
-
-
-def _safe_usage_history_items(usage: List[Dict[str, Any]], app_id: str) -> List[UsageHistoryItem]:
-    """Build UsageHistoryItem records from raw usage docs, skipping (not raising on) a malformed one.
-
-    get_app_usage_history / get_app_money_made are Redis/process-cached and shared, so one legacy or
-    malformed usage document (a bad type enum, a missing timestamp) must not 500 the whole enrichment.
-    """
-    items: List[UsageHistoryItem] = []
-    for x in usage:
-        try:
-            items.append(UsageHistoryItem(**x))
-        except ValidationError as e:
-            logger.warning(
-                "Skipping malformed usage history item for app %s: %s",
-                app_id,
-                [err['loc'][0] for err in e.errors()],
-            )
-    return items
-
-
-def get_app_usage_history(app_id: str) -> List[Dict[str, Any]]:
-    cached_usage = get_app_usage_history_cache(app_id)
-    if cached_usage:
-        return cached_usage
-    usage = get_app_usage_history_db(app_id)
-    usage = _safe_usage_history_items(usage, app_id)
-    # return usage by date grouped count
-    by_date: 'defaultdict[Any, int]' = defaultdict(int)
-    for item in usage:
-        date = item.timestamp.date()
-        if date > datetime(2024, 11, 1, tzinfo=timezone.utc).date():
-            by_date[date] += 1
-
-    data: List[Dict[str, Any]] = [{'date': k, 'count': v} for k, v in by_date.items()]
-    data = sorted(data, key=lambda x: x['date'])
-    set_app_usage_history_cache(app_id, data)
-    return data
-
-
-def get_app_money_made(app_id: str) -> dict[str, int | float]:
-    cached_money = get_app_money_made_cache(app_id)
-    if cached_money:
-        return cached_money
-    usage = get_app_usage_history_db(app_id)
-    usage = _safe_usage_history_items(usage, app_id)
-    type1 = len(list(filter(lambda x: x.type == UsageHistoryType.memory_created_external_integration, usage)))
-    type2 = len(list(filter(lambda x: x.type == UsageHistoryType.memory_created_prompt, usage)))
-    type3 = len(list(filter(lambda x: x.type == UsageHistoryType.chat_message_sent, usage)))
-    _type4 = len(list(filter(lambda x: x.type == UsageHistoryType.transcript_processed_external_integration, usage)))
-
-    # tbd based on current prod stats
-    t1multiplier = 0.02
-    t2multiplier = 0.01
-    t3multiplier = 0.005
-    _t4multiplier = 0.00001  # This is for transcript processed triggered for every segment, so it should be very low
-
-    money = {
-        'money': round((type1 * t1multiplier) + (type2 * t2multiplier) + (type3 * t3multiplier), 2),
-        'type1': type1,
-        'type2': type2,
-        'type3': type3,
-    }
-
-    set_app_money_made_cache(app_id, money)
-
-    return money
 
 
 def upsert_app_payment_link(

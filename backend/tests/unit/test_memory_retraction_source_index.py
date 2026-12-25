@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
 from google.cloud.firestore_v1.transforms import Increment
 
 from database import memories
@@ -62,7 +62,7 @@ class _Ref:
 
     def update(self, data, option=None):
         if self.path not in self.db.docs:
-            raise memories.FirestoreNotFound('missing')
+            raise NotFound('missing')
         if option is not None and option.last_update_time != self.db.update_times.get(self.path):
             raise FailedPrecondition('stale')
         self._commit({**self.db.docs[self.path], **data})
@@ -147,6 +147,13 @@ def world(monkeypatch):
     return SimpleNamespace(db=db, history=history, service=service)
 
 
+@memories._historical_scan_write
+def _set_visibility(uid, memory_id, value, *, firestore_client):
+    """A fenced write that can make a hidden row live again."""
+    rows = firestore_client.collection('users').document(uid).collection('memories')
+    rows.document(memory_id).update({'visibility': value})
+
+
 def _ids(world, conversation_id):
     return msi.retraction_historical_ids(
         UID,
@@ -218,7 +225,7 @@ def test_a_write_that_can_add_a_source_invalidates_the_index(world):
     world.db.docs[('users', UID, 'memories', 'legacy-4')] = {'id': 'legacy-4'}
 
     # A real decorated writer bumps the epoch before and after its write.
-    memories.change_memory_visibility(UID, 'legacy-4', 'private', firestore_client=world.db)
+    _set_visibility(UID, 'legacy-4', 'private', firestore_client=world.db)
     assert world.db.docs[INDEX_PATH]['epoch'] == 2
 
     assert _ids(world, 'conv-new') == ['legacy-4']
@@ -240,7 +247,7 @@ def test_deletes_keep_the_index_valid_because_they_only_shrink_it(world):
 def test_failed_pre_write_bump_aborts_the_write(world):
     world.db.fail_writes_to = INDEX_PATH
     with pytest.raises(RuntimeError):
-        memories.change_memory_visibility(UID, 'legacy-1', 'private', firestore_client=world.db)
+        _set_visibility(UID, 'legacy-1', 'private', firestore_client=world.db)
     assert 'visibility' not in world.db.docs[('users', UID, 'memories', 'legacy-1')]
 
 
@@ -304,7 +311,7 @@ def test_scan_during_an_in_flight_writer_is_never_stored(world):
 def test_lost_writer_release_keeps_the_owner_on_the_full_scan(world):
     _ids(world, 'donor-1')
     world.db.fail_release = True
-    memories.change_memory_visibility(UID, 'legacy-1', 'private', firestore_client=world.db)
+    _set_visibility(UID, 'legacy-1', 'private', firestore_client=world.db)
     world.db.fail_release = False
     assert world.db.docs[INDEX_PATH]['writers'] == 1
 
@@ -322,25 +329,14 @@ def test_lost_writer_release_keeps_the_owner_on_the_full_scan(world):
     assert world.history.scans == 5
 
 
-def test_subject_reassignment_holds_the_fence(monkeypatch):
-    from database import entities
-
-    bumps = []
-    monkeypatch.setattr(entities.kg_db, 'db', MagicMock())
-    monkeypatch.setattr(msi, 'bump', lambda uid, _client, writers: bumps.append(writers))
-    monkeypatch.setattr(entities.memory_ledger, 'append_commit', lambda *a, **k: bumps.append('commit') or 'ok')
-
-    assert entities.reassign_fact_subject(UID, 'fact-1', None, 'person:p1') == 'ok'
-    assert bumps == [1, 'commit', -1]
-
-
 def test_account_wipe_drops_a_late_index_document(monkeypatch):
     from database import batch_pipeline_purge, user_data_deletion
 
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda uid, *, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     deleted = []
     user_ref = SimpleNamespace(
@@ -372,9 +368,10 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
     # transaction is exercised by the real Firestore writer suite.
     monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda uid, *, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     memory_head = ('memory_state', user_data_deletion.RELEASED_MEMORY_CHANGE_HEAD)
     list_heads = (('list_serving_versions', 'conversations'), ('list_serving_versions', 'action_items'))

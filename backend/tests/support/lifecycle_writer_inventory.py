@@ -1377,29 +1377,6 @@ FIELD_SITES = {
         ('_task_update_storage', 'status', 'TaskStatus.superseded.value', ('completed', 'completed_at', 'status')),
         ('_task_update_storage', 'status', 'status.value', ('status',)),
         (
-            'claim_candidate_for_legacy_promotion.apply',
-            'status',
-            "'active'",
-            (
-                'account_generation',
-                'candidate_id',
-                'claim_kind',
-                'claim_token',
-                'created_at',
-                'lease_expires_at',
-                'phase',
-                'status',
-                'updated_at',
-            ),
-        ),
-        ('reconcile_migrated_candidate.apply', 'status', "'consumed'", ('consumed_at', 'status', 'updated_at')),
-        (
-            'reconcile_migrated_candidate.apply',
-            'status',
-            'status.value',
-            ('expires_at', 'resolution_reason', 'resolved_at', 'status'),
-        ),
-        (
             'resolve_candidate_without_mutation.apply',
             'status',
             'status.value',
@@ -2009,6 +1986,20 @@ FIELD_SITES = {
             "'dead_letter'",
             ('expires_at', 'failure_code', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
         ),
+        (
+            'wait_for_audio.commit',
+            'status',
+            "'queued'",
+            (
+                'attempt_count',
+                'audio_wait_started_at',
+                'dispatch_generation',
+                'phase',
+                'reconcile_after_at',
+                'status',
+                'updated_at',
+            ),
+        ),
     ],
     # Transport acknowledgements use the same reviewed inventory as conversation mutations.
     'database/cells/mutations.py': [
@@ -2153,6 +2144,8 @@ FIELD_SITES = {
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('transition_conversation_status', 'status', 'status', ('status',)),
+        # A summary the user wrote settles the first-summary debt, as a title edit does.
+        ('update_conversation_summary._update', 'summary_due_at', 'None', ('summary_due_at',)),
         ('update_conversation_title', 'summary_due_at', 'None', ('structured.title', 'summary_due_at', 'user_title')),
         (
             'upsert_conversation_with_lifecycle._write_processing_result',
@@ -2845,15 +2838,6 @@ FIELD_SITES = {
         ('update_run.commit', 'record_audio_partial', 'mark', ('record_audio_closed', 'record_audio_partial')),
         ('update_run.commit', 'state', "'partial_retired'", ('state',)),
     ],
-    'database/recurrence_inbox.py': [
-        (
-            'complete_recurrence_receipt.apply',
-            'status',
-            'RecurrenceInboxStatus.completed.value',
-            ('attempts', 'last_error_code', 'last_outcome', 'status', 'updated_at'),
-        )
-    ],
-    'database/redis_db.py': [('set_migration_status', 'status', 'status', ('status',))],
     'database/review_memory_hygiene.py': [
         (
             'record_change.apply',
@@ -4330,7 +4314,7 @@ FIELD_SITES = {
     # Read-only recap date coverage response. These are display statuses.
     'utils/mcp_server/handlers/other.py': [
         (
-            'get_daily_summaries',
+            '_list_daily_summaries',
             'status',
             "status; literal aliases=[('status', ('covered_by_later_recap', "
             "'no_recordings', 'not_generated', 'pending', 'pending_next_recap'))]",
@@ -4902,9 +4886,6 @@ FIELD_SITES = {
             ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
         ),
     ],
-    'utils/sync/minimal_redrive.py': [
-        ('_title_new_conversation', 'status', "'completed'", ('id', 'status', 'structured'))
-    ],
     'utils/sync/playback.py': [
         (
             '_conversation_audio_urls_entry',
@@ -5175,7 +5156,6 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/imports/limitless.py', '_import_single_lifelog'): 'unclassified',
         ('utils/imports/transcript_files.py', 'build_imported_conversation'): 'unclassified',
         ('utils/sync/late_audio.py', 'ingest_late_transcript'): 'unclassified',
-        ('utils/sync/minimal_redrive.py', '_title_new_conversation'): 'unclassified',
     },
     'finalization': {
         ('database/conversation_finalization_jobs.py', '_abandon_byok_finalization_job_txn'): 'owner',

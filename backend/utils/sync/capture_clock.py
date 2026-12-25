@@ -69,27 +69,6 @@ def is_receipt_clock_capture_time(capture_time: float, *, now: float | None = No
     return is_early_capture_time(capture_time) or is_implausible_future_capture_time(capture_time, now=now)
 
 
-def early_capture_clock_offsets(
-    spans: list[tuple[str, float, float]], *, now: float, source_starts: dict[str, float] | None = None
-) -> dict[str, float]:
-    """Place admitted reset-clock audio in raw order, ending at receipt time.
-
-    Invalid clocks prove order, not wall-clock gaps (two resets can be years
-    apart). Pack their durations together; keep raw keys and normal clocks.
-    Already accepted work keeps this policy after admission is switched off.
-    Source stamps order files; derivative stamps order pieces within a file.
-    """
-    # The caller marks source files: a derived segment can cross the 2024
-    # boundary and must still inherit its original file's reset clock.
-    early = sorted(spans, key=lambda span: ((source_starts or {}).get(span[0], span[1]), span[1], span[0]))
-    cursor = now - sum(duration for _, _, duration in early)
-    offsets = {}
-    for key, capture, duration in early:
-        offsets[key] = capture - cursor
-        cursor += duration
-    return offsets
-
-
 def capture_time_rejection(
     capture_time: datetime,
     *,
@@ -126,7 +105,7 @@ def clamp_capture_time(capture_time: float, *, now: Optional[float] = None, allo
     """Clamp an untrustworthy early or within-tolerance future stored time.
 
     Identity callers retain raw times. Multi-file callers shift early spans
-    together with ``early_capture_clock_offsets`` to preserve duration/order.
+    to preserve duration/order.
     Callers that already applied that admission offset can future-bound only
     with ``allow_early_clamp=False``; unadmitted legacy clock scopes stay intact.
     """

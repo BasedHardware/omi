@@ -11,8 +11,6 @@ from urllib.parse import urlencode
 import os
 import secrets
 import json
-import base64
-import hashlib
 from datetime import datetime, timezone
 import httpx
 
@@ -523,13 +521,6 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
     }
     params.update(oauth_authorization_query(provider))
 
-    if oauth.get('requires_pkce'):
-        code_verifier = secrets.token_urlsafe(32)
-        code_challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode()).digest()).decode().rstrip('=')
-        verifier_key = f"oauth_code_verifier:{state_token}"
-        redis_db.r.setex(verifier_key, OAUTH_STATE_EXPIRY, code_verifier)
-        params['code_challenge'] = code_challenge
-
     auth_url = f"{oauth['auth_base']}?{urlencode(params)}"
     logger.info(f"Generated {provider['name']} OAuth URL for user {uid}")
 
@@ -545,7 +536,6 @@ class OAuthProviderConfig(BaseModel):
     """Configuration for OAuth provider-specific logic"""
 
     token_endpoint: str
-    token_request_type: str = "form"
     token_request_data: Dict[str, Any]
     additional_headers: Dict[str, str] = {}
 
@@ -589,30 +579,14 @@ async def handle_oauth_callback(
     try:
         client = get_http_client()
 
-        if provider_config.token_request_type == "form":
-            token_response = await client.post(
-                provider_config.token_endpoint,
-                headers={
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    **provider_config.additional_headers,
-                },
-                data=provider_config.token_request_data,
-            )
-        elif provider_config.token_request_type == "json":
-            token_response = await client.post(
-                provider_config.token_endpoint,
-                headers={
-                    'Content-Type': 'application/json',
-                    **provider_config.additional_headers,
-                },
-                json=provider_config.token_request_data,
-            )
-        else:  # params
-            token_response = await client.post(
-                provider_config.token_endpoint,
-                params=provider_config.token_request_data,
-                headers=provider_config.additional_headers,
-            )
+        token_response = await client.post(
+            provider_config.token_endpoint,
+            headers={
+                'Content-Type': 'application/x-www-form-urlencoded',
+                **provider_config.additional_headers,
+            },
+            data=provider_config.token_request_data,
+        )
 
         if token_response.status_code == 200:
             token_data = token_response.json()
@@ -692,7 +666,6 @@ async def oauth_callback(
 
     config = OAuthProviderConfig(
         token_endpoint=cast(str, oauth['token_endpoint']),
-        token_request_type=cast(str, oauth.get('token_request_type', 'form')),
         token_request_data={
             'code': code,
             'client_id': client_id,

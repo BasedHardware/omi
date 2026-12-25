@@ -6,7 +6,6 @@ Covers:
    deep-merge, message field expectations)
 3. Score computation (weekly uses created_at, default_tab logic)
 4. LLM usage (dual-write, cost-only sums desktop_chat bucket)
-5. Batch limit (commit triggers at BATCH_LIMIT=500)
 """
 
 import importlib.util
@@ -1570,23 +1569,6 @@ class TestLlmUsageBucketParam:
         assert 'input_tokens' in update_data['custom_feature_openai']
         assert 'output_tokens' in update_data['custom_feature_openai']
 
-    def test_get_total_llm_cost_custom_bucket(self):
-        """get_total_llm_cost with custom bucket reads from the specified bucket only."""
-        mock_doc1 = MagicMock()
-        mock_doc1.to_dict.return_value = {
-            'custom_feature': {'cost_usd': 0.5},
-            'custom_feature_openai': {'cost_usd': 0.5},  # Should NOT be double-counted
-            'desktop_chat': {'cost_usd': 1.0},  # Different bucket, should be excluded
-        }
-        mock_col = MagicMock()
-        mock_col.stream.return_value = [mock_doc1]
-
-        with patch.object(llm_usage_db, 'db') as patched_db:
-            patched_db.collection.return_value.document.return_value.collection.return_value = mock_col
-            result = llm_usage_db.get_total_llm_cost('uid', bucket='custom_feature')
-
-        assert result == 0.5  # Only custom_feature, not custom_feature_openai or desktop_chat
-
 
 # ===========================================================================
 # 3. SCORE COMPUTATION TESTS (mock Firestore)
@@ -1841,80 +1823,6 @@ class TestLlmUsage:
 
         update_data = mock_ref.set.call_args[0][0]
         assert 'input_tokens' in update_data['desktop_chat_omi']
-
-    def test_get_total_cost_only_sums_desktop_chat_bucket(self):
-        """get_total_llm_cost only sums the desktop_chat bucket, not desktop_chat_{account}."""
-        doc1 = MagicMock()
-        doc1.to_dict.return_value = {
-            'desktop_chat': {'cost_usd': 0.05, 'call_count': 10},
-            'desktop_chat_anthropic': {'cost_usd': 0.05, 'call_count': 10},
-        }
-        doc2 = MagicMock()
-        doc2.to_dict.return_value = {
-            'desktop_chat': {'cost_usd': 0.03, 'call_count': 5},
-            'desktop_chat_omi': {'cost_usd': 0.03, 'call_count': 5},
-        }
-
-        mock_col = MagicMock()
-        mock_col.stream.return_value = [doc1, doc2]
-
-        with patch.object(llm_usage_db, 'db') as patched_db:
-            patched_db.collection.return_value.document.return_value.collection.return_value = mock_col
-            total = llm_usage_db.get_total_llm_cost('test-uid')
-
-        # Should only sum desktop_chat: 0.05 + 0.03 = 0.08
-        assert total == round(0.08, 6)
-
-    def test_get_total_cost_ignores_non_dict_desktop_chat(self):
-        """get_total_llm_cost handles docs where desktop_chat is not a dict."""
-        doc1 = MagicMock()
-        doc1.to_dict.return_value = {'desktop_chat': 'corrupted', 'other_key': 123}
-        doc2 = MagicMock()
-        doc2.to_dict.return_value = {'desktop_chat': {'cost_usd': 0.01}}
-
-        mock_col = MagicMock()
-        mock_col.stream.return_value = [doc1, doc2]
-
-        with patch.object(llm_usage_db, 'db') as patched_db:
-            patched_db.collection.return_value.document.return_value.collection.return_value = mock_col
-            total = llm_usage_db.get_total_llm_cost('test-uid')
-
-        assert total == 0.01
-
-
-# ===========================================================================
-# 5. BATCH LIMIT TEST
-# ===========================================================================
-
-
-class TestBatchLimit:
-    """Verify _commit_batch triggers commit at BATCH_LIMIT=500."""
-
-    def test_commit_at_batch_limit(self):
-        """_commit_batch commits and returns fresh batch when count >= BATCH_LIMIT."""
-        mock_batch = MagicMock()
-        new_batch = MagicMock()
-        with patch.object(staged_tasks_db, 'db') as patched_db:
-            patched_db.batch.return_value = new_batch
-            result_batch, result_count = staged_tasks_db._commit_batch(mock_batch, 500)
-
-        mock_batch.commit.assert_called_once()
-        assert result_batch is new_batch
-        assert result_count == 0
-
-    def test_no_commit_below_limit(self):
-        """_commit_batch does NOT commit when count < BATCH_LIMIT."""
-        mock_batch = MagicMock()
-
-        result_batch, result_count = staged_tasks_db._commit_batch(mock_batch, 499)
-
-        mock_batch.commit.assert_not_called()
-        assert result_batch is mock_batch
-        assert result_count == 499
-
-    def test_batch_limit_is_500(self):
-        """BATCH_LIMIT constant is 500."""
-        assert staged_tasks_db.BATCH_LIMIT == 500
 
 
 # ===========================================================================

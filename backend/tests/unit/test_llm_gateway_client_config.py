@@ -30,7 +30,6 @@ from utils.llm.gateway_client import (
     should_route_chat_agent_through_gateway,
     should_route_features_through_gateway,
 )
-from utils.llm.clients import get_llm_gateway_chat_structured
 from utils.llm.usage_tracker import reset_usage_context, set_usage_context
 import httpx
 
@@ -95,7 +94,9 @@ def test_gateway_langchain_client_uses_internal_gateway_base_url_and_auth(monkey
     providers._llm_cache.clear()
 
     try:
-        result = get_llm_gateway_chat_structured()
+        result = providers.get_or_create_omi_gateway_llm(
+            'omi:auto:chat-structured', options={'request_timeout': 35.0}, feature='chat_extraction'
+        )
 
         assert isinstance(result, GatewayContextChatOpenAI)
         assert result.model_name == 'omi:auto:chat-structured'

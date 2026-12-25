@@ -19,7 +19,6 @@ from database.legal_holds import (
     current_destructive_operation_token,
 )
 from database.memory_collections import MemoryCollections
-from models.memories import confidence_fields_for_evidence
 from models.memory_state_head import (
     trusted_memory_state_head_fields_from_control,
     trusted_memory_state_head_fields_from_state,
@@ -570,29 +569,6 @@ def finalize_canonical_privacy_tombstones(
     )
 
 
-def add_evidence(fact_id: str, evidence: Dict[str, Any]) -> Dict[str, Any]:
-    return mutation('add_evidence', fact_id=fact_id, evidence=copy.deepcopy(evidence))
-
-
-def remove_evidence(fact_id: str, evidence_id: str) -> Dict[str, Any]:
-    return mutation('remove_evidence', fact_id=fact_id, evidence_id=evidence_id)
-
-
-def tombstone_evidence(
-    fact_id: str,
-    evidence_id: str,
-    tombstoned_at: Optional[datetime] = None,
-    reason: str = 'source_tombstoned',
-) -> Dict[str, Any]:
-    return mutation(
-        'tombstone_evidence',
-        fact_id=fact_id,
-        evidence_id=evidence_id,
-        tombstoned_at=tombstoned_at,
-        reason=reason,
-    )
-
-
 def merge_entities(
     entity_a: str,
     entity_b: str,
@@ -610,10 +586,6 @@ def merge_entities(
 
 def split_entity(entity_id: str, into: List[Dict[str, Any]], reason: str = '') -> Dict[str, Any]:
     return mutation('split_entity', entity_id=entity_id, into=copy.deepcopy(into), reason=reason)
-
-
-def reassign_fact_subject(fact_id: str, old: Optional[str], new: Optional[str]) -> Dict[str, Any]:
-    return mutation('reassign_fact_subject', fact_id=fact_id, old=old, new=new)
 
 
 def _json_default(value: Any) -> Any:
@@ -647,33 +619,6 @@ def build_commit(
         'run_id': run_id,
         'mutations': copy.deepcopy(mutations),
     }
-
-
-def append_commit_to_history(
-    state: Dict[str, Any],
-    commits: Dict[str, Dict[str, Any]],
-    parent_commit_id: Optional[str],
-    mutations: List[Dict[str, Any]],
-    *,
-    run_id: Optional[str] = None,
-    commit_time: Optional[datetime] = None,
-    use_current_head: bool = False,
-) -> Dict[str, Any]:
-    current_head = state.get('current_head_commit_id')
-    expected_parent = current_head if use_current_head else parent_commit_id
-    commit = build_commit(expected_parent, mutations, run_id=run_id, commit_time=commit_time)
-
-    if commit['commit_id'] in commits:
-        return {'commit': commits[commit['commit_id']], 'applied': False}
-
-    if current_head != expected_parent:
-        raise HeadConflict(expected_parent, current_head)
-
-    commits[commit['commit_id']] = commit
-    state['current_head_commit_id'] = commit['commit_id']
-    state['projection_version'] = 1
-    state['updated_at'] = commit['commit_time']
-    return {'commit': commit, 'applied': True}
 
 
 def append_commit(
@@ -843,220 +788,3 @@ def _append_commit_with_builder_transaction(
     transaction.set(commit_ref, commit)
     transaction.set(state_ref, state_head_payload)
     return {'commit': commit, 'applied': True}
-
-
-def read_head(uid: str) -> Optional[str]:
-    state_ref = (
-        db.collection(users_collection)
-        .document(uid)
-        .collection(memory_state_collection)
-        .document(memory_state_document)
-    )
-    state_snapshot = state_ref.get()
-    if not state_snapshot.exists:
-        return None
-    state: Dict[str, Any] = _typed_doc(state_snapshot)
-    return state.get('current_head_commit_id')
-
-
-_UTC_MIN = datetime.min.replace(tzinfo=timezone.utc)
-
-
-def _coerce_utc_datetime(value: Any) -> Optional[datetime]:
-    if isinstance(value, datetime):
-        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            return datetime.fromtimestamp(float(value), tz=timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            return None
-    if isinstance(value, str):
-        raw = value.strip()
-        if not raw:
-            return None
-        normalized = raw[:-1] + '+00:00' if raw.endswith('Z') else raw
-        try:
-            parsed = datetime.fromisoformat(normalized)
-        except ValueError:
-            return None
-        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
-    return None
-
-
-def _commit_sort_key(commit: Dict[str, Any]) -> datetime:
-    coerced = _coerce_utc_datetime(commit.get('commit_time'))
-    if coerced is None:
-        logger.warning(
-            'memory ledger commit %s has unusable commit_time %r; treating as the earliest commit',
-            commit.get('commit_id'),
-            commit.get('commit_time'),
-        )
-        return _UTC_MIN
-    return coerced
-
-
-def fold_commits(commits: List[Dict[str, Any]], valid_time: Optional[datetime] = None) -> Dict[str, Dict[str, Any]]:
-    facts: Dict[str, Dict[str, Any]] = {}
-    for commit in sorted(commits, key=_commit_sort_key):
-        mutations: List[Dict[str, Any]] = cast(List[Dict[str, Any]], commit.get('mutations') or [])
-        for item in mutations:
-            _apply_mutation(facts, item, commit.get('commit_time'))
-    if valid_time is None:
-        return {fact_id: fact for fact_id, fact in facts.items() if fact.get('invalid_at') is None}
-    return {fact_id: fact for fact_id, fact in facts.items() if _fact_valid_at(fact, valid_time)}
-
-
-def _resolve_arg_change(value: Any) -> Any:
-    if isinstance(value, dict) and "to" in value:
-        return cast(Dict[str, Any], value).get("to")
-    return cast(Any, value)
-
-
-def _apply_mutation(facts: Dict[str, Dict[str, Any]], item: Dict[str, Any], commit_time: Optional[datetime]) -> None:
-    mutation_type = item.get('type')
-    if mutation_type == 'add_fact':
-        fact: Dict[str, Any] = cast(Dict[str, Any], copy.deepcopy(item.get('fact') or {}))
-        fact_id = fact.get('id')
-        if fact_id:
-            facts[fact_id] = fact
-        return
-
-    fact_id = item.get('fact_id')
-    if not fact_id or fact_id not in facts:
-        return
-
-    if mutation_type == 'supersede_fact':
-        facts[fact_id]['superseded_by'] = item.get('by')
-        valid_interval: Dict[str, Any] = cast(Dict[str, Any], item.get('valid_interval') or {})
-        invalid_at: Any = valid_interval.get('valid_to') or commit_time
-        facts[fact_id]['invalid_at'] = invalid_at
-        raw_qualifiers = facts[fact_id].get('qualifiers')
-        if not isinstance(raw_qualifiers, dict):
-            raw_qualifiers = {}
-            facts[fact_id]['qualifiers'] = raw_qualifiers
-        raw_qualifiers['valid_to'] = invalid_at
-        return
-
-    if mutation_type == 'retract_fact':
-        facts[fact_id]['invalid_at'] = commit_time
-        facts[fact_id]['retraction_reason'] = item.get('reason')
-        facts[fact_id]['redaction_status'] = 'payload_tombstoned'
-        facts[fact_id]['content'] = None
-        facts[fact_id]['arguments'] = {}
-        return
-
-    if mutation_type == 'refine_fact':
-        _apply_arg_changes(facts[fact_id], cast(Dict[str, Any], item.get('arg_changes') or {}))
-        return
-
-    if mutation_type == 'add_evidence':
-        evidence: Any = facts[fact_id].setdefault('evidence', [])
-        new_evidence = item.get('evidence')
-        if new_evidence and new_evidence not in evidence:
-            evidence.append(copy.deepcopy(new_evidence))
-        return
-
-    if mutation_type == 'remove_evidence':
-        evidence_id = item.get('evidence_id')
-        evidence_items: Any = facts[fact_id].get('evidence') or []
-        facts[fact_id]['evidence'] = [
-            evidence
-            for evidence in evidence_items
-            if not isinstance(evidence, dict) or cast(Dict[str, Any], evidence).get('evidence_id') != evidence_id
-        ]
-        return
-
-    if mutation_type == 'tombstone_evidence':
-        evidence_id = item.get('evidence_id')
-        current_evidence: Any = facts[fact_id].get('evidence') or []
-        for evidence in current_evidence:
-            if isinstance(evidence, dict) and cast(Dict[str, Any], evidence).get('evidence_id') == evidence_id:
-                evidence_dict: Dict[str, Any] = cast(Dict[str, Any], evidence)
-                evidence_dict['redaction_status'] = 'tombstoned'
-                evidence_dict['tombstoned_at'] = item.get('tombstoned_at') or commit_time
-                evidence_dict['tombstone_reason'] = item.get('reason')
-        active_evidence: List[Dict[str, Any]] = [
-            cast(Dict[str, Any], evidence)
-            for evidence in current_evidence
-            if isinstance(evidence, dict)
-            and cast(Dict[str, Any], evidence).get('redaction_status', 'active') != 'tombstoned'
-        ]
-        facts[fact_id].update(
-            confidence_fields_for_evidence(
-                active_evidence,
-                facts[fact_id].get('subject_attribution', 'unknown'),
-                existing_capture_confidence=facts[fact_id].get('capture_confidence'),
-            )
-        )
-        return
-
-    if mutation_type == 'reassign_fact_subject':
-        facts[fact_id]['subject_entity_id'] = item.get('new')
-
-
-def _apply_arg_changes(fact: Dict[str, Any], arg_changes: Dict[str, Any]) -> None:
-    arguments: Any = fact.setdefault('arguments', {})
-    for key, value in arg_changes.items():
-        resolved: Any = _resolve_arg_change(value)
-        if key == 'content':
-            fact['content'] = resolved
-            continue
-        arguments[key] = resolved
-
-
-def _fact_valid_at(fact: Dict[str, Any], valid_time: datetime) -> bool:
-    target_time = _coerce_utc_datetime(valid_time)
-    if target_time is None:
-        return True
-    raw_qualifiers = fact.get('qualifiers')
-    qualifiers: Dict[str, Any] = cast(Dict[str, Any], raw_qualifiers) if isinstance(raw_qualifiers, dict) else {}
-    valid_from = _coerce_utc_datetime(qualifiers.get('valid_from') or fact.get('valid_at'))
-    valid_to = _coerce_utc_datetime(qualifiers.get('valid_to') or fact.get('invalid_at'))
-    if valid_from is not None and target_time < valid_from:
-        return False
-    if valid_to is not None and target_time > valid_to:
-        return False
-    return True
-
-
-def replay_to(
-    uid: str,
-    commit_time: Optional[datetime] = None,
-    valid_time: Optional[datetime] = None,
-) -> Dict[str, Dict[str, Any]]:
-    """Replay the ledger as of ``commit_time``.
-
-    Commits whose ``commit_time`` cannot be coerced are kept, matching
-    ``fold_commits``, which orders them as the earliest commits. A cutoff that
-    itself cannot be coerced disables cutoff filtering instead of dropping the
-    whole ledger.
-    """
-    commits_ref = db.collection(users_collection).document(uid).collection(memory_commits_collection)
-    commits: List[Dict[str, Any]] = []
-    cutoff = _coerce_utc_datetime(commit_time) if commit_time is not None else None
-    if commit_time is not None and cutoff is None:
-        logger.warning('memory ledger replay cutoff %r is not a usable timestamp; replaying every commit', commit_time)
-    for doc in commits_ref.order_by('commit_time').stream():
-        commit: Dict[str, Any] = _typed_doc(doc)
-        if cutoff is None or _commit_sort_key(commit) <= cutoff:
-            commits.append(commit)
-    return fold_commits(commits, valid_time=valid_time)
-
-
-def diff(commit_a: Dict[str, Any], commit_b: Dict[str, Any]) -> List[Dict[str, Any]]:
-    if commit_b.get('parent_commit_id') == commit_a.get('commit_id'):
-        return copy.deepcopy(commit_b.get('mutations') or [])
-    return []
-
-
-def diff_commits(
-    commits: List[Dict[str, Any]], from_commit_id: Optional[str], to_commit_id: str
-) -> List[Dict[str, Any]]:
-    by_parent: Dict[Optional[str], Dict[str, Any]] = {commit.get('parent_commit_id'): commit for commit in commits}
-    out: List[Dict[str, Any]] = []
-    cursor = from_commit_id
-    while cursor != to_commit_id and cursor in by_parent:
-        next_commit = by_parent[cursor]
-        out.extend(copy.deepcopy(next_commit.get('mutations') or []))
-        cursor = next_commit.get('commit_id')
-    return out if cursor == to_commit_id else []

@@ -1138,7 +1138,7 @@ def test_new_write_is_canonical_only_for_arbitrary_uid(service_mod, monkeypatch)
     db = _Db()
     service = service_mod.MemoryService(db_client=db)
     legacy_create = MagicMock()
-    monkeypatch.setattr(service_mod.memories_db, "create_memory", legacy_create)
+    monkeypatch.setattr(service_mod.memories_db, "save_memories", legacy_create)
     service._canonical.write = MagicMock(return_value="new-id")
 
     assert service.write("uid-arbitrary", {"id": "new-id", "content": "new"}) == "new-id"
@@ -1155,15 +1155,12 @@ def test_legacy_mutation_materializes_stable_id_then_cleans_up(service_mod, monk
     monkeypatch.setattr(service_mod.memories_db, "get_memory", lambda *args, **kwargs: _sample_memory_dict("legacy-id"))
     cleanup = MagicMock()
     monkeypatch.setattr(service_mod.HistoricalMemoryAdapter, "cleanup", cleanup)
-    legacy_edit = MagicMock()
-    monkeypatch.setattr(service_mod.memories_db, "edit_memory", legacy_edit)
 
     result = service.update_content("uid-test", "legacy-id", "edited")
     assert result.content == "edited"
     assert service._canonical.write.call_args.args[1]["id"] == "legacy-id"
     service._canonical.update_content.assert_called_once_with("uid-test", "legacy-id", "edited")
     cleanup.assert_called_once()
-    legacy_edit.assert_not_called()
     assert db.docs["users/uid-test/memory_historical_overrides/legacy-id"]["status"] == "active"
 
 
@@ -2024,12 +2021,9 @@ def test_canonical_materialization_failure_never_falls_back_to_legacy_write(serv
     service = service_mod.MemoryService(db_client=db)
     service._canonical.write = MagicMock(side_effect=RuntimeError("canonical unavailable"))
     monkeypatch.setattr(service_mod.memories_db, "get_memory", lambda *args, **kwargs: _sample_memory_dict("legacy-id"))
-    legacy_edit = MagicMock()
-    monkeypatch.setattr(service_mod.memories_db, "edit_memory", legacy_edit)
 
     with pytest.raises(RuntimeError, match="canonical unavailable"):
         service.update_content("uid-test", "legacy-id", "edited")
-    legacy_edit.assert_not_called()
 
 
 def test_delete_all_commits_historical_fence_before_cleanup_then_purges_it(service_mod, monkeypatch):

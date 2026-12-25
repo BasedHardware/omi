@@ -929,8 +929,8 @@ def test_redis_auth_context_adapters_persist_current_schema_versions(monkeypatch
         app_id="developer_api",
     )
 
-    mcp_context = redis_db.get_cached_mcp_api_key_auth_context("mcp-hash")
-    dev_context = redis_db.get_cached_dev_api_key_data("dev-hash")
+    mcp_context = redis_db.read_cached_mcp_api_key_auth_context("mcp-hash").data
+    dev_context = redis_db.read_cached_dev_api_key_data("dev-hash").data
     assert mcp_context is not None
     assert dev_context is not None
     assert mcp_context["auth_context_version"] == mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION

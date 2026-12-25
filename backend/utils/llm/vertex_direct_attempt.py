@@ -31,11 +31,3 @@ def target_url(model: str, action: str, capacity: str, default: str) -> str:
     host, location = ptr.reservation_endpoint(model, os.environ)
     project = os.getenv('GOOGLE_CLOUD_PROJECT', '').strip()
     return f'https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:{action}'
-
-
-def gate_fields(headers: Mapping[str, str]) -> dict[str, object]:
-    outcome = headers.get('x-omi-screen-task-gate', '')
-    return {
-        'gate_outcome': outcome if outcome in {'passed', 'rejected', 'fail_open'} else 'none',
-        'audit_sample': headers.get('x-omi-screen-task-audit') == 'true' and outcome == 'rejected',
-    }

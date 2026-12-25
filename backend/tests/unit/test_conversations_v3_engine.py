@@ -203,9 +203,9 @@ def test_duplicate_window_includes_exact_boundary_with_unsorted_segments(offset,
 def test_finished_fingerprint_invalidated_by_late_speech():
     row = recording()
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
-    cached = [{**group, 'finished': True}]
     row['transcript_segments'].append({'text': 'new speech', 'start': 12, 'end': 20})
-    assert outline.wanted(outline.stretches([row], NOW + timedelta(hours=1)), cached)
+    (later,) = outline.stretches([row], NOW + timedelta(hours=1))
+    assert later['key'] == group['key'] and later['fingerprint'] != group['fingerprint']
 
 
 def test_deleted_spans_are_never_rederived():

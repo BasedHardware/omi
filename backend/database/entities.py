@@ -1,12 +1,10 @@
 import copy
-import hashlib
 import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from database import knowledge_graph as kg_db
 from database import memory_ledger
-from models.memories import SubjectAttribution
 
 USER_ENTITY_ID = 'user'
 
@@ -19,70 +17,6 @@ def person_entity_id(person_id: str) -> str:
     if not clean:
         raise ValueError("person_id must be a non-empty string")
     return f"person:{clean}"
-
-
-def stable_entity_id(label: str, entity_type: str = 'concept') -> str:
-    try:
-        clean_label = (label or '').strip().lower()
-        clean_type = (entity_type or 'concept').strip().lower()
-    except (AttributeError, TypeError):
-        raise ValueError("label must be a non-empty string")
-    if not clean_label:
-        raise ValueError("label must be a non-empty string")
-    normalized = f"{clean_type}:{clean_label}"
-    return f"entity:{hashlib.sha256(normalized.encode('utf-8')).hexdigest()[:24]}"
-
-
-def resolve_entity_id(
-    uid: str,
-    *,
-    person_id: Optional[str] = None,
-    label: Optional[str] = None,
-    entity_type: str = 'person',
-) -> Optional[str]:
-    try:
-        clean_uid = uid.strip()
-    except (AttributeError, TypeError):
-        return None
-    if not clean_uid:
-        return None
-
-    clean_person_id = person_id.strip() if person_id and hasattr(person_id, 'strip') else None
-    if clean_person_id:
-        entity_id = person_entity_id(clean_person_id)
-        clean_label = (label or '').strip() if label and hasattr(label, 'strip') else entity_id
-        kg_db.upsert_knowledge_node(
-            clean_uid,
-            {
-                'id': entity_id,
-                'label': clean_label or entity_id,
-                'node_type': entity_type,
-                'aliases': [clean_label] if clean_label else [],
-                'memory_ids': [],
-            },
-        )
-        return entity_id
-
-    clean_label = label.strip() if label and hasattr(label, 'strip') else None
-    if not clean_label:
-        return None
-
-    existing = kg_db.find_node_by_label_or_alias(clean_uid, clean_label)
-    if existing and hasattr(existing, 'get') and existing.get('id'):
-        return existing['id']
-
-    entity_id = stable_entity_id(clean_label, entity_type)
-    kg_db.upsert_knowledge_node(
-        clean_uid,
-        {
-            'id': entity_id,
-            'label': clean_label,
-            'node_type': entity_type,
-            'aliases': [],
-            'memory_ids': [],
-        },
-    )
-    return entity_id
 
 
 def apply_entity_mutations(
@@ -259,55 +193,3 @@ def split_entity(uid: str, entity_id: str, into: List[Dict[str, Any]], *, reason
         projection_writer=write_projection,
         use_current_head=True,
     )
-
-
-def reassign_fact_subject(uid: str, fact_id: str, old: Optional[str], new: Optional[str]):
-    try:
-        clean_uid = uid.strip()
-    except (AttributeError, TypeError):
-        clean_uid = ''
-    if not clean_uid:
-        raise ValueError("uid must be a non-empty string")
-
-    try:
-        clean_fact_id = fact_id.strip()
-    except (AttributeError, TypeError):
-        clean_fact_id = ''
-    if not clean_fact_id:
-        raise ValueError("fact_id must be a non-empty string")
-
-    clean_old = old.strip() if old and hasattr(old, 'strip') and old.strip() else None
-    clean_new = new.strip() if new and hasattr(new, 'strip') and new.strip() else None
-
-    memory_ref = (
-        kg_db.db.collection(kg_db.users_collection).document(clean_uid).collection('memories').document(clean_fact_id)
-    )
-    if clean_new == USER_ENTITY_ID:
-        attribution = SubjectAttribution.user
-    elif clean_new and clean_new.startswith('person:'):
-        attribution = SubjectAttribution.third_party
-    else:
-        attribution = SubjectAttribution.unknown
-
-    def write_projection(transaction: Any) -> None:
-        transaction.update(
-            memory_ref,
-            {
-                'subject_entity_id': clean_new,
-                'subject_attribution': attribution.value,
-                'updated_at': datetime.now(timezone.utc),
-            },
-        )
-
-    # Moving ``updated_at`` on a live legacy row reorders the retraction scan,
-    # so the write holds the historical source index fence.
-    from database.memory_source_index import fence
-
-    with fence(clean_uid, kg_db.db):
-        return memory_ledger.append_commit(
-            clean_uid,
-            None,
-            [memory_ledger.reassign_fact_subject(clean_fact_id, clean_old, clean_new)],
-            projection_writer=write_projection,
-            use_current_head=True,
-        )

@@ -276,7 +276,6 @@ AUDIO_TIMELINE_SEND_PATHS = (
     'replay_failover',
     'unknown',
 )
-AUDIO_TIMELINE_VAD_STATES = ('active', 'passthrough', 'off', 'failed', 'unknown')
 
 
 def audio_timeline_send_path_label(send_path: str | None) -> str:
@@ -1526,7 +1525,8 @@ OMI_ENRICHMENT_EARLY_ABORT_TOTAL = Counter(
 )
 OMI_ACTION_ITEM_REFRESH_TOTAL = Counter(
     'omi_action_item_refresh_total',
-    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled',
+    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled'
+    '|late_unmatched (rebuilds, not tasks)',
     ['outcome'],
 )
 

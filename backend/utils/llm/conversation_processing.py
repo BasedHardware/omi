@@ -22,7 +22,6 @@ except ModuleNotFoundError:
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
-from pydantic import BaseModel, Field
 
 from utils.task_intelligence import reminder_policy
 from models.app import App
@@ -36,7 +35,7 @@ from models.structured_extraction import (
     RichStructuredExtraction,
     StructuredExtraction,
 )
-from .clients import get_llm, get_llm_gateway_chat_structured, parser
+from .clients import get_llm, parser
 from .discard_parser import DiscardConversation, LenientDiscardParser
 from .gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.byok import has_byok_keys
@@ -56,17 +55,14 @@ from utils.conversations.wake_word import (
 from utils.conversations.relevance_rules import KEEP_WORD_COUNT, transcript_word_count
 from utils.conversations.summary_selection import render_sections_markdown
 from utils.llm.action_item_normalization import normalize_action_item_due_dates as _normalize_action_item_due_dates
-from utils.llm.meeting_notes_rich_prompts import NotesFrameImage, rich_static_instructions, screen_frames_message
+from utils.llm.meeting_notes_rich_prompts import NotesFrameImage, screen_frames_message
 from utils.llm.conversation_title_people import general_title_static_instructions, title_people_block
 from utils.llm.meeting_notes_presentation import (
-    enforce_conversation_note_presentation,
     enforce_static_conversation_note_presentation,
 )
 from utils.llm.meeting_notes_validation import (
     enforce_structured_presentation_contract,
-    sanitize_structured_speaker_placeholders,
     strip_speaker_placeholders,
-    validate_rich_meeting_notes,
     attach_notes_identity_context,
     validate_structured_source_segment_ids,
 )
@@ -101,7 +97,6 @@ from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 from utils.llm.provider_route_errors import invoke_notes_model_with_route_fallback
 from utils.llm.prompt_cache import (
-    EXPLICIT_CACHE_MINIMUM_TOKENS,
     EXPLICIT_CACHE_OPTIONS,
     has_cacheable_prefix,
     marked_prefix_request,
@@ -124,7 +119,6 @@ logger = logging.getLogger(__name__)
 GPT56_EXPLICIT_CACHE_OPTIONS = EXPLICIT_CACHE_OPTIONS
 CONVERSATION_NOTES_CACHE_KEY = 'omi-conversation-notes-v1'
 APP_RESULT_CACHE_NAMESPACE = 'omi-app-result-v1'
-GPT56_CACHE_MINIMUM_TOKENS = EXPLICIT_CACHE_MINIMUM_TOKENS
 
 
 def _gpt56_cacheable_system_message(content: str, *, cache_enabled: bool, formatted: bool) -> Any:
@@ -145,20 +139,11 @@ def _gpt56_cacheable_system_message(content: str, *, cache_enabled: bool, format
     return SystemMessage(content=[block])
 
 
-def _has_gpt56_cacheable_static_prefix(content: str) -> bool:
-    """Use the model-family tokenizer as a conservative preflight for a cache write."""
-    return has_cacheable_prefix(content)
-
-
 # =============================================
 #            FOLDER ASSIGNMENT
 # =============================================
 # The implementation moved to conversation_folder.py; that route still uses
 # get_llm('conv_folder') as the production model/provider plug-in seam.
-
-
-class SpeakerIdMatch(BaseModel):
-    speaker_id: int = Field(description="The speaker id assigned to the segment")
 
 
 def _word_count(text: str) -> int:
@@ -502,12 +487,6 @@ def get_conversation_notes(
 
 def _get_shaped_conversation_notes(prefix: ConversationPromptPrefix, **kwargs: Any) -> Structured:
     return run_inline(_observed_notes_steps(prefix, **kwargs))
-
-
-def conversation_notes_steps(prefix: ConversationPromptPrefix, *, uid: Optional[str] = None, **kwargs: Any):
-    if route_for_uid(uid) != 'new':
-        raise RuntimeError('Shaped notes disabled; restore the previous image for legacy serving')
-    return (yield from _observed_notes_steps(prefix, uid=uid, async_agent=True, **kwargs))
 
 
 def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> Steps[Structured]:

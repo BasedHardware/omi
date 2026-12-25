@@ -228,8 +228,7 @@ def test_copy_counts_the_days_and_has_no_long_dashes(world: World):
     world.newest[UID] = NOW - timedelta(hours=30)
     world.run()
     assert world.sent[0].title == "Omi hasn't heard anything for a day"
-    assert push.push_title(timedelta(days=2, hours=3)) == "Omi hasn't heard anything for 2 days"
-    for text in (world.sent[0].title, push.push_title(timedelta(days=2)), push.PUSH_BODY):
+    for text in (world.sent[0].title, push.PUSH_BODY):
         assert '—' not in text and '–' not in text
 
 
@@ -1196,6 +1195,20 @@ def test_edu_arm_is_the_rule_the_email_sequence_uses():
         arms[uid] = 'control' if bucket < 10 else 'test'
         assert push.morning.edu_arm_for(uid) == arms[uid]
     assert 150 < sum(arm == 'control' for arm in arms.values()) < 250
+
+
+def test_a_closed_tests_winner_gives_every_trial_the_lessons(monkeypatch: pytest.MonkeyPatch):
+    import hashlib
+
+    uid = next(f'uid-{n}' for n in range(1000) if push.morning.edu_arm_for(f'uid-{n}') == 'control')
+    start = int(push.morning.EDU_CUTOVER)
+    roster = {hashlib.sha256(f'{uid}:sub_1'.encode()).hexdigest(): [start, start + 7 * 86400]}
+    at = datetime.fromtimestamp(start + 3600, tz=timezone.utc)
+    for variant, arm in ((None, 'control'), ('test', 'test'), ('typo', 'control')):
+        resolved = push.morning.omi_flags.Resolved(True, variant=variant)
+        monkeypatch.setattr(push.morning.omi_flags, 'resolve', lambda key, uid, r=resolved: r)
+        member = push.morning.member(roster, uid, {'subscription': {'stripe_subscription_id': 'sub_1'}}, at)
+        assert (member.key, member.arm) == ('wear-trial-edu-v1', arm)
 
 
 LA = pytz.timezone('America/Los_Angeles')

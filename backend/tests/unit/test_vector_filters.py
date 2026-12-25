@@ -111,3 +111,13 @@ def test_query_memory_vector_candidates_bounds_provider_top_k(monkeypatch):
     vector_db.query_memory_vector_candidates("uid-1", "query text", limit=10_000)
 
     assert fake_index.queries[0]["top_k"] == 60
+
+
+def test_legacy_memory_vector_filters_exclude_memory_schema_records():
+    vector_db = _load_vector_db_with_stubs()
+    legacy_filter = vector_db.build_legacy_memory_vector_filter("uid-1")
+    subject_filter = vector_db.build_legacy_memory_vector_filter("uid-1", subject_entity_id="person-1")
+
+    assert {"uid": {"$eq": "uid-1"}} in legacy_filter["$and"]
+    assert {"memory_schema_version": {"$exists": False}} in legacy_filter["$and"]
+    assert {"subject_entity_id": {"$eq": "person-1"}} in subject_filter["$and"]

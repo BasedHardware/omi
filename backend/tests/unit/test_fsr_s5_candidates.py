@@ -12,6 +12,7 @@ from database import s5_candidates_cache as cache
 from models.candidate import CandidateRecord, CandidateStatus
 from models.task_intelligence import TaskWorkflowControl
 from routers import staged_tasks as router
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.task_intelligence.staged_migration import proposal_from_legacy_staged
 
 NOW = datetime(2026, 10, 16, tzinfo=timezone.utc)
@@ -198,41 +199,30 @@ def test_real_score_writer_finally_invalidates_on_success_or_fence_error(monkeyp
     fake = Redis()
     monkeypatch.setattr(cache, '_redis', lambda: fake)
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"candidates_page":100}')
-    payload = candidate(1).model_dump(mode='python')
-    candidate_ref = SimpleNamespace(get=lambda **kw: SimpleNamespace(exists=True, to_dict=lambda: payload))
-    control_ref = SimpleNamespace(
-        get=lambda **kw: SimpleNamespace(exists=True, to_dict=lambda: {'account_generation': 7})
-    )
-    writes = []
-
-    def update(ref, patch):
-        assert ref is candidate_ref
-        writes.append(patch)
-        payload.update(patch)
-
-    monkeypatch.setattr(candidates_db, '_candidate_ref', lambda *args: candidate_ref)
-    monkeypatch.setattr(candidates_db, '_task_control_ref', lambda *args: control_ref)
-    monkeypatch.setattr(candidates_db, 'db', SimpleNamespace(transaction=lambda: SimpleNamespace(update=update)))
+    store = StrictFirestore()
+    store.rows[('users', 'u', 'task_intelligence_control', 'state')] = {'account_generation': 7}
+    row = ('users', 'u', 'candidates', 'c1')
+    store.rows[row] = candidate(1).model_dump(mode='python')
     monkeypatch.setattr(candidates_db.firestore, 'transactional', lambda fn: fn)
 
+    def write():
+        return candidates_db.update_staged_scores(
+            'u', {'c1': 99}, account_generation=generation, firestore_client=store
+        )
+
     def load():
-        return [CandidateRecord.model_validate(payload)]
+        return [CandidateRecord.model_validate(store.rows[row])]
 
     cache.load_compatibility_candidates('u', 7, load)
     before = fake.get(cache._version_key('u'))
     if generation == 8:
         with pytest.raises(candidates_db.CandidateGenerationMismatchError):
-            candidates_db.update_candidate_compatibility_score(
-                'u', 'c1', relevance_score=99, account_generation=generation
-            )
-        assert not writes
+            write()
+        assert store.rows[row]['compatibility']['relevance_score'] != 99
         # Conservatively invalidate on errors too: a batch/transaction adapter
         # can commit a prefix before raising. The durable fence still rejects it.
         assert fake.get(cache._version_key('u')) != before
     else:
-        result = candidates_db.update_candidate_compatibility_score(
-            'u', 'c1', relevance_score=99, account_generation=generation
-        )
-        assert result.compatibility.relevance_score == 99
+        assert write()
         assert fake.get(cache._version_key('u')) != before
         assert cache.load_compatibility_candidates('u', 7, load)[0].compatibility.relevance_score == 99

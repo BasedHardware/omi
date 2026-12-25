@@ -16,8 +16,6 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database.firestore_index_registry import (
     EXPIRED_SHORT_TERM_LIFECYCLE_QUERY,
-    EXPIRY_URGENT_SHORT_TERM_BY_CAPTURE_QUERY,
-    EXPIRY_URGENT_SHORT_TERM_BY_STORED_EXPIRY_QUERY,
     POLICY_EXPIRED_SHORT_TERM_QUERY,
 )
 from database.memory_collections import MemoryCollections
@@ -41,16 +39,6 @@ from utils.memory.short_term_lifecycle import (
 JsonDict = Dict[str, Any]
 DEFAULT_SHORT_TERM_MAINTENANCE_SCAN_LIMIT = 250
 MAX_SHORT_TERM_MAINTENANCE_SCAN_LIMIT = 500
-MAX_EXPIRY_URGENT_SHORT_TERM_SCAN_LIMIT = 2000
-EXPIRY_URGENT_SHORT_TERM_PROJECTION = (
-    'uid',
-    'memory_id',
-    'tier',
-    'status',
-    'processing_state',
-    'captured_at',
-    'expires_at',
-)
 
 
 def _empty_transition_records() -> List["ShortTermLifecycleTransitionRecord"]:
@@ -103,49 +91,6 @@ class ShortTermLifecycleWorkerReport:
     @property
     def skipped_count(self) -> int:
         return len(self.skipped_memory_ids)
-
-
-@dataclass(frozen=True)
-class ExpiryUrgentShortTermCandidate:
-    uid: str
-    memory_id: str
-    effective_expiry: datetime
-
-
-class InMemoryShortTermLifecycleTransitionStore:
-    """Deterministic fake store matching the worker persistence contract.
-
-    Production callers can provide a Firestore-backed store with the same single
-    `persist_short_term_lifecycle_transition` method. The fake deliberately
-    rejects same-key/different-payload writes to catch non-idempotent worker
-    drift in unit tests and local harnesses.
-    """
-
-    def __init__(self) -> None:
-        self._records_by_key: Dict[str, ShortTermLifecycleTransitionRecord] = {}
-
-    def persist_short_term_lifecycle_transition(
-        self, record: ShortTermLifecycleTransitionRecord
-    ) -> ShortTermLifecyclePersistResult:
-        existing = self._records_by_key.get(record.idempotency_key)
-        if existing is not None:
-            if existing.fingerprint != record.fingerprint:
-                raise ValueError(f'short-term lifecycle idempotency key collision for {record.idempotency_key}')
-            return ShortTermLifecyclePersistResult(record=existing, created=False)
-        self._records_by_key[record.idempotency_key] = record
-        return ShortTermLifecyclePersistResult(record=record, created=True)
-
-    def count(self) -> int:
-        return len(self._records_by_key)
-
-    def records(self) -> List[ShortTermLifecycleTransitionRecord]:
-        return list(self._records_by_key.values())
-
-    def record_for_memory_id(self, memory_item_id: str) -> ShortTermLifecycleTransitionRecord:
-        matches = [record for record in self._records_by_key.values() if record.memory_item_id == memory_item_id]
-        if len(matches) != 1:
-            raise KeyError(memory_item_id)
-        return matches[0]
 
 
 class FirestoreShortTermLifecycleTransitionStore:
@@ -224,20 +169,6 @@ def _current_time(now: Optional[datetime]) -> datetime:
     return current_time.astimezone(timezone.utc)
 
 
-def _projected_datetime(value: Any) -> Optional[datetime]:
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
-        except ValueError:
-            return None
-    if not isinstance(value, datetime):
-        return None
-    try:
-        return _current_time(value)
-    except ValueError:
-        return None
-
-
 def _coerce_dispositions(
     dispositions: Optional[Mapping[str, ShortTermDisposition | str]],
 ) -> Dict[str, ShortTermDisposition | str]:
@@ -312,96 +243,6 @@ def fetch_expired_short_term_memory_items_firestore(
         key=lambda item: (effective_short_term_expiry(item), item.memory_id),
     )
     return items[:effective_limit]
-
-
-def fetch_expiry_urgent_short_term_memory_items_firestore(
-    *,
-    db_client: Any,
-    deadline: datetime,
-    limit: int = MAX_EXPIRY_URGENT_SHORT_TERM_SCAN_LIMIT,
-) -> List[ExpiryUrgentShortTermCandidate]:
-    """Fetch the globally earliest Short-term rows approaching policy expiry.
-
-    This collection-group query is the maintenance inventory backstop. It does
-    not depend on the per-user registry or its cursor, and it deliberately
-    includes pending and processed rows so a user's terminal owner gets a
-    chance to settle every unresolved Short-term item before the read deadline.
-    Blocked rows already carry a terminal review disposition and are excluded.
-    """
-
-    current_deadline = _current_time(deadline)
-    effective_limit = min(max(1, int(limit)), MAX_EXPIRY_URGENT_SHORT_TERM_SCAN_LIMIT)
-    collection_group = getattr(db_client, 'collection_group', None)
-    if not callable(collection_group):
-        raise RuntimeError('expiry-ordered Short-term inventory requires collection-group queries')
-
-    memory_items = collection_group('memory_items')
-    stored_expiry_query = EXPIRY_URGENT_SHORT_TERM_BY_STORED_EXPIRY_QUERY.build(
-        memory_items,
-        {
-            'tier': MemoryTier.short_term.value,
-            'status': MemoryItemStatus.active.value,
-            'processing_states': [ProcessingState.pending.value, ProcessingState.processed.value],
-            'expires_at': current_deadline,
-        },
-        field_filter_factory=FieldFilter,
-    )
-    stored_expiry_snapshots = (
-        stored_expiry_query.select(EXPIRY_URGENT_SHORT_TERM_PROJECTION)
-        .order_by('expires_at')
-        .order_by('memory_id')
-        .limit(effective_limit)
-        .stream()
-    )
-
-    policy_cutoff = current_deadline - DEFAULT_SHORT_TERM_TTL
-    policy_query = EXPIRY_URGENT_SHORT_TERM_BY_CAPTURE_QUERY.build(
-        memory_items,
-        {
-            'tier': MemoryTier.short_term.value,
-            'status': MemoryItemStatus.active.value,
-            'processing_states': [ProcessingState.pending.value, ProcessingState.processed.value],
-            'captured_at': policy_cutoff,
-        },
-        field_filter_factory=FieldFilter,
-    )
-    policy_snapshots = (
-        policy_query.select(EXPIRY_URGENT_SHORT_TERM_PROJECTION)
-        .order_by('captured_at')
-        .order_by('memory_id')
-        .limit(effective_limit)
-        .stream()
-    )
-
-    candidates_by_identity: Dict[Tuple[str, str], ExpiryUrgentShortTermCandidate] = {}
-    for snapshot in [*stored_expiry_snapshots, *policy_snapshots]:
-        payload = cast(JsonDict, snapshot.to_dict() or {})
-        uid = payload.get('uid')
-        memory_id = payload.get('memory_id')
-        if not isinstance(uid, str) or not uid.strip() or not isinstance(memory_id, str) or not memory_id.strip():
-            continue
-        if payload.get('tier') != MemoryTier.short_term.value or payload.get('status') != MemoryItemStatus.active.value:
-            continue
-        if payload.get('processing_state') not in {ProcessingState.pending.value, ProcessingState.processed.value}:
-            continue
-        captured_at = _projected_datetime(payload.get('captured_at'))
-        stored_expiry = _projected_datetime(payload.get('expires_at'))
-        if captured_at is None or stored_expiry is None:
-            continue
-        effective_expiry = min(stored_expiry, captured_at + DEFAULT_SHORT_TERM_TTL)
-        if effective_expiry > current_deadline:
-            continue
-        candidate = ExpiryUrgentShortTermCandidate(
-            uid=uid.strip(),
-            memory_id=memory_id.strip(),
-            effective_expiry=effective_expiry,
-        )
-        candidates_by_identity[(candidate.uid, candidate.memory_id)] = candidate
-
-    return sorted(
-        candidates_by_identity.values(),
-        key=lambda candidate: (candidate.effective_expiry, candidate.uid, candidate.memory_id),
-    )[:effective_limit]
 
 
 def _is_expired_short_term_lifecycle_item(item: MemoryItem, *, now: datetime) -> bool:
@@ -618,16 +459,13 @@ def process_short_term_lifecycle_items(
 
 
 __all__ = [
-    "ExpiryUrgentShortTermCandidate",
     "FirestoreShortTermLifecycleTransitionStore",
-    "InMemoryShortTermLifecycleTransitionStore",
     "ShortTermLifecyclePersistResult",
     "ShortTermLifecycleTransitionRecord",
     "ShortTermLifecycleTransitionStore",
     "ShortTermLifecycleWorkerReport",
     "build_short_term_lifecycle_transition_record",
     "fetch_expired_short_term_memory_items_firestore",
-    "fetch_expiry_urgent_short_term_memory_items_firestore",
     "process_short_term_lifecycle_item",
     "process_short_term_lifecycle_items",
     "run_short_term_lifecycle_firestore",

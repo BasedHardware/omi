@@ -231,7 +231,7 @@ def test_notification_enrichment_uses_auth_and_fcm_pool_without_consuming_db_poo
         asyncio.run(notifications.send_subscription_paid_personalized_notification('user-5'))
 
         assert calls == [
-            (notifications.postprocess_executor, notifications._get_user),
+            (notifications.postprocess_executor, notifications._display_name),
             (notifications.db_executor, notifications.account_deletion_blocks_user_work),
             (notifications.db_executor, notification_db.get_all_tokens),
             (notifications.postprocess_executor, notifications._send_messages),

@@ -18,6 +18,7 @@ import database.calendar_meetings as calendar_db
 import database.conversations as conversations_db
 import database.goals as goals_db
 import database.screen_activity as screen_activity_db
+from utils.conversations.screen_content_window import as_utc
 from database._client import db as firestore_db, get_firestore_client
 from database.auth import get_user_from_uid
 from utils.memory.memory_service import MemoryService
@@ -169,14 +170,8 @@ def _record_person_ids(record: Mapping[str, Any]) -> set[str]:
     return ids
 
 
-def _as_utc(value: Any) -> Optional[datetime]:
-    if not isinstance(value, datetime):
-        return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
 def _local_date_label(value: Optional[datetime], timezone_name: Optional[str]) -> str:
-    utc = _as_utc(value)
+    utc = as_utc(value)
     if utc is None:
         return 'unknown date'
     try:
@@ -264,12 +259,12 @@ def _gather_prior_meetings(
             if isinstance(event_id, str) and event_id and event_id in matched_event_ids:
                 matched = True
         if not matched:
-            record_start = _as_utc(record.get('started_at')) or _as_utc(record.get('created_at'))
+            record_start = as_utc(record.get('started_at')) or as_utc(record.get('created_at'))
             if record_start is not None and any(start <= record_start <= end for start, end in matched_windows):
                 matched = True
         if not matched:
             continue
-        sort_key = _as_utc(record.get('started_at')) or _as_utc(record.get('created_at')) or started_at
+        sort_key = as_utc(record.get('started_at')) or as_utc(record.get('created_at')) or started_at
         candidates.append((sort_key, record))
     candidates.sort(key=lambda item: item[0], reverse=True)
 
@@ -306,7 +301,7 @@ def _gather_prior_meetings(
                 gist=_conversation_gist(record),
                 open_items=open_items,
                 source_id=record_id if isinstance(record_id, str) else None,
-                started_at=_as_utc(record.get('started_at')) or _as_utc(record.get('created_at')),
+                started_at=as_utc(record.get('started_at')) or as_utc(record.get('created_at')),
             )
         )
     return tuple(notes)
@@ -321,7 +316,7 @@ def gather_prior_meetings(
 ) -> tuple[PriorMeetingNote, ...]:
     """Public, best-effort form of the prior-meeting source (same series or participants)."""
     try:
-        return _gather_prior_meetings(uid, conversation, roster, _as_utc(started_at), timezone_name)
+        return _gather_prior_meetings(uid, conversation, roster, as_utc(started_at), timezone_name)
     except Exception as exc:  # noqa: BLE001 - best effort
         _log_source_failure('prior_meetings', uid, exc)
         return ()
@@ -464,7 +459,7 @@ def gather_meeting_context_pack(
     Returns None when no source produced anything — the dynamic block is then
     simply absent.
     """
-    started_at = _as_utc(getattr(conversation, 'started_at', None))
+    started_at = as_utc(getattr(conversation, 'started_at', None))
     people_docs = list(people) if people is not None else load_people_documents(uid)
 
     def _try(label, fn, default):

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import sys
@@ -38,7 +37,6 @@ from database.batch_pipeline_store import FirestoreStore
 from models.conversation_photo import ConversationPhoto
 from utils.batch_pipeline.live import register_recording
 from utils.conversations import lifecycle as lifecycle_service
-from utils.conversations.live_content import retry_fenced_live_content_once
 
 
 def _conversation_ref(client: Any, uid: str, conversation_id: str) -> Any:
@@ -203,8 +201,8 @@ def _assert_cleanup_fences_then_rolls_over(
 
     Firestore's server transaction mode serializes a read/write cleanup before
     a concurrent SDK writer. The writer therefore observes the deleted parent;
-    production's bounded rollover helper must replay that buffer to a new
-    recording generation instead of recreating the terminal parent.
+    the buffer must go to a new recording generation instead of recreating
+    the terminal parent.
     """
     old_conversation_id = f'{content_kind}-cleanup-first-{uuid.uuid4().hex}'
     old_recording_session_id = f'session-{uuid.uuid4().hex}'
@@ -231,26 +229,9 @@ def _assert_cleanup_fences_then_rolls_over(
     fresh_conversation_id = f'{content_kind}-fresh-{uuid.uuid4().hex}'
     fresh_recording_session_id = f'session-{uuid.uuid4().hex}'
 
-    async def rollover() -> None:
-        _seed_live_generation(client, uid, fresh_conversation_id, fresh_recording_session_id)
-
-    def write_current() -> str | None:
-        return 'old-generation' if content_write(old_conversation_id) else None
-
-    def write_fresh() -> str | None:
-        return 'fresh-generation' if content_write(fresh_conversation_id) else None
-
-    result, rolled_over = asyncio.run(
-        retry_fenced_live_content_once(
-            write_current=write_current,
-            rollover=rollover,
-            write_fresh=write_fresh,
-        )
-    )
-    if (result, rolled_over) != ('fresh-generation', True):
-        raise AssertionError(
-            f'late {content_kind} content did not roll over into a fresh generation: {result=}, {rolled_over=}'
-        )
+    _seed_live_generation(client, uid, fresh_conversation_id, fresh_recording_session_id)
+    if not content_write(fresh_conversation_id):
+        raise AssertionError(f'late {content_kind} content was refused by the fresh generation')
 
     fresh_ref = _conversation_ref(client, uid, fresh_conversation_id)
     if not content_present(fresh_ref):

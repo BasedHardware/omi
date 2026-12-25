@@ -120,14 +120,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure builder of a task patch dict. 'status' is a task status (candidates.py:892-901)",
     ),
-    'backend/database/candidates.py::claim_candidate_for_legacy_promotion': _writer(
-        NOT_LIVE,
-        'Writes only the candidate and resolution-claim docs (candidates.py:1295, 1305; refs at 135, 159)',
-    ),
-    'backend/database/candidates.py::reconcile_migrated_candidate': _writer(
-        NOT_LIVE,
-        'Writes only the candidate and claim docs (candidates.py:1239, 1241)',
-    ),
     'backend/database/candidates.py::resolve_candidate_without_mutation': _writer(
         NOT_LIVE,
         'Writes only the candidate doc (candidates.py:1161)',
@@ -455,10 +447,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/redis_db.py::remove_conversation_to_uid': _writer(
         NOT_LIVE,
         '(1) Redis memories-visibility/public-memories (redis_db.py:561-562)',
-    ),
-    'backend/database/redis_db.py::set_migration_status': _writer(
-        NOT_LIVE,
-        '(1) Redis migration_status:{uid} (redis_db.py:915)',
     ),
     'backend/database/review_memory_hygiene.py::record_change': _writer(
         NOT_LIVE,

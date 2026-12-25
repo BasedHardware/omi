@@ -40,7 +40,6 @@ tests/unit/test_batch_census_export.py	42.1
 tests/unit/test_stt_cap_cohort_lanes.py	41.3
 tests/unit/test_task_intelligence_contract_freeze.py	41.0
 tests/unit/test_audio_durable_outbox.py	41.0
-tests/unit/test_v3_f5_real_service_evidence_readiness.py	39.0
 tests/unit/test_checkout_first_subscription.py	38.7
 tests/unit/test_config_train.py	37.5
 tests/unit/test_live_recovery_matrix.py	36.9
@@ -714,7 +713,6 @@ tests/unit/test_record_seal_row_import_graph.py	3.4
 tests/unit/test_pendant_stop_feedback.py	3.4
 tests/unit/test_speaker_targeted_fairness.py	3.4
 tests/unit/test_batch_dispatch_admission_wait.py	3.4
-tests/unit/test_v3_f6_pre_gcp_aggregate.py	3.4
 tests/unit/test_deepgram_terminal_rejection.py	3.4
 tests/unit/test_vertex_reservation_response.py	3.4
 tests/unit/test_conversation_notes_flex.py	3.4
@@ -815,7 +813,6 @@ tests/unit/test_storage_opus_encoding.py	3.1
 tests/unit/test_screen_frame_notes_evidence.py	3.1
 tests/unit/test_provision_sca6845_alerts.py	3.1
 tests/unit/test_scan_async_blockers.py	3.1
-tests/unit/test_v3_f6_readonly_contracts.py	3.1
 tests/unit/test_diarizer_david_cohort.py	3.1
 tests/unit/test_validate_x_connector_sync_scheduler.py	3.1
 tests/unit/test_batch_input_retention_sweep.py	3.0
@@ -1392,7 +1389,6 @@ tests/unit/test_action_items_conversation_list_malformed.py	2.0
 tests/unit/test_announcement_update_missing_doc_guard.py	2.0
 tests/unit/test_announcements_admin_key.py	2.0
 tests/unit/test_announcements_db_resilience.py	2.0
-tests/unit/test_app_key_memory_grant_assignment_readiness.py	2.0
 tests/unit/test_app_visibility_cache_invalidation.py	2.0
 tests/unit/test_async_app_integrations.py	2.0
 tests/unit/test_async_http_infrastructure.py	2.0
@@ -1407,8 +1403,6 @@ tests/unit/test_conversation_model_split.py	2.0
 tests/unit/test_conversation_redact_enrich.py	2.0
 tests/unit/test_conversation_replacement_backoff.py	2.0
 tests/unit/test_conversation_tools_sanitization.py	2.0
-tests/unit/test_cutover_evidence_readiness.py	2.0
-tests/unit/test_daily_notification_timezone_selection.py	2.0
 tests/unit/test_daily_summary_visibility_guard.py	2.0
 tests/unit/test_fair_use_flagged_limit_clamp.py	2.0
 tests/unit/test_firestore_fake_contract.py	2.0
@@ -1440,12 +1434,10 @@ tests/unit/test_push_token_status_telemetry.py	2.0
 tests/unit/test_pusher_circuit_breaker.py	2.0
 tests/unit/test_rate_limit_json_failopen.py	2.0
 tests/unit/test_rayban_meta_source.py	2.0
-tests/unit/test_readiness_require_go.py	2.0
 tests/unit/test_repair_memory_state_head.py	2.0
 tests/unit/test_report_missing_message.py	2.0
 tests/unit/test_resolve_agent_vm_sha_release.py	2.0
 tests/unit/test_search_conversations_malformed_person.py	2.0
-tests/unit/test_shared_ns2_legacy_isolation_readiness.py	2.0
 tests/unit/test_space_keys.py	2.0
 tests/unit/test_static_map_error_sanitization.py	2.0
 tests/unit/test_sync_file_paths_filename_none.py	2.0

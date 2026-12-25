@@ -60,7 +60,6 @@ Also binding, though not expressible as a glob: the deleted UID-cohort selectors
 - `backend/database/workstreams.py`
 - `backend/database/task_recommendations.py`
 - `backend/database/chat_first_intents.py`
-- `backend/database/recurrence_inbox.py`
 - `backend/routers/canonical_task_access.py`
 - `backend/routers/candidates.py`
 - `backend/routers/goals.py`

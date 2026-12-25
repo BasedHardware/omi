@@ -1405,19 +1405,6 @@ class Scheduler:
         return True
 
     @staticmethod
-    def reclaim_backlog_in_transaction(tx, job, now):
-        if not (job.get('state') == 'ready' and job.get('priority') == Priority.BACKLOG and job.get('idle_backlog')):
-            return False
-        if not unlink_ready_in_transaction(tx, job):
-            return False
-        job.pop('idle_backlog')
-        job.update(priority=job['admitted_priority'], available_at=now)
-        control = read_control(tx, scheduler_control_key(job['owner_key']))
-        _append(tx, control, job)
-        tx.put('jobs', job['segment_id'], job)
-        return True
-
-    @staticmethod
     def promote_backlog_in_transaction(tx, job, now):
         if job.get('state') == allowance_hold.STATE:
             return Scheduler.release_backlog_in_transaction(tx, job, now, promote=True)

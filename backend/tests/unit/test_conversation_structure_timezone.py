@@ -103,11 +103,6 @@ def _capture_structure(fn, **kwargs):
     return {"invoke": mock_chain.invoke.call_args[0][0], "system_text": system_text}
 
 
-def test_gpt56_cache_keys_are_stable_versioned_and_never_include_request_content():
-    assert conv_proc._has_gpt56_cacheable_static_prefix('static ' * 1_100)
-    assert not conv_proc._has_gpt56_cacheable_static_prefix('short prefix')
-
-
 def test_gpt56_explicit_cache_follows_gateway_route(monkeypatch):
     monkeypatch.setattr(conv_proc, 'should_route_features_through_gateway', lambda: True)
     assert conv_proc._gpt56_explicit_cache_enabled()

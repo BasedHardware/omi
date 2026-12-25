@@ -1841,7 +1841,7 @@ def get_or_create_merged_audio(
 ) -> tuple[bytes, bool]:
     """
     Get merged audio from cache or create it.
-    Cached files are stored in GCS with 1-day TTL (via lifecycle policy).
+    Cached files carry an ``expires_at`` 3 days ahead; an expired one is rebuilt.
 
     Returns:
         Tuple of (audio_data_bytes, was_cached)
@@ -2970,7 +2970,7 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
                 belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id
                 if linked is False and belongs_to_upload:
                     unlinked.append(blob)
-                else:
+                elif belongs_to_upload or metadata.get('reason') != 'before_account_created':  # Kept without a job.
                     unresolved |= not paths or belongs_to_upload
         return unlinked, unresolved
 

@@ -59,6 +59,7 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
 
     database_pkg = ModuleType('database')
@@ -522,11 +523,6 @@ async def test_finalizer_minimum_desktop_meeting_still_persists_receipt_and_chat
             'job_id': 'job-1',
             'meeting_treatment_eligible': True,
         },
-    )
-    monkeypatch.setattr(
-        meeting_receipt_mod.jobs_db,
-        'mark_meeting_receipt_intent_persisted',
-        MagicMock(side_effect=AssertionError('automatic Chat intents are retired')),
     )
     monkeypatch.setattr(
         persisted_finalizer,

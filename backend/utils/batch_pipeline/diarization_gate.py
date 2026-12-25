@@ -7,9 +7,6 @@ which samples) diarization runs separate from how the GPU stage is batched:
 - ``speech_regions``: the evidence diarization must cover, i.e. the union of
   unpadded VAD speech and every emitted word clock. Words always count, so a
   word ASR found in padding outside VAD still receives speaker evidence.
-- ``short_single_region``: one contiguous evidence region short enough that a
-  speaker change inside it is not resolvable by the diarizer anyway. The caller
-  then writes the existing ``skipped_single`` result instead of running it.
 - ``plan_compaction``/``compact``/``map_back``: diarize only padded speech
   regions joined by short zero gaps, then map turns back onto the original
   capture clock. Any region marked speech is retained whole.
@@ -28,10 +25,6 @@ JOIN_GAP_SECONDS = 4.0
 SEAM_SECONDS = 0.5
 # Compaction is only worth a second code path when it removes real audio.
 MAX_KEPT_FRACTION = 0.8
-# One contiguous evidence region at or under this length skips diarization.
-SHORT_SINGLE_SECONDS = 2.0
-# Evidence pauses of at most this (inclusive) are one region for the single test.
-SHORT_SINGLE_JOIN_SECONDS = 0.5
 
 
 @dataclass(frozen=True)
@@ -70,20 +63,6 @@ def speech_regions(speech_spans, words, duration):
         else:
             merged.append((start, end))
     return merged
-
-
-def short_single_region(regions, *, limit=SHORT_SINGLE_SECONDS, join=SHORT_SINGLE_JOIN_SECONDS):
-    """True when all evidence is one region no longer than ``limit``.
-
-    Pauses of at most ``join`` seconds (inclusive) do not split the region; a
-    pause strictly longer than ``join`` does.
-    """
-    if not regions:
-        return False
-    for (_, end), (start, _) in zip(regions, regions[1:]):
-        if start - end > join:
-            return False
-    return regions[-1][1] - regions[0][0] <= limit
 
 
 def plan_compaction(

@@ -62,20 +62,20 @@ def test_oversized_single_item_still_gets_its_own_message():
 
 
 def test_empty_batch_sends_nothing(monkeypatch):
-    monkeypatch.setattr(notifications, '_send_to_user', lambda *a, **k: 1 / 0)
-    assert notifications.send_apple_reminders_sync_push('u', []) is False
+    monkeypatch.setattr(notifications, '_send_to_user_async', lambda *a, **k: 1 / 0)
+    assert asyncio.run(notifications.send_apple_reminders_sync_push_async('u', [])) is False
 
 
 def test_sync_push_sends_every_chunk_and_succeeds_if_any_delivers(monkeypatch):
     sent = []
 
-    def fake_send(user_id, tag, **kwargs):
+    async def fake_send(user_id, tag, **kwargs):
         sent.append(kwargs['data'])
         return 0 if len(sent) == 1 else 1
 
-    monkeypatch.setattr(notifications, '_send_to_user', fake_send)
+    monkeypatch.setattr(notifications, '_send_to_user_async', fake_send)
     items = _items(60)
-    assert notifications.send_apple_reminders_sync_push('u', items) is True
+    assert asyncio.run(notifications.send_apple_reminders_sync_push_async('u', items)) is True
     assert len(sent) == len(notifications._build_apple_reminders_sync_messages('u', items))
     assert all(_data_bytes(data) < FCM_DATA_LIMIT for data in sent)
 

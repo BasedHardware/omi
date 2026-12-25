@@ -14,7 +14,6 @@ from datetime import datetime, timedelta
 
 from backend.utils.notifications import (
     send_notification,
-    send_bulk_notification,
     send_action_item_created_notification,
     send_action_item_completed_notification,
     send_training_data_submitted_notification,
@@ -70,35 +69,6 @@ class TestBasicNotifications:
         print("✅ Emoji notification sent")
 
 
-class TestBulkNotifications:
-    """Test bulk notification sending"""
-
-    @pytest.mark.asyncio
-    async def test_bulk_send_small(self, test_tokens):
-        """Test bulk send to a few tokens"""
-        print(f"\n📢 Sending bulk notification to {len(test_tokens)} tokens")
-
-        await send_bulk_notification(
-            user_tokens=test_tokens, title="Bulk Test", body="This is a bulk notification test"
-        )
-
-        print("✅ Bulk notifications sent")
-
-    @pytest.mark.asyncio
-    async def test_bulk_send_large(self, test_tokens):
-        """Test bulk send with many tokens (simulated)"""
-        # Duplicate tokens to test batching (500+ tokens)
-        large_token_list = test_tokens * 200  # Creates 200x the test tokens
-
-        print(f"\n📢 Sending bulk notification to {len(large_token_list)} tokens")
-
-        await send_bulk_notification(
-            user_tokens=large_token_list, title="Large Bulk Test", body="Testing batch processing"
-        )
-
-        print("✅ Large bulk notifications sent")
-
-
 class TestActionItemNotifications:
     """Test action item notifications"""
 
@@ -141,13 +111,6 @@ class TestErrorHandling:
         send_notification(user_id="nonexistent-user-12345", title="Test", body="Should not crash")
 
         print("✅ Handled non-existent user gracefully")
-
-    @pytest.mark.asyncio
-    async def test_empty_token_list(self):
-        """Test bulk send with empty list (should handle gracefully)"""
-        await send_bulk_notification(user_tokens=[], title="Empty Test", body="Testing empty list")
-
-        print("✅ Handled empty token list gracefully")
 
 
 class TestTokenManagement:

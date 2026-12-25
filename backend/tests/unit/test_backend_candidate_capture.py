@@ -806,8 +806,6 @@ def test_off_mode_still_only_proposes_and_never_reaches_a_writer(monkeypatch):
     assert result is True
     assert len(candidates) == 1
     assert writes == []
-    # reconcile_after_legacy is a no-op for universal Candidate captures.
-    assert conversation_capture.reconcile_after_legacy('user-1', 'conversation-1', [], []) is None
 
 
 def test_canonical_route_produces_single_pending_candidate(monkeypatch):
@@ -841,67 +839,6 @@ def test_canonical_route_produces_single_pending_candidate(monkeypatch):
     assert result is True
     # One candidate for the mutation, no separate legacy projection.
     assert len(records) == 1
-
-
-def test_legacy_document_ids_returns_none_for_all_users(monkeypatch):
-    """legacy_document_ids is retired; canonical users bypass the legacy writer."""
-    _enable_canonical(monkeypatch)
-    assert (
-        conversation_capture.legacy_document_ids(
-            'user-1', 'conversation-1', [_action('Send budget'), _action('Review forecast')]
-        )
-        is None
-    )
-
-
-def test_legacy_replacement_map_links_only_explicit_refinement_targets():
-    """legacy_replacement_map still links extraction-provided update targets."""
-    first_id = 'task-budget'
-    second_id = 'task-forecast'
-    explicit_refinement = _action(
-        'Send revised budget',
-        candidate_action='update',
-        target_task_id=first_id,
-    )
-    # Explicit refinement of a retired task links to the new ID.
-    assert conversation_capture.legacy_replacement_map(
-        [
-            {'id': first_id, 'description': 'Send budget'},
-            {'id': second_id, 'description': 'Review forecast'},
-        ],
-        [explicit_refinement, _action('Review forecast')],
-        ['task-new-budget', second_id],
-    ) == {first_id: 'task-new-budget'}
-    # No update action → no replacement.
-    assert (
-        conversation_capture.legacy_replacement_map(
-            [
-                {'id': first_id, 'description': 'Send budget'},
-                {'id': second_id, 'description': 'Review forecast'},
-            ],
-            [_action('Send budget')],
-            [first_id],
-        )
-        == {}
-    )
-    # Unrelated item → no replacement.
-    assert (
-        conversation_capture.legacy_replacement_map(
-            [{'id': first_id, 'description': 'Send budget'}],
-            [_action('Book dentist')],
-            ['task-dentist'],
-        )
-        == {}
-    )
-    # Different entity with same action → no replacement.
-    assert (
-        conversation_capture.legacy_replacement_map(
-            [{'id': first_id, 'description': 'Email Alice'}],
-            [_action('Email Bob')],
-            ['task-bob'],
-        )
-        == {}
-    )
 
 
 def test_repeated_descriptions_use_semantic_occurrences_without_order_dependent_candidate_keys(monkeypatch):

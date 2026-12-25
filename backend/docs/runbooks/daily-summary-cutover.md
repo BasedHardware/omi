@@ -130,7 +130,7 @@ attribute billed reads to this job.
 
 Timezone/preference writes atomically materialize absent enabled/hour defaults
 (`True`, `22`), preserving explicit `False` and `0`. The historic one-time
-`scripts/backfill_daily_summary_schedule_fields.py` provided the indexed-query
+backfill script (since removed) provided the indexed-query
 cutover; `DAILY_SUMMARY_SELECTION_MODE` and legacy/shadow selectors have since
 been retired. This change requires no production user-document inspection or
 mutation.

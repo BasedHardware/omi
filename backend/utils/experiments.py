@@ -83,10 +83,6 @@ class Enrollment:
     variant: str
     newly_enrolled: bool
 
-    @property
-    def is_treatment(self) -> bool:
-        return self.variant == TREATMENT
-
 
 def bucket_of(experiment_id: str, uid: str) -> int:
     """Deterministic bucket in [0, 10000) for this (experiment, user).

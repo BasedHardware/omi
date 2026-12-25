@@ -16,6 +16,7 @@ Rejected frames were never persisted, so they contribute nothing.
 """
 
 from __future__ import annotations
+from utils.conversations.screen_content_window import as_utc
 from utils.conversations.layer import read_product as read_product_conversation
 
 import base64
@@ -24,7 +25,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional, Sequence
 
 from PIL import Image
@@ -79,12 +80,6 @@ class ScreenFrameEvidence:
     conversation_id: Optional[str] = None
 
 
-def _as_utc(value: Any) -> Optional[datetime]:
-    if not isinstance(value, datetime):
-        return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
 def load_screen_frame_evidence(uid: str, conversation_id: Optional[str]) -> tuple[ScreenFrameEvidence, ...]:
     """This environment's approved frames for the conversation, oldest first.
 
@@ -103,7 +98,7 @@ def load_screen_frame_evidence(uid: str, conversation_id: Optional[str]) -> tupl
         return ()
     evidence: list[ScreenFrameEvidence] = []
     for doc in docs:
-        captured_at = _as_utc(doc.get('captured_at'))
+        captured_at = as_utc(doc.get('captured_at'))
         frame_id = doc.get('id')
         if captured_at is None or not isinstance(frame_id, str) or not frame_id:
             continue
@@ -292,7 +287,7 @@ def with_screen_frame_participants(
 
 
 def _offset_label(captured_at: datetime, started_at: Optional[datetime]) -> str:
-    start = _as_utc(started_at)
+    start = as_utc(started_at)
     if start is None:
         return captured_at.strftime('%H:%M')
     seconds = max(0, int((captured_at - start).total_seconds()))
@@ -383,12 +378,12 @@ def load_notes_frame_images(
 
 
 def frame_evidence_started_at(conversation: Any) -> Optional[datetime]:
-    return _as_utc(getattr(conversation, 'started_at', None))
+    return as_utc(getattr(conversation, 'started_at', None))
 
 
 def frame_evidence_duration_minutes(conversation: Any) -> int:
-    started = _as_utc(getattr(conversation, 'started_at', None))
-    finished = _as_utc(getattr(conversation, 'finished_at', None))
+    started = as_utc(getattr(conversation, 'started_at', None))
+    finished = as_utc(getattr(conversation, 'finished_at', None))
     if started is None or finished is None:
         return 1
     return max(1, int((finished - started).total_seconds() / 60))

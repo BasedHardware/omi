@@ -49,7 +49,7 @@ func TestRegionalReservationSurvivesRollbackAndPinsPublishedGenerations(t *testi
 		t.Fatalf("missing regional failure attribution: %v", err)
 	}
 	row, err := ref.Get(ctx)
-	if err != nil || row.Data()["bucket"] != "regional" || row.Data()["published_for"] != nil || row.Data()["receipt"] != nil {
+	if err != nil || row.Data()["bucket"] != "regional" || row.Data()["published_for"] != nil || row.Data()["receipt"] != nil || row.Data()["pending_for"] != "conv-1" {
 		t.Fatalf("expected unpublished reservation, err=%v", err)
 	}
 	store.mu.Lock()
@@ -67,7 +67,7 @@ func TestRegionalReservationSurvivesRollbackAndPinsPublishedGenerations(t *testi
 		}
 	}
 	row, err = ref.Get(ctx)
-	if err != nil || row.Data()["published_for"] != "conv-1" {
+	if err != nil || row.Data()["published_for"] != "conv-1" || row.Data()["pending_for"] != nil {
 		t.Fatalf("missing publication, err=%v", err)
 	}
 	receipt, ok := row.Data()["receipt"].(map[string]any)

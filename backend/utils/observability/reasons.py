@@ -30,8 +30,6 @@ from database.reason_labels import (
     reason_label as _reason_label,
 )
 
-REASON_VALUE_MAX_LENGTH = 40
-
 
 class CloudAdmissionReason(StrEnum):
     UNKNOWN = 'unknown'
@@ -353,15 +351,6 @@ class FutureCaptureRequestOutcome(StrEnum):
     REACHED_OFFSETS = 'reached_offsets'
 
 
-class ListenSessionTranscriptOutcome(StrEnum):
-    """One listen session's headline transcript outcome (``ListenSessionRuntime._session_transcript_outcome``)."""
-
-    UNKNOWN = 'unknown'
-    TRANSCRIBED = 'transcribed'
-    NO_TRANSCRIPT = 'no_transcript'
-    TOO_SHORT = 'too_short'
-
-
 class PersonVoiceQualityReason(StrEnum):
     UNKNOWN = 'unknown'
     INVALID_PERSON_VOICEPRINT = 'invalid_person_voiceprint'
@@ -450,6 +439,16 @@ class ConsumerReason(StrEnum):
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
+    LATE_WORDS_OFF = 'late_words_off'
+
+
+class LateNotesSkipReason(StrEnum):
+    """Why an extra notes run for late words was not made."""
+
+    UNKNOWN = 'unknown'
+    LIMIT = 'limit'
+    UNREADABLE = 'unreadable'
+    EXPIRED = 'expired'
 
 
 class RampReason(StrEnum):
@@ -655,13 +654,6 @@ class BatchFinalPassOutcome(StrEnum):
     UNASSIGNED_WORDS = 'failed_unassigned_words'
 
 
-class QuarantineReason(StrEnum):
-    """`quarantine_reason` stored on a batch job. `worker_failed` is the only writer today."""
-
-    UNKNOWN = 'unknown'
-    WORKER_FAILED = 'worker_failed'
-
-
 class RefactorShadowOutcome(StrEnum):
     """Shared capture/speaker/lifecycle comparison vocabulary."""
 
@@ -826,6 +818,19 @@ class VendorHoldOutcome(StrEnum):
     REDRIVEN = 'redriven'
     REROUTED_GPU = 'rerouted_gpu'
     RELEASED = 'released'
+
+
+class DispatchRefusalReason(StrEnum):
+    """Why no byte of a unit's audio may be sent to a vendor (``..._vendor_dispatch_blocked_total{outcome}``).
+
+    ``deleted`` is final for the unit; the others wait and check again. The Go sender uses the same values.
+    """
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    SPAN_OVERLAP = 'span_overlap'
+    SPAN_UNKNOWN = 'span_unknown'
+    UNAVAILABLE = 'unavailable'
 
 
 class LiveSttReason(StrEnum):

@@ -21,11 +21,10 @@ import binascii
 import json
 import tempfile
 import uuid
-import re
 import base64
 from contextlib import aclosing
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pathlib import Path
 
 import anyio
@@ -58,19 +57,13 @@ from pydantic import BaseModel
 
 import database.chat as chat_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
-import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
-import database.llm_usage as llm_usage_db
-from database.apps import record_app_usage
-from models.app import App, UsageHistoryType
 from models.chat import (
-    ChatEvidenceEnvelope,
-    ChatSession,
     Message,
     SendMessageRequest,
     MessageSender,
     ResponseMessage,
-    MessageConversation,
     FileChat,
     RateMessageRequest,
     ShareChatMessagesRequest,
@@ -81,8 +74,6 @@ from utils.apps import get_available_app_by_id
 from utils.device_tools import UnknownDeviceToolCall, store_device_tool_result
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat import (
-    acquire_chat_session,
-    emit_stream_error_fallback,
     initial_message_util,
     process_voice_message_segment_stream,
     resolve_voice_message_language,
@@ -103,17 +94,15 @@ from models.transcription_wire import TranscriptionOutcome as WireTranscriptionO
 from config.stt_provider_policy import MODULATE_PROVIDER, STTServingSurface, provider_for_service
 from utils.stt.outcomes import TranscriptionFailure, bounded_provider, failure_from_exception
 from utils.observability.transcription import TranscriptionAttempt
-from utils.llm.goals import extract_and_update_goal_progress
-from database.redis_db import try_acquire_goal_extraction_lock, check_rate_limit, store_chat_share, get_chat_share
+from database.redis_db import check_rate_limit, store_chat_share, get_chat_share
 from database.users import set_chat_message_rating_score
 from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.feedback import record_chat_message_feedback
 from utils.rate_limit_config import get_effective_limit, RATE_LIMIT_SHADOW
-from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_route
 from utils.subscription import enforce_chat_quota
 from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats
+from utils.other.chat_file import FileChatTool, UnsupportedChatFileError
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -122,14 +111,10 @@ from utils.multipart import (
     parse_multipart_form,
 )
 from utils.retrieval.graph import execute_chat_stream
-from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 from utils.users import get_user_display_name
-from utils.log_sanitizer import sanitize_pii
-from utils.chat_followup import followup_content_blocks
 from utils.observability import submit_langsmith_feedback
-from utils.observability.fallback import record_fallback
-from utils.journey_metrics_contract import resolve_client_kind, resolve_client_kind_from_headers
-from utils.product_metrics import extract_app_build, record_product_event
+from utils.journey_metrics_contract import resolve_client_kind
+from utils.product_metrics import extract_app_build
 from utils.observability.journeys import ClientJourneyAttempt, JourneyAttempt
 from utils.voice_duration_limiter import (
     MAX_SESSION_DURATION_S,
@@ -255,6 +240,7 @@ def send_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
+    data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
         'app',
@@ -1535,12 +1521,7 @@ def safe_upload_filename(filename: Optional[str]) -> str:
     return Path(filename.replace("\\", "/")).name if filename else "upload"
 
 
-@router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
-@max_part_size(CHAT_FILE_MAX_PART_SIZE)
-def upload_file_chat(
-    files: List[UploadFile] = File(...),
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
-):
+def _store_chat_files(files: List[UploadFile], uid: str, *, allow_video: bool) -> List[Dict[str, Any]]:
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
@@ -1552,7 +1533,7 @@ def upload_file_chat(
             with temp_file.open("wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
 
-            if chat_video.is_video_upload(safe_suffix, file.content_type):
+            if allow_video and chat_video.is_video_upload(safe_suffix, file.content_type):
                 stored_videos[len(files_chat) + len(stored_videos)] = chat_video.store_uploaded_clip(
                     uid, temp_file, safe_suffix
                 )
@@ -1605,6 +1586,15 @@ def upload_file_chat(
     ]
 
 
+@router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
+@max_part_size(CHAT_FILE_MAX_PART_SIZE)
+def upload_file_chat(
+    files: List[UploadFile] = File(...),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
+):
+    return _store_chat_files(files, uid, allow_video=True)
+
+
 # CLEANUP: Remove after new app goes to prod ----------------------------------------------------------
 
 
@@ -1619,57 +1609,7 @@ def upload_file_chat_v1(
     files: List[UploadFile] = File(...),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
 ):
-    thumbs_name = []
-    thumb_source_by_name = {}
-    files_chat = []
-    for file in files:
-        safe_suffix = safe_upload_filename(file.filename)
-        temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
-        try:
-            with temp_file.open("wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-
-            try:
-                result = FileChatTool.upload(temp_file, file_name=safe_suffix)
-            except UnsupportedChatFileError as error:
-                raise HTTPException(status_code=400, detail=str(error))
-
-            thumb_name = result.get("thumbnail_name", "")
-            if thumb_name != "":
-                thumbnail_path = result.get("thumbnail", "")
-                if thumbnail_path:
-                    thumbs_name.append(thumbnail_path)
-                    thumb_source_by_name[thumb_name] = thumbnail_path
-
-            filechat = FileChat(
-                id=str(uuid.uuid4()),
-                name=result.get("file_name", ""),
-                mime_type=result.get("mime_type", ""),
-                openai_file_id=result.get("file_id", ""),
-                created_at=datetime.now(timezone.utc),
-                thumb_name=thumb_name,
-            )
-            files_chat.append(filechat)
-        finally:
-            if temp_file.exists():
-                temp_file.unlink()
-
-    if len(thumbs_name) > 0:
-        thumbs_path = storage.upload_multi_chat_files(thumbs_name, uid)
-        for fc in files_chat:
-            if not fc.is_image():
-                continue
-            source_path = thumb_source_by_name.get(fc.thumb_name, "")
-            thumb_path = thumbs_path.get(source_path, "")
-            fc.thumbnail = thumb_path
-            if source_path:
-                Path(source_path).unlink(missing_ok=True)
-
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
-
-    chat_db.add_multi_files(uid, files_chat_dict)
-
-    return [chat_file_thumbnails.sign_chat_file_dict(uid, fc.model_dump()) for fc in files_chat]
+    return _store_chat_files(files, uid, allow_video=False)
 
 
 @router.post(

@@ -9,6 +9,7 @@ from typing import Any, Callable, Iterable, Optional
 
 import database.calendar_meetings as calendar_db
 import database.redis_db as redis_db
+from utils.conversations.screen_content_window import as_utc
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant, MeetingParticipantSources
 from utils.conversations import calendar_specificity
 from utils.conversations.meeting_participants import looks_like_ai_agent_name
@@ -833,12 +834,6 @@ def merge_meeting_contexts(
     )
 
 
-def _as_utc(value: Any) -> Optional[datetime]:
-    if not isinstance(value, datetime):
-        return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
 def stored_meeting_window(record: dict[str, Any]) -> Optional[tuple[datetime, datetime]]:
     """The (start, end) of a stored meeting record, in UTC.
 
@@ -846,10 +841,10 @@ def stored_meeting_window(record: dict[str, Any]) -> Optional[tuple[datetime, da
     records round-tripped through `CalendarMeetingContext` only carry
     `duration_minutes`, so derive the end when it is absent.
     """
-    start = _as_utc(record.get('start_time'))
+    start = as_utc(record.get('start_time'))
     if start is None:
         return None
-    end = _as_utc(record.get('end_time'))
+    end = as_utc(record.get('end_time'))
     if end is None:
         duration = record.get('duration_minutes')
         if not isinstance(duration, (int, float)) or duration <= 0:
@@ -878,8 +873,8 @@ def select_overlapping_meeting(
     the specificity rules of ``calendar_specificity`` filter and rank instead of
     the longest overlap.
     """
-    conversation_start = _as_utc(started_at)
-    conversation_end = _as_utc(finished_at)
+    conversation_start = as_utc(started_at)
+    conversation_end = as_utc(finished_at)
     if conversation_start is None or conversation_end is None or conversation_end <= conversation_start:
         return None
     conversation_duration = (conversation_end - conversation_start).total_seconds()

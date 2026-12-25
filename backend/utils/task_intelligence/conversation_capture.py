@@ -304,49 +304,6 @@ def process_conversation_before_legacy(
     )
 
 
-def reconcile_after_legacy(
-    uid: str,
-    conversation_id: str,
-    action_items: Sequence[Any],
-    task_ids: Sequence[str],
-) -> None:
-    # Compatibility fallback writes complete action-item rows when the shared
-    # policy intentionally rejects one extraction item. Do not synthesize a
-    # partial Candidate sidecar after that writer.
-    return None
-
-
-def legacy_document_ids(uid: str, conversation_id: str, action_items: Sequence[Any]) -> list[str] | None:
-    """Return order-independent write-mode IDs derived from each item's semantic content."""
-    return None
-
-
-def legacy_replacement_map(
-    old_items: Sequence[dict[str, Any]],
-    new_items: Sequence[Any],
-    active_ids: Sequence[str],
-) -> dict[str, str]:
-    """Link only an extraction-provided update target; text similarity never establishes identity."""
-    old_ids: set[str] = set()
-    for item in old_items:
-        item_id = item.get('id')
-        if isinstance(item_id, str):
-            old_ids.add(item_id)
-    active_id_set = set(active_ids)
-    retired_ids = sorted(old_ids - active_id_set)
-    retired_id_set = set(retired_ids)
-    replacements: dict[str, str] = {}
-    for new_item, new_id in zip(new_items, active_ids):
-        target_task_id = getattr(new_item, 'target_task_id', None)
-        if (
-            getattr(new_item, 'candidate_action', None) == 'update'
-            and isinstance(target_task_id, str)
-            and target_task_id in retired_id_set
-        ):
-            replacements[target_task_id] = new_id
-    return replacements
-
-
 def _semantic_key(action_item: Any) -> str:
     due_at = getattr(action_item, 'due_at', None)
     due_value = due_at.isoformat() if isinstance(due_at, datetime) else ''
@@ -390,12 +347,9 @@ __all__ = [
     'canonical_fields',
     'canonical_conversation_fields',
     'capture_enabled',
-    'legacy_document_ids',
-    'legacy_replacement_map',
     'process_before_legacy',
     'process_conversation_before_legacy',
     'prepare_wake_word_capture_gate',
-    'reconcile_after_legacy',
     'wake_word_adjudication_enabled',
     'WAKE_WORD_ADJUDICATION_ENABLED_ENV',
 ]

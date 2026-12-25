@@ -1,6 +1,5 @@
 """Deterministic quality policy shared by shadow planning and effect validation."""
 
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -172,10 +171,6 @@ def summary_field_rejection(kind, row, *, min_words=None):
     return None
 
 
-def summary_eligibility(row):
-    return {kind: summary_field_rejection(kind, row) or 'editable' for kind in ('title', 'overview')}
-
-
 def summary_rejection(edit, row, *, min_words=None, full=False):
     if edit.kind not in {'title', 'overview'}:
         return None
@@ -224,12 +219,3 @@ def verbatim_quote(quote, value):
     if isinstance(value, list):
         return any(verbatim_quote(quote, field) for field in value)
     return False
-
-
-def cap_feedback(feedback, *, usage_sink):
-    extra = max(0, len(feedback) - FEEDBACK_PER_PASS)
-    if extra:
-        counts = Counter(usage_sink.get('rejected', {}))
-        counts['feedback_cap'] += extra
-        usage_sink['rejected'] = dict(counts)
-    return feedback[:FEEDBACK_PER_PASS]

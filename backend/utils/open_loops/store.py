@@ -176,11 +176,6 @@ def is_open(loop: Mapping[str, Any]) -> bool:
     return loop.get('status') in OPEN_STATUSES
 
 
-def days_since(value: Any, today: date) -> Optional[int]:
-    moment = _as_date(value)
-    return (today - moment).days if moment is not None else None
-
-
 def last_activity_day(loop: Mapping[str, Any]) -> Optional[date]:
     return _as_date(loop.get('last_activity_at') or loop.get('created_at'))
 

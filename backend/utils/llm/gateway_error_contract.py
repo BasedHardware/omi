@@ -471,11 +471,6 @@ def is_retryable_processing_http_exception(error: BaseException) -> bool:
     return _string_value(detail.get('code')) == RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE
 
 
-def is_retryable_provider_failure(error: BaseException) -> bool:
-    """Whether a provider/transport failure can use the synchronous retry contract."""
-    return retryable_provider_failure_class(error) is not None
-
-
 def retryable_provider_failure_answer_enabled() -> bool:
     """Kill switch for the retryable provider-failure answer. Default on.
 

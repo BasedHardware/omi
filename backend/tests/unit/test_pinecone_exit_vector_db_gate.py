@@ -122,7 +122,6 @@ def test_vector_db_entry_point_is_gated_by_the_switch(monkeypatch, name):
     monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
     assert getattr(vector_db, name)(*args, **kwargs) == expected
     assert (index.mock_calls, embeddings.mock_calls, side_calls) == ([], [], [])
-    assert vector_db.vector_index_available() is False
 
     monkeypatch.setenv('OMI_PINECONE_ENABLED', 'true')
     args, kwargs = _ENABLED_ARGS.get(name, (args, kwargs))
@@ -143,7 +142,6 @@ def test_enabled_switch_keeps_the_legacy_vector_query(monkeypatch):
     assert vector_db.query_vectors('budget', 'u') == ['c1']
     embeddings.embed_query.assert_called_once_with('budget')
     assert index.query.call_args.kwargs['namespace'] == 'ns1'
-    assert vector_db.vector_index_available() is True
 
 
 # Account-wipe purge helpers: only services/users/account_deletion.py passes bypass_kill_switch=True.

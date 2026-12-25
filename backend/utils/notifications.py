@@ -1,9 +1,7 @@
 """Push notification dispatch, token status tracking, and reminder scheduling."""
 
-import asyncio
 import hashlib
 import json
-import math
 import time
 import uuid
 from datetime import datetime
@@ -497,20 +495,22 @@ async def send_client_displayed_notification_async(
     )
 
 
-async def send_subscription_paid_personalized_notification(user_id: str, data: Optional[Dict[str, Any]] = None) -> None:
-    """Send a personalized notification to all user's devices when unlimited subscription is purchased"""
-    # Get user name from Firebase Auth
-    name: str = "there"
+def _display_name(user_id: str) -> str:
+    """Name to greet the user by, or "there" when Firebase Auth has none or cannot be read."""
     try:
-        user = await run_blocking(postprocess_executor, _get_user, user_id)
+        user = _get_user(user_id)
         name = user.display_name
         if not name and user.email:
             name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
+        return name or "there"
     except Exception as e:
         logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+        return "there"
+
+
+async def send_subscription_paid_personalized_notification(user_id: str, data: Optional[Dict[str, Any]] = None) -> None:
+    """Send a personalized notification to all user's devices when unlimited subscription is purchased"""
+    name = await run_blocking(postprocess_executor, _display_name, user_id)
 
     # Generate welcome message for unlimited plan with user context
     title, body = await generate_notification_message(user_id, name, "unlimited")
@@ -526,17 +526,7 @@ async def send_credit_limit_notification(user_id: str) -> None:
         logger.info(f"Credit limit notification already sent recently for user {user_id}")
         return
 
-    name: str = "there"
-    try:
-        user = await run_blocking(postprocess_executor, _get_user, user_id)
-        name = user.display_name
-        if not name and user.email:
-            name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
-    except Exception as e:
-        logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+    name = await run_blocking(postprocess_executor, _display_name, user_id)
 
     # Generate personalized credit limit message
     title, body = await generate_credit_limit_notification(user_id, name)
@@ -558,17 +548,7 @@ async def send_silent_user_notification(user_id: str) -> None:
         logger.info(f"Silent user notification already sent recently for user {user_id}")
         return
 
-    name: str = "there"
-    try:
-        user = await run_blocking(postprocess_executor, _get_user, user_id)
-        name = user.display_name
-        if not name and user.email:
-            name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
-    except Exception as e:
-        logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+    name = await run_blocking(postprocess_executor, _display_name, user_id)
 
     # Generate personalized credit limit message
     title, body = generate_silent_user_notification(name)
@@ -584,64 +564,13 @@ async def send_silent_user_notification(user_id: str) -> None:
 
 def send_training_data_submitted_notification(user_id: str) -> None:
     """Send a notification when user submits their training data opt-in request."""
-    # Get user name from Firebase Auth
-    name: str = "there"
-    try:
-        user = _get_user(user_id)
-        name = user.display_name
-        if not name and user.email:
-            name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
-    except Exception as e:
-        logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+    name = _display_name(user_id)
 
     title = "omi"
     body = f"Hey {name}! Thanks for your interest in our training data program. We've received your request and our team will review it shortly. We'll notify you as soon as it's approved!"
 
     send_notification(user_id, title, body)
     logger.info(f"Training data submitted notification sent to user {user_id}")
-
-
-async def send_bulk_notification(user_tokens: List[str], title: str, body: str) -> None:
-    """Send notification to multiple users in batches."""
-    try:
-        batch_size = 500
-        num_batches = math.ceil(len(user_tokens) / batch_size)
-        body = to_plain_text(body)
-        tag = _generate_tag(f"bulk:{title}:{body}")
-        notification = messaging.Notification(title=title, body=body)
-
-        def send_batch(batch_tokens: List[str]) -> Tuple[Any, List[str]]:
-            messages = [_build_message(token, tag, notification=notification) for token in batch_tokens]
-            response = _send_messages(messages)
-
-            # Collect permanently invalid tokens
-            invalid_tokens: List[str] = []
-            for idx, result in enumerate(response.responses):
-                if not result.success and result.exception:
-                    error_code = getattr(result.exception, 'code', None)
-                    if error_code in PERMANENT_FAILURE_CODES:
-                        invalid_tokens.append(batch_tokens[idx])
-                        logger.error(f"Invalid token found - Error: {error_code}")
-
-            return response, invalid_tokens
-
-        tasks = [
-            run_blocking(postprocess_executor, send_batch, user_tokens[i * batch_size : (i + 1) * batch_size])
-            for i in range(num_batches)
-        ]
-        results = await asyncio.gather(*tasks)
-
-        # Remove invalid tokens
-        invalid_tokens = [token for _, batch_invalid in results for token in batch_invalid]
-        if invalid_tokens:
-            logger.error(f"Removing {len(invalid_tokens)} invalid tokens")
-            await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
-
-    except Exception as e:
-        logger.error(f"Error sending bulk notification: {e}")
 
 
 def send_app_review_reply_notification(
@@ -760,31 +689,6 @@ def _build_apple_reminders_sync_messages(
         tag = _generate_tag(f"{user_id}:apple_reminders_sync:{item_ids}")
         messages.append((tag, _apple_reminders_sync_data(chunk)))
     return messages
-
-
-def send_apple_reminders_sync_push(user_id: str, action_items: List[Dict[str, Any]]) -> bool:
-    """
-    Sends silent push notifications with batches of action items to sync to Apple Reminders.
-    Items share as few pushes as FCM's 4 KB data limit allows, which avoids the iOS
-    throttling that occurs when sending one rapid silent push per item.
-
-    Args:
-        user_id: The user's Firebase UID
-        action_items: List of dicts, each with 'id', 'description', and optional 'due_at'
-
-    Returns:
-        bool: True if at least one batch was delivered
-    """
-    messages = _build_apple_reminders_sync_messages(user_id, action_items)
-    if not messages:
-        return False
-
-    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items, {len(messages)} pushes')
-    delivered = False
-    for tag, data in messages:
-        if _send_to_user(user_id, tag, data=data, is_background=True, priority='high') > 0:
-            delivered = True
-    return delivered
 
 
 async def send_apple_reminders_sync_push_async(user_id: str, action_items: List[Dict[str, Any]]) -> bool:

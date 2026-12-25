@@ -250,7 +250,6 @@ _STRUCTURED_OUTPUT_FEATURES = {
     'translation',
     'screen_frame_judge',
 }
-STRUCTURED_OUTPUT_FEATURES = _STRUCTURED_OUTPUT_FEATURES
 
 # Features whose prompt summarizes a whole conversation (or a whole day) inside a request a
 # user is waiting on. They cannot answer inside the shared gateway transport deadline (15s to
@@ -521,19 +520,3 @@ def get_byok_provider(feature: str) -> str:
 
 def get_byok_profile_name() -> str:
     return _byok_profile_name
-
-
-def get_openrouter_temperatures() -> Dict[str, float]:
-    return _OPENROUTER_TEMPERATURES
-
-
-def get_pinned_features() -> Dict[str, Tuple[str, str]]:
-    return _PINNED_FEATURES
-
-
-def get_anthropic_only_features() -> set[str]:
-    return _ANTHROPIC_ONLY_FEATURES
-
-
-def get_perplexity_only_features() -> set[str]:
-    return _PERPLEXITY_ONLY_FEATURES

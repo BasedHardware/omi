@@ -214,7 +214,6 @@ def test_conversation_language_gate_enters_target_mode_and_exits_on_foreign(monk
     assert not state.observe('foreign text', speaker_id=2)
     assert not state.monolingual
     assert state.consecutive_target == 0
-    assert state.is_speaker_foreign(2)
 
 
 def test_conversation_language_gate_preserves_state_on_unknown_detection(monkeypatch):

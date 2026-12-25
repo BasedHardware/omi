@@ -93,28 +93,6 @@ class ChatCompletionProvider(Protocol):
     ) -> 'ProviderResponse': ...
 
 
-class EmbeddingProvider(Protocol):
-    async def create_embedding(
-        self,
-        request: Mapping[str, Any],
-        *,
-        provider_ref: ProviderRef,
-        credentials: CredentialContext,
-        timeout_ms: int,
-    ) -> 'ProviderResponse': ...
-
-
-class SystemOneProvider(Protocol):
-    async def create_systemone(
-        self,
-        request: Mapping[str, Any],
-        *,
-        provider_ref: ProviderRef,
-        credentials: CredentialContext,
-        timeout_ms: int,
-    ) -> 'ProviderResponse': ...
-
-
 def _chat_cache_request(
     request: Mapping[str, Any], provider_ref: ProviderRef, credentials: CredentialContext
 ) -> tuple[dict[str, Any], str]:

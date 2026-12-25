@@ -15,23 +15,6 @@ def _get_trigrams(text: str) -> Set[str]:
     return {text[i : i + 3] for i in range(len(text) - 2)}
 
 
-def compute_text_similarity(text1: str, text2: str) -> float:
-    """
-    Compute text similarity using character trigram Jaccard.
-    Language-agnostic: works for all languages including CJK.
-
-    Returns:
-        Similarity score 0.0 to 1.0 (1.0 = identical)
-    """
-    trigrams1 = _get_trigrams(text1)
-    trigrams2 = _get_trigrams(text2)
-
-    if not trigrams1 or not trigrams2:
-        return 0.0
-
-    return len(trigrams1 & trigrams2) / len(trigrams1 | trigrams2)
-
-
 def compute_text_containment(transcript: str, expected: str) -> float:
     """
     Compute containment of transcript trigrams within expected text.

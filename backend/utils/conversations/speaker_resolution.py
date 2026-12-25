@@ -1061,10 +1061,6 @@ def completed_identity_retry_skip_reason(raw: Optional[Mapping[str, Any]]) -> Op
     return None
 
 
-def completed_identity_retry_eligible(raw: Optional[Mapping[str, Any]]) -> bool:
-    return completed_identity_retry_skip_reason(raw) is None
-
-
 def refresh_completed_speaker_identity(uid: str, conversation_id: str, *, candidate: Optional[dict] = None) -> bool:
     """Identity-only retry: advisory 5s budget, 24 model attempts, no profile repair.
 
@@ -1126,22 +1122,6 @@ def _resolution_reason(placement_reasons: List[str]) -> str:
     if len(sources) == 1:
         return sources.pop()
     return 'mixed'
-
-
-NO_EMBEDDINGS_REASONS = frozenset(
-    {
-        'all_short',
-        'no_eligible',
-        'chunk_boundary',
-        'clip_too_short',
-        'embed_failed',
-        'budget',
-        'max_embeddings',
-        'invalid_vector',
-        'missing_vector',
-        'no_clip',
-    }
-)
 
 
 def _no_embeddings_diagnostics(

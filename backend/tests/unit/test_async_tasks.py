@@ -13,13 +13,10 @@ from unittest.mock import patch
 
 import utils.async_tasks as async_tasks_mod
 from utils.async_tasks import (
-    GatherResult,
-    SupervisorResult,
     WebSocketTaskSupervisor,
     supervise_tasks,
     drain_tasks,
     gather_safe,
-    gather_chunked,
     create_named_task,
     wait_for_event,
 )
@@ -560,89 +557,6 @@ class TestGatherWithLogging:
 
 
 # ---------------------------------------------------------------------------
-# Tests for gather_chunked
-# ---------------------------------------------------------------------------
-
-
-class TestGatherChunked:
-    def test_processes_in_chunks(self):
-        async def _run():
-            call_order = []
-
-            async def track(i):
-                call_order.append(i)
-                return i
-
-            results = await gather_chunked(
-                [track(i) for i in range(7)],
-                chunk_size=3,
-                label="test",
-            )
-            assert len(results) == 7
-            assert all(r.ok for r in results)
-            # first chunk (0,1,2) processes before second (3,4,5) before third (6)
-            assert call_order[:3] == [0, 1, 2] or set(call_order[:3]) == {0, 1, 2}
-
-        asyncio.run(_run())
-
-    def test_empty_input(self):
-        async def _run():
-            results = await gather_chunked([], chunk_size=5, label="test")
-            assert results == []
-
-        asyncio.run(_run())
-
-    def test_single_chunk(self):
-        async def _run():
-            async def val(x):
-                return x
-
-            results = await gather_chunked(
-                [val(i) for i in range(3)],
-                chunk_size=10,
-                label="test",
-            )
-            assert len(results) == 3
-
-        asyncio.run(_run())
-
-    def test_chunked_with_failures(self):
-        async def _run():
-            async def maybe_fail(i):
-                if i == 3:
-                    raise ValueError("fail at 3")
-                return i
-
-            results = await gather_chunked(
-                [maybe_fail(i) for i in range(6)],
-                chunk_size=3,
-                label="test",
-            )
-            assert len(results) == 6
-            assert results[3].ok is False
-            assert isinstance(results[3].exception, ValueError)
-            assert results[0].ok and results[4].ok
-
-        asyncio.run(_run())
-
-    def test_chunked_global_index(self):
-        async def _run():
-            async def val(x):
-                return x
-
-            results = await gather_chunked(
-                [val(i) for i in range(5)],
-                chunk_size=2,
-                label="test",
-            )
-            # Indices should be sequential across chunks
-            indices = [r.index for r in results]
-            assert indices == [0, 1, 0, 1, 0]  # reset per chunk
-
-        asyncio.run(_run())
-
-
-# ---------------------------------------------------------------------------
 # Tests for drain_tasks edge cases
 # ---------------------------------------------------------------------------
 
@@ -945,25 +859,6 @@ class TestUtilityBoundaries:
             results = await gather_safe(*[track(i) for i in range(5)], label="test", max_concurrency=1)
             assert max_concurrent == 1
             assert all(r.ok for r in results)
-
-        asyncio.run(_run())
-
-    def test_gather_chunked_respects_chunk_size(self):
-        async def _run():
-            call_order = []
-
-            async def record(i):
-                call_order.append(('start', i))
-                await asyncio.sleep(0.01)
-                call_order.append(('end', i))
-                return i
-
-            results = await gather_chunked([record(i) for i in range(6)], chunk_size=2, label="test")
-            assert len(results) == 6
-            # Chunk 1 (0,1) must complete before chunk 2 (2,3) starts
-            end_of_first_chunk = max(idx for idx, (op, i) in enumerate(call_order) if op == 'end' and i < 2)
-            start_of_second_chunk = min(idx for idx, (op, i) in enumerate(call_order) if op == 'start' and i >= 2)
-            assert end_of_first_chunk < start_of_second_chunk
 
         asyncio.run(_run())
 

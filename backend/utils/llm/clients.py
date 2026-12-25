@@ -956,34 +956,6 @@ def get_llm(
     return result
 
 
-def get_llm_gateway_chat_structured(
-    streaming: bool = False,
-    cache_key: Optional[str] = None,
-    request_timeout: float | None = None,
-) -> BaseChatModel:
-    """Return the gateway chat-structured lane as a LangChain chat model.
-
-    Use this for shadow/eval comparisons that need the shared structured lane.
-    Company-paid live feature calls use ``get_llm(feature)`` and their own
-    mandatory feature lane.
-    """
-
-    _require_client_budget('chat_extraction', allow_byok=False)
-    result = get_or_create_omi_gateway_llm(
-        CHAT_STRUCTURED_AUTO_LANE_ID,
-        streaming,
-        options={
-            'request_timeout': (
-                request_timeout if request_timeout is not None else BACKGROUND_CHAT_EXTRACTION_TIMEOUT_SECONDS
-            )
-        },
-        feature='chat_extraction',
-    )
-    if cache_key:
-        return result.bind(prompt_cache_key=cache_key)
-    return result
-
-
 def get_qos_info() -> Dict[str, Dict[str, str]]:
     """Return full feature→(model, provider) mapping for the active profile (debugging/monitoring)."""
     info: Dict[str, Dict[str, str]] = {}
@@ -1015,7 +987,6 @@ if _so_gemini:
 # Anthropic — model resolved from active QoS profile
 # ---------------------------------------------------------------------------
 ANTHROPIC_AGENT_MODEL = get_model('chat_agent')
-ANTHROPIC_AGENT_COMPLEX_MODEL = get_model('chat_agent')
 
 
 # ---------------------------------------------------------------------------

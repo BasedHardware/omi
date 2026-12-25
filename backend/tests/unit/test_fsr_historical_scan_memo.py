@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.firestore_v1 import transactional
 
 from database import memories, memory_source_index
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -266,8 +267,7 @@ def test_failed_budgeted_scan_is_never_cached(db):
     assert budget.docs_scanned == db.reads == 10
 
 
-@pytest.mark.parametrize('operation', ['visibility', 'review', 'kg', 'delete'])
-def test_memory_mutation_fences_before_write_and_rereads_after_commit(db, operation):
+def test_memory_delete_fences_before_write_and_rereads_after_commit(db):
     with memories.historical_scan_memo_scope(UID):
         first = _scan(db)
 
@@ -279,22 +279,14 @@ def test_memory_mutation_fences_before_write_and_rereads_after_commit(db, operat
             assert not memo.entries  # no caching while a writer is active
 
         db.on_write = before_commit
-        if operation == 'visibility':
-            memories.change_memory_visibility(UID, 'm0', 'private', firestore_client=db)
-        elif operation == 'review':
-            memories.review_memory(UID, 'm0', False, firestore_client=db)
-        elif operation == 'kg':
-            memories.set_memory_kg_extracted(UID, 'm0', firestore_client=db)
-        else:
-            memories.delete_memory(UID, 'm0', firestore_client=db)
+        memories.delete_memory(UID, 'm0', firestore_client=db)
         next_page = _scan(db)
         assert next_page != first
         assert _scan(db) == next_page
     assert len(db.queries) == 3
     assert len(db.writes) == 1
-    # Visibility and review can make a row live, so they invalidate the source
-    # index before and after the write; kg flags and deletes cannot add a source.
-    assert db.index_bumps == ([UID, UID] if operation in {'visibility', 'review'} else [])
+    # Deletes cannot add a source, so the source index stays valid.
+    assert db.index_bumps == []
 
 
 def test_fence_survives_lever_toggle_off_then_on(db, monkeypatch):
@@ -324,8 +316,7 @@ def test_prewrite_inflight_scan_cannot_repopulate_after_fence(db):
     assert len(db.queries) == 2
 
 
-@pytest.mark.parametrize('operation', ['create', 'save', 'legacy_single', 'legacy_batch'])
-def test_transaction_writes_fence_through_commit_then_allow_fresh_reuse(db, monkeypatch, operation):
+def test_transaction_writes_fence_through_commit_then_allow_fresh_reuse(db, monkeypatch):
     # Use the repository's read-before-write enforcing fixture for transaction
     # operations, sharing only its row store with the bounded-query fake.
     strict = StrictFirestore(db.rows)
@@ -343,9 +334,6 @@ def test_transaction_writes_fence_through_commit_then_allow_fresh_reuse(db, monk
         }
         for index in range(2)
     ]
-    refs_and_data = [
-        (strict.collection('users').document(UID).collection('memories').document(row['id']), row) for row in payloads
-    ]
     commits = []
 
     def commit():
@@ -361,7 +349,7 @@ def test_transaction_writes_fence_through_commit_then_allow_fresh_reuse(db, monk
     def append_with_builder(uid, parent, builder, **kwargs):
         assert uid == UID
 
-        @memories.transactional
+        @transactional
         def append(tx):
             built = builder(tx)
             built['projection_writer'](tx)
@@ -372,14 +360,7 @@ def test_transaction_writes_fence_through_commit_then_allow_fresh_reuse(db, monk
     monkeypatch.setattr(memories.memory_ledger, 'append_commit_with_builder', append_with_builder)
     with memories.historical_scan_memo_scope(UID):
         before = _scan(db)
-        if operation == 'create':
-            memories.create_memory(UID, payloads[0], firestore_client=strict)
-        elif operation == 'save':
-            memories.save_memories(UID, payloads, firestore_client=strict)
-        elif operation == 'legacy_single':
-            memories._set_memory_transaction(transaction, UID, *refs_and_data[0])
-        else:
-            memories._set_memories_transaction(transaction, UID, refs_and_data)
+        memories.save_memories(UID, payloads, firestore_client=strict)
         after = _scan(db)
         assert after != before
         assert after[0][0]['content'] == 'replaced-0'
@@ -387,7 +368,7 @@ def test_transaction_writes_fence_through_commit_then_allow_fresh_reuse(db, monk
         assert memories._historical_scan_memo.get().writers == 0
     assert commits == [True]
     assert len(db.queries) == 3
-    assert len(transaction.sets) == (2 if operation in ('save', 'legacy_batch') else 1)
+    assert len(transaction.sets) == 2
 
 
 def test_ambiguous_write_error_discards_memo(db):

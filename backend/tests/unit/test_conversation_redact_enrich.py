@@ -54,7 +54,6 @@ from utils.conversations.render import (
     redact_conversation_for_list,
     redact_conversation_for_integration,
     redact_conversations_for_list,
-    redact_conversations_for_integration,
     serialize_datetimes,
     conversation_to_dict,
 )
@@ -213,12 +212,6 @@ class TestRedactForIntegration:
         assert result['structured']['overview'] == ''
         assert result['structured']['action_items'] == []
         assert result['structured']['events'] == []
-
-    def test_batch_redact(self):
-        convs = [_make_conv_dict(is_locked=True), _make_conv_dict(is_locked=False)]
-        results = redact_conversations_for_integration(convs)
-        assert results[0]['structured']['title'] == ''
-        assert results[1]['structured']['title'] == "Test Title"
 
     def test_strips_internal_audio_evidence_from_segments(self):
         conv = _make_conv_dict(is_locked=False)

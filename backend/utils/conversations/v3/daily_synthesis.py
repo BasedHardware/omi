@@ -26,6 +26,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from config.conversations_v3 import daily_synthesis_enabled
 from config.refactor_modes import default_on
+from utils.conversations.screen_content_window import aware_or_none
 from models.daily_summary import DailySummaryResponse
 from utils.conversations import admission
 from utils.conversations.summary_selection import select_primary_summary
@@ -105,19 +106,13 @@ def _field(row: Any, name: str, default: Any = None) -> Any:
     return getattr(value, 'value', value)
 
 
-def _utc(value: Any) -> datetime | None:
-    if not isinstance(value, datetime):
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
 def clock_anomaly(conversation: Any, start: datetime | None, end: datetime | None) -> bool:
     """A start more than ``CLOCK_ANOMALY`` after the window ends (a future-skewed card).
 
     There is no lower bound: callers read the window by ``started_at``, so the only rows that start before it are
     the ones a since-last recap carried explicitly (still unfinished at the previous recap), and those belong here.
     ``start`` is kept for the call shape."""
-    began, high = _utc(_field(conversation, 'started_at')), _utc(end)
+    began, high = aware_or_none(_field(conversation, 'started_at')), aware_or_none(end)
     if began is None or high is None:
         return False
     return began > high + CLOCK_ANOMALY
@@ -139,7 +134,7 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
         ):
             continue  # a fragment under the Home word minimum, unless action-item or user-curated
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
-    order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
+    order = lambda row: aware_or_none(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
     # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).
     return sorted(episodes, key=order)[-MAX_EPISODES:], sorted(voice_work, key=order)[-MAX_EPISODES:]
 
@@ -187,13 +182,13 @@ def messages(
     """The prompt. Episodes carry short positional ids ("1", "2", ...) that ``summary_fields`` maps back."""
 
     def minutes(row: Any) -> str:
-        began, ended = _utc(_field(row, 'started_at')), _utc(_field(row, 'finished_at'))
+        began, ended = aware_or_none(_field(row, 'started_at')), aware_or_none(_field(row, 'finished_at'))
         if began is None or ended is None or ended < began:
             return ''
         return f'{round((ended - began).total_seconds() / 60)}m'
 
     def local(row: Any) -> str:
-        began = _utc(_field(row, 'started_at'))
+        began = aware_or_none(_field(row, 'started_at'))
         return f'{began.astimezone(tz):%H:%M}' if began else '--:--'
 
     shares_enabled = default_on(OWNER_SHARE_ENV)
@@ -268,7 +263,7 @@ def default_invoke(prompt: Sequence[tuple[str, str]], uid: str | None = None) ->
 
 
 def _episode_minutes(row: Any) -> int:
-    began, ended = _utc(_field(row, 'started_at')), _utc(_field(row, 'finished_at'))
+    began, ended = aware_or_none(_field(row, 'started_at')), aware_or_none(_field(row, 'finished_at'))
     if began is None or ended is None or ended <= began:
         return 0
     return round((ended - began).total_seconds() / 60)
@@ -285,8 +280,8 @@ def _missing_major_runs(
         if not cid or cid in covered_ids:
             prev_end = None
             continue
-        began = _utc(_field(row, 'started_at'))
-        ended = _utc(_field(row, 'finished_at')) or began
+        began = aware_or_none(_field(row, 'started_at'))
+        ended = aware_or_none(_field(row, 'finished_at')) or began
         if runs and prev_end is not None and began is not None and began - prev_end <= CLUSTER_GAP:
             runs[-1][1].append(row)
         else:
