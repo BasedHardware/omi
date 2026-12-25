@@ -189,8 +189,10 @@ def resume_source_cleanup(job: dict) -> bool:
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
-    # A merge itself never marks its target, so a mark is the owner's own delete.
-    owner_deleted = conversation_tombstones.is_deleted(owner, target)
+    # Another merge can have removed the merged card too. Its mark names the card that took it in.
+    owner_deleted = conversation_tombstones.is_deleted(owner, target) and not conversation_tombstones.marked_by_merge(
+        owner, target
+    )
     if not owner_deleted:
         survivor = conversations.get_conversation(owner, target)
         if not survivor or survivor.get('deleted'):

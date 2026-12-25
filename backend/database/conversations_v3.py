@@ -3909,8 +3909,11 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
                 raise Conflict('merge_recording_unavailable')
+        held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
+            if any(c['conversation_id'] in {*source_ids, target['id']} for c in row.get('claims') or []):
+                held.add(rid)
             claims = [c for c in row.get('claims') or [] if c['conversation_id'] not in source_ids]
             claims.extend(
                 {**claim, 'conversation_id': target['id']}
@@ -3920,8 +3923,9 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             # The merged card is live and holds these intervals now, even if a source was deleted meanwhile.
             unblocked = recording_cuts.lift_blocks(row, source_ids)
             tx.update(coll.document(rid), {'claims': unique_claims(claims), **unblocked})
-        if unlisted := {rid for rid, _ in records} - listed - set(target_row.get('v3_recording_ids') or []):
-            tx.update(target_ref, {'v3_recording_ids': firestore.ArrayUnion(sorted(unlisted))})
+        named = target_row.get('v3_recording_ids') or []
+        if unlisted := held - set(named):
+            tx.update(target_ref, {'v3_recording_ids': [*named, *sorted(unlisted)]})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

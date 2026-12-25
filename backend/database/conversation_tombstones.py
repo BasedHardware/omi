@@ -78,6 +78,12 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
     )
 
 
+def marked_by_merge(uid: str, conversation_id: str) -> bool:
+    """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
+    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
+    return bool((mark.to_dict() or {}).get('sync_merged_into'))
+
+
 @contextmanager
 def defer_batch_purges(uid: str) -> Iterator[List[str]]:
     """Arm a durable purge obligation instead of running the purge inside ``record_deletion``.

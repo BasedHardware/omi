@@ -443,6 +443,38 @@ def test_a_merge_follows_speech_that_sync_moved_after_the_card_was_read(monkeypa
     assert _recording(cards, 'synced').to_dict()['deleted_spans'] == [_claim('merged', 0, 60)]
 
 
+def test_the_merged_card_lists_speech_that_sync_moved_before_the_resume(monkeypatch, cards, route):
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    _rows(cards).document('synced').set({'id': 'synced', 'recording': True, 'claims': [_claim('gone', 0, 60)]})
+    _rows(cards).document('empty').set({'id': 'empty', 'recording': True, 'claims': []})
+    _rows(cards).document('moved').set({'id': 'moved', 'recording': True, 'claims': [_claim('merged', 60, 70)]})
+    _rows(cards).document('rec').update({'claims': [_claim('kept', 90, 150)]})
+    _rows(cards).document('gone').update({'v3_recording_ids': ['synced', 'empty', 'moved']})
+
+    assert resume()
+    # A recording where no source holds speech is left out: the merged card's delete would cut it.
+    assert _rows(cards).document('merged').get().to_dict()['v3_recording_ids'] == ['rec', 'moved', 'synced']
+    assert _delete(route, 'merged').status_code == 204
+    assert _recording(cards, 'synced').to_dict()['deleted_spans'] == [_claim('merged', 0, 60)]
+
+
+@pytest.mark.parametrize('from_recordings', [True, False], ids=['card', 'old card'])
+def test_a_merged_card_removed_by_another_merge_keeps_the_sources_a_lost_worker_left(
+    monkeypatch, cards, from_recordings
+):
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    if not from_recordings:
+        _rows(cards).document('merged').set({'id': 'merged'})
+    tombstones.record_deletion(cards.uid, 'merged')
+    _mark(cards, 'merged').reference.update({'sync_merged_into': 'later'})  # as a merge marks what it removes
+    _rows(cards).document('merged').delete()
+
+    with pytest.raises(merge_job.MergeLeaseLost):
+        resume()
+    for cid in ('gone', 'kept'):
+        assert _rows(cards).document(cid).get().exists and not _mark(cards, cid).exists
+
+
 def test_a_claim_without_times_does_not_stop_a_resumed_merge(monkeypatch, cards):
     _rows(cards).document('rec').update({'claims': [{'conversation_id': 'gone'}, _claim('kept', 90, 150)]})
     assert _sealed_merge(monkeypatch, cards, 'gone')()

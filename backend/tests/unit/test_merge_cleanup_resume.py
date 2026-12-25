@@ -21,6 +21,7 @@ JOB = {
 def deleted_by_owner(monkeypatch):
     marks = set()
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda _owner, cid: cid in marks)
+    monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda *_: False)
     return marks
 
 
@@ -128,10 +129,19 @@ def test_under_a_legal_hold_the_sources_are_hidden_and_kept(merged_card_deleted)
     assert accept.call_args_list[-1] == call('owner', 'b', legal_hold_deferred=True)
 
 
-def test_a_source_of_another_merge_survives_the_deleted_merged_card(merged_card_deleted):
+@pytest.mark.parametrize('rebound', [{'merge_job_id': 'new-job'}, {'transcript_corrections_moved_to': 'other-card'}])
+def test_a_source_of_another_merge_survives_the_deleted_merged_card(merged_card_deleted, rebound):
     rows, accept = merged_card_deleted
-    rows['a']['merge_job_id'] = 'new-job'
+    rows['a'].update(rebound)
     with pytest.raises(coordinator.MergeLeaseLost):
+        coordinator.resume_source_cleanup(JOB)
+    accept.assert_not_called()
+
+
+def test_a_merged_card_removed_by_another_merge_keeps_its_sources(monkeypatch, merged_card_deleted):
+    _rows, accept = merged_card_deleted
+    monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda _owner, cid: cid == 'target')
+    with pytest.raises(coordinator.MergeLeaseLost, match='survivor'):
         coordinator.resume_source_cleanup(JOB)
     accept.assert_not_called()
 
