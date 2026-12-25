@@ -12,6 +12,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 from models.memories import Memory, MemoryCategory
 from models.memory_contracts import MemoryExtractionError
 from utils import x_connector
+from utils.llm import memories as llm_memories
 from utils.memory.promotion_flex import PromotionFlexDeferred
 
 
@@ -70,7 +71,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
     acknowledgements = []
     memory = Memory(content='User prefers tea', category=MemoryCategory.interesting)
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [memory])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [memory])
     monkeypatch.setattr(
         x_connector.x_posts_db,
         'mark_memory_extraction_completed',
@@ -91,7 +92,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
 
     assert acknowledgements == []
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [])
     assert x_connector._extract_and_index('uid-1', [post]) == 0
     assert acknowledgements == [('uid-1', ['post-1'])]
 
@@ -236,6 +237,28 @@ def test_provider_5xx_skips_only_the_failed_chunk_and_leaves_it_pending(monkeypa
     assert recorded and recorded[0]['reason'] == 'provider_5xx'
     assert recorded[0]['to_mode'] == 'chunk_deferred'
     assert recorded[0]['outcome'] == 'degraded'
+
+
+def test_first_import_keeps_posts_pending_when_the_ai_provider_fails(monkeypatch):
+    """Connecting X and the sync button pass no model; their posts must survive a provider error too."""
+    post = {'id': 'post-1', 'text': 'I prefer tea', 'created_at': '2026-07-14T00:00:00Z', 'kind': 'tweet'}
+    acknowledgements = []
+
+    def provider_down(*_args, **_kwargs):
+        raise RuntimeError('provider down')
+
+    monkeypatch.setattr(llm_memories, 'get_prompt_memories', lambda _uid: ('Sam', ''))
+    monkeypatch.setattr(llm_memories, '_get_language_instruction', lambda *_args: '')
+    monkeypatch.setattr(llm_memories, 'current_date_for_uid', lambda _uid: '2026-07-14')
+    monkeypatch.setattr(llm_memories, 'get_llm', provider_down)
+    monkeypatch.setattr(
+        x_connector.x_posts_db,
+        'mark_memory_extraction_completed',
+        lambda _uid, post_ids: acknowledgements.append(post_ids),
+    )
+
+    assert x_connector._extract_and_index('uid-1', [post]) == 0
+    assert acknowledgements == []
 
 
 async def _async_value(value):
