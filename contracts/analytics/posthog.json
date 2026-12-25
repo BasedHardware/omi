@@ -4079,6 +4079,15 @@
    "purpose": "debug",
    "note": "SCA-3665 Package A (2026-12-16): dropped at ingestion; zero PostHog insights and zero query_log reads."
   },
+  "WAL Local Failures Daily": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/wal-local-failures.sql"
+   ],
+   "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when a failed recording file is still on the phone."
+  },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
    "identified": true,

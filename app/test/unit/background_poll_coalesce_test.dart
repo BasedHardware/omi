@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations_v3.dart';
@@ -302,7 +303,6 @@ void main() {
         expect(adapter.events, hasLength(baseline));
         expect(AnalyticsManager.queuedEventCountForTesting, 3);
         expect(AnalyticsManager.droppedEventCountForTesting, 0);
-        expect(AnalyticsManager.debugBackgroundFlushArmed, isFalse);
 
         AnalyticsManager.debugSetForeground(true);
         await Future<void>.delayed(Duration.zero);
@@ -314,6 +314,58 @@ void main() {
         ]);
       },
     );
+
+    test('a long background queue is delivered in full before any event is dropped', () async {
+      final adapter = _FakeAnalyticsAdapter();
+      AnalyticsManager.configure(adapter);
+      await AnalyticsManager.init();
+      await AnalyticsManager.flushPending(force: true);
+      final baseline = adapter.events.length;
+
+      AnalyticsManager.debugSetForeground(false);
+      for (var i = 1; i < AnalyticsManager.backgroundFlushThreshold; i++) {
+        AnalyticsManager().track('Background $i');
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events, hasLength(baseline));
+
+      AnalyticsManager().track('Background last');
+      await Future<void>.delayed(Duration.zero);
+      expect(AnalyticsManager.queuedEventCountForTesting, 0);
+      expect(adapter.events, hasLength(baseline + AnalyticsManager.backgroundFlushThreshold));
+      expect(AnalyticsManager.droppedEventCountForTesting, 0);
+    });
+
+    test('leaving the app delivers once; later background events wait for the return', () async {
+      final adapter = _FakeAnalyticsAdapter();
+      AnalyticsManager.configure(adapter);
+      await AnalyticsManager.init();
+      await AnalyticsManager.flushPending(force: true);
+      AnalyticsManager().track('Foreground');
+      await Future<void>.delayed(Duration.zero);
+      final binding = TestWidgetsFlutterBinding.instance;
+      addTearDown(binding.resetInternalState);
+
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      AnalyticsManager().track('Leaving');
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.map((event) => event.name), isNot(contains('Leaving')));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.last.name, 'Leaving');
+
+      AnalyticsManager().track('Locked');
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.last.name, 'Leaving');
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      expect(adapter.events.last.name, 'Locked');
+    });
   });
 
   group('live conversation decode', () {
