@@ -572,6 +572,7 @@ void main() {
         row(0)..onDeviceConversation = {'id': 'x'},
         row(0)..isSyncing = true,
         row(0)..storage = WalStorage.mem,
+        Wal.fromJson({...row(0).toJson(), 'playback_copy': true}),
         row(0)..filePath = null,
         row(0)..filePath = 'audio.m4a',
       ]) {

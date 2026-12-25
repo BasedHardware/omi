@@ -245,7 +245,6 @@ class PhoneResendLedger implements ResendLedger {
       wal.onDeviceConversation == null &&
       !wal.holdForUser &&
       !wal.playbackCopy &&
-      !wal.audioReclaimed &&
       (wal.filePath?.endsWith('.bin') ?? false);
 
   @override
