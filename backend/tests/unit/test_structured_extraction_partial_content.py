@@ -188,7 +188,7 @@ def test_action_items_extraction_shares_the_guard():
 
     extraction = PydanticOutputParser(pydantic_object=ActionItemsExtraction).parse(completion)
 
-    assert [item.description for item in extraction.to_action_items()] == ['Send the deck']
+    assert [item.description for item in extraction.action_items] == ['Send the deck']
 
 
 def test_dropping_an_element_names_the_field_without_leaking_the_payload(caplog):

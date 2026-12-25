@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, cast
 from pydantic import AwareDatetime, BaseModel, Field, computed_field, field_validator
 
 from config.memory_confidence import (
-    CONFIDENCE_BANDS,
     HIGH_CAPTURE_THRESHOLD,
     LOW_CAPTURE_THRESHOLD,
     SOURCE_SIGNAL_CAPTURE_PRIORS,
@@ -345,27 +344,6 @@ def render_memory(memory: Any) -> str:
     return f"{predicate.replace('_', ' ')} {rendered_args}".strip() or content
 
 
-def structurally_conflicts(left: Any, right: Any) -> bool:
-    left_prop = _coerce_proposition(left)
-    right_prop = _coerce_proposition(right)
-    if not left_prop.get('predicate') or left_prop.get('predicate') != right_prop.get('predicate'):
-        return False
-
-    left_subject = left_prop.get('subject_entity_id')
-    right_subject = right_prop.get('subject_entity_id')
-    if left_subject and right_subject and left_subject != right_subject:
-        return False
-
-    left_args_value: Any = left_prop.get('arguments') or {}
-    right_args_value: Any = right_prop.get('arguments') or {}
-    left_args = cast(Dict[str, Any], left_args_value) if isinstance(left_args_value, dict) else {}
-    right_args = cast(Dict[str, Any], right_args_value) if isinstance(right_args_value, dict) else {}
-    for slot in set(left_args).intersection(right_args):
-        if left_args[slot] != right_args[slot]:
-            return True
-    return False
-
-
 class Evidence(BaseModel):
     evidence_id: str
     source_id: Optional[str] = None
@@ -437,14 +415,6 @@ class Evidence(BaseModel):
 
 def capture_confidence_for_source_signal(source_signal: str) -> float:
     return SOURCE_SIGNAL_CAPTURE_PRIORS.get(source_signal, SOURCE_SIGNAL_CAPTURE_PRIORS['unknown'])
-
-
-def confidence_band(value: float) -> str:
-    band = 'low'
-    for name, threshold in sorted(CONFIDENCE_BANDS.items(), key=lambda item: item[1]):
-        if value >= threshold:
-            band = name
-    return band
 
 
 EvidenceInput = Evidence | Mapping[str, Any]

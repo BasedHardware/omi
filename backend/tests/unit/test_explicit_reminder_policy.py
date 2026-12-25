@@ -48,7 +48,7 @@ def extraction(kind='explicit_reminder', expression='January fifteenth', **overr
     )
     values.update(overrides)
     # Exercises the actual notes-output -> SDK contract.
-    return ActionItemsExtraction.model_validate({'action_items': [values]}).to_action_items()[0]
+    return ActionItemsExtraction.model_validate({'action_items': [values]}).action_items[0].to_action_item()
 
 
 def prepare(item=None, conv=None):

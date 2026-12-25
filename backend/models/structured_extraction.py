@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from models.task_due import ReminderIntent
 from models.conversation_emoji import fallback_emoji
 from models.conversation_enums import CategoryEnum
-from models.structured import ActionItem, Event, Insight, MeetingType, Participant, Section, Structured
+from models.structured import ActionItem, Event, Insight, Participant, Section, Structured
 
 logger = logging.getLogger(__name__)
 
@@ -172,9 +172,6 @@ class ActionItemsExtraction(BaseModel):
     def keep_usable_content(cls, data: Any) -> Any:
         return _keep_usable_content(data, {'action_items': ExtractedActionItem})
 
-    def to_action_items(self) -> List[ActionItem]:
-        return [item.to_action_item() for item in self.action_items]
-
 
 class ConversationStructureExtraction(BaseModel):
     title: str = Field(description="A title/name for this conversation", default='')
@@ -272,41 +269,6 @@ class ExtractedRichSection(ExtractedSection):
         )
 
 
-class ExtractedParticipant(BaseModel):
-    name: Optional[str] = Field(default=None, description="Participant's display name")
-    email: Optional[str] = Field(default=None, description="Participant's email address")
-    organization: Optional[str] = Field(default=None, description="Participant's organization when known")
-    role: Optional[str] = Field(default=None, description="Participant's role or relationship when known")
-    is_ai_agent: bool = Field(default=False, description='True for AI notetakers and assistants, never people')
-    alias: Optional[str] = Field(
-        default=None, description='Short alias explicitly asserted for this person; never derive it'
-    )
-    speaker_bindings: List[int] = Field(
-        default_factory=list,
-        description='Exact numeric spk keys the notes model binds to this non-owner participant; omit when uncertain',
-    )
-    source: str = Field(description="Identity evidence source: roster, transcript, screen, or background")
-
-    @field_validator('speaker_bindings', mode='before')
-    @classmethod
-    def keep_numeric_bindings(cls, value):
-        if not isinstance(value, list):
-            return []
-        return list(dict.fromkeys(v for v in value if type(v) is int and v >= 0))[:8]
-
-    def to_participant(self) -> Participant:
-        return Participant(
-            name=self.name,
-            email=self.email,
-            organization=self.organization,
-            role=self.role,
-            is_ai_agent=self.is_ai_agent,
-            source=self.source,
-            alias=self.alias,
-            speaker_bindings=self.speaker_bindings,
-        )
-
-
 class ExtractedInsight(BaseModel):
     text: str = Field(description='One insight connecting background context to this conversation')
     kind: Literal['prior_meeting', 'goal', 'memory', 'person'] = Field(
@@ -393,83 +355,6 @@ class StructuredExtraction(BaseModel):
         )
         if self.gist:
             structured.gist = self.gist
-        return structured
-
-
-class RichStructuredExtraction(StructuredExtraction):
-    """Notes-v2 schema extension parsed only when rich meeting context is on.
-
-    The base ``StructuredExtraction`` format instructions are embedded in the
-    shared static prompt prefix, so the flag-off prompt stays byte-identical
-    only while this richer schema lives on a subclass the legacy path never
-    parses.
-    """
-
-    sections: List[ExtractedRichSection] = Field(
-        description='Detailed, free-form note sections in the model-chosen structure', default_factory=list
-    )
-    meeting_type: Optional[MeetingType] = Field(
-        default=None, description='The kind of meeting, when the capture is a meeting'
-    )
-    participants: List[ExtractedParticipant] = Field(
-        default_factory=list,
-        description='People and AI agents evidenced by the supplied notes context, including screen evidence; never the account owner',
-    )
-    salience: Optional[Salience] = Field(default=None, description=SALIENCE_DESCRIPTION)
-    insights: List[ExtractedInsight] = Field(
-        default_factory=list,
-        description='Insights connecting supplied background context to this conversation; empty without background',
-    )
-
-    @model_validator(mode='before')
-    @classmethod
-    def keep_usable_rich_content(cls, data: Any) -> Any:
-        data = _keep_usable_content(
-            data,
-            {
-                'sections': ExtractedRichSection,
-                'action_items': ExtractedActionItem,
-                'events': ExtractedEvent,
-                'participants': ExtractedParticipant,
-                'insights': ExtractedInsight,
-            },
-        )
-        if not isinstance(data, dict):
-            return data
-        coerced = dict(data)
-        # meeting_type has a fixed vocabulary like the other optional literals;
-        # an out-of-vocabulary answer must not cost the whole note.
-        value = coerced.get('meeting_type')
-        if value is not None and value not in MeetingType.__args__:
-            normalized = value.strip().lower() if isinstance(value, str) else None
-            coerced['meeting_type'] = normalized if normalized in MeetingType.__args__ else None
-        if coerced.get('salience') is not None:
-            coerced['salience'] = _salience(coerced['salience'])
-        return coerced
-
-    def to_structured(self) -> Structured:
-        structured = Structured(
-            title=self.title,
-            overview=self.overview,
-            emoji=fallback_emoji(self.emoji, self.category),
-            category=self.category,
-            sections=[section.to_section() for section in self.sections],
-            action_items=[item.to_action_item() for item in self.action_items],
-            events=[event.to_event() for event in self.events],
-        )
-        if self.gist:
-            structured.gist = self.gist
-        # Only mark the rich fields as set when the model actually answered
-        # them — unset fields serialize away, so non-meeting notes keep the
-        # baseline document shape even with the flag on.
-        if self.meeting_type is not None:
-            structured.meeting_type = self.meeting_type
-        if self.salience is not None:
-            structured.salience = self.salience
-        if self.participants:
-            structured.participants = [participant.to_participant() for participant in self.participants]
-        if self.insights:
-            structured.insights = [insight.to_insight() for insight in self.insights]
         return structured
 
 
@@ -600,8 +485,7 @@ class OpenLoopStructuredExtraction(StructuredExtraction):
 
     The base schema's format instructions are embedded in the shared static
     prompt prefix, so the flag-off prompt stays byte-identical only while these
-    fields live on a subclass the flag-off path never parses — the same rule
-    RichStructuredExtraction follows.
+    fields live on a subclass the flag-off path never parses.
     """
 
     delegated_by_user: List[ExtractedOpenLoop] = Field(
