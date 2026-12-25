@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -1039,6 +1040,29 @@ class ChatToolExceptionHandlingTests(unittest.TestCase):
             resp = call_tool("/tools/add_comment", {"uid": "u1", "issue_number": 42, "body": "test comment"})
             self.assertEqual(resp.error, "Failed to add comment due to an internal error.")
             self.assertNotIn("leaked-comment", resp.error)
+
+    def test_a_slow_agent_does_not_block_other_users(self):
+        """The provider call can take minutes, so it must leave the event loop free."""
+        other_user_served = threading.Event()
+
+        def slow_agent(**kwargs):
+            return {"success": False, "message": "free" if other_user_served.wait(5) else "blocked"}
+
+        async def run(handler, payload):
+            async def other_user():
+                other_user_served.set()
+
+            other_user_served.clear()
+            result, _ = await asyncio.gather(handler(_settings_request(payload=payload)), other_user())
+            return result
+
+        with authed(), patch.object(main, "run_agent_provider", slow_agent), patch.object(
+            main.SimpleUserStorage, "get_agent_api_key", return_value="key"
+        ), patch.object(main.github_client, "get_repo_permissions", return_value={"push": True}):
+            coded = asyncio.run(run(main.tool_code_feature, {"uid": "u1", "feature": "x", "repo": "acme/one"}))
+            tested = asyncio.run(run(main.test_agent, {"uid": "u1", "prompt": "x", "repo": "acme/one"}))
+        self.assertEqual(coded.error, "Failed to implement feature: free")
+        self.assertEqual(tested["error"], "free")
 
     def test_tool_code_feature_exception_returns_stable_error(self):
         with authed(), patch.object(

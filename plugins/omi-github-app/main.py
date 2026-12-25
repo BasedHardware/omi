@@ -1836,7 +1836,8 @@ async def test_agent(request: Request):
                 continue
 
             branch_name = f"{agent_provider}-test-{int(time.time())}"
-            result = run_agent_provider(
+            result = await asyncio.to_thread(
+                run_agent_provider,
                 provider=agent_provider,
                 repo_full_name=repo_full_name,
                 feature_description=prompt,
@@ -1969,7 +1970,8 @@ async def tool_code_feature(request: Request):
 
         log(f"Running {provider_label} on {repo_full_name} to implement: {feature}")
 
-        result = run_agent_provider(
+        result = await asyncio.to_thread(
+            run_agent_provider,
             provider=agent_provider,
             repo_full_name=repo_full_name,
             feature_description=feature,
