@@ -132,11 +132,19 @@ def test_metrics_export_every_idle_bounded_child():
             )
 
 
-def test_recency_contract_in_inline_and_langsmith_fallback_prompts():
-    backend = Path(__file__).resolve().parents[2]
-    # langsmith_prompts.py serves the exact production agentic-chat-main template directly;
-    # the inline fallback prompt in chat.py keeps the recency/recap contract.
-    prompt = (backend / 'utils/llm/chat.py').read_text()
+def test_recency_contract_in_inline_and_langsmith_fallback_prompts(monkeypatch):
+    import utils.llm.chat as llm_chat
+    from utils.observability import langsmith_prompts
+
+    monkeypatch.setattr(llm_chat, 'get_user_name', lambda _uid: 'Alice')
+    monkeypatch.setattr(llm_chat.notification_db, 'get_user_time_zone', lambda _uid: 'UTC')
+    monkeypatch.setattr(llm_chat.goals_db, 'get_user_goals', lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        langsmith_prompts,
+        'get_agentic_system_prompt_template',
+        MagicMock(side_effect=RuntimeError('fallback')),
+    )
+    prompt = llm_chat._get_agentic_qa_prompt('uid-1', tz='UTC')
     assert 'with a small limit and NO dates (newest-first)' in prompt
     assert 'Never claim recency from **search_conversations_tool** alone.' in prompt
     assert 'describe them as similarity matches, not a complete recent history.' in prompt
