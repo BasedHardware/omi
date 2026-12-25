@@ -6267,6 +6267,12 @@ abstract class AppLocalizations {
   /// **'Public'**
   String get public;
 
+  /// Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help.
+  ///
+  /// In en, this message translates to:
+  /// **'This transcript has reached its edit limit. Your change was not saved.'**
+  String get transcriptEditLimitReached;
+
   /// Error message when saving memory fails
   ///
   /// In en, this message translates to:
@@ -23469,7 +23475,7 @@ abstract class AppLocalizations {
   /// **'Choose how you want to capture your first conversation.'**
   String get firstCaptureDescription;
 
-  /// No description provided for @firstCaptureOmi.
+  /// Onboarding waiting room: button for a reader who has an Omi after all; goes on to connecting it
   ///
   /// In en, this message translates to:
   /// **'I Have an Omi'**
@@ -23727,6 +23733,12 @@ abstract class AppLocalizations {
   /// **'Omi Pro'**
   String get paywallTrialBrand;
 
+  /// Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'.
+  ///
+  /// In en, this message translates to:
+  /// **'Record your phone calls with Omi'**
+  String get paywallPhoneCallsHeadline;
+
   /// Paywall headline
   ///
   /// In en, this message translates to:
@@ -23736,7 +23748,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited summaries, kept forever'**
+  /// **'Unlimited summaries, always open on Pro'**
   String get paywallTrialSlideSummariesTitle;
 
   /// Paywall carousel card body
@@ -24225,22 +24237,70 @@ abstract class AppLocalizations {
   /// **'Tap your Omi to connect.'**
   String get onboardingConnectTapToConnect;
 
+  /// Onboarding waiting room, for a reader without an Omi: title. An Omi is the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ll need an Omi'**
+  String get waitingRoomTitle;
+
+  /// Onboarding waiting room: one line on what an Omi is, for a reader who has none
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s a small pendant you wear. It turns your conversations into summaries and tasks.'**
+  String get waitingRoomBody;
+
+  /// Onboarding waiting room after the reader ordered an Omi: title
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is on its way'**
+  String get waitingRoomOrderedTitle;
+
+  /// Onboarding waiting room after the reader ordered an Omi: what happens next
+  ///
+  /// In en, this message translates to:
+  /// **'When it arrives, come back here and connect it. It takes about a minute.'**
+  String get waitingRoomOrderedBody;
+
+  /// Onboarding waiting room after an order: button that goes on to connecting the Omi
+  ///
+  /// In en, this message translates to:
+  /// **'My Omi Arrived'**
+  String get waitingRoomArrived;
+
+  /// Onboarding waiting room: first of the three order steps, already done
+  ///
+  /// In en, this message translates to:
+  /// **'Ordered'**
+  String get waitingRoomStepOrdered;
+
+  /// Onboarding waiting room: second order step; opens the reader's orders on the website
+  ///
+  /// In en, this message translates to:
+  /// **'Track Order'**
+  String get waitingRoomTrackOrder;
+
+  /// Onboarding waiting room: line under Track Order; the page asks for the order's email
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with the email you used to order'**
+  String get waitingRoomTrackOrderDetail;
+
   /// Onboarding connect step: small prompt for people without their Omi device
   ///
   /// In en, this message translates to:
   /// **'Don\'t have your Omi yet?'**
   String get onboardingNoOmiYet;
 
-  /// Onboarding connect step: choice for people who have not ordered an Omi device
+  /// Onboarding waiting room after an order was marked: takes the mark back
   ///
   /// In en, this message translates to:
-  /// **'Not ordered yet'**
+  /// **'Not Ordered Yet'**
   String get onboardingOmiNotOrdered;
 
-  /// Onboarding connect step: choice for people whose Omi device is on its way
+  /// Onboarding waiting room: button for a reader whose Omi is on its way
   ///
   /// In en, this message translates to:
-  /// **'I\'ve ordered mine'**
+  /// **'I\'ve Ordered Mine'**
   String get onboardingOmiOrdered;
 
   /// Onboarding permissions: shown on a denied permission card; tapping opens Settings
@@ -27936,7 +27996,7 @@ abstract class AppLocalizations {
   /// Button on the first-run location screen that opens the system permission prompt.
   ///
   /// In en, this message translates to:
-  /// **'Allow location'**
+  /// **'Allow Location'**
   String get permissionPrimingLocationCta;
 
   /// Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name.
@@ -28298,6 +28358,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Kept safe · processing paused'**
   String get homeLockedSubtitleNoPlans;
+
+  /// Title of the one Home row that stands for a day of notes older than the free plan shows. {count} is how many.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 older note} other{{count} older notes}}'**
+  String homeOlderNotesTitle(int count);
+
+  /// Second line of that Home row. The notes are hidden, not deleted. Separate the phrases with a middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Over 30 days old · not deleted'**
+  String get homeOlderNotesSubtitle;
+
+  /// Title of the dialog shown when a hidden older note is tapped.
+  ///
+  /// In en, this message translates to:
+  /// **'Older than 30 days'**
+  String get olderNotesTitle;
+
+  /// Dialog text about the plans, shown only where the app sells plans.
+  ///
+  /// In en, this message translates to:
+  /// **'The free plan shows notes from the last 30 days. Pro shows the older ones again.'**
+  String get olderNotesPlan;
+
+  /// Title of the notice a free account gets at least 7 days before its older notes are hidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Older notes will need Pro'**
+  String get freeHistoryNoticeTitle;
+
+  /// Notice text. date is a month and day; page is the Data & Privacy settings group.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under {page}.'**
+  String freeHistoryNoticeBody(String date, int days, String page);
+
+  /// Dialog text: the older notes still exist and can be exported. {page} is the name of the Data & Privacy settings page.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is deleted. You can export everything in Settings, under {page}.'**
+  String olderNotesSafe(String page);
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
   ///
@@ -31328,6 +31430,414 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not chosen yet. Can use recent conversations'**
   String get personaSourcesStateUnanswered;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Don\'t have an Omi? Get one'**
+  String get freshNoOmiGetOne;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy'**
+  String get freshKickerPrivacy;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted'**
+  String get freshDataEncrypted;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'In transit and at rest'**
+  String get freshDataEncryptedDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Open source'**
+  String get freshDataOpenSource;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone can check what it does'**
+  String get freshDataOpenSourceDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Delete anytime'**
+  String get freshDataDelete;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Any conversation, or all your data'**
+  String get freshDataDeleteDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Important'**
+  String get freshKickerImportant;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on notifications and location'**
+  String get freshPermissionsTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your iPhone will ask about each one.'**
+  String get freshPermissionsNoteIphone;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone will ask about each one.'**
+  String get freshPermissionsNotePhone;
+
+  /// sample notification: a chat with a person named Sam produced 3 follow-up tasks
+  ///
+  /// In en, this message translates to:
+  /// **'Chat with Sam: 3 follow-ups'**
+  String get freshSampleNotification;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Coffee with Sam'**
+  String get freshSamplePlace;
+
+  /// part of town and a time (use the locale's clock format)
+  ///
+  /// In en, this message translates to:
+  /// **'Downtown · 10:30 AM'**
+  String get freshSamplePlaceDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are off'**
+  String get freshNotificationsOffTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'You won\'t know when a summary or a task is ready.'**
+  String get freshNotificationsOffBody;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Location is off'**
+  String get freshLocationOffTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversations won\'t show where they happened.'**
+  String get freshLocationOffBody;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on in Settings'**
+  String get freshTurnOnInSettings;
+
+  /// button: go on without the permission (Title Case in English)
+  ///
+  /// In en, this message translates to:
+  /// **'Continue Without'**
+  String get freshContinueWithout;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'More languages'**
+  String get freshMoreLanguages;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Red light means it\'s ready to connect.'**
+  String get freshRedLightReady;
+
+  /// small label: a tour of the device
+  ///
+  /// In en, this message translates to:
+  /// **'Tour'**
+  String get freshKickerTour;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'A quick hands-on tour. About 2 minutes.'**
+  String get freshTourBody;
+
+  /// small label above the lesson where the reader asks Omi a question (verb/noun)
+  ///
+  /// In en, this message translates to:
+  /// **'Ask'**
+  String get freshKickerAsk;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can answer your questions'**
+  String get freshAskTitle;
+
+  /// how to press the button
+  ///
+  /// In en, this message translates to:
+  /// **'One short press'**
+  String get freshOneShortPress;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Ask anything out loud'**
+  String get freshAskOutLoud;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press the button again when you\'re done'**
+  String get freshPressAgain;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Answers stay on screen'**
+  String get freshVoiceOffDetail;
+
+  /// answers are read only in headphones
+  ///
+  /// In en, this message translates to:
+  /// **'Private, only in your ears'**
+  String get freshVoiceHeadphonesDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Phone speaker when there are no headphones'**
+  String get freshVoiceAlwaysDetail;
+
+  /// small label: turning the device on and off
+  ///
+  /// In en, this message translates to:
+  /// **'Power'**
+  String get freshKickerPower;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Let\'s teach you how to turn off your Omi'**
+  String get freshTurnOffTitle;
+
+  /// the pendant's light
+  ///
+  /// In en, this message translates to:
+  /// **'The light goes off and Omi turns off'**
+  String get freshTurnOffDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Let\'s teach you how to turn on your Omi'**
+  String get freshTurnOnTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press the button once'**
+  String get freshTurnOnPress;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Omi vibrates and starts recording again'**
+  String get freshTurnOnDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Blue'**
+  String get freshLightBlue;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get freshLightRed;
+
+  /// the device's LED is not lit
+  ///
+  /// In en, this message translates to:
+  /// **'No light'**
+  String get freshLightNone;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Ready to connect'**
+  String get freshLightReady;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Choose what a double tap does'**
+  String get freshDoubleTapTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Pause recording when you want privacy'**
+  String get freshMuteDetail;
+
+  /// it = the conversation
+  ///
+  /// In en, this message translates to:
+  /// **'Save it and start a new one'**
+  String get freshEndDetail;
+
+  /// it = the conversation
+  ///
+  /// In en, this message translates to:
+  /// **'Mark it as important'**
+  String get freshStarDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press, speak, press again'**
+  String get freshAskSummary;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Voice answers'**
+  String get freshVoiceAnswers;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Hold the button'**
+  String get freshHoldButton;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Replay this tour anytime in Settings.'**
+  String get freshReplay;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'First recording'**
+  String get freshKickerFirstRecording;
+
+  /// asks for the reader's occupation
+  ///
+  /// In en, this message translates to:
+  /// **'What do you do?'**
+  String get freshWorkTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Founder'**
+  String get freshWorkFounder;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Manager'**
+  String get freshWorkManager;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Engineer'**
+  String get freshWorkEngineer;
+
+  /// why did you get Omi; answers: meetings, memory, tasks, studying
+  ///
+  /// In en, this message translates to:
+  /// **'Why Omi?'**
+  String get freshWhyTitle;
+
+  /// several answers allowed
+  ///
+  /// In en, this message translates to:
+  /// **'Choose any'**
+  String get freshChooseAny;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Meetings'**
+  String get freshWhyMeetings;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Studying'**
+  String get freshWhyStudying;
+
+  /// small label above the question How did you find us?
+  ///
+  /// In en, this message translates to:
+  /// **'One question'**
+  String get freshKickerOneQuestion;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'AI tools'**
+  String get freshKickerAiTools;
+
+  /// playful: connect Omi so your AI assistant can hear what you hear
+  ///
+  /// In en, this message translates to:
+  /// **'Give your AI ears'**
+  String get freshAiToolsTitle;
+
+  /// button; {app} is an app name such as Claude
+  ///
+  /// In en, this message translates to:
+  /// **'Connect {app}'**
+  String freshAiToolsConnect(String app);
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Almost there'**
+  String get freshKickerAlmostThere;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Use Omi on Your Mac'**
+  String get freshUseOnMac;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'While you wait'**
+  String get freshWhileYouWait;
+
+  /// Connect-first onboarding, notifications page, for a reader who just started a free trial
+  ///
+  /// In en, this message translates to:
+  /// **'We\'ll remind you before your trial ends.'**
+  String get freshTrialReminder;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

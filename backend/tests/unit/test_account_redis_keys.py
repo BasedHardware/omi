@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import fakeredis
 import pytest
 
-from database import account_redis_keys, redis_db, webhook_health
+from database import account_redis_keys, redis_db, waiting_uploads, webhook_health
 from models.users import WebhookType
 from utils import stripe as stripe_utils
 
@@ -39,6 +39,7 @@ def redis(monkeypatch):
     client = fakeredis.FakeRedis()
     monkeypatch.setattr(redis_db, 'r', client)
     monkeypatch.setattr(webhook_health, 'r', client)
+    monkeypatch.setattr(waiting_uploads, '_client', client)
     monkeypatch.setattr(redis_db, '_cache_set_fail_open', lambda key, value, ttl: client.set(key, value, ex=ttl))
     return client
 
@@ -59,6 +60,7 @@ def _write_everything(client, uid):
     webhook_health.enqueue_dev_webhook_dlq(
         webhook_name='memory_created_webhook', webhook_url='https://example.com', status_code=500, error='', uid=uid
     )
+    waiting_uploads.remember(uid, {'audio.bin': 1.0}, oldest=0, keep_seconds=60)
     client.set(f'username:name-{uid}:uid', uid)
 
 
@@ -97,6 +99,12 @@ def test_the_recheck_names_what_is_left_without_the_account_id(redis):
     redis_db.enable_app(OTHER, 'installed')
 
     assert account_redis_keys.remaining_account_keys(UID) == ['users:{uid}:developer:webhook:WebhookType.day_summary']
+
+
+def test_the_recheck_names_waiting_uploads_without_the_hash_of_the_account_id(redis):
+    waiting_uploads.remember(UID, {'audio.bin': 1.0}, oldest=0, keep_seconds=60)
+
+    assert account_redis_keys.remaining_account_keys(UID) == ['waiting_uploads:v1:{owner_key}']
 
 
 def test_the_recheck_finds_a_customer_id_for_an_app_that_no_longer_exists(redis):

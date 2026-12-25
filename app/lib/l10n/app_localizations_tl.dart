@@ -3258,6 +3258,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Naabot na ng transcript na ito ang limitasyon sa pag-edit. Hindi na-save ang iyong pagbabago.';
+
+  @override
   String get failedToSaveCheckConnection => 'Nabigong mag-save. Pakisuri ang iyong koneksyon.';
 
   @override
@@ -13223,7 +13227,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'May Omi Ako';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13380,10 +13384,13 @@ class AppLocalizationsTl extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'I-record ang iyong mga tawag sa telepono gamit ang Omi';
+
+  @override
   String get paywallTrialHeadline => 'Ganito gumagana ang iyong libreng trial.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Walang limitasyong buod, mananatili magpakailanman';
+  String get paywallTrialSlideSummariesTitle => 'Walang limitasyong buod, laging bukas sa Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13654,6 +13661,31 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'I-tap ang iyong Omi para kumonekta.';
+
+  @override
+  String get waitingRoomTitle => 'Kailangan mo ng Omi para magsimula';
+
+  @override
+  String get waitingRoomBody =>
+      'Isa itong maliit na pendant na isinusuot mo. Ginagawa nitong mga buod at gawain ang iyong mga usapan.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Parating na ang iyong Omi';
+
+  @override
+  String get waitingRoomOrderedBody => 'Pagdating nito, bumalik dito at ikonekta ito. Mga isang minuto lang.';
+
+  @override
+  String get waitingRoomArrived => 'Dumating na ang Omi ko';
+
+  @override
+  String get waitingRoomStepOrdered => 'Na-order na';
+
+  @override
+  String get waitingRoomTrackOrder => 'Subaybayan ang Order';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Mag-sign in gamit ang email na ginamit mo sa pag-order';
 
   @override
   String get onboardingNoOmiYet => 'Wala ka pang Omi?';
@@ -16210,6 +16242,40 @@ class AppLocalizationsTl extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Ligtas na nakaimbak · nakahinto ang pagproseso';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count mas lumang note',
+      one: '1 mas lumang note',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Mahigit 30 araw na · hindi binura';
+
+  @override
+  String get olderNotesTitle => 'Mas luma sa 30 araw';
+
+  @override
+  String get olderNotesPlan =>
+      'Ipinapakita ng libreng plan ang mga note mula sa nakaraang 30 araw. Ipinapakita muli ng Pro ang mga mas luma.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Mangangailangan ng Pro ang mga mas lumang note';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Simula $date, ipinapakita ng libreng plan ang mga note mula sa nakaraang $days araw. Itinatago ang mga mas lumang note, hindi binubura. Ipinapakita muli ng Pro ang lahat ng ito. Maaari mong i-export ang lahat anumang oras sa Settings, sa ilalim ng $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Walang binura. Maaari mong i-export ang lahat sa Settings, sa ilalim ng $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Mas matagal kaysa karaniwan';
 
   @override
@@ -18115,4 +18181,210 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Wala ka pang Omi? Kumuha na';
+
+  @override
+  String get freshKickerPrivacy => 'Privacy';
+
+  @override
+  String get freshDataEncrypted => 'Naka-encrypt';
+
+  @override
+  String get freshDataEncryptedDetail => 'Habang ipinapadala at habang naka-store';
+
+  @override
+  String get freshDataOpenSource => 'Open source';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Puwedeng suriin ng kahit sino ang ginagawa nito';
+
+  @override
+  String get freshDataDelete => 'Burahin kahit kailan';
+
+  @override
+  String get freshDataDeleteDetail => 'Kahit aling usapan, o lahat ng data mo';
+
+  @override
+  String get freshKickerImportant => 'Mahalaga';
+
+  @override
+  String get freshPermissionsTitle => 'I-on ang mga notipikasyon at lokasyon';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Itatanong ng iPhone mo ang bawat isa.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Itatanong ng telepono mo ang bawat isa.';
+
+  @override
+  String get freshSampleNotification => 'Usapan kay Sam: 3 follow-up';
+
+  @override
+  String get freshSamplePlace => 'Kape kasama si Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Downtown · 10:30 AM';
+
+  @override
+  String get freshNotificationsOffTitle => 'Naka-off ang mga notipikasyon';
+
+  @override
+  String get freshNotificationsOffBody => 'Hindi mo malalaman kapag handa na ang buod o gawain.';
+
+  @override
+  String get freshLocationOffTitle => 'Naka-off ang lokasyon';
+
+  @override
+  String get freshLocationOffBody => 'Hindi makikita kung saan naganap ang mga usapan mo.';
+
+  @override
+  String get freshTurnOnInSettings => 'I-on sa Settings';
+
+  @override
+  String get freshContinueWithout => 'Magpatuloy nang wala ito';
+
+  @override
+  String get freshMoreLanguages => 'Iba pang wika';
+
+  @override
+  String get freshRedLightReady => 'Ang pulang ilaw ay nangangahulugang handa na itong ikonekta.';
+
+  @override
+  String get freshKickerTour => 'Tour';
+
+  @override
+  String get freshTourBody => 'Mabilis na tour na susubukan mo mismo. Mga 2 minuto.';
+
+  @override
+  String get freshKickerAsk => 'Magtanong';
+
+  @override
+  String get freshAskTitle => 'Kayang sagutin ni Omi ang mga tanong mo';
+
+  @override
+  String get freshOneShortPress => 'Isang maikling pindot';
+
+  @override
+  String get freshAskOutLoud => 'Magtanong ng kahit ano nang malakas';
+
+  @override
+  String get freshPressAgain => 'Pindutin ulit ang button kapag tapos ka na';
+
+  @override
+  String get freshVoiceOffDetail => 'Nasa screen lang ang mga sagot';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Pribado, ikaw lang ang makakarinig';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Speaker ng telepono kapag walang headphones';
+
+  @override
+  String get freshKickerPower => 'Pag-on at pag-off';
+
+  @override
+  String get freshTurnOffTitle => 'Alamin natin kung paano i-off ang Omi mo';
+
+  @override
+  String get freshTurnOffDetail => 'Mamamatay ang ilaw at mag-o-off ang Omi';
+
+  @override
+  String get freshTurnOnTitle => 'Alamin natin kung paano i-on ang Omi mo';
+
+  @override
+  String get freshTurnOnPress => 'Pindutin ang button nang isang beses';
+
+  @override
+  String get freshTurnOnDetail => 'Magva-vibrate ang Omi at magre-record ulit';
+
+  @override
+  String get freshLightBlue => 'Asul';
+
+  @override
+  String get freshLightRed => 'Pula';
+
+  @override
+  String get freshLightNone => 'Walang ilaw';
+
+  @override
+  String get freshLightReady => 'Handa nang ikonekta';
+
+  @override
+  String get freshDoubleTapTitle => 'Piliin kung ano ang gagawin ng double tap';
+
+  @override
+  String get freshMuteDetail => 'I-pause ang pag-record kapag gusto mo ng privacy';
+
+  @override
+  String get freshEndDetail => 'I-save ito at magsimula ng bago';
+
+  @override
+  String get freshStarDetail => 'Markahan ito bilang mahalaga';
+
+  @override
+  String get freshAskSummary => 'Pindutin, magsalita, pindutin ulit';
+
+  @override
+  String get freshVoiceAnswers => 'Mga sagot na may boses';
+
+  @override
+  String get freshHoldButton => 'Pindutin nang matagal ang button';
+
+  @override
+  String get freshReplay => 'Puwede mong ulitin ang tour na ito sa Settings kahit kailan.';
+
+  @override
+  String get freshKickerFirstRecording => 'Unang recording';
+
+  @override
+  String get freshWorkTitle => 'Ano ang trabaho mo?';
+
+  @override
+  String get freshWorkFounder => 'Founder';
+
+  @override
+  String get freshWorkManager => 'Manager';
+
+  @override
+  String get freshWorkEngineer => 'Engineer';
+
+  @override
+  String get freshWhyTitle => 'Bakit Omi?';
+
+  @override
+  String get freshChooseAny => 'Pumili ng isa o higit pa';
+
+  @override
+  String get freshWhyMeetings => 'Mga meeting';
+
+  @override
+  String get freshWhyStudying => 'Pag-aaral';
+
+  @override
+  String get freshKickerOneQuestion => 'Isang tanong';
+
+  @override
+  String get freshKickerAiTools => 'Mga AI tool';
+
+  @override
+  String get freshAiToolsTitle => 'Bigyan ng tainga ang AI mo';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Ikonekta ang $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Malapit nang matapos';
+
+  @override
+  String get freshUseOnMac => 'Gamitin ang Omi sa Mac mo';
+
+  @override
+  String get freshWhileYouWait => 'Habang naghihintay ka';
+
+  @override
+  String get freshTrialReminder => 'Paaalalahanan ka namin bago matapos ang trial mo.';
 }

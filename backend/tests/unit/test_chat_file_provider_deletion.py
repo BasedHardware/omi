@@ -15,6 +15,10 @@ from utils.other import chat_file
 UID = 'uid-1'
 
 
+def keep():
+    pass
+
+
 class Provider:
     def __init__(self, files):
         self.files = set(files)
@@ -95,34 +99,52 @@ def test_deleting_a_chat_does_not_wait_for_the_provider(world, monkeypatch):
 @pytest.mark.parametrize('down', [NO_KEY, OUTAGE])
 def test_account_wipe_moves_what_is_left_to_the_deletion_record_after_one_failure(world, down, caplog):
     world.provider.down = down
-    assert chat_file.delete_all_chat_files(UID) == 4
+    assert chat_file.delete_all_chat_files(UID, keep_claim=keep) == 4
     assert len(world.provider.calls) == 1, 'an outage is met once, not once per file'
     assert set(world.record) == world.provider.files
     assert f"provider_key={'missing' if down is NO_KEY else 'set'}" in caplog.text
 
     world.rows.clear()  # the rest of the wipe removes the rows
     world.provider.down = None
-    assert chat_file.delete_all_chat_files(UID) == 0
+    assert chat_file.delete_all_chat_files(UID, keep_claim=keep) == 0
     assert world.record == [] and world.provider.files == set()
 
 
 def test_account_wipe_passes_a_refused_file_and_can_be_repeated(world):
     world.provider.refused = {'file-strip'}
     for _ in range(2):
-        assert chat_file.delete_all_chat_files(UID) == 1
+        assert chat_file.delete_all_chat_files(UID, keep_claim=keep) == 1
         assert world.record == ['file-strip'] and world.provider.files == {'file-strip'}
 
 
 def test_account_wipe_stops_at_its_time_budget_and_the_next_attempt_goes_on(world, monkeypatch):
     clock = iter([0.0, 0.0, chat_file._ACCOUNT_WIPE_BUDGET_SECONDS])
     monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
-    assert chat_file.delete_all_chat_files(UID) == 3
+    assert chat_file.delete_all_chat_files(UID, keep_claim=keep) == 3
     assert len(world.provider.calls) == 1 and set(world.record) == world.provider.files
 
     world.rows.clear()
     monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=lambda: 0.0))
-    assert chat_file.delete_all_chat_files(UID) == 0
+    assert chat_file.delete_all_chat_files(UID, keep_claim=keep) == 0
     assert world.record == [] and world.provider.files == set()
+
+
+def test_account_wipe_renews_its_claim_on_the_way_and_stops_when_it_is_lost(world, monkeypatch):
+    clock = iter([0.0, 0.0, 29.0, 31.0, 40.0, 62.0])
+    monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    renewed = []
+    assert chat_file.delete_all_chat_files(UID, keep_claim=lambda: renewed.append(len(world.provider.calls))) == 0
+    assert renewed == [2]
+
+    world.record[:] = ['file-late']
+    monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=iter([0.0, 31.0]).__next__))
+
+    def lost():
+        raise RuntimeError('claim lost')
+
+    with pytest.raises(RuntimeError, match='claim lost'):
+        chat_file.delete_all_chat_files(UID, keep_claim=lost)
+    assert world.record == ['file-late'] and len(world.provider.calls) == 4
 
 
 def test_the_deletion_record_keeps_the_list_until_it_is_empty(monkeypatch):

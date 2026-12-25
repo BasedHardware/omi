@@ -25,6 +25,7 @@ from services.conversation_selfheal import run_selfheal_tick, selfheal_dry_run, 
 from utils.env_loader import firebase_admin_options
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger('httpx').setLevel(logging.WARNING)
 
 logger = logging.getLogger(__name__)
 

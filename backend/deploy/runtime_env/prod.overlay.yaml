@@ -62,6 +62,7 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         LIVE_AUDIO_HOLD_ENABLED:
           config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
           category: ops_kill
@@ -90,6 +91,8 @@ overlay:
         # listen is the follow-up config change after that roll. Rollback of this pin: set 'true'.
         UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+        # Same upload age limit as backend-sync: same image and main:app, so it serves the upload routes too.
+        SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
         # Pinned off for the listen roll (SCA-3516): image 44d0a4f has neither the account privacy
         # writer nor packing observation, so off reproduces today's behaviour. A first activation of
         # the privacy writer on listen is a custody decision (David). Rollback: revert the pinning PR.
@@ -202,7 +205,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -372,6 +375,7 @@ overlay:
           category: rollout
     pusher:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
         CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
         CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -447,7 +451,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -624,6 +628,7 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
       # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
       # set 'on' to resume desktop extraction/maintenance on Flex.
       OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
@@ -779,6 +784,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -915,6 +921,9 @@ overlay:
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          # Same upload age limit as backend-sync: /v2/capture-receipts/upload is served here, and a refusal is final on the
+          # phone. To roll back, change backend, backend-integration and backend-listen only, never backend-sync.
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
           # Silent read skipping on (SCA-1824 canary READBACK -13.5% reads); kill switch: set false.
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'false', category: ops_kill}
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
@@ -1019,7 +1028,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1387,6 +1396,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -1631,7 +1641,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1995,6 +2005,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -2490,6 +2501,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -2577,6 +2589,8 @@ overlay:
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          # Same upload age limit as backend-sync: same image and main:app, so it serves the upload routes too.
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
           # SCA-4928: preserve the serving Integration 200/20/class16 cadence.
           BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
@@ -2790,6 +2804,7 @@ overlay:
           BATCH_PIPELINE_API_URL:
             value: 'https://backend-sync-hhibjajaja-uc.a.run.app'
             category: service_discovery
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
@@ -2798,7 +2813,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:

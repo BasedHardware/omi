@@ -35,7 +35,7 @@ import zlib
 from collections.abc import Mapping
 from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
-from time import time
+from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database import folders as folders_db
@@ -1301,7 +1301,10 @@ def _with_conversation_cursor_envelope(func):
 def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed, hidden_left=None):
     """Check candidates before publishing a checkpoint or advancing a visible offset."""
     stream = iter(stream)
+    measured = isinstance(budget, ListReadBudget)
     while True:
+        if measured:
+            budget.begin_list_scan(perf_counter_ns())
         rows = []
         ids = []
         candidates = 0
@@ -1312,34 +1315,45 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         else:
             # Verify an early prefix before a slow stream can strand the whole page.
             reserve = remaining - min(2.0, remaining / 2)
-        for _ in range(100 if uid is not None else 1):
-            try:
-                doc = next(stream, None)
-            except ListReadBudgetExhausted as exc:
-                if ids:
-                    raise conversation_markers.ConversationMarkersUnavailable() from exc
-                raise
-            if doc is None:
-                break
-            row = _list_document_data(doc, include_snapshot_id)
-            candidate = row is not None and visible(row)
-            rows.append((doc, row, candidate))
-            if candidate:
-                candidates += 1
-                ids.append(doc.id)
-                if row.get('id') and row['id'] != doc.id:
-                    ids.append(row['id'])
-            if candidates >= needed or len(rows) - candidates == hidden_left:
-                break
-            if budget is not None and (
-                budget.remaining_documents < len(ids) + 2 or budget.remaining_seconds <= reserve
-            ):
-                break
+        try:
+            for _ in range(100 if uid is not None else 1):
+                try:
+                    doc = next(stream, None)
+                except ListReadBudgetExhausted as exc:
+                    if ids:
+                        raise conversation_markers.ConversationMarkersUnavailable() from exc
+                    raise
+                if doc is None:
+                    break
+                row = _list_document_data(doc, include_snapshot_id)
+                candidate = row is not None and visible(row)
+                rows.append((doc, row, candidate))
+                if candidate:
+                    candidates += 1
+                    ids.append(doc.id)
+                    if row.get('id') and row['id'] != doc.id:
+                        ids.append(row['id'])
+                if candidates >= needed or len(rows) - candidates == hidden_left:
+                    break
+                if budget is not None and (
+                    budget.remaining_documents < len(ids) + 2 or budget.remaining_seconds <= reserve
+                ):
+                    break
+        finally:
+            marker_started = perf_counter_ns() if measured else 0
+            if measured:
+                budget.end_list_scan(marker_started)
         if not rows:
             return
         blocked = set()
         if uid is not None:
-            blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget, timeout_limit=4.0)
+            if measured and ids:
+                budget.begin_list_markers(marker_started)
+            try:
+                blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget, timeout_limit=4.0)
+            finally:
+                if measured and ids:
+                    budget.end_list_markers(perf_counter_ns())
         for doc, row, candidate in rows:
             allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
             if allowed:
@@ -1499,6 +1513,8 @@ class _PageFill:
             pending: List[Any] = []
             rewind = None
             stop = False
+            if isinstance(self.budget, ListReadBudget):
+                self.budget.begin_list_scan(perf_counter_ns())
             try:
                 for doc in budgeted_stream_iter(scout_ref.start_after(self.last_doc).limit(batch_limit), self.budget):
                     fetched += 1
@@ -1523,6 +1539,9 @@ class _PageFill:
                 if rewind is not None:
                     self.consumed, self.last_doc = rewind
                 raise
+            finally:
+                if isinstance(self.budget, ListReadBudget):
+                    self.budget.end_list_scan(perf_counter_ns())
             self._hydrate(pending)
             if len(self.rows) >= self.limit or self.skipped >= self.cap:
                 # A full page, or the hidden-row cap: more may follow.
@@ -3530,7 +3549,11 @@ def get_home_hybrid_conversations(
             return recent_rows
     if branch == 'tail':
         report = {}
-        rows = read('tail', limit, cursor, report)
+        try:
+            rows = read('tail', limit, cursor, report)
+        except HomeCursorInvalid:
+            home_visibility_index.CURSOR_REFUSED.inc()
+            raise
         cursor_page.update(report, home_branch='tail')
         return rows
 
@@ -5525,9 +5548,14 @@ def assign_conversation_speaker(
     decided_at=None,
     recording_voice_defaults=False,
     person_to_create=None,
+    live_capture=False,
 ):
-    """Commit the manual edit, provenance, label evidence and invalidation in one transaction."""
+    """Commit the manual edit, provenance, label evidence and invalidation in one transaction.
+
+    ``live_capture`` admits a raw recording that is still in progress (``speaker_assignment_access``).
+    """
     from database import recording_speakers as recording_decisions
+    from database import speaker_assignment_access as access
     from database.speaker_assignment_effects import (
         persist_assignment_effects,
         run_assignment_transaction,
@@ -5563,6 +5591,7 @@ def assign_conversation_speaker(
                 raise LookupError('Conversation not found')
         if raw.get('deleted'):
             raise LookupError('Conversation not found')
+        access.require_assignable(transaction, user_ref, current_id, raw, live_capture=live_capture)
         ref = collection.document(current_id)
         if raw.get('is_locked'):
             raise PermissionError('Conversation is locked')
@@ -5586,6 +5615,9 @@ def assign_conversation_speaker(
         current['manual_speaker_assignments'] = decode_manual_speaker_assignments(
             uid, raw.get('manual_speaker_assignments'), bool(raw.get('manual_speaker_assignments_compressed'))
         )
+        readable = access.readable_line_ids(uid, current)
+        # The teaching job reads the recording again and joins its lines, so a deleted part would teach too.
+        train = use_for_speech_training and readable is None
         owner_updates = owner_confirmation_updates(
             current,
             owner_confirmation,
@@ -5602,9 +5634,9 @@ def assign_conversation_speaker(
             uid,
             current,
             expected_voices,
-            (person_id, is_user, use_for_speech_training, recording_voice_defaults),
+            (person_id, is_user, train, recording_voice_defaults),
         ):
-            return current, [], [], []
+            return access.drop_unreadable(readable, current), [], [], []
         before = copy.deepcopy(current['transcript_segments'])
         if source_segments is not None:
             before_ids = {s.get('id') for s in before}
@@ -5617,11 +5649,12 @@ def assign_conversation_speaker(
             segment_ids=selected_segment_ids,
             speaker_id=selected_speaker_id,
             segment_index=selected_segment_index,
-            use_for_speech_training=use_for_speech_training,
+            use_for_speech_training=train,
             rejection=rejection,
             time_range=time_range if source_segments is None else None,
             segment_only=segment_only or time_range is not None,
         )
+        resolved = access.keep_readable(readable, resolved)
         decision_writes = recording_decisions.prepare_assignment(
             transaction,
             client,
@@ -5658,7 +5691,7 @@ def assign_conversation_speaker(
             previous,
             person_id=person_id,
             is_user=is_user,
-            use_for_speech_training=use_for_speech_training,
+            use_for_speech_training=train,
             evidence_source=evidence_source,
             rejection=rejection,
             donor_ids=(current_id, *seen),
@@ -5682,7 +5715,7 @@ def assign_conversation_speaker(
             current.pop(match_scores.FIELD, None)
         for field in PROJECTION_FAMILY_FIELDS:
             current.pop(field, None)
-        return current, resolved, removed, relabeled
+        return access.drop_unreadable(readable, current), resolved, removed, relabeled
 
     try:
         result = run_assignment_transaction(client, assign, uid=uid)

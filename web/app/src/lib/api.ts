@@ -15,6 +15,8 @@ import {
   fetchWithCache,
   cacheKeys,
   CACHE_TTL,
+  cacheSession,
+  getCacheOwner,
 } from './cache';
 import type {
   Conversation,
@@ -96,14 +98,32 @@ interface AuthenticatedResponse<T> {
   response: Response;
 }
 
+/** The token of the current sign-in, or null if that sign-in ends while it loads. */
+async function getSessionToken(): Promise<string | null> {
+  const isCurrent = cacheSession();
+  const token = await getIdToken(getCacheOwner());
+  return isCurrent() ? token : null;
+}
+
+const SESSION_ENDED = 'The signed-in account changed';
+
+/** `fetch` that reports back only within the sign-in that sent the request. */
+async function sessionFetch(url: string, options: RequestInit): Promise<Response> {
+  const isCurrent = cacheSession();
+  const response = await fetch(url, options);
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
+  return response;
+}
+
 async function fetchWithAuthResponse<T>(
   endpoint: string,
   options: RequestInit = {},
 ): Promise<AuthenticatedResponse<T>> {
+  const isCurrent = cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -129,9 +149,11 @@ async function fetchWithAuthResponse<T>(
   if (deviceIdHash) {
     headers.set('X-Device-Id-Hash', deviceIdHash);
   }
+  // Send only within the sign-in that started the request
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
 
   try {
-    const response = await fetch(url, {
+    const response = await sessionFetch(url, {
       ...options,
       headers,
     });
@@ -169,7 +191,9 @@ async function fetchWithAuthResponse<T>(
       return { data: undefined as T, response };
     }
 
-    return { data: await response.json(), response };
+    const data = await response.json();
+    if (!isCurrent()) throw new Error(SESSION_ENDED);
+    return { data, response };
   } catch (fetchError) {
     if (fetchError instanceof TypeError && fetchError.message === 'Failed to fetch') {
       console.error('Network error - possible CORS issue or API unavailable');
@@ -1156,10 +1180,11 @@ export async function sendMessageStream(
     } | null;
   },
 ): Promise<void> {
+  const isCurrent = cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1212,7 +1237,8 @@ export async function sendMessageStream(
       try {
         const pause = JSON.parse(errorText)?.detail?.chat_at_cap;
         if (pause?.state === 'paused' && pause.trigger === 'usage_budget') {
-          window.dispatchEvent(new CustomEvent('omi-chat-paused', { detail: pause }));
+          if (isCurrent())
+            window.dispatchEvent(new CustomEvent('omi-chat-paused', { detail: pause }));
           throw new Error(pause.title);
         }
       } catch (error) {
@@ -1295,7 +1321,7 @@ export async function uploadChatFiles(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1320,7 +1346,7 @@ export async function uploadChatFiles(
     formData.append('files', file, file.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1353,7 +1379,7 @@ export async function transcribeVoiceMessage(audioBlob: Blob): Promise<string> {
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1377,7 +1403,7 @@ export async function transcribeVoiceMessage(audioBlob: Blob): Promise<string> {
     headers['X-Device-Id-Hash'] = deviceIdHash;
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers,
     body: formData,
@@ -1531,7 +1557,7 @@ export async function createApp(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1549,7 +1575,7 @@ export async function createApp(
     formData.append('file', imageFile, imageFile.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1577,7 +1603,7 @@ export async function updateApp(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1598,7 +1624,7 @@ export async function updateApp(
     formData.append('file', imageFile, imageFile.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1634,7 +1660,7 @@ export async function updateApp(
  * with a specific reason, so that detail is surfaced instead of the status code.
  */
 export async function reEnableApp(appId: string): Promise<void> {
-  const token = await getIdToken();
+  const token = await getSessionToken();
   if (!token) {
     throw new Error('Not authenticated');
   }
@@ -1642,7 +1668,7 @@ export async function reEnableApp(appId: string): Promise<void> {
   const formData = new FormData();
   formData.append('app_data', JSON.stringify({ id: appId, disabled: false }));
 
-  const response = await fetch(`${API_BASE_URL}/v1/apps/${appId}`, {
+  const response = await sessionFetch(`${API_BASE_URL}/v1/apps/${appId}`, {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${token}` },
     body: formData,
@@ -1673,7 +1699,7 @@ export async function uploadAppThumbnail(file: File): Promise<ThumbnailUploadRes
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1688,7 +1714,7 @@ export async function uploadAppThumbnail(file: File): Promise<ThumbnailUploadRes
   const formData = new FormData();
   formData.append('file', file, file.name);
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1730,6 +1756,7 @@ export async function generateAppDescriptionAndEmoji(
   name: string,
   prompt: string,
 ): Promise<{ description: string; emoji: string }> {
+  const isCurrent = cacheSession();
   try {
     const response = await fetchWithAuth<{
       description: string;
@@ -1742,7 +1769,8 @@ export async function generateAppDescriptionAndEmoji(
       description: response.description || '',
       emoji: response.emoji || '✨',
     };
-  } catch {
+  } catch (error) {
+    if (!isCurrent()) throw error;
     // Fallback: generate description only and use default emoji
     const description = await generateAppDescription(name, prompt);
     return { description, emoji: '✨' };
@@ -1755,7 +1783,7 @@ export async function generateAppDescriptionAndEmoji(
  */
 export async function getNotificationScopes(): Promise<NotificationScope[]> {
   try {
-    const token = await getIdToken();
+    const token = await getSessionToken();
     if (!token) return [];
 
     const response = await fetch(`${API_BASE_URL}/v1/app/proactive-notification-scopes`, {
@@ -1779,7 +1807,7 @@ export async function getNotificationScopes(): Promise<NotificationScope[]> {
  */
 export async function getPaymentPlans(): Promise<PaymentPlan[]> {
   try {
-    const token = await getIdToken();
+    const token = await getSessionToken();
     if (!token) return [];
 
     const response = await fetch(`${API_BASE_URL}/v1/app/plans`, {
@@ -2465,7 +2493,9 @@ export async function createMcpApiKey(
   name: string,
   scopes?: readonly string[],
 ): Promise<McpApiKey> {
+  const isCurrent = cacheSession();
   const requestedScopes = scopes ?? (await getMcpDefaultScopes());
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
   return fetchWithAuth<McpApiKey>('/v1/mcp/keys', {
     method: 'POST',
     body: JSON.stringify({ name, scopes: requestedScopes }),
@@ -2522,7 +2552,7 @@ function hasExportCompletionSuffix(chunks: readonly Uint8Array[]): boolean {
 export async function exportAllData(): Promise<Blob> {
   let status: number | undefined;
   try {
-    const token = await getIdToken();
+    const token = await getSessionToken();
     if (!token) throw new DataExportError('failed');
 
     const response = await fetch(`${API_BASE_URL}${EXPORT_ROUTE}?stream=true`, {
@@ -2847,13 +2877,13 @@ export async function getConversationAudioUrls(
 
 /**
  * Get signed URLs plus the server's poll hint (poll_after_ms) while
- * playback artifacts are still being built.
+ * playback artifacts are still being built. `failed` means no answer was read.
  * @param conversationId - The conversation ID
  */
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null; failed?: boolean }> {
   try {
     const response = await fetchWithAuth<AudioUrlsResponse>(
       `/v1/sync/audio/${conversationId}/urls`,
@@ -2865,10 +2895,10 @@ export async function getConversationAudioUrlsWithPoll(
     };
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      return { files: [], pollAfterMs: null };
+      return { files: [], pollAfterMs: null, failed: true };
     }
     console.error('Error fetching audio URLs:', error);
-    return { files: [], pollAfterMs: null };
+    return { files: [], pollAfterMs: null, failed: true };
   }
 }
 
@@ -2899,7 +2929,7 @@ export async function precacheConversationAudio(
  * Used when streaming audio directly from API (fallback when signed URLs unavailable)
  */
 export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
-  const token = await getIdToken();
+  const token = await getSessionToken();
   if (!token) {
     throw new Error('Not authenticated');
   }

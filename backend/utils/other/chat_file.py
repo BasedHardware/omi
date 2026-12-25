@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
+from typing import Any, Callable, Dict, List, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
 
 import openai
 from openai import AsyncOpenAI
@@ -136,18 +136,22 @@ def delete_chat_session_files(uid: str, session_id: str, file_ids: Sequence[str]
 
 # The wipe task's dispatch deadline is 1500 s (cloud_tasks.DISPATCH_DEADLINE_SECONDS).
 _ACCOUNT_WIPE_BUDGET_SECONDS = 600.0
+# Well inside the wipe's 180 s claim, with room for one slow delete.
+_CLAIM_RENEW_SECONDS = 30.0
 
 
-def delete_all_chat_files(uid: str) -> int:
+def delete_all_chat_files(uid: str, *, keep_claim: Callable[[], None]) -> int:
     """Account wipe step. Returns how many files are still at the provider.
 
     Their ids move to the deletion record, because the rest of the wipe removes the
     rows. The wipe is not complete until that list is empty, and each retry works on it.
     An attempt spends a bounded time here, so the rest of the wipe fits its task deadline.
+    ``keep_claim`` renews the wipe's claim on the way; what it raises ends the step, and
+    the ids are still on the rows or the record.
     """
     pending = users_db.get_pending_chat_provider_files(uid)
     file_ids = list(dict.fromkeys([*pending, *_openai_file_ids(chat_db.get_chat_files(uid))]))
-    left = FileChatTool.cleanup(file_ids, budget_seconds=_ACCOUNT_WIPE_BUDGET_SECONDS)
+    left = FileChatTool.cleanup(file_ids, budget_seconds=_ACCOUNT_WIPE_BUDGET_SECONDS, keep_claim=keep_claim)
     if left != pending:
         users_db.set_pending_chat_provider_files(uid, left)
     return len(left)
@@ -661,7 +665,9 @@ class FileChatTool:
         )
 
     @staticmethod
-    def cleanup(file_ids: Sequence[str], budget_seconds: float = math.inf) -> List[str]:
+    def cleanup(
+        file_ids: Sequence[str], budget_seconds: float = math.inf, keep_claim: Callable[[], None] | None = None
+    ) -> List[str]:
         """Delete files at OpenAI and return the ids still there. A file it no longer has counts as deleted.
 
         A refusal is about one file. Any other failure (no key, no connection, an outage)
@@ -669,10 +675,14 @@ class FileChatTool:
         So do the files not reached within ``budget_seconds``.
         """
         left: List[str] = []
-        started_at = time.monotonic()
+        started_at = renewed_at = time.monotonic()
         for position, file_id in enumerate(file_ids):
-            if time.monotonic() - started_at >= budget_seconds:
+            now = time.monotonic()
+            if now - started_at >= budget_seconds:
                 return left + list(file_ids[position:])
+            if keep_claim is not None and now - renewed_at >= _CLAIM_RENEW_SECONDS:
+                keep_claim()
+                renewed_at = now
             try:
                 openai.files.delete(file_id, timeout=30.0)
             except openai.NotFoundError:
