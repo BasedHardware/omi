@@ -72,23 +72,31 @@ def test_recovered_deleted_source_returns_existing_terminal_ack_without_admissio
     assert ('users', 'synthetic-uid', 'deleted_conversations', 'source') in reads
 
 
-def test_recovery_privacy_delete_lock_keeps_existing_privacy_refusal(source_privacy, tmp_path):
+@pytest.mark.parametrize(
+    'blocked, status, code',
+    # A deletion also sets ``blocked`` and is final. A protection change only purges, then reopens.
+    [(True, 409, 'sync_batch_privacy_blocked'), (False, 503, 'sync_batch_unavailable')],
+)
+def test_recovery_during_a_purge_is_refused_only_when_the_account_is_blocked(
+    source_privacy, tmp_path, blocked, status, code
+):
     http, jobs, database, staged, reads = source_privacy
     database.rows['users', 'synthetic-uid', 'conversations', 'source'] = {'id': 'source'}
-    database.rows['batch_pipeline_privacy', privacy_owner_key('synthetic-uid')] = {'purging': True}
+    database.rows['batch_pipeline_privacy', privacy_owner_key('synthetic-uid')] = {
+        'purging': True,
+        'blocked': blocked,
+    }
     labels = {
         'route': '/v2/sync-local-files',
-        'status': '409',
-        'reason': 'sync_batch_privacy_blocked',
+        'status': str(status),
+        'reason': code,
         'branch': 'privacy_generation_changed',
         'memo': '-',
     }
     before = REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) or 0.0
     response = send(http, tmp_path, 'source')
-    assert response.status_code == 409 and response.json() == {
-        'code': 'sync_batch_privacy_blocked',
-        'detail': 'Capture is unavailable for server processing',
-    }
+    assert response.status_code == status and response.json()['code'] == code
+    assert ('retry-after' in response.headers) is not blocked
     assert REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) == before + 1
     assert not jobs.rows and not staged
 

@@ -83,8 +83,10 @@ class BatchPrivacyBlocked(RuntimeError):
 
     account_sync_disabled = False
 
-    def __init__(self, *args, conversation_id: str | None = None):
+    def __init__(self, *args, conversation_id: str | None = None, passing: bool = False):
         super().__init__(*args)
+        # The state ends by itself (a protection change under way), so an upload may ask again later.
+        self.passing = passing
         # Internal re-planning hint only; never include identifiers in the message.
         self.conversation_id = conversation_id
 
@@ -101,6 +103,11 @@ def privacy_owner_key(uid: str) -> str:
     if not uid or '/' in uid or len(uid.encode()) > 256:
         raise ValueError('bounded owner document ID required')
     return hashlib.sha256(uid.encode()).hexdigest()
+
+
+def _owner_refused(privacy: dict) -> bool:
+    # A Go deletion sets ``purging`` too; only a protection purge reopens the account.
+    return any(privacy.get(field) for field in ('blocked', 'go_deleting', 'go_user_refused', 'go_deletion_refused'))
 
 
 def _assert_active_account(marker) -> None:
@@ -917,7 +924,8 @@ def live_walk(
     if live_user_out is not None:
         live_user_out.append(snapshot)
     if data_protection_denies(data):
-        raise BatchPrivacyBlocked('data_protection_changed')
+        level_only = {key: value for key, value in data.items() if key != 'migration_status'}
+        raise BatchPrivacyBlocked('data_protection_changed', passing=not data_protection_denies(level_only))
     if privacy_snapshot is None:
         privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)
     observe_authority_read(privacy_snapshot)
@@ -928,7 +936,9 @@ def live_walk(
         or privacy.get('purging')
         or (expected_generation is not None and expected_generation != generation)
     ):
-        raise BatchPrivacyBlocked('privacy_generation_changed')
+        raise BatchPrivacyBlocked(
+            'privacy_generation_changed', passing=bool(privacy.get('purging')) and not _owner_refused(privacy)
+        )
     # Merge donors converge on shared redirect targets, so charge the budget per
     # distinct document. A walk that reaches a document an earlier walk already
     # passed stops there; cycle detection stays per source and every source is
