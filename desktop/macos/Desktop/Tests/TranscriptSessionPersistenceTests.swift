@@ -545,6 +545,58 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     return release
   }
 
+  // MARK: - Signing out while recording on the device
+
+  func testSignOutSavesTheLastWordsBeforeTheAccountChanges() async throws {
+    let state = AppState()
+    state.servicesCoordinator.removeLifecycleObservers()
+    state.notificationHealthTimer?.invalidate()
+    let id = try await sleepRecording(state)
+    holdSleepDecoder(state).finish()
+    let saved = SavedWords()
+
+    let signedOut = try await signOut { await saved.read(session: id) }
+
+    XCTAssertTrue(signedOut)
+    XCTAssertFalse(state.isTranscribing)
+    let words = await saved.words
+    XCTAssertEqual(words, ["last words"], "saved while the account's own database is still open")
+  }
+
+  func testAStuckRecognizerDoesNotBlockSignOut() async throws {
+    let state = AppState()
+    state.servicesCoordinator.removeLifecycleObservers()
+    state.notificationHealthTimer?.invalidate()
+    _ = try await sleepRecording(state)
+    let release = holdSleepDecoder(state)
+    defer { release.finish() }
+
+    let signedOut = try await signOut {}
+
+    XCTAssertTrue(signedOut)
+  }
+
+  private actor SavedWords {
+    private(set) var words: [String]?
+    func read(session: Int64) async {
+      words = try? await TranscriptionStorage.shared.getSegments(sessionId: session).map(\.text)
+    }
+  }
+
+  private func signOut(asTheAccountChanges: @escaping @Sendable () async -> Void) async throws -> Bool {
+    let auth = AuthService()
+    auth.tokenStorageHooks = AuthService.TokenStorageHooks(
+      usesKeychainTokenStorage: { false },
+      allowsUserDefaultsFallback: { true },
+      readKeychainString: { _, _ in nil },
+      writeKeychainString: { _, _, _ in true },
+      deleteKeychainString: { _, _ in },
+      recordsFallbackTelemetry: false)
+    return try await auth.commitSignedOutSession(
+      attempt: auth.beginSessionAttempt(), phase: .signedOut,
+      prepareLocalStorageTransition: { _, _ in await asTheAccountChanges() })
+  }
+
   func testSleepProtectsEmptyAndPartialSessionsFromAbandonedSweep() async throws {
     let state = AppState()
     state.servicesCoordinator.removeLifecycleObservers()
