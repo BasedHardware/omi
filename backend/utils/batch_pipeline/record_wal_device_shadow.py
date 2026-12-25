@@ -76,6 +76,8 @@ for _result in _ANSWERS.values():
 
 # Separate from the packet diff's slot: this must never make a real upload's proof answer busy.
 _slot = threading.BoundedSemaphore(1)
+# Under ``syncing/``: a hard link cannot cross filesystems.
+_LINKS = Path('syncing') / '.device-shadow'
 
 
 def same_platform(stored, sent) -> bool:
@@ -332,17 +334,18 @@ def _launch(*, store, uid, cid, content_id, paths, source, device, session_id, a
         # Nothing was read, and asking Redis here would hold the reply.
         _count_unstarted('skipped_busy')
         return
-    directory = Path('syncing') / f'.device-shadow-{os.getpid()}'
 
     def finish(done=None):
-        shutil.rmtree(directory, ignore_errors=True)
+        shutil.rmtree(_LINKS, ignore_errors=True)
         _slot.release()
         if done is not None and done.cancelled():
             _count_unstarted('timed_out')
 
     try:
-        directory.mkdir(parents=True)
-        links = [str(directory / Path(path).name) for path in paths]
+        # Left only by a killed process, whose id may differ: the image runs one process per container.
+        shutil.rmtree(_LINKS, ignore_errors=True)
+        _LINKS.mkdir(parents=True)
+        links = [str(_LINKS / Path(path).name) for path in paths]
         for path, link in zip(paths, links):
             os.link(path, link)
         deadline = time.monotonic() + seconds

@@ -228,7 +228,7 @@ def test_failed_reporting_cannot_change_the_answer(phone, monkeypatch, path, bro
     if path == 'busy':
         assert shadow._slot.acquire(blocking=False)
     else:
-        monkeypatch.setattr(shadow, 'os', SimpleNamespace(getpid=shadow.os.getpid, link=lambda *_: 1 / 0))
+        monkeypatch.setattr(shadow, 'os', SimpleNamespace(link=lambda *_: 1 / 0))
     target, name = (shadow.results, 'labels') if broken == 'counter' else (shadow.logger, 'info')
 
     def fail(*_, **__):
@@ -238,7 +238,7 @@ def test_failed_reporting_cannot_change_the_answer(phone, monkeypatch, path, bro
     refused_unchanged(phone, phone.reply(headers=NEW_ID), before)
     # The slot still belongs to whoever held it, and no link is left.
     assert shadow._slot.acquire(blocking=False) is (path == 'link')
-    assert not list(shadow.Path('syncing').glob('.device-shadow-*'))
+    assert not list(shadow.Path('syncing').glob('.device-shadow*'))
 
 
 def test_a_comparison_no_worker_starts_in_time_is_dropped(phone, monkeypatch):
@@ -277,7 +277,14 @@ def test_a_comparison_no_worker_starts_in_time_is_dropped(phone, monkeypatch):
     finally:
         staged.unlink()
     assert results == {('timed_out', '-'): 1} and queued[0].cancelled() and phone.rows == before
-    assert shadow._slot.acquire(blocking=False) and not list(shadow.Path('syncing').glob('.device-shadow-*'))
+    assert shadow._slot.acquire(blocking=False) and not list(shadow.Path('syncing').glob('.device-shadow*'))
+
+
+def test_links_a_killed_process_left_are_removed_by_the_next_comparison(phone):
+    shadow._LINKS.mkdir(parents=True)
+    (shadow._LINKS / 'left-over.bin').write_bytes(b'audio')
+    _, results, _ = counted(lambda: phone.post(headers=NEW_ID))
+    assert results == {('full', 'rollover'): 1} and not shadow._LINKS.exists()
 
 
 def test_the_reply_never_waits_for_the_comparison(phone, monkeypatch):
