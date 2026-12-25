@@ -6,6 +6,8 @@ import os
 
 logger = logging.getLogger(__name__)
 
+APP_ID = 'notion-crm'  # The app's id in Omi, which the backend signs deliveries for.
+
 
 def _unavailable():
     from fastapi import HTTPException
@@ -28,16 +30,13 @@ def _enforce() -> bool:
 
 def _transport():
     enforce = _enforce()
-    app_id = os.getenv('OMI_NOTION_CRM_APP_ID', '').strip()
     raw_keys = os.getenv('OMI_PLUGIN_VERIFY_KEYS', '')
-    if not enforce and (not app_id or not raw_keys):
+    if not enforce and not raw_keys:
         return None
     try:
-        if not app_id:
-            raise ValueError('Missing Notion CRM app ID')
         from plugin_transport_wire import verify_keyring
 
-        return app_id, verify_keyring(raw_keys)
+        return APP_ID, verify_keyring(raw_keys)
     except ValueError:
         raise _unavailable() from None
 

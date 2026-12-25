@@ -38,7 +38,7 @@ class FakeRedis:
 class NotionCrmDeliveryAuthTests(unittest.TestCase):
     uid = 'test-account'
     other = 'another-test-account'
-    transport = PluginTransport('notion-crm-app', 'https://plugins.example.test')
+    transport = PluginTransport('notion-crm', 'https://plugins.example.test')
     path = '/notion-crm'
     conversation = {
         'id': 'test-conversation',
@@ -49,7 +49,6 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
     def setUp(self):
         env = patch.dict(
             os.environ,
-            OMI_NOTION_CRM_APP_ID=self.transport.app_id,
             **config_for(),
         )
         env.start()
@@ -181,14 +180,12 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
         with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='enforce'):
             with patch.dict(os.environ, OMI_PLUGIN_VERIFY_KEYS=''):
                 self.assertEqual(self.post(uid=self.uid).status_code, 503)
-            with patch.dict(os.environ, OMI_NOTION_CRM_APP_ID=''):
-                self.assertEqual(self.post(uid=self.uid).status_code, 503)
             with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='unknown'):
                 self.assertEqual(self.post(uid=self.uid).status_code, 503)
         self.row_mock.assert_not_called()
 
-    def test_transition_keeps_legacy_unsigned_delivery_without_notion_app_id(self):
-        with patch.dict(os.environ, OMI_NOTION_CRM_APP_ID=''), self.assertLogs(
+    def test_transition_keeps_legacy_unsigned_delivery_without_keys(self):
+        with patch.dict(os.environ, OMI_PLUGIN_VERIFY_KEYS=''), self.assertLogs(
             'oauth.notion_crm_auth', level='WARNING'
         ) as logs:
             response = self.post(uid=self.uid)
