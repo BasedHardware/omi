@@ -82,6 +82,47 @@ final class ImportAccountChangeTests: XCTestCase {
       settings.persistentDomain(forName: suite)?.count ?? 0, 0, "Bob's Gmail is not marked as imported")
   }
 
+  func testImportDoesNotStartWhileTheAccountIsChanging() async {
+    let runner = ConnectorImportRunner()
+    let task = await RuntimeOwnerIdentity.withEffectiveOwnerTransitionForTests {
+      runner.start(connectorID: "email", progressTitle: "", progressDetail: "") { _ in .success(message: "") }
+    }
+    XCTAssertNil(task)
+    XCTAssertTrue(runner.runs.isEmpty)
+  }
+
+  func testAccountChangeEndsARunningImportAtOnce() async {
+    var events: [String] = []
+    AnalyticsManager.shared.setIntegrationConnectTelemetryCaptureForTests { name, _ in events.append(name) }
+    defer { AnalyticsManager.shared.setIntegrationConnectTelemetryCaptureForTests(nil) }
+    let runner = ConnectorImportRunner()
+    let waiting = expectation(description: "waiting for a sign-in in the browser")
+    let (never, hold) = AsyncStream<Void>.makeStream()
+    var wasCancelled = false
+    let alices = runner.start(connectorID: "x", progressTitle: "", progressDetail: "") { _ in
+      waiting.fulfill()
+      for await _ in never {}
+      wasCancelled = Task.isCancelled
+      return .failure(message: "Alice's import")
+    }
+    await fulfillment(of: [waiting], timeout: 5)
+
+    await owner?.establish(authOwnerID: "import-bob")
+    NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
+
+    XCTAssertTrue(runner.runs.isEmpty, "Alice's progress leaves the screen at once")
+    let bobs = runner.start(connectorID: "x", progressTitle: "", progressDetail: "") { _ in .success(message: "Bob's") }
+    XCTAssertNotNil(bobs, "the connector is free for Bob")
+    await bobs?.value
+    hold.finish()
+    await alices?.value
+    XCTAssertTrue(wasCancelled)
+    XCTAssertEqual(runner.runs["x"]?.statusMessage, "Bob's")
+    XCTAssertEqual(
+      events, ["Integration Connect Attempted", "Integration Connect Attempted", "Integration Connect Succeeded"],
+      "no end event for Alice's import")
+  }
+
   func testGoalDrawnFromOneAccountIsNotCreatedInTheNext() async {
     let owner = self.owner
     let goals = GoalsAIService(api: api) {
