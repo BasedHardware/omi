@@ -228,9 +228,12 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 	}
 	if outcome == "tombstoned" {
 		// Transcript parts go now. A deferred or held delete keeps them with its row.
-		return transcriptparts.Erase(tx, parts)
+		if err := transcriptparts.Erase(tx, parts); err != nil {
+			return err
+		}
 	}
 	if exists {
+		// Every outcome hides the row with its marker, so a purge that stops leaves it hidden.
 		return tx.Update(path, row{"deleted": true})
 	}
 	return nil

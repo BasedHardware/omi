@@ -186,11 +186,14 @@ func TestDelete(t *testing.T) {
 			if err != nil || marker.Data()["started_at"] != start || marker.Data()["has_merged_sources"] != true || marker.Data()["sync_merged_from"] != nil {
 				t.Fatalf("missing or excessive merge evidence: %v", err)
 			}
+			if f.read(t, "id")["deleted"] != true {
+				t.Fatal("the row outlived its marker")
+			}
 			if outcome == "tombstoned" {
 				if !slices.Equal(f.ports.effects, []string{"frames", "conversation-vectors", "gcs-audio", "task-vectors"}) {
 					t.Fatal(f.ports.effects)
 				}
-			} else if len(f.ports.effects) > 0 || f.read(t, "id")["deleted"] != true {
+			} else if len(f.ports.effects) > 0 {
 				t.Fatal("deferred cleanup ran")
 			}
 			f.send(t, "DELETE", "id/calendar-event", "", 404)
@@ -198,6 +201,16 @@ func TestDelete(t *testing.T) {
 	}
 	f := open(t, nil)
 	f.ports.fail = true
+	f.seed(t, "stopped", nil)
+	f.send(t, "DELETE", "stopped", "", 503)
+	if f.read(t, "stopped")["deleted"] != true {
+		t.Fatal("a purge that stopped left the row visible")
+	}
+	f.ports.fail = false
+	if f.send(t, "DELETE", "stopped", "", 204)["outcome"] != "tombstoned" {
+		t.Fatal("a repeat must finish the purge of a hidden row")
+	}
+	f.ports.fail, f.ports.effects = true, nil
 	f.send(t, "DELETE", "gone", "", 503)
 	if !f.bench.Exists(t, "users/owner/deleted_conversations/gone") || slices.Contains(f.ports.effects, "gcs-audio") {
 		t.Fatal("purge failure lost intent")
