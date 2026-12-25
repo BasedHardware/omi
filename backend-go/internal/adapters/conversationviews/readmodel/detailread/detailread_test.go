@@ -136,6 +136,7 @@ type fakeSource struct {
 	photoReads int
 	subNow     time.Time
 	tombReads  int
+	tombErr    error
 }
 
 func (f *fakeSource) Window(readmodel.Query, func(readmodel.Stored) (bool, error)) error {
@@ -175,7 +176,7 @@ func (f *fakeSource) Subscription(now time.Time) (active, paid bool, err error) 
 
 func (f *fakeSource) Tombstoned(id string) (bool, error) {
 	f.tombReads++
-	return f.tombstones[id], nil
+	return f.tombstones[id], f.tombErr
 }
 
 // testNow is the request clock the tests pass; Python's subscription check is replaced in the
@@ -337,7 +338,7 @@ func TestResolveBlobAbsent(t *testing.T) {
 		{"locked", "paid", 404, 0},
 		{"donor", "", 404, 0},
 		{"donor2", "", 404, 2},
-		{"paidlock", "paid", 503, 0},
+		{"paidlock", "paid", 503, 1},
 	}
 	for _, c := range cases {
 		src := &fakeSource{rows: rows, paid: c.paid}
@@ -353,6 +354,23 @@ func TestResolveBlobAbsent(t *testing.T) {
 	src := &fakeSource{rows: rows}
 	if stored, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}, testNow(), absent); err != nil || stored.ID != "live" || src.photoReads != 0 {
 		t.Fatalf("live: %v %v, photo reads %d (has_photos false reads none)", stored.ID, err, src.photoReads)
+	}
+}
+
+// A deletion marker hides a row that outlived it, before its lock or photos are read, and a
+// marker that cannot be read never lets the row through.
+func TestResolveHidesAMarkedRow(t *testing.T) {
+	rows := map[string]map[string]any{"live": {"id": "live"}, "locked": {"id": "locked", "is_locked": true}, "other": {"id": "live"}}
+	for _, id := range []string{"live", "locked", "other"} {
+		src := &fakeSource{rows: rows, tombstones: map[string]bool{"live": true, "locked": true}}
+		_, err := Resolve(src, "u", readmodel.DetailQuery{ID: id}, testNow(), noBlobAbsent)
+		if refusal, ok := errors.AsType[RefusalError](err); !ok || refusal.Status != 404 || src.photoReads != 0 || !src.subNow.IsZero() {
+			t.Errorf("%s: %v, photo reads %d, subscription read at %v", id, err, src.photoReads, src.subNow)
+		}
+	}
+	src := &fakeSource{rows: rows, tombErr: readmodel.ErrMarkerUnread}
+	if row, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}, testNow(), noBlobAbsent); !errors.Is(err, readmodel.ErrMarkerUnread) || row.Fields != nil {
+		t.Errorf("unread marker: %v %v", row, err)
 	}
 }
 
