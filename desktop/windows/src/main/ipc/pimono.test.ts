@@ -129,6 +129,16 @@ describe('pimono:setSession — control-plane owner wiring', () => {
     expect(hasKnownControlPlaneOwner()).toBe(false)
   })
 
+  it('ignores a verification that finishes after sign-out', async () => {
+    let verified!: (uid: string) => void
+    verify.mockImplementationOnce(() => new Promise((r) => (verified = r)))
+    const late = setSession({ token: 'genuine-A', desktopApiBase: base })
+    await setSession(null)
+    verified('uid-A')
+    await late
+    expect(hasKnownControlPlaneOwner()).toBe(false)
+  })
+
   it('switches the owner when a second account signs in — no stale first-account owner', async () => {
     // The account-switch case the fix exists for: signing out A then in as B must
     // scope subsequent kernel work to B, never A and never the shared constant.

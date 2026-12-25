@@ -3,10 +3,14 @@ import type { Memory } from '../hooks/useMemories'
 
 const omiApiGet = vi.fn()
 const omiApiDelete = vi.fn()
+const omiApiPost = vi.fn()
+const owner = vi.hoisted(() => ({ same: true }))
+vi.mock('./ownerGuard', () => ({ captureOwner: () => () => owner.same }))
 vi.mock('./apiClient', () => ({
   omiApi: {
     get: (...args: unknown[]) => omiApiGet(...args),
-    delete: (...args: unknown[]) => omiApiDelete(...args)
+    delete: (...args: unknown[]) => omiApiDelete(...args),
+    post: (...args: unknown[]) => omiApiPost(...args)
   }
 }))
 
@@ -14,7 +18,8 @@ import {
   fetchAllMemories,
   fetchAllMemoriesPaged,
   nextMemoryCursor,
-  deleteMemoriesPaced
+  deleteMemoriesPaced,
+  postMemoriesBatched
 } from './memoriesBulk'
 
 function page(ids: string[]): { data: Partial<Memory>[] } {
@@ -369,5 +374,18 @@ describe('deleteMemoriesPaced trailing pacing wait', () => {
     expect(tally).toEqual({ deleted: 2, failed: 0, firstError: undefined })
     expect(onResult).toHaveBeenNthCalledWith(1, 'a', true, { deleted: 1, failed: 0 })
     expect(onResult).toHaveBeenNthCalledWith(2, 'b', true, { deleted: 2, failed: 0 })
+  })
+})
+
+describe('postMemoriesBatched', () => {
+  it('stops before the next chunk when the account changed', async () => {
+    omiApiPost.mockImplementation(async () => {
+      owner.same = false
+      return { data: { created_count: 100 } }
+    })
+    const tally = await postMemoriesBatched(Array.from({ length: 250 }, (_, i) => `fact ${i}`))
+    owner.same = true
+    expect(omiApiPost).toHaveBeenCalledTimes(1)
+    expect(tally).toMatchObject({ ok: 100, failed: 150 })
   })
 })

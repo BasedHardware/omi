@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { auth } from '../lib/firebase'
+import { mountedOwner } from '../lib/ownerGuard'
 import { invalidateConversationsCache } from '../lib/pageCache'
 import { gatherLocalContext } from '../lib/localAgent'
 import { readCurrentScreen } from '../lib/screenContext'
@@ -294,6 +295,9 @@ export function useChat(): UseChat {
   // (the C5 zombie-reply + interleaving class). Only the `/v2/messages` stream
   // path uses these; the agent path has its own cancel via activeAgentTaskRef.
   const genRef = useRef(0)
+  // This chat belongs to the account it was opened for. A turn can outlive the signed-in
+  // app, and then it must not be saved or sent for the next account.
+  const [sameOwner] = useState(mountedOwner)
   const abortRef = useRef<AbortController | null>(null)
 
   // The single engine-busy latch. `sendingRef` is the SYNCHRONOUS mirror the
@@ -400,7 +404,7 @@ export function useChat(): UseChat {
   // right before the write, so a reset()/dismiss that lands mid-persist cancels
   // the write instead of committing a dismissed (zombie) reply into the thread.
   const persistChat = async (thread: ChatMsg[], stillValid?: () => boolean): Promise<void> => {
-    if (stillValid && !stillValid()) return
+    if (!sameOwner() || (stillValid && !stillValid())) return
     if (!chatIdRef.current) {
       chatIdRef.current = `chat-${crypto.randomUUID()}`
     }
@@ -519,7 +523,7 @@ export function useChat(): UseChat {
     // must not resurface its thread, steal the busy latch, or clear the orb pose
     // out from under a newer send (same class as the streaming-path C5 guard).
     const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = (): boolean => genRef.current === myGen && sameOwner()
 
     const prefs = getPreferences()
     let agents: Awaited<ReturnType<typeof window.omi.codingAgentList>>
@@ -626,6 +630,7 @@ export function useChat(): UseChat {
         searchFiles: (q) => window.omi.kgSearchFiles(q),
         executeSql: (sql) => window.omi.kgExecuteSql(sql)
       })
+      if (!sameOwner()) return true
       const result = await window.omi.codingAgentRun({
         taskId,
         prompt: detection.prompt,
@@ -683,7 +688,7 @@ export function useChat(): UseChat {
     // send() bumped genRef just before calling us. reset()/dismiss bumps it again +
     // cancels the run, so isCurrent() goes false and every write below is dropped.
     const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = (): boolean => genRef.current === myGen && sameOwner()
 
     const assistantId = crypto.randomUUID()
     let assistantText = ''
@@ -861,7 +866,7 @@ export function useChat(): UseChat {
           userMsg,
           { id: assistantId, role: 'assistant', content: CHAT_STREAM_TIMEOUT_COPY }
         ],
-        () => genRef.current === invalidated
+        () => genRef.current === invalidated && sameOwner()
       )
     }, CHAT_STREAM_TIMEOUT_MS)
 
@@ -888,6 +893,7 @@ export function useChat(): UseChat {
       // transcript (polluting the per-session context tail). Reuse is safe: run
       // correlation uses a separate per-send clientId, and attempt 1 fully awaits +
       // unsubscribes before the retry subscribes, so there is no stream cross-talk.
+      if (!sameOwner()) return
       const requestId = crypto.randomUUID()
       let result = await attempt(requestId, textToSend)
       // First-chat not-ready recovery (#123): right after sign-in the owner/adapter
@@ -1050,7 +1056,7 @@ export function useChat(): UseChat {
     // send (C5). Only the `/v2/messages` streaming path below checks it; the
     // agent/plan branches finish synchronously enough to keep their own flow.
     const myGen = ++genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = (): boolean => genRef.current === myGen && sameOwner()
     // Chat attachments (Track 1 platform layer): if files are pending, wait for
     // their optimistic uploads to settle, then snapshot the uploaded server ids
     // (file_ids) and their render metadata onto this user message. Uploads kick
@@ -1061,6 +1067,7 @@ export function useChat(): UseChat {
     let sentAttachments: ChatAttachment[] | undefined
     if (getPendingAttachments().length > 0) {
       await awaitUploadsSettled()
+      if (!sameOwner()) return
       const uploaded = getPendingAttachments().filter((a) => a.status === 'uploaded' && a.serverId)
       sendFileIds = uploaded.map((a) => a.serverId as string)
       sentAttachments = uploaded.map((a) => ({
@@ -1103,6 +1110,7 @@ export function useChat(): UseChat {
     // enabled/consented or the text doesn't look like an action, so a plain
     // message falls straight through to the pi_mono branch below.
     const verdict = await tryPlan(text)
+    if (!sameOwner()) return
     if (verdict.kind === 'planned') {
       // Consent + execution happen in a NATIVE Windows dialog (main process), so
       // this works the same from the main window and the floating overlay. We
@@ -1224,6 +1232,7 @@ export function useChat(): UseChat {
         readCurrentScreen(),
         gatherLocalContext(userMsg.content)
       ])
+      if (!sameOwner()) return
       const contextParts = [screenContext, localContext].filter(Boolean)
       const textToSend = contextParts.length
         ? `${contextParts.join('\n\n')}\n\n${userMsg.content}`
@@ -1479,12 +1488,12 @@ export function useChat(): UseChat {
     // "my message never sent" case where a quiet/short utterance yields no provider
     // input transcription (or a spoken reply carries no text). Matches the kernel
     // handler's own both-empty guard in main/ipc/voiceHub.ts.
-    if (!user && !assistant) return
+    if ((!user && !assistant) || !sameOwner()) return
     // Same generation guard the send/agent paths use: if the thread is reset while
     // this record's persist is in flight, drop the write so the turn can't be
     // misattributed to the new conversation (per-launch mode replaces, not merges).
     const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = (): boolean => genRef.current === myGen && sameOwner()
     // Build only the sides that carry text so a one-sided turn never renders as an
     // empty bubble (ChatMessages shows an empty div for empty content). The kernel
     // record + mobile echo below still receive whatever text exists.
@@ -1579,7 +1588,7 @@ export function useChat(): UseChat {
     // Load the target's transcript. Capture the generation so a slower load a newer
     // switch/reset supersedes never paints stale history over the current thread.
     const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = (): boolean => genRef.current === myGen && sameOwner()
     setHistory([])
     if (id !== null) {
       // A session: durable SERVER messages (cross-device, Mac parity) — NOT local
@@ -1694,7 +1703,7 @@ export function useChat(): UseChat {
     startedAtRef.current = 0
 
     const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = (): boolean => genRef.current === myGen && sameOwner()
     setHistory([])
     if (appId) {
       // The app's default chat: durable SERVER messages scoped by app_id.

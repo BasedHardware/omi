@@ -14,9 +14,10 @@ import type {
 // mainChat event stream, makes the INV-CHAT-1 saveMessage calls, and honours the
 // C5 generation guards (dismiss mid-stream must not persist/save/unlatch).
 
-vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: { getIdToken: async () => 'test-token' } }
+const fb = vi.hoisted(() => ({
+  auth: { currentUser: { uid: 'a', getIdToken: async () => 'test-token' } }
 }))
+vi.mock('../lib/firebase', () => fb)
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
 // Non-empty screen context so `prompt` (context-prepended) differs from the raw
@@ -83,6 +84,7 @@ const cancelSpy = vi.fn(async () => true)
 
 beforeEach(() => {
   vi.clearAllMocks()
+  fb.auth.currentUser.uid = 'a'
   persisted = []
   eventCb = null
   sendArgs = null
@@ -234,6 +236,31 @@ describe('useChat — pi_mono engine', () => {
     expect(saveSpy).toHaveBeenCalledTimes(1)
     expect(saveSpy.mock.calls[0][0]).toMatchObject({ sender: 'human' })
     expect(speakSpy).not.toHaveBeenCalled()
+  })
+
+  it('saves and sends nothing from a turn that ends after the account changed', async () => {
+    const result = await mountPiMono()
+    let p: Promise<void>
+    await act(async () => {
+      p = result.current.send('question')
+      await waitForSend()
+      await flush()
+    })
+    const before = persisted.length
+    fb.auth.currentUser.uid = 'b'
+    await act(async () => {
+      sendResolve!({
+        runId: 'run-x',
+        requestId: sendArgs!.requestId,
+        ok: true,
+        text: 'LATE FINAL',
+        terminalStatus: 'succeeded'
+      })
+      await p
+    })
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0][0]).toMatchObject({ sender: 'human' })
+    expect(persisted).toHaveLength(before)
   })
 
   it('dismiss mid-stream cancels the run, fires no completion save, and persists no zombie', async () => {

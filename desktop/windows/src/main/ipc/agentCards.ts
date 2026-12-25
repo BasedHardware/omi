@@ -43,6 +43,15 @@ function broadcast(card: MaterializedAgentCard): void {
   }
 }
 
+/** A run can finish after another account signed in. Its card is stored with its own
+ *  conversation, and shown only while its owner is signed in. */
+function ownedByActive(sessionId: unknown): boolean {
+  if (typeof sessionId !== 'string') return false
+  return (
+    getAgentRuntimeKernel().executionPolicyForSession(sessionId).ownerId === controlPlaneOwnerId()
+  )
+}
+
 let subscribed = false
 
 export function registerAgentCardHandlers(): void {
@@ -57,10 +66,10 @@ export function registerAgentCardHandlers(): void {
         if (typeof runId !== 'string' || !runId) return
         if (event.type === 'run.queued') {
           const card = kernel.materializeAgentSpawnCard(runId)
-          if (card) broadcast(card)
+          if (card && ownedByActive(event.sessionId)) broadcast(card)
         } else if (TERMINAL_RUN_EVENT_TYPES.has(event.type)) {
           const card = kernel.materializeAgentCompletionCard(runId)
-          if (card) broadcast(card)
+          if (card && ownedByActive(event.sessionId)) broadcast(card)
         }
       } catch {
         // Observer only — never let a card write destabilize the event loop.

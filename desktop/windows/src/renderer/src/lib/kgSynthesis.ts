@@ -3,6 +3,7 @@ import { rankApps } from './appSelection'
 import { mergeGraph } from './kgGraph'
 import type { ParsedGraph } from './kgGraph'
 import { omiApi } from './apiClient'
+import { captureOwner } from './ownerGuard'
 import type { LocalKGNode, LocalKGNodeType, LocalKGStatus } from '../../../shared/types'
 import type { Memory } from '../hooks/useMemories'
 
@@ -93,9 +94,12 @@ function buildExtractEvidenceText(
 // failure we fall back to saving just the deterministic floor — never throws.
 export async function buildLocalGraph(): Promise<LocalKGStatus> {
   const now = Date.now()
+  const sameOwner = captureOwner()
+  const nothingBuilt: LocalKGStatus = { nodeCount: 0, edgeCount: 0, lastBuiltAt: null }
+  if (!sameOwner()) return nothingBuilt
   try {
     const digest = await window.omi.kgFileIndexDigest()
-    if (digest.totalFiles === 0) return { nodeCount: 0, edgeCount: 0, lastBuiltAt: null }
+    if (digest.totalFiles === 0) return nothingBuilt
 
     const tech = deriveTechNodes(digest.byExtension, now)
     // Apps: pull full records (digest.apps is names-only and can't be ranked),
@@ -119,6 +123,7 @@ export async function buildLocalGraph(): Promise<LocalKGStatus> {
     // Recently-active working folders become factual file_group nodes (no LLM).
     const folderNodes = deriveFolderNodes(digest.activeFolders, now)
     const memories = await fetchMemoryStrings()
+    if (!sameOwner()) return nothingBuilt
 
     let parsed: ParsedGraph = { nodes: [], edges: [] }
     try {
@@ -171,6 +176,7 @@ export async function buildLocalGraph(): Promise<LocalKGStatus> {
     }
 
     const finalGraph = cardNode ? { nodes: [...graph.nodes, cardNode], edges: graph.edges } : graph
+    if (!sameOwner()) return nothingBuilt
     await window.omi.kgSaveGraph(finalGraph)
     return {
       nodeCount: finalGraph.nodes.length,
@@ -179,7 +185,7 @@ export async function buildLocalGraph(): Promise<LocalKGStatus> {
     }
   } catch (e) {
     console.warn('[kg] buildLocalGraph failed', e)
-    return { nodeCount: 0, edgeCount: 0, lastBuiltAt: null }
+    return nothingBuilt
   }
 }
 

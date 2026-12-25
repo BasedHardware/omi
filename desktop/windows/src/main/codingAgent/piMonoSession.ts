@@ -48,7 +48,8 @@ export interface PiMonoAuthTarget {
 }
 
 let session: PiMonoSession | null = null
-let adapter: PiMonoAuthTarget | null = null
+// Every live instance: the pi-mono pool runs more than one worker.
+const adapters = new Set<PiMonoAuthTarget>()
 // Lazily constructed so this module stays import-pure (ByokKeyStore's default
 // constructor calls app.getPath, which isn't ready at import time). Injectable
 // for tests via __setByokKeyStoreForTests.
@@ -74,11 +75,10 @@ function coerce(next: unknown): PiMonoSession | null {
  * the `pimono:setSession` IPC handler on sign-in and on every id-token refresh
  * (~hourly).
  *
- * When a NEW token arrives (a refresh or a switch) and an adapter is currently
- * registered — i.e. a pi subprocess is live — hand the fresh token to the
+ * When a NEW token arrives (a refresh or a switch), hand it to every registered
  * adapter so it restarts (when idle) or defers the restart until the in-flight
  * prompt finishes. While dark (no adapter registered) this is a pure cache
- * update. Sign-out clears the cache and revokes the live subprocess so a later
+ * update. Sign-out clears the cache and revokes every live subprocess so a later
  * BYOK restart cannot spawn with the departed user's construction-time token.
  */
 export function configurePiMonoSession(next: unknown): void {
@@ -86,21 +86,20 @@ export function configurePiMonoSession(next: unknown): void {
   const prevToken = session?.token
   session = valid
 
-  if (!valid && adapter) {
-    const target = adapter
-    void target.revokeAndStop().catch((e) => {
-      console.warn('[pi-mono-session] sign-out stop failed', (e as Error).message)
-    })
-    return
-  }
-
-  if (valid && adapter && valid.token !== prevToken) {
-    const target = adapter
-    // Fire-and-forget: the IPC caller must not block on a subprocess restart,
-    // and a restart failure must not reject into the renderer. Never logs the token.
-    void target.updateAuthToken(valid.token).catch((e) => {
-      console.warn('[pi-mono-session] token refresh restart failed', (e as Error).message)
-    })
+  // Fire-and-forget: the IPC caller must not block on a subprocess restart,
+  // and a restart failure must not reject into the renderer. Never logs the token.
+  if (!valid) {
+    for (const target of adapters) {
+      void target.revokeAndStop().catch((e) => {
+        console.warn('[pi-mono-session] sign-out stop failed', (e as Error).message)
+      })
+    }
+  } else if (valid.token !== prevToken) {
+    for (const target of adapters) {
+      void target.updateAuthToken(valid.token).catch((e) => {
+        console.warn('[pi-mono-session] token refresh restart failed', (e as Error).message)
+      })
+    }
   }
 }
 
@@ -176,36 +175,35 @@ export async function ensureFreshPiMonoSession(): Promise<PiMonoSession | null> 
 }
 
 /**
- * Settings just wrote `byok-keys.json`. Restart the live pi-mono worker so the
+ * Settings just wrote `byok-keys.json`. Restart the live pi-mono workers so the
  * next ask does not keep using BYOK env baked at the previous spawn. No-op when
  * no adapter is registered. Never logs key material.
  */
 export function notifyPiMonoByokChanged(): void {
-  if (!adapter || !session) return
-  const target = adapter
+  if (adapters.size === 0 || !session) return
   const env = getPiMonoByokEnv()
-  void target.updateByokEnv(env).catch((e) => {
-    console.warn('[pi-mono-session] BYOK env restart failed', (e as Error).message)
-  })
+  for (const target of adapters) {
+    void target.updateByokEnv(env).catch((e) => {
+      console.warn('[pi-mono-session] BYOK env restart failed', (e as Error).message)
+    })
+  }
 }
 
-/** Register the live adapter instance so a subsequent token refresh can restart
- *  it. PR-D calls this when a pi-mono binding opens. Only one is tracked at a
- *  time (pi-mono pins a single worker). */
+/** Register a live adapter instance so a token refresh restarts it and a sign-out
+ *  stops it. Called once per pool worker. */
 export function registerPiMonoAdapter(target: PiMonoAuthTarget): void {
-  adapter = target
+  adapters.add(target)
 }
 
-/** Drop the registered adapter (its subprocess is gone). Idempotent, and a
- *  no-op if a different instance is now registered. */
+/** Drop a registered adapter (its subprocess is gone). Idempotent. */
 export function unregisterPiMonoAdapter(target: PiMonoAuthTarget): void {
-  if (adapter === target) adapter = null
+  adapters.delete(target)
 }
 
 /** Test seam: reset all module state. */
 export function __resetPiMonoSessionForTests(): void {
   session = null
-  adapter = null
+  adapters.clear()
   byokStore = null
 }
 

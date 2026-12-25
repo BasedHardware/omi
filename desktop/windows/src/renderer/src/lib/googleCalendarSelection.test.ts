@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 
 const h = vi.hoisted(() => ({
-  auth: { currentUser: null as null | { uid: string; getIdToken: () => Promise<string> } },
+  auth: {
+    authStateReady: async () => {},
+    currentUser: null as null | { uid: string; getIdToken: () => Promise<string> }
+  },
   refresh: vi.fn(),
   reauth: vi.fn()
 }))

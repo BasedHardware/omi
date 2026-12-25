@@ -25,8 +25,22 @@ type RetryConfig = InternalAxiosRequestConfig & {
   __canSend?: () => boolean | Promise<boolean>
   __retryCount?: number
   __noRetry?: boolean
+  /** The uid that started the request, null when nobody was signed in. Set on the
+   * first send. A retry never runs for another account. */
+  __ownerUid?: string | null
   __reauthTried?: boolean
   __sessionPreserving?: boolean
+}
+
+function ownerChanged(config: RetryConfig): boolean {
+  return config.__ownerUid !== undefined && (auth.currentUser?.uid ?? null) !== config.__ownerUid
+}
+
+/** False once the request must not be sent again: its owner is gone, or the caller's
+ * own fence closed. */
+async function maySend(config: RetryConfig): Promise<boolean> {
+  if (ownerChanged(config)) return false
+  return !config.__canSend || (await config.__canSend())
 }
 
 /**
@@ -41,7 +55,7 @@ export async function responseErrorHandler(
 ): Promise<AxiosResponse> {
   const config = error.config
   const status = error.response?.status
-  if (config?.__canSend && !(await config.__canSend())) return Promise.reject(error)
+  if (config && !(await maySend(config))) return Promise.reject(error)
 
   // 401: the backend rejected our Firebase token. Force-refresh once and retry.
   // Mirrors macOS refresh→retry→classify: a DEFINITIVE death (no user, permanent
@@ -54,7 +68,7 @@ export async function responseErrorHandler(
     const preserving = config.__sessionPreserving === true
     if (!config.__reauthTried) {
       const outcome = await refreshIdToken()
-      if (config.__canSend && !(await config.__canSend())) return Promise.reject(error)
+      if (!(await maySend(config))) return Promise.reject(error)
       if (outcome.status === 'ok') {
         config.__reauthTried = true // consumed our one retry
         config.headers.Authorization = `Bearer ${outcome.token}`
@@ -84,6 +98,7 @@ export async function responseErrorHandler(
       ? retryAfter * 1000
       : Math.min(1000 * 2 ** (config.__retryCount - 1), 16_000) + Math.random() * 400
   await new Promise((resolve) => setTimeout(resolve, waitMs))
+  if (!(await maySend(config))) return Promise.reject(error)
   return client(config)
 }
 
@@ -128,9 +143,14 @@ function makeClient(baseURL: string): AxiosInstance {
   // request doesn't lock the UI in a perpetual loading state.
   const client = axios.create({ baseURL, timeout: 12_000 })
 
-  client.interceptors.request.use(async (config) => {
-    const canSend = (config as RetryConfig).__canSend
-    if (canSend && !(await canSend())) throw new Error('Request owner changed')
+  client.interceptors.request.use(async (config: RetryConfig) => {
+    if (config.__ownerUid === undefined) {
+      // A saved session is still being restored at launch: wait, so the request is not
+      // stamped as signed out.
+      await auth.authStateReady()
+      config.__ownerUid = auth.currentUser?.uid ?? null
+    }
+    if (!(await maySend(config))) throw new Error('Request owner changed')
     // Platform + version tag on every request — same convention as the macOS/
     // Flutter clients (their shared header builders), so the backend can give
     // Windows-appropriate answers, version-gate features, and attribute quota.
@@ -138,7 +158,7 @@ function makeClient(baseURL: string): AxiosInstance {
     const user = auth.currentUser
     if (user) {
       const token = await user.getIdToken()
-      if (canSend && !(await canSend())) throw new Error('Request owner changed')
+      if (!(await maySend(config))) throw new Error('Request owner changed')
       config.headers.Authorization = `Bearer ${token}`
     }
     // BYOK: when the user has a full key set, attach X-BYOK-* (all-or-none) so
@@ -149,7 +169,7 @@ function makeClient(baseURL: string): AxiosInstance {
     }
     config.headers['X-App-Platform'] = 'windows'
     config.headers['X-Device-Id-Hash'] = await getWindowsDeviceIdHash()
-    if (canSend && !(await canSend())) throw new Error('Request owner changed')
+    if (!(await maySend(config))) throw new Error('Request owner changed')
     return config
   })
 

@@ -5,7 +5,7 @@
  */
 import axios, { type AxiosRequestConfig } from 'axios'
 import { omiApi } from '../apiClient'
-import { auth } from '../firebase'
+import { captureOwner } from '../ownerGuard'
 import { getPreferences } from '../preferences'
 import { recordingRecoveryEnabled, trackRecordingRecovery } from '../recordingRecovery'
 import {
@@ -48,15 +48,14 @@ function classifyPostError(e: unknown): SyncFailure {
 
 async function postFromSegments(
   req: FromSegmentsRequest,
-  owner: string | undefined,
+  sameOwner: () => boolean,
   ticket: number | null
 ): Promise<{ id: string }> {
   let id: string | undefined
   // A retry waits, then signs with the current account: never send to a different one,
   // or once sign-out has paused uploads.
   const config: AxiosRequestConfig & { __canSend: () => Promise<boolean> } = {
-    __canSend: async () =>
-      (await window.omi.mayUpload(ticket)) && auth.currentUser?.uid === owner
+    __canSend: async () => (await window.omi.mayUpload(ticket)) && sameOwner()
   }
   try {
     const r = await omiApi.post<{ id?: string }>(FROM_SEGMENTS_PATH, req, config)
@@ -69,10 +68,13 @@ async function postFromSegments(
   return { id }
 }
 
-async function listRecentCloud(): Promise<CloudConversationLite[]> {
-  const r = await omiApi.get<CloudConversationLite[]>('/v1/conversations', {
-    params: { limit: 30, offset: 0 }
-  })
+// The list decides which local rows count as uploaded, so it must be the row owner's.
+async function listRecentCloud(sameOwner: () => boolean): Promise<CloudConversationLite[]> {
+  const config: AxiosRequestConfig & { __canSend: () => boolean } = {
+    params: { limit: 30, offset: 0 },
+    __canSend: sameOwner
+  }
+  const r = await omiApi.get<CloudConversationLite[]>('/v1/conversations', config)
   if (!Array.isArray(r.data) || r.data.some((c) => !c || typeof c.id !== 'string' || !c.id)) {
     throw new Error('Invalid recent conversation list')
   }
@@ -104,9 +106,9 @@ function refusedForSize(c: LocalConversation): boolean {
 async function driveOutbox(
   row: LocalConversation,
   syncState: ConversationSyncState,
-  manual: boolean
+  manual: boolean,
+  sameOwner: () => boolean
 ): Promise<SyncOutcome> {
-  const owner = auth.currentUser?.uid
   let ticket: number | null = null
   const original = row.segments ?? []
   const segments = recordingRecoveryEnabled() ? compactSegments(original) : original
@@ -121,8 +123,8 @@ async function driveOutbox(
       cloudId: row.cloudId
     },
     {
-      post: (req) => postFromSegments(req, owner, ticket),
-      listRecent: listRecentCloud,
+      post: (req) => postFromSegments(req, sameOwner, ticket),
+      listRecent: () => listRecentCloud(sameOwner),
       persist: (id, patch) =>
         window.omi.updateLocalConversationSync(
           id,
@@ -133,7 +135,7 @@ async function driveOutbox(
       // Reset the attempt cap only when the manual retry wins the database claim.
       claim: async (id) => {
         ticket = await window.omi.beginUpload()
-        return ticket !== null && window.omi.claimConversationForPosting(id, manual)
+        return ticket !== null && sameOwner() && window.omi.claimConversationForPosting(id, manual)
       }
     },
     getPreferences().language
@@ -164,11 +166,12 @@ export function resyncConversation(id: string): Promise<SyncOutcome | null> {
 // Both entry points must own the row before the first IPC read. Otherwise a
 // late manual retry can overwrite an automatic sync that already finished.
 async function driveConversation(id: string, manual: boolean): Promise<SyncOutcome | null> {
-  if (inFlight.has(id)) return null
+  const sameOwner = captureOwner()
+  if (inFlight.has(id) || !sameOwner()) return null
   inFlight.add(id)
   try {
     const fresh = await window.omi.getLocalConversation(id)
-    if (!fresh || (manual && !fresh.segments?.length)) return null
+    if (!fresh || (manual && !fresh.segments?.length) || !sameOwner()) return null
     let state = fresh.syncState ?? 'local_only'
     if (state === 'posting') {
       // A 'posting' row with no in-process owner is a crash mid-POST (ambiguous):
@@ -179,7 +182,7 @@ async function driveConversation(id: string, manual: boolean): Promise<SyncOutco
       })
       state = 'unconfirmed'
     }
-    return await driveOutbox(fresh, state, manual)
+    return await driveOutbox(fresh, state, manual, sameOwner)
   } finally {
     inFlight.delete(id)
   }
@@ -198,8 +201,10 @@ let lastRetryPassAt = 0
 export async function retryUnsyncedConversations(locals: LocalConversation[], now = Date.now()): Promise<boolean> {
   if (now - lastRetryPassAt < RETRY_PASS_MIN_INTERVAL_MS) return false
   lastRetryPassAt = now
+  const sameOwner = captureOwner()
   let anyDone = false
   for (const c of locals) {
+    if (!sameOwner()) break
     if (!isAwaitingSync(c)) continue
     const outOfAttempts = (c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS
     if (outOfAttempts && !refusedForSize(c)) continue

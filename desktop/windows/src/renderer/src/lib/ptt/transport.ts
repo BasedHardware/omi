@@ -186,6 +186,7 @@ export async function batchTranscribe(pcm: Int16Array, signal: AbortSignal): Pro
       __noRetry: true
     } as Parameters<typeof omiApi.post>[2])
 
+  const owner = auth.currentUser?.uid
   try {
     const res = await post()
     rememberDetectedLanguage(res.data?.language)
@@ -193,6 +194,7 @@ export async function batchTranscribe(pcm: Int16Array, signal: AbortSignal): Pro
   } catch (err) {
     if (axios.isAxiosError(err) && err.response?.status === 401 && auth.currentUser) {
       await auth.currentUser.getIdToken(true)
+      if (auth.currentUser?.uid !== owner) throw err
       const res = await post()
       rememberDetectedLanguage(res.data?.language)
       return res.data?.transcript ?? ''

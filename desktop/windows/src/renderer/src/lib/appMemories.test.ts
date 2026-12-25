@@ -5,6 +5,7 @@ import type { Memory } from '../hooks/useMemories'
 const omiApiGet = vi.fn()
 const omiApiDelete = vi.fn()
 
+vi.mock('./ownerGuard', () => ({ captureOwner: () => () => true }))
 vi.mock('./apiClient', () => ({
   omiApi: {
     get: (...args: unknown[]) => omiApiGet(...args),

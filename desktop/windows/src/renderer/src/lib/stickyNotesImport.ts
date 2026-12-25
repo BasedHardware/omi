@@ -4,6 +4,7 @@
 // stickyNotesExtract.ts; this is the read → extract → tagged-write glue that was
 // previously inlined in IntegrationsTab.
 import { omiApi } from './apiClient'
+import { captureOwner } from './ownerGuard'
 import { extractNoteMemories } from './stickyNotesExtract'
 import type { BatchImportTally } from './memoriesBulk'
 
@@ -45,6 +46,7 @@ export async function importStickyMemories(
   memories: string[],
   profile: string
 ): Promise<BatchImportTally> {
+  const sameOwner = captureOwner()
   // These lists are short (a handful of notes), so fire the writes concurrently
   // rather than one-at-a-time. firstError keeps array order via the results index.
   const results = await Promise.allSettled(
@@ -65,7 +67,7 @@ export async function importStickyMemories(
       }
     }
   }
-  if (profile.trim()) {
+  if (profile.trim() && sameOwner()) {
     try {
       await omiApi.post('/v3/memories', { content: profile.trim(), tags: [STICKY_PROFILE_TAG] })
     } catch {

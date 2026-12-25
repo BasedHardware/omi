@@ -22,6 +22,7 @@ vi.mock('../recordingRecovery', () => ({
   trackRecordingRecovery: recovery.track
 }))
 
+import { LAST_UID_KEY } from '../authTeardown'
 import * as gate from '../../../../main/ipc/uploadGate'
 import {
   __resetRetryThrottle,
@@ -65,6 +66,7 @@ beforeEach(() => {
     store.set(id, { ...r, syncState: 'posting', syncAttempts: reset ? 1 : (r.syncAttempts ?? 0) + 1 })
     return true
   })
+  localStorage.setItem(LAST_UID_KEY, 'a')
   vi.stubGlobal('window', {
     omi: {
       getLocalConversation: vi.fn(async (id: string) => store.get(id) ?? null),
@@ -234,6 +236,37 @@ describe('uploads and the account', () => {
     expect(await __canSend()).toBe(false)
     firebase.auth.currentUser = null
     expect(await __canSend()).toBe(false)
+  })
+
+  it('stops a retry pass when the account changes, and leaves the rest as they were', async () => {
+    const rows = [row({ id: 'local-1' }), row({ id: 'local-2' })]
+    for (const r of rows) store.set(r.id, r)
+    post.mockImplementation(async () => {
+      firebase.auth.currentUser = { uid: 'b' }
+      return { data: { id: 'cloud-new' } }
+    })
+    await retryUnsyncedConversations(rows, Date.now() + 120_000)
+    expect(post).toHaveBeenCalledOnce()
+    expect(store.get('local-1')?.syncState).toBe('done')
+    expect(store.get('local-2')).toEqual(rows[1])
+  })
+
+  it('looks for an uploaded copy only in the list of the account that owns the row', async () => {
+    const waiting = row({ syncState: 'unconfirmed' })
+    store.set(waiting.id, waiting)
+    await syncLocalConversation(waiting)
+    const { __canSend } = listRecent.mock.calls[0][1]
+    expect(__canSend()).toBe(true)
+    firebase.auth.currentUser = { uid: 'b' }
+    expect(__canSend()).toBe(false)
+  })
+
+  it('sends nothing while local data is still being switched to the account', async () => {
+    const pending = row({})
+    store.set(pending.id, pending)
+    firebase.auth.currentUser = { uid: 'b' }
+    expect(await syncLocalConversation(pending)).toBeNull()
+    expect(store.get(pending.id)).toEqual(pending)
   })
 
   it('sends nothing while sign-out has paused uploads, then uploads the untouched row', async () => {

@@ -93,6 +93,15 @@ describe('configurePiMonoSession / getPiMonoSession', () => {
     expect(adapter.updateAuthToken).not.toHaveBeenCalled()
   })
 
+  it('reaches every live adapter: the pool runs more than one', async () => {
+    const pool = [fakeAdapter(), fakeAdapter()]
+    pool.forEach(registerPiMonoAdapter)
+    configurePiMonoSession({ token: 'tok-1', desktopApiBase: 'https://api.example/v2' })
+    for (const a of pool) expect(a.updateAuthToken).toHaveBeenCalledExactlyOnceWith('tok-1')
+    configurePiMonoSession(null)
+    for (const a of pool) expect(a.revokeAndStop).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects a malformed payload (missing/blank fields → null)', () => {
     configurePiMonoSession({ token: '', desktopApiBase: 'https://api.example/v2' })
     expect(getPiMonoSession()).toBeNull()

@@ -1,6 +1,6 @@
 import { getForegroundExePath, subscribeForegroundChange } from './nativeForeground'
 import { UsageAccumulator } from './usageAccumulator'
-import { addAppUsage, pruneAppUsage } from '../ipc/db'
+import { addAppUsage, getWipeCount, pruneAppUsage } from '../ipc/db'
 import { getUsageSettings } from './usageSettings'
 import { usageCutoff } from './usageRetention'
 
@@ -18,11 +18,18 @@ let pollTimer: NodeJS.Timeout | null = null
 let flushTimer: NodeJS.Timeout | null = null
 let unsubscribeForeground: (() => void) | null = null
 let accumulator: UsageAccumulator | null = null
+// The wipe count the accumulator's time was collected under.
+let collectedUnder = 0
 
 function flush(): void {
   if (!accumulator) return
   const now = Date.now()
-  for (const { exePath, ms } of accumulator.drain()) {
+  const usage = accumulator.drain()
+  if (collectedUnder !== getWipeCount()) {
+    collectedUnder = getWipeCount()
+    return
+  }
+  for (const { exePath, ms } of usage) {
     try {
       addAppUsage(exePath, ms / 1000, now)
     } catch (e) {
@@ -54,6 +61,7 @@ export function startForegroundMonitor(): void {
   // Bound the table: drop apps not foregrounded within the retention window.
   pruneUsageNow()
   accumulator = new UsageAccumulator(MAX_GAP_MS)
+  collectedUnder = getWipeCount()
   const sample = (): void => {
     try {
       accumulator?.addSample(getForegroundExePath(), Date.now())

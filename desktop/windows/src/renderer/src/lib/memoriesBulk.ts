@@ -1,5 +1,6 @@
 import { omiApi } from './apiClient'
 import type { Memory } from '../hooks/useMemories'
+import { captureOwner } from './ownerGuard'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -142,8 +143,14 @@ export async function postMemoriesBatched(contents: string[]): Promise<BatchImpo
   let ok = 0
   let failed = 0
   let firstError: string | undefined
+  const sameOwner = captureOwner()
   for (let i = 0; i < contents.length; i += MEMORIES_IMPORT_BATCH_SIZE) {
     const chunk = contents.slice(i, i + MEMORIES_IMPORT_BATCH_SIZE)
+    if (!sameOwner()) {
+      firstError ??= 'Request owner changed'
+      failed += contents.length - i
+      break
+    }
     try {
       const r = await omiApi.post('/v3/memories/batch', {
         memories: chunk.map((content) => ({ content }))

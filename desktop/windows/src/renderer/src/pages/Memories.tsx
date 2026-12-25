@@ -9,6 +9,7 @@ import { capGraph, DEFAULT_NODE_CAP } from '../lib/graphDisplay'
 import { useMemoryGraph } from '../hooks/useMemoryGraph'
 import { toast } from '../lib/toast'
 import { fetchAllMemories, deleteMemoriesPaced } from '../lib/memoriesBulk'
+import { captureOwner } from '../lib/ownerGuard'
 import { isAppIndexMemory } from '../lib/memoryCleanup'
 import {
   categoryOf,
@@ -366,6 +367,7 @@ export function Memories(): React.JSX.Element {
       return
     setDeleting(true)
     stopRef.stop = false
+    const sameOwner = captureOwner()
     setTally({ deleted: 0, failed: 0 })
     const res = await deleteMemoriesPaced(
       ids,
@@ -380,7 +382,7 @@ export function Memories(): React.JSX.Element {
           })
         }
       },
-      () => stopRef.stop
+      () => stopRef.stop || !sameOwner()
     )
     setDeleting(false)
     toast(`Deleted ${res.deleted} of ${ids.length}`, {

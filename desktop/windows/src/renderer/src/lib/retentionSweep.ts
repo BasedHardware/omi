@@ -2,6 +2,7 @@ import { fetchAllMemories, deleteMemoriesPaced } from './memoriesBulk'
 import { planRetention, memoryJunkBreakdown, type SweepConvo } from './retentionRules'
 import { invalidateConversationsCache, isCompletedUpload } from './pageCache'
 import { getPreferences } from './preferences'
+import { captureOwner } from './ownerGuard'
 
 const SWEEP_INTERVAL_MS = 30 * 60 * 1000
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -41,9 +42,13 @@ async function loadLocalConvos(): Promise<Candidate[]> {
   return out
 }
 
-async function deleteLocalConvosPaced(candidates: Candidate[]): Promise<number> {
+async function deleteLocalConvosPaced(
+  candidates: Candidate[],
+  sameOwner: () => boolean
+): Promise<number> {
   let n = 0
   for (const { id, cloudId, endedAt, text } of candidates) {
+    if (!sameOwner()) break
     if (!isCompletedUpload(id, cloudId, text)) continue
     try {
       if (await window.omi.pruneSyncedRecording(id, cloudId, endedAt, text)) n++
@@ -67,9 +72,12 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
   if (mode === 'off' || running) return
   // Only an explicit Preview should page through memories in dry-run mode.
   if (trigger === 'scheduled' && mode !== 'live') return
+  const sameOwner = captureOwner()
+  if (!sameOwner()) return
   running = true
   try {
     const [convos, memories] = await Promise.all([loadLocalConvos(), fetchAllMemories()])
+    if (!sameOwner()) return
     const plan = planRetention(convos, memories)
     const counts = {
       convos: plan.localConvoIds.length,
@@ -103,8 +111,15 @@ export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promi
 
     // mode === 'live'
     const ids = new Set(plan.localConvoIds)
-    const convoN = await deleteLocalConvosPaced(convos.filter((c) => ids.has(c.id)))
-    const memRes = await deleteMemoriesPaced(plan.memoryIds, () => {})
+    const convoN = await deleteLocalConvosPaced(
+      convos.filter((c) => ids.has(c.id)),
+      sameOwner
+    )
+    const memRes = await deleteMemoriesPaced(
+      plan.memoryIds,
+      () => {},
+      () => !sameOwner()
+    )
     console.log(
       `[retention] removed ${convoN} convos, ${memRes.deleted} memories (${memRes.failed} failed)`
     )

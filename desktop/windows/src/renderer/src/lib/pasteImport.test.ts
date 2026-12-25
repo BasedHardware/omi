@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // dedup / batched-import logic runs, so this exercises the shipped orchestration
 // rather than a re-declared copy of it.
 const { omiPost } = vi.hoisted(() => ({ omiPost: vi.fn() }))
+vi.mock('./ownerGuard', () => ({ captureOwner: () => () => true }))
 vi.mock('./apiClient', () => ({
   omiApi: { post: omiPost }
 }))

@@ -5,6 +5,7 @@ import { resolveScanRoots, candidateScanRoots, type ScanEnv } from './scanRoots'
 import { planScan, type ScanFs } from './scanPlan'
 import {
   applyFileIndexDiff,
+  getWipeCount,
   loadIndexedFileMtimes,
   getFileIndexStats,
   getAppMeta,
@@ -79,6 +80,7 @@ export async function runFileIndex(): Promise<FileIndexStatus> {
   if (running) return getStatus()
   running = true
   const t0 = Date.now()
+  const wipeCount = getWipeCount()
   try {
     const env = scanEnv()
     const existing = loadIndexedFileMtimes()
@@ -88,6 +90,7 @@ export async function runFileIndex(): Promise<FileIndexStatus> {
     const roots = resolveScanRoots(env, existsSync)
 
     const plan = await planScan({ roots, absentRootPaths, existing, fs: nodeScanFs, sep })
+    if (getWipeCount() !== wipeCount) return getStatus()
     applyFileIndexDiff(plan.toUpsert, plan.toDelete)
 
     const finishedAt = Date.now()
