@@ -20,23 +20,20 @@ from prometheus_client import Counter
 logger = logging.getLogger(__name__)
 
 VALID_PAYMENT_STATUSES = frozenset({'paid', 'no_payment_required'})
-_REFUSAL_REASONS = (
-    'missing_session_id',
-    'resource_missing',
-    'id_mismatch',
-    'not_complete',
-    'unpaid',
-    'app_mismatch',
-    'client_mismatch',
-)
-
 PAID_APP_CHECKOUT_REFUSED = Counter(
     'omi_billing_paid_app_checkout_refused_total',
     'Paid creator-app checkout webhook deliveries ignored after live Stripe session verification.',
     ['reason'],
 )
-for _reason in _REFUSAL_REASONS:
-    PAID_APP_CHECKOUT_REFUSED.labels(reason=_reason)
+_REFUSE_COUNTERS = {
+    'missing_session_id': PAID_APP_CHECKOUT_REFUSED.labels(reason='missing_session_id'),
+    'resource_missing': PAID_APP_CHECKOUT_REFUSED.labels(reason='resource_missing'),
+    'id_mismatch': PAID_APP_CHECKOUT_REFUSED.labels(reason='id_mismatch'),
+    'not_complete': PAID_APP_CHECKOUT_REFUSED.labels(reason='not_complete'),
+    'unpaid': PAID_APP_CHECKOUT_REFUSED.labels(reason='unpaid'),
+    'app_mismatch': PAID_APP_CHECKOUT_REFUSED.labels(reason='app_mismatch'),
+    'client_mismatch': PAID_APP_CHECKOUT_REFUSED.labels(reason='client_mismatch'),
+}
 
 
 class PaidAppCheckoutUnavailable(Exception):
@@ -48,7 +45,7 @@ def _safe_id(value: object) -> str:
 
 
 def _refuse(reason: str, session_id: object) -> None:
-    PAID_APP_CHECKOUT_REFUSED.labels(reason=reason).inc()
+    _REFUSE_COUNTERS[reason].inc()
     logger.warning(
         'Ignoring paid-app checkout session %s: verification refused (%s)',
         _safe_id(session_id),
@@ -133,10 +130,10 @@ async def process_paid_app_checkout(
     modify_subscription: Any,
     set_customer_id: Any,
     grant_paid_app: Any,
-) -> dict[str, Any] | None:
+) -> str | None:
     """Verify and apply a creator-app ``checkout.session.completed`` webhook payload.
 
-    Returns an early webhook response dict when the delivery is ignored or blocked by an
+    Returns an early response message string when the delivery is ignored or blocked by an
     active account deletion; returns ``None`` after granting the paid-app entitlement so the
     caller completes with its standard success response.
     """
@@ -153,11 +150,11 @@ async def process_paid_app_checkout(
     except PaidAppCheckoutUnavailable as error:
         raise HTTPException(503, 'App checkout session verification unavailable') from error
     if verified_session is None:
-        return {'status': 'success', 'message': 'Checkout session ignored.'}
+        return 'Checkout session ignored.'
 
     subscription_id = verified_session.get('subscription')
     if await deletion_blocks(uid, subscription_id):
-        return {'status': 'success', 'message': 'Account deletion is in progress.'}
+        return 'Account deletion is in progress.'
 
     current_period_end = None
     if subscription_id:

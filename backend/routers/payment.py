@@ -2290,14 +2290,10 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
 
-    if event['type'] in ('checkout.session.completed', 'checkout.session.async_payment_succeeded'):
+    if event['type'] == 'checkout.session.async_payment_succeeded':
         session = event['data']['object']
-        client_reference_id = session.get('client_reference_id')
-
-        # App payments for creators
-        session_metadata = session.get('metadata') or {}
-        if session_metadata.get('app_id'):
-            early_response = await paid_app_checkout.process_paid_app_checkout(
+        if (session.get('metadata') or {}).get('app_id'):
+            early_message = await paid_app_checkout.process_paid_app_checkout(
                 session,
                 run_blocking=run_blocking,
                 stripe_executor=stripe_executor,
@@ -2308,10 +2304,30 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 set_customer_id=set_user_app_sub_customer_id,
                 grant_paid_app=paid_app,
             )
-            if early_response is not None:
-                return early_response
-        elif event['type'] == 'checkout.session.async_payment_succeeded':
-            return {"status": "success"}
+            if early_message is not None:
+                return {"status": "success", "message": early_message}
+        return {"status": "success"}
+
+    if event['type'] == 'checkout.session.completed':
+        session = event['data']['object']
+        client_reference_id = session.get('client_reference_id')
+
+        # App payments for creators
+        session_metadata = session.get('metadata') or {}
+        if session_metadata.get('app_id'):
+            early_message = await paid_app_checkout.process_paid_app_checkout(
+                session,
+                run_blocking=run_blocking,
+                stripe_executor=stripe_executor,
+                db_executor=db_executor,
+                deletion_blocks=_deletion_webhook_blocks_entitlement,
+                record_subscription_id=apps_db.record_paid_app_subscription_id,
+                modify_subscription=stripe_utils.modify_subscription,
+                set_customer_id=set_user_app_sub_customer_id,
+                grant_paid_app=paid_app,
+            )
+            if early_message is not None:
+                return {"status": "success", "message": early_message}
 
         # Regular user subscription - check for sub_type metadata or client_reference_id
         elif client_reference_id or session_metadata.get('sub_type'):
