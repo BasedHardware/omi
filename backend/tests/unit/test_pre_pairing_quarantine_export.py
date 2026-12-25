@@ -16,6 +16,7 @@ from models.candidate import TaskCreateCandidate
 from models.memory_evidence import MemoryEvidence
 from models.pre_pairing_quarantine import QUARANTINE_EXPIRES_FIELD, QUARANTINE_FIELD, QUARANTINE_REASON, RETENTION_DAYS
 from services.users import data_export
+from services.users import data_export_registry as registry
 from utils.conversations import pre_pairing_quarantine
 from utils.open_loops.daily import ingest_model_loops
 
@@ -360,6 +361,8 @@ def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, pat
         monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: False)
         rows.append(source)
     export_env(start - timedelta(days=1), {row['id']: row for row in rows}, rows)
+    # The sections kept out of the file for now are judged here as they will be read.
+    monkeypatch.setattr(registry, 'USER_COLLECTIONS', {**registry.USER_COLLECTIONS, **registry.WITHHELD})
     stored: dict[str, list[dict]] = {}
     for cid, words in (('cut', 'erased sentence'), ('whole', 'intact sentence')):
         for name, row in _rows_about(cid, words).items():

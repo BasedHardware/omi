@@ -21,14 +21,6 @@ from services.users import data_export_registry as registry
 pytestmark = pytest.mark.integration
 
 NOW = datetime(2026, 1, 2, tzinfo=timezone.utc)
-SCREEN_STATS = (
-    'watching_minutes',
-    'watching_minutes_unit',
-    'watching_minutes_basis',
-    'watching_coverage',
-    'watching_by_hour',
-    'reported_device_watching_minutes',
-)
 # Collections read by dedicated readers, which need their own document shapes.
 SHAPES = {
     'conversations': {'status': 'completed', 'discarded': False, 'created_at': NOW, 'transcript_segments': []},
@@ -90,9 +82,8 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
         user.collection('conversations').document(marker('conversations')).collection('screen_frames'),
     ):
         collection.document('a').set({'note': 'screen-contents'})
-    user.collection('daily_summaries').document('screen').set(
-        {'id': 'screen', 'stats': {'memories_created': 2, **{field: 'screen-contents' for field in SCREEN_STATS}}}
-    )
+    for name in registry.WITHHELD:
+        user.collection(name).document('a').set({'note': 'withheld-contents'})
     user.collection('desktop_daily_usage').document('screen').set(
         {'id': 'screen', 'watching_seconds': 'screen-contents'}
     )
@@ -118,13 +109,13 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
     assert not missing
     assert 'deleted-segment' not in body
     assert 'screen-contents' not in body
-    assert {'id': 'screen', 'stats': {'memories_created': 2}} in payload['other_data']['daily_summaries']
     manifest = payload['export_manifest']
     assert manifest['undeclared'] == ['goals/not_declared_child', 'not_declared_yet']
+    assert registry.WITHHELD.keys() <= manifest['left_out'].keys()
     # Importing the database layer makes seeding also write projections, which are left out too.
     assert manifest['left_out']['integrations'] == registry.USER_COLLECTIONS['integrations']
     assert {'id': 'damaged', '$undecodable': True} in payload['other_data']['phone_numbers']
     assert body.count('$undecodable') == 1
     assert 'damaged-ciphertext' not in body
-    for secret in ('token-contents', 'unknown-contents', 'unknown-child-contents'):
+    for secret in ('token-contents', 'unknown-contents', 'unknown-child-contents', 'withheld-contents'):
         assert secret not in body

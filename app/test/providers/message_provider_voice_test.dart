@@ -195,7 +195,7 @@ void main() {
     expect(result.routedToAgent, isTrue);
     expect(result.failure, isNull);
     expect(result.question, 'Book the flight');
-    expect(firstChunks, 1, reason: 'one confirmation buzz');
+    expect(firstChunks, 0, reason: 'capture confirms the routed result, so a reply buzz would blur it');
     expect(provider.messages.map((m) => m.text), ['Book the flight'], reason: 'no empty or failed Omi reply');
     expect(provider.showTypingIndicator, isFalse);
   });

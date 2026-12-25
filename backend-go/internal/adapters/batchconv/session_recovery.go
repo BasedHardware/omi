@@ -144,8 +144,10 @@ func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row sessi
 
 const (
 	// Stay inside the 30 days tombstones are kept.
-	lostMatchAge   = 25 * 24 * time.Hour
-	lostMatchLimit = 64
+	lostMatchAge = 25 * 24 * time.Hour
+	// Cover histories of 800 with room while bounding reads and locks per attempt.
+	lostMatchLimit = 2000
+	lostMatchPage  = 300
 	// Older tombstones only saved creation time. The largest observed
 	// delay from start to creation was 27m30s (SCA-10718).
 	legacyCreationMargin = time.Hour
@@ -162,41 +164,63 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 	if err != nil {
 		return err
 	}
-	// A deleted_at filter would silently drop undated markers. Fetch one
-	// extra to distinguish a complete page from an unknown remainder.
-	deleted, err := s.scan(tx, path, user, docstore.GroupScan{
-		Collection: "deleted_conversations", Limit: lostMatchLimit + 1,
-		Fields: []string{"deleted_at", "created_at", "started_at", "has_merged_sources"},
-	})
-	if err != nil {
-		return err
-	}
-	if len(deleted) > lostMatchLimit {
-		return waiting
+	// A deleted_at filter would silently drop undated markers. Page by
+	// document name in the same transaction that creates the placeholder.
+	query := docstore.GroupScan{
+		Collection: "deleted_conversations",
+		Fields:     []string{"deleted_at", "created_at", "started_at", "has_merged_sources"},
 	}
 	since := row.DeviceUnsavedSince.Add(-5 * time.Minute) // allow for clock skew
 	end := partTime(row.CaptureEnd)
-	var legacy []string
-	for _, marker := range deleted {
-		at := value[time.Time](marker.Fields, "deleted_at")
-		if at.IsZero() {
-			return waiting
-		}
-		if at.Before(since) {
-			continue
-		}
-		if !startsAfterUpload(marker.Fields, end) {
-			return waiting
-		}
-		if _, exact := marker.Fields["started_at"]; !exact {
-			id, ok := strings.CutPrefix(marker.Path, "users/"+row.UID+"/deleted_conversations/")
-			if !ok || id == "" {
-				return waiting
+	for remaining := lostMatchLimit; ; {
+		// One extra row on the final page distinguishes exactly full from overflow.
+		query.Limit = min(lostMatchPage, remaining+1)
+		read := 0
+		var legacy []string
+		err := tx.ScanChildrenEach(user, query, func(marker docstore.ScanRow) (bool, error) {
+			read++
+			query.AfterPath = marker.Path
+			id, safe := lostMatchMarker(marker, row.UID, since, end)
+			if read > remaining || !safe {
+				return true, waiting
 			}
-			legacy = append(legacy, id)
+			if id != "" {
+				legacy = append(legacy, id)
+			}
+			return false, nil
+		})
+		s.count(path, "read", max(1, read))
+		if err != nil {
+			return err // A failed read also creates nothing, and the transaction retries contention.
 		}
+		if err := s.checkLegacyDonors(tx, path, user, legacy); err != nil {
+			return err
+		}
+		if read < query.Limit {
+			return nil
+		}
+		remaining -= read
 	}
-	return s.checkLegacyDonors(tx, path, user, legacy)
+}
+
+// lostMatchMarker returns a legacy survivor to check, if any, and whether
+// the marker itself rules out a match.
+func lostMatchMarker(marker docstore.ScanRow, uid string, since, end time.Time) (legacy string, safe bool) {
+	at := value[time.Time](marker.Fields, "deleted_at")
+	if at.IsZero() {
+		return "", false
+	}
+	if at.Before(since) {
+		return "", true
+	}
+	if !startsAfterUpload(marker.Fields, end) {
+		return "", false
+	}
+	if _, exact := marker.Fields["started_at"]; exact {
+		return "", true
+	}
+	id, ok := strings.CutPrefix(marker.Path, "users/"+uid+"/deleted_conversations/")
+	return id, ok && id != ""
 }
 
 // A legacy survivor has no merge flag. Until delete_conversation_with_sync_sources

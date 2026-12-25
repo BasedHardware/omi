@@ -8940,7 +8940,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncStatusRetrying => '처리하지 못함 — 다시 시도 중';
 
   @override
-  String get syncStatusFailed => '실패 — 다시 시도를 누르세요';
+  String get syncStatusFailed => '업로드 실패';
 
   @override
   String get syncStatusFileUnavailable => '파일을 사용할 수 없음';
@@ -14234,7 +14234,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncRejectionTooLarge => '너무 큼';
 
   @override
-  String get syncCardUploadsPaused => '업로드가 잠시 일시중지되었습니다 — 자동으로 다시 시작됩니다';
+  String get syncCardUploadsPaused => '업로드가 잠시 일시중지되었습니다. 자동으로 다시 시작됩니다.';
 
   @override
   String episodeContinues(Object title) {
@@ -15121,7 +15121,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi는 계속 녹음 중입니다.';
+  String get freeCapBody => '무료 클라우드 전사가 일시 중지되었습니다.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15136,10 +15136,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get freeCapProWaiting => '대기 중인 녹음을 전사합니다';
 
   @override
-  String get planChoiceRowTitle => 'Omi는 계속 녹음 중입니다';
+  String get planChoiceRowTitle => '전사를 이어갈 방법을 선택하세요';
 
   @override
-  String get planChoiceRowSubtitle => '전사를 이어갈 방법을 선택하세요';
+  String get planChoiceRowSubtitle => 'Omi Pro 또는 이 휴대폰에서';
 
   @override
   String get freeCapPhoneSubtitle => '무료. 다시 전환할 때까지 유지됩니다.';
@@ -15839,7 +15839,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitle => '안전하게 보관됨 · 잠금 해제하여 읽기';
 
   @override
-  String get homeLockedSubtitleNoPlans => '안전하게 보관 · 처리하려면 업그레이드';
+  String get homeLockedSubtitleNoPlans => '안전하게 보관 중 · 처리 일시 중지';
 
   @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';
@@ -16212,7 +16212,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle => '이번 달 클라우드 처리 시간 한도를 초과했습니다. 휴대폰이 충전 중일 때 무료로 텍스트로 변환합니다.';
+  String get phoneKeptAudioSubtitle => 'Omi가 이 오디오를 휴대폰에 보관했습니다. 충전 중에 휴대폰이 무료로 녹취록을 만들어 줍니다.';
 
   @override
   String get phoneKeptAudioTranscribing => '이 휴대폰에서 텍스트로 변환 중…';
@@ -16224,10 +16224,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => '휴대폰에서 텍스트 변환을 설정하려면 Wi-Fi에 연결하세요';
 
   @override
-  String get phoneKeptAudioUnsupported => '이 휴대폰에서는 텍스트로 변환할 수 없습니다. 이번 달 분량을 사용하거나 업그레이드하세요.';
+  String get phoneKeptAudioUnsupported => '이 휴대폰에서는 온디바이스 변환이 불가능합니다. 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
 
   @override
-  String get processOnPhoneNow => '지금 휴대폰에서 텍스트로 변환';
+  String get processOnPhoneNow => '이 휴대폰에서 변환';
 
   @override
   String get useThisMonthsMinutes => '이번 달 분량 사용';
@@ -17516,6 +17516,87 @@ class AppLocalizationsKo extends AppLocalizations {
   String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
 
   @override
+  String get freePlanPhoneOnlyDesc => '무료 플랜은 휴대폰에서 텍스트 변환을 합니다. 클라우드에서 변환하려면 업그레이드하세요.';
+
+  @override
+  String get cloudHeldAudioBodyFree => '탭할 때마다 이번 달 사용 가능 시간을 사용해 녹음 하나를 요약 없이 녹취록으로 변환합니다.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle => '이 오디오는 저장된 대화에 속해 있어 휴대폰에서 변환할 수 없습니다. 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return '충전하는 동안 휴대폰이 $freeAmount를 무료로 변환합니다. 나머지 $linkedAmount는 저장된 대화에 속해 있으며 Omi Pro가 필요합니다.';
+  }
+
+  @override
+  String get continueOnThisPhone => '이 휴대폰에서 계속';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return '클라우드 변환은 $date에 종료';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return '$date까지 클라우드 변환';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Omi Pro로 즉시 클라우드 녹취록을 유지하세요. 그렇지 않으면 Omi는 무제한 무료 온디바이스 변환으로 전환됩니다 — 휴대폰 충전 중 밤새 자동으로, 또는 언제든지 직접 실행(배터리 사용).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return '이 휴대폰에서는 온디바이스 변환이 불가능합니다. $date 이후에도 변환을 계속하려면 Omi Pro로 업그레이드하세요.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => '이 휴대폰에서 텍스트 변환을 할 수 없는 이유';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      '비정상 종료를 방지하기 위해 Android 17에서는 오프라인 변환이 일시적으로 중단되었습니다. 녹음은 휴대폰에 안전하게 보관됩니다. 또는 즉시 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      '온디바이스 변환에는 지원되는 64비트 휴대폰 프로세서가 필요합니다. 녹음은 휴대폰에 안전하게 보관됩니다. 또는 즉시 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      '온디바이스 변환은 이 휴대폰 또는 언어에서 아직 사용할 수 없습니다. 녹음은 휴대폰에 안전하게 보관됩니다. 또는 즉시 클라우드 변환을 위해 Omi Pro로 업그레이드하세요.';
+
+  @override
+  String get phoneHelpLinkedTitle => '휴대폰으로 이 오디오를 변환할 수 없는 이유';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      '이 오디오는 클라우드에 이미 저장된 대화의 추가 발화입니다. 휴대폰에서 변환하면 중복된 대화가 생성됩니다. Omi Pro로 업그레이드하면 저장된 대화에 자동으로 병합됩니다.';
+
+  @override
+  String get phoneHelpHowTitle => '휴대폰에서 변환이 작동하는 방식';
+
+  @override
+  String get phoneHelpChargingTitle => '충전 중 밤새 무료';
+
+  @override
+  String get phoneHelpChargingBody => 'Omi는 전원에 연결된 동안 보관된 녹음을 자동으로 변환합니다(음성 모델을 다운로드하려면 Wi-Fi가 한 번 필요합니다).';
+
+  @override
+  String get phoneHelpOnDemandTitle => '언제든지 직접 실행';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return '즉시 처리하려면 $button을(를) 탭하세요(배터리 사용).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Omi Pro로 즉시 변환';
+
+  @override
+  String get phoneHelpProBody => '업그레이드하면 충전기를 기다릴 필요 없이 실시간 클라우드 녹취록과 화자 라벨을 이용할 수 있습니다.';
+
+  @override
   String get leadAgentTitle => '리드 에이전트';
 
   @override
@@ -17557,4 +17638,65 @@ class AppLocalizationsKo extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return '$name에게 전송 · 대기 중';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

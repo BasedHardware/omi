@@ -9077,7 +9077,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get syncStatusRetrying => 'प्रक्रिया करता आली नाही — पुन्हा प्रयत्न';
 
   @override
-  String get syncStatusFailed => 'अयशस्वी — Retry दाबा';
+  String get syncStatusFailed => 'अपलोड अयशस्वी';
 
   @override
   String get syncStatusFileUnavailable => 'फाइल उपलब्ध नाही';
@@ -14441,7 +14441,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get syncRejectionTooLarge => 'खूप मोठे';
 
   @override
-  String get syncCardUploadsPaused => 'अपलोड थोड्या वेळासाठी थांबले आहेत — ते आपोआप पुन्हा सुरू होतील';
+  String get syncCardUploadsPaused => 'अपलोड थोड्या वेळासाठी थांबले आहेत। ते आपोआप पुन्हा सुरू होतील।';
 
   @override
   String episodeContinues(Object title) {
@@ -15345,7 +15345,7 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi अजूनही रेकॉर्ड करत आहे.';
+  String get freeCapBody => 'तुमचे मोफत क्लाउड लिप्यंतरण तात्पुरते थांबले आहे.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15360,10 +15360,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get freeCapProWaiting => 'तुमची प्रतीक्षेतील रेकॉर्डिंग्ज ट्रान्सक्राइब करते';
 
   @override
-  String get planChoiceRowTitle => 'Omi अजूनही रेकॉर्ड करत आहे';
+  String get planChoiceRowTitle => 'ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा';
 
   @override
-  String get planChoiceRowSubtitle => 'ट्रान्सक्रिप्शन कसे सुरू ठेवायचे ते निवडा';
+  String get planChoiceRowSubtitle => 'Omi Pro किंवा या फोनवर';
 
   @override
   String get freeCapPhoneSubtitle => 'मोफत. तुम्ही परत बदलेपर्यंत चालू राहते.';
@@ -16079,7 +16079,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get homeLockedSubtitle => 'सुरक्षित ठेवले आहे · वाचण्यासाठी अनलॉक करा';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'सुरक्षित साठवले · प्रक्रियेसाठी अपग्रेड करा';
+  String get homeLockedSubtitleNoPlans => 'सुरक्षित ठेवले आहे · प्रक्रिया थांबली आहे';
 
   @override
   String get homeTakingLonger => 'सामान्यपेक्षा जास्त वेळ लागत आहे';
@@ -16458,7 +16458,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'या महिन्याच्या क्लाउड मिनिटांची मर्यादा ओलांडली आहे. फोन चार्ज होत असताना ऑडिओचे मोफत लिप्यंतरण करेल.';
+      'Omi ने हे तुमच्या फोनवर ठेवले आहे. चार्ज होताना तुमचा फोन त्याचे मोफत प्रतिलेखन करतो.';
 
   @override
   String get phoneKeptAudioTranscribing => 'या फोनवर लिप्यंतरण सुरू आहे…';
@@ -16471,10 +16471,10 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'या फोनवर याचे लिप्यंतरण होऊ शकत नाही. या महिन्याची मिनिटे वापरा किंवा अपग्रेड करा.';
+      'हा फोन डिव्हाइसवर प्रतिलेखन करू शकत नाही. क्लाउड प्रतिलेखनासाठी Omi Pro मध्ये अपग्रेड करा.';
 
   @override
-  String get processOnPhoneNow => 'आत्ताच फोनवर लिप्यंतरण करा';
+  String get processOnPhoneNow => 'या फोनवर प्रतिलेखन करा';
 
   @override
   String get useThisMonthsMinutes => 'या महिन्याची मिनिटे वापरा';
@@ -17777,6 +17777,92 @@ class AppLocalizationsMr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'तुमचा मोफत प्लॅन तुमच्या फोनवर प्रतिलेखन करतो. क्लाउडमध्ये प्रतिलेखनासाठी अपग्रेड करा.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'प्रत्येक क्लिकने या महिन्याच्या मिनिटांचा वापर करून एक रेकॉर्डिंग सारांशाशिवाय प्रतिलेखात रूपांतरित होते.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'हा ऑडिओ जतन केलेल्या संभाषणांशी संबंधित आहे, म्हणून तुमचा फोन त्याचे प्रतिलेखन करू शकत नाही. क्लाउड प्रतिलेखनासाठी Omi Pro मध्ये अपग्रेड करा.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'चार्ज होताना तुमचा फोन $freeAmount मोफत प्रतिलेखन करतो. उर्वरित $linkedAmount जतन केलेल्या संभाषणांशी संबंधित आहे आणि Omi Pro ची आवश्यकता आहे.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'या फोनवर सुरू ठेवा';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'क्लाउड प्रतिलेखन $date रोजी संपते';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return '$date पर्यंत क्लाउड प्रतिलेखन';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Omi Pro सह तत्काळ क्लाउड प्रतिलेखे टिकवून ठेवा. अन्यथा Omi अमर्यादित मोफत डिव्हाइसवरील प्रतिलेखनाकडे स्विच करते — तुमचा फोन चार्ज होताना रात्री आपोआप, किंवा कधीही मागणीनुसार (बॅटरी वापरते).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'हा फोन डिव्हाइसवर प्रतिलेखन करू शकत नाही. $date नंतरही प्रतिलेखन सुरू ठेवण्यासाठी Omi Pro मध्ये अपग्रेड करा.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'हा फोन प्रतिलेखन का करू शकत नाही';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'क्रॅश टाळण्यासाठी Android 17 वर ऑफलाइन प्रतिलेखन तात्पुरते थांबवले आहे. तुमच्या रेकॉर्डिंग तुमच्या फोनवर सुरक्षित राहतात — किंवा तत्काळ क्लाउड प्रतिलेखनासाठी Omi Pro मध्ये अपग्रेड करा.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'डिव्हाइसवरील प्रतिलेखनासाठी समर्थित 64-बिट फोन प्रोसेसरची आवश्यकता असते. तुमच्या रेकॉर्डिंग तुमच्या फोनवर सुरक्षित राहतात — किंवा तत्काळ क्लाउड प्रतिलेखनासाठी Omi Pro मध्ये अपग्रेड करा.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'डिव्हाइसवरील प्रतिलेखन या फोन किंवा भाषेसाठी अजून उपलब्ध नाही. तुमच्या रेकॉर्डिंग तुमच्या फोनवर सुरक्षित राहतात — किंवा तत्काळ क्लाउड प्रतिलेखनासाठी Omi Pro मध्ये अपग्रेड करा.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'तुमचा फोन हे प्रतिलेखन का करू शकत नाही';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'हा ऑडिओ क्लाउडमध्ये आधीच जतन केलेल्या संभाषणांसाठी अतिरिक्त बोलणे आहे. तुमच्या फोनवर त्याचे प्रतिलेखन केल्यास डुप्लिकेट संभाषणे तयार होतील. ते आपोआप जतन केलेल्या संभाषणांमध्ये विलीन करण्यासाठी Omi Pro मध्ये अपग्रेड करा.';
+
+  @override
+  String get phoneHelpHowTitle => 'फोन प्रतिलेखन कसे कार्य करते';
+
+  @override
+  String get phoneHelpChargingTitle => 'चार्ज होताना रात्री मोफत';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'फोन प्लग केलेले असताना Omi ठेवलेल्या रेकॉर्डिंगचे आपोआप प्रतिलेखन करते (स्पीच मॉडेल डाउनलोड करण्यासाठी एकदा Wi-Fi आवश्यक आहे).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'कधीही मागणीनुसार';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'तत्काळ प्रक्रियेसाठी $button टॅप करा (बॅटरी वापरते).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Omi Pro सह तत्काळ';
+
+  @override
+  String get phoneHelpProBody =>
+      'चार्जरची प्रतीक्षा न करता रिअल-टाइम क्लाउड प्रतिलेखे आणि वक्ता लेबल्ससाठी अपग्रेड करा.';
+
+  @override
   String get leadAgentTitle => 'मुख्य एजंट';
 
   @override
@@ -17818,4 +17904,65 @@ class AppLocalizationsMr extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'पाठवले: $name · रांगेत';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

@@ -55,6 +55,9 @@ class _AnalyticsForegroundObserver with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (AnalyticsManager._foregroundOverride != null) return;
     if (state == AppLifecycleState.resumed) AnalyticsManager._onAnalyticsForeground();
+    // One delivery as the app leaves, while the radio is still up. The microtask runs after every
+    // observer of this change, so it includes the events they track.
+    if (state == AppLifecycleState.paused) scheduleMicrotask(AnalyticsManager._flushQueuedEvents);
   }
 }
 
@@ -76,16 +79,15 @@ class AnalyticsManager {
   static bool _flushScheduled = false;
   static bool _flushInProgress = false;
   static Timer? _retryTimer;
-  static Timer? _backgroundFlushTimer;
   static bool? _foregroundOverride;
   static bool _analyticsLifecycleObserved = false;
   static final WidgetsBindingObserver _analyticsLifecycleObserver = _AnalyticsForegroundObserver();
 
-  /// One safety delivery while the app stays backgrounded in profile/release. Debug and tests
-  /// hold the queue with no timer: a real [Timer] fails widget tests that pause the binding.
-  /// The phone's radio tail is about 12s, so a per-event flush during capture keeps it awake.
+  /// While the app is in the background events wait for the return to the foreground: the phone's radio
+  /// tail is about 12s, so deliveries during capture keep it awake. A queue this long is delivered in
+  /// full instead, before [_maxQueuedEvents] would drop any.
   @visibleForTesting
-  static const Duration backgroundFlushDelay = Duration(minutes: 2);
+  static const int backgroundFlushThreshold = 100;
 
   static int _droppedEvents = 0;
   static Map<String, Object> _globalEventProperties = {'app_platform': _mobilePlatformName};
@@ -371,9 +373,6 @@ class AnalyticsManager {
   }
 
   @visibleForTesting
-  static bool get debugBackgroundFlushArmed => _backgroundFlushTimer?.isActive ?? false;
-
-  @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
     currentScreen.value = null;
@@ -386,8 +385,6 @@ class AnalyticsManager {
     _flushInProgress = false;
     _retryTimer?.cancel();
     _retryTimer = null;
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
     _foregroundOverride = null;
     if (_analyticsLifecycleObserved) {
       WidgetsBinding.instance.removeObserver(_analyticsLifecycleObserver);
@@ -803,30 +800,12 @@ class AnalyticsManager {
   }
 
   static void _onAnalyticsForeground() {
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
     if (_queuedEvents.isNotEmpty) _scheduleFlush();
-  }
-
-  static void _armBackgroundSafetyFlush() {
-    // flutter test runs in debug. A two-minute timer there is a pending-timer failure.
-    if (kDebugMode) return;
-    if (_backgroundFlushTimer?.isActive ?? false) return;
-    if (_queuedEvents.isEmpty) return;
-    _backgroundFlushTimer = Timer(backgroundFlushDelay, () {
-      _backgroundFlushTimer = null;
-      unawaited(_flushQueuedEvents());
-    });
   }
 
   static void _scheduleFlush() {
     _ensureAnalyticsLifecycle();
-    if (!_analyticsInForeground) {
-      _armBackgroundSafetyFlush();
-      return;
-    }
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
+    if (!_analyticsInForeground && _queuedEvents.length < backgroundFlushThreshold) return;
     if (_flushScheduled || _flushInProgress || (_retryTimer?.isActive ?? false)) return;
     _flushScheduled = true;
     unawaited(
@@ -842,8 +821,6 @@ class AnalyticsManager {
     if (force) {
       _retryTimer?.cancel();
       _retryTimer = null;
-      _backgroundFlushTimer?.cancel();
-      _backgroundFlushTimer = null;
     } else if (_retryTimer?.isActive ?? false) {
       return;
     }
@@ -867,7 +844,8 @@ class AnalyticsManager {
         return;
       }
       var delivered = 0;
-      while (_queuedEvents.isNotEmpty && delivered < _flushBatchSize) {
+      final batchSize = _analyticsInForeground ? _flushBatchSize : backgroundFlushThreshold;
+      while (_queuedEvents.isNotEmpty && delivered < batchSize) {
         final event = _queuedEvents.removeAt(0);
         try {
           if (!_trackingEnabled || event.identityEpoch != _identityEpoch) continue;

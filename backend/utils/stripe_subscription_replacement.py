@@ -98,6 +98,9 @@ def replacement(
             if result:
                 return result
     if settling and losing_access:
+        from utils.observability.billing_ledger import BINDING_EMPTY, BINDING_UNAVAILABLE
+
+        (BINDING_UNAVAILABLE if unavailable else BINDING_EMPTY).inc()
         logger.info('stripe_binding_guard result=retry reason=%s', 'unavailable' if unavailable else 'empty')
         raise HTTPException(status_code=503, detail='Checking replacement subscription')
     if losing_access:

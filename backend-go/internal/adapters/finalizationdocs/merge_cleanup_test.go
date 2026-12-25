@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
@@ -101,4 +102,30 @@ func cleanupFixture(t *testing.T) (Store, docstoretest.Bench, queue.Admitting, f
 		t.Fatal(err)
 	}
 	return store, bench, a, claimed, base
+}
+
+// A merged source's transcript parts, live and retired, are erased with it.
+func TestMergeCleanupErasesTranscriptParts(t *testing.T) {
+	t.Parallel()
+	store, bench, a, claimed, base := cleanupFixture(t)
+	store.MergeRetraction = recordedRetraction{}
+	row := read(t, bench, base+"a")
+	row[transcriptparts.PresentField] = true
+	put(t, bench, base+"a", row)
+	parts := []string{base + "a/transcript_parts/" + transcriptparts.ID([]byte("live")),
+		base + "a/transcript_parts/" + transcriptparts.ID([]byte("retired")), base + "a/transcript_parts/" + transcriptparts.MarkerID}
+	for _, path := range parts {
+		put(t, bench, path, document{"blob": []byte("part")})
+	}
+	if err := store.CleanupMergeSource(t.Context(), a, claimed, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if bench.Exists(t, base+"a") {
+		t.Fatal("the source survived")
+	}
+	for _, path := range parts {
+		if bench.Exists(t, path) {
+			t.Fatalf("a transcript part survived its merged source: %s", path)
+		}
+	}
 }

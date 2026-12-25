@@ -98,7 +98,36 @@ def test_kill_switch_restores_the_calendar_day(fakes, monkeypatch):
     monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
     monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', MagicMock())
 
-    notif._send_summary_notification(('u1', [], 'UTC', RUN_NOW))
+    notif._send_summary_notification(('u1', ['token'], 'UTC', RUN_NOW))
 
     assert [r[0] for r in fakes.reads] == ['started_at']
     assert 'window_start' not in fakes.created[0]
+
+
+@pytest.mark.parametrize('calendar', [True, False])
+def test_quiet_card_and_carry_excluded_but_recap_push_and_webhook_still_sent(fakes, monkeypatch, calendar):
+    from unittest.mock import AsyncMock
+
+    if calendar:
+        monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+    monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', MagicMock())
+    monkeypatch.setattr(
+        notif.conversations_db,
+        'get_conversations',
+        lambda *a, **kw: [
+            {'id': 'c1', 'status': 'completed'},
+            {'id': 'c2', 'status': 'completed', 'v3_quiet_repair': True},
+        ],
+    )
+    monkeypatch.setattr(
+        notif.conversations_db,
+        'get_conversations_by_id',
+        lambda *a: [{'id': 'busy', 'status': 'completed', 'v3_quiet_repair': True}],
+    )
+    push, webhook = MagicMock(return_value=1), AsyncMock()
+    monkeypatch.setattr(notif, 'send_notification_result', push)
+    monkeypatch.setattr(notif, 'day_summary_webhook', webhook)
+    notif._send_summary_notification(('u1', ['token'], 'UTC', RUN_NOW))
+    assert fakes.generated[0]['ids'] == ['c1']
+    push.assert_called_once()
+    webhook.assert_awaited_once()
