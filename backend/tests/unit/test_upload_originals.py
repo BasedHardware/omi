@@ -388,9 +388,12 @@ def test_a_unit_whose_purge_stopped_halfway_leaves_nobody_to_erase_the_file(phon
 def test_a_step_that_repeats_owes_one_more_look_and_not_many(phone):
     (path,) = phone.upload('job', 1000)
     phone.rows[marker('conversation')] = BY_OWNER
-    for _ in range(3):
+    owed = lambda: [dict(row) for key, row in phone.rows.items() if key[0] == later.SESSION_AUDIO_COLLECTION]
+    phone.finish('job', 'conversation')
+    first = owed()
+    for _ in range(2):
         phone.finish('job', 'conversation')
-    assert len([key for key in phone.rows if key[0] == later.SESSION_AUDIO_COLLECTION]) == 1
+    assert len(first) == 1 and owed() == first  # A repeat does not put the look off either.
     assert phone.world.run_later() == ['erased'] and phone.label(path) is None
 
 
