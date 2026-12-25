@@ -11,6 +11,7 @@ from utils.conversations.layer import read_product as read_product_conversation
 from models.developer_transcript import SimpleTranscriptSegment
 from routers import developer_segments
 from routers.developer_segments_models import (
+    DevTranscriptSegment,
     CreateConversationFromTranscriptRequest,
 )
 import asyncio
