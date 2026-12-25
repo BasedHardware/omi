@@ -318,7 +318,7 @@ struct DesktopHomeView: View {
             continue
           }
           log("DesktopHomeView: Triggering background file rescan")
-          await FileIndexerService.shared.backgroundRescan(
+          _ = await FileIndexerService.shared.backgroundRescan(
             fullDiskAccessGranted: await appState.refreshFullDiskAccess())
         }
       }
@@ -839,17 +839,13 @@ struct DesktopHomeView: View {
       onCancel: { initialFileIndexingBackfill.releaseReservation() },
       operation: {
         log("DesktopHomeView: Running delayed background file scan for existing user")
-        await FileIndexerService.shared.backgroundRescan(
+        let finished = await FileIndexerService.shared.backgroundRescan(
           fullDiskAccessGranted: await appState.refreshFullDiskAccess())
-        guard !Task.isCancelled,
-          sessionScope.matches(
+        initialFileIndexingBackfill.recordScan(
+          ranToItsEnd: finished && !Task.isCancelled,
+          sessionIsCurrent: sessionScope.matches(
             currentUserId: UserDefaults.standard.string(forKey: .authUserId),
-            isSignedIn: AuthState.shared.isSignedIn)
-        else {
-          initialFileIndexingBackfill.releaseReservation()
-          return
-        }
-        initialFileIndexingBackfill.markScanCompleted()
+            isSignedIn: AuthState.shared.isSignedIn))
         if initialFileIndexingBackfill.shouldMarkComplete {
           UserDefaults.standard.set(true, forKey: .hasCompletedFileIndexing)
           log(

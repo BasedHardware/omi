@@ -218,11 +218,13 @@ final class AuthSessionAttemptFenceTests: XCTestCase {
     let phaseBeforeSignOut = AuthState.shared.sessionPhase
 
     let signOutAttempt = auth.beginSessionAttempt()
+    var stayed = 0
     do {
       _ = try await auth.commitSignedOutSession(
         attempt: signOutAttempt,
         phase: .signedOut,
-        prepareLocalStorageTransition: { _, _ in throw PreparationFailure.injected })
+        prepareLocalStorageTransition: { _, _ in throw PreparationFailure.injected },
+        sessionStays: { stayed += 1 })
       XCTFail("Storage preparation failure must be surfaced")
     } catch PreparationFailure.injected {
       // Expected: the transition closure must not clear credentials or owner state.
@@ -233,6 +235,12 @@ final class AuthSessionAttemptFenceTests: XCTestCase {
     XCTAssertEqual(UserDefaults.standard.string(forKey: .authIdToken), "id-\(ownerA)")
     XCTAssertTrue(UserDefaults.standard.bool(forKey: .authIsSignedIn))
     XCTAssertEqual(AuthState.shared.sessionPhase, phaseBeforeSignOut)
+    XCTAssertEqual(stayed, 1, "the account that stays gets back what the sign-out put aside")
+
+    let signedOut = try await auth.commitSignedOutSession(
+      attempt: auth.beginSessionAttempt(), phase: .signedOut, sessionStays: { stayed += 1 })
+    XCTAssertTrue(signedOut)
+    XCTAssertEqual(stayed, 1)
   }
 
   func testReplacementCredentialsPublishAtomicallyWithTheirOwner() async throws {
