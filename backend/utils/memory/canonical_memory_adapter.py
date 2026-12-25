@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Collection, Dict, Iterator, List, Optional, Sequence, Tuple, TypedDict, cast, overload
 
-from google.api_core.exceptions import GoogleAPIError, RetryError
+from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -1284,7 +1284,7 @@ def search_canonical_memories(
             recent_ids = recent_exact_word_memory_ids(
                 uid, normalized_query, capped_limit, client, device_scope_request, scan_budget, as_of
             )
-        except (ListReadBudgetExhausted, GoogleAPIError) as exc:
+        except (ListReadBudgetExhausted, GoogleAPICallError, RetryError) as exc:
             if budget is None:
                 raise
             logger.warning('recent memory scan left out error_type=%s', type(exc).__name__)
