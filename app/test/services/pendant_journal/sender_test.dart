@@ -166,6 +166,93 @@ void main() {
     });
   }
 
+  test('409 partial: only the frames the server lacks are sent again, at the same attempt', () async {
+    final asked = <(Object?, Object?, int)>[];
+    final neighbours = <String>{};
+    await sending(
+        (gap, request) async {
+          final frames = gap['frames'] as List;
+          asked.add((gap['first_frame'], gap['attempt'], frames.length));
+          neighbours.add(jsonEncode([gap['before_receipt'], gap['after_receipt']]));
+          if (asked.length > 1) return stored(gap, request);
+          return (
+            409,
+            {
+              'detail': {
+                'status': 'partial',
+                'events': [
+                  journalReceipt([(100, 200)], generation: '21'),
+                  journalReceipt([(500, 600)], generation: '22', wrongShaAt: '550'),
+                ],
+              },
+            },
+          );
+        },
+        1000,
+        () async {
+          // Frame 550 was named with other bytes, so it counts as missing.
+          expect(asked, [(50, 0, 1000), (50, 0, 50), (200, 0, 300), (550, 0, 1), (600, 0, 450)]);
+          expect(neighbours, hasLength(1), reason: 'the server derives the time of every piece from the same receipt');
+          expect(await journal.evidence('owner-a', journalRoot, 0, 0, 1100), isNotNull,
+              reason: 'nothing left the phone');
+          expect(await journal.hasReplayWork('owner-a'), isFalse);
+        });
+  });
+
+  for (final (name, body, offers) in [
+    (
+      'partial that proves nothing',
+      {
+        'status': 'partial',
+        'events': [
+          {'type': 'audio_custody'}
+        ]
+      },
+      2
+    ),
+    ('frame_conflict', {'detail': 'frame_conflict'}, 1),
+    (
+      'frame_conflict as an object',
+      {
+        'detail': {'status': 'frame_conflict'}
+      },
+      1
+    ),
+    ('closed', {'status': 'closed'}, 1),
+    (
+      'closed under detail',
+      {
+        'detail': {'status': 'closed'}
+      },
+      1
+    ),
+  ]) {
+    test('409 $name keeps every frame unconfirmed and burns no attempt', () async {
+      final attempts = <Object?>[];
+      await sending(
+          (gap, _) {
+            attempts.add(gap['attempt']);
+            return (409, body);
+          },
+          1000,
+          () async {
+            expect(attempts, [0]);
+            host.clock += 61000;
+            await journal.drain();
+            expect(attempts, List.filled(offers, 0));
+            final kept = await journal.evidence('owner-a', journalRoot, 0, 50, 1000);
+            expect(kept, isNotNull);
+            // A receipt that proves them later still counts, so none was marked before.
+            final attempted = attempts.length;
+            journal.receipt(journalEvent([(50, 1050)]), 'owner-a');
+            host.clock += 3600000;
+            await journal.drain();
+            expect(attempts, hasLength(attempted));
+            expect(await journal.evidence('owner-a', journalRoot, 0, 50, 1000), kept);
+          });
+    });
+  }
+
   group('with the phone\'s recordings', () {
     late LocalWalSyncImpl phone;
     late Directory copies;

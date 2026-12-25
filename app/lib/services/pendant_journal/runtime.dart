@@ -379,15 +379,21 @@ class PendantJournal {
         final phone = host.phone();
         final generation = phone?.sessionGeneration;
         CaptureIntervals.active?.transfer(sender.owner, attempts: 1);
-        final (:receipt, :closed) = await transport.send(gap.toJson());
+        final (:outcome, :receipts) = await transport.send(gap.toJson());
         // The account left or paused: the same cut is sent again when it may be.
         if (!current()) return;
-        if (receipt != null) _confirm(store, sender.owner, receipt, phone, generation);
-        if (closed) {
+        for (final receipt in receipts) {
+          _confirm(store, sender.owner, receipt, phone, generation);
+        }
+        if (outcome == JournalOutcome.closed) {
           store.closed(gap);
           _undecided = true;
+        } else if (outcome == JournalOutcome.conflict) {
+          store.conflicted(gap);
         } else if (store.isPending(gap)) {
-          store.failed(gap, host.now());
+          final partial = outcome == JournalOutcome.partial;
+          if (partial && store.sendRest(gap)) continue;
+          store.failed(gap, host.now(), counted: !partial);
           return;
         }
       }

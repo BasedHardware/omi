@@ -188,6 +188,40 @@ void main() {
       expect(store.pendingFrames(_owner), 100);
     });
 
+    test('that the server holds in part keeps only the exact proven frames as stored', () {
+      record(0, 1200);
+      store.applyReceipt(_owner, journalEvent([(0, 100)]));
+      store.applyReceipt(_owner, journalEvent([(1100, 1200)]));
+      store.decide(_owner, later);
+      final gap = store.nextGap(_owner, later)!;
+      expect(store.sendRest(gap), isFalse, reason: 'nothing new is proven');
+      expect(store.pendingFrames(_owner), 1000);
+
+      store.applyReceipt(_owner, journalEvent([(300, 500)]));
+      expect(store.sendRest(gap), isTrue);
+      expect(store.pendingFrames(_owner), 800);
+      expect(store.evidence(_owner, journalRoot, 0, 0, 1200), isNotNull);
+      expect(store.pendingRanges(_owner), 2);
+      store.dispose();
+      store = PendantJournalStore.open(path.last);
+      expect((store.nextGap(_owner, later)!.first, store.nextGap(_owner, later)!.toJson()['attempt']), (100, 0));
+    });
+
+    test('that conflicts on the server is never offered again and never evicted or handed on', () {
+      record(0, 6500);
+      store.applyReceipt(_owner, journalEvent([(0, 100)]));
+      store.applyReceipt(_owner, journalEvent([(6400, 6500)]));
+      store.decide(_owner, later);
+      for (var gap = store.nextGap(_owner, later); gap != null; gap = store.nextGap(_owner, later)) {
+        store.conflicted(gap);
+      }
+      store.decide(_owner, later * 2);
+      expect(store.nextGap(_owner, later * 2), isNull);
+      expect(store.nextOffline(_owner), isNull);
+      expect(store.pendingFrames(_owner), 6300);
+      expect(store.hasWork(_owner), isFalse);
+    });
+
     void refuse(int frames) {
       record(0, frames + 200);
       store.applyReceipt(_owner, journalEvent([(0, 100)]));

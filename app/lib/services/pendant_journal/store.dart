@@ -378,19 +378,17 @@ class PendantJournalStore {
       },
     });
     for (var at = first; at < end; at += pieceFrames) {
-      _sql('''INSERT INTO gap_pieces(source,first_frame,end_frame,conversation_id,recording_session_id,neighbours)
-          VALUES(?,?,?,?,?,?)''').execute([
-        source,
-        at,
-        at + pieceFrames < end ? at + pieceFrames : end,
-        sides['conversation_id'],
-        sides['session'],
-        neighbours,
-      ]);
+      _addPiece(source, at, at + pieceFrames < end ? at + pieceFrames : end, sides['conversation_id'], sides['session'],
+          neighbours);
     }
     _setState(source, first, end, _cut);
     return true;
   }
+
+  void _addPiece(int source, int first, int end, String conversation, String session, String neighbours,
+          {int attempt = 0}) =>
+      _sql('''INSERT INTO gap_pieces(source,first_frame,end_frame,conversation_id,recording_session_id,neighbours,
+          attempt) VALUES(?,?,?,?,?,?,?)''').execute([source, first, end, conversation, session, neighbours, attempt]);
 
   void _decideRefused(int source) {
     var from = 0;
@@ -437,12 +435,33 @@ class PendantJournalStore {
   void closed(JournalGap gap) =>
       _transaction(() => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'closed', _refused));
 
+  /// The server holds other bytes at a position of this piece. Its frames stay here and are never offered again.
+  void conflicted(JournalGap gap) =>
+      _transaction(() => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'conflict', _held));
+
+  /// Replaces a piece the server holds in part by its frames without a receipt, at the same attempt and between
+  /// the same neighbours. False when no frame of it was confirmed, so asking again at once would change nothing.
+  bool sendRest(JournalGap gap) => _transaction(() {
+        final row = gap._row, source = row['source'] as int, end = row['end_frame'] as int;
+        final rest = _sql('''SELECT frame,timestamp_ms,packet FROM frames WHERE source=? AND frame>=? AND frame<?
+            AND stored=0 ORDER BY frame''').select([source, gap.first, end]);
+        if (rest.length == gap.packets.length) return false;
+        _endPiece(gap.id, source, gap.first, end, 'partial', _undecided);
+        for (final run in _runs(gap.source, source, rest.toList())) {
+          final last = run.first + run.packets.length;
+          _addPiece(source, run.first, last, row['conversation_id'], row['recording_session_id'], row['neighbours'],
+              attempt: row['attempt']);
+          _setState(source, run.first, last, _cut);
+        }
+        return true;
+      });
+
   /// An unknown outcome keeps the audio and the cut. The wait doubles from one minute to one hour.
-  void failed(JournalGap gap, int nowMs) {
+  void failed(JournalGap gap, int nowMs, {bool counted = true}) {
     final failures = gap._row['failures'] as int;
     final wait = failures >= 6 ? 3600000 : 60000 << failures;
-    _sql('UPDATE gap_pieces SET attempt=min(attempt+1,$maxAttempt),failures=failures+1,retry_at=? WHERE id=?')
-        .execute([nowMs + wait, gap.id]);
+    _sql('UPDATE gap_pieces SET attempt=min(attempt+?,$maxAttempt),failures=failures+1,retry_at=? WHERE id=?')
+        .execute([counted ? 1 : 0, nowMs + wait, gap.id]);
   }
 
   /// Up to one minute of a stretch that must become an offline recording.
