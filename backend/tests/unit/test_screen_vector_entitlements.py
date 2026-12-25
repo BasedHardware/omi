@@ -165,6 +165,21 @@ async def test_document_embedding_needs_the_capability_without_any_client_header
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'body', [{'content': {}}, {'requests': [{'content': {}}]}, {'content': {}, 'taskType': 'SEMANTIC_SIMILARITY'}]
+)
+async def test_an_embedding_that_is_not_a_typed_query_needs_the_capability(state, body):
+    """Released Macs send task titles and the paid task search phrase without a type."""
+    action = 'batchEmbedContents' if 'requests' in body else 'embedContent'
+    state.billed = billed(LEGACY)
+    await screen_vector_gate.refuse_unentitled_document_embedding('synthetic', action, json.dumps(body).encode())
+    state.stored = None
+    with pytest.raises(HTTPException) as error:
+        await screen_vector_gate.refuse_unentitled_document_embedding('free', action, json.dumps(body).encode())
+    assert error.value.status_code == 402
+
+
+@pytest.mark.asyncio
 async def test_document_embedding_with_an_unreadable_plan_is_not_sent(state):
     state.db.side_effect = RuntimeError('unavailable')
     with pytest.raises(HTTPException) as error:
