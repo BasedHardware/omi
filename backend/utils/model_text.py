@@ -378,6 +378,16 @@ def lookup_failed(subject: str) -> str:
     )
 
 
+def sign_in_failed(expired_text: str, *, must_reconnect: bool) -> str:
+    """A connected account's token could not be renewed. Reconnecting only helps when the grant itself is lost."""
+    if must_reconnect:
+        return expired_text
+    return (
+        'Error: the sign-in could not be confirmed right now (temporary failure), so nothing was read or changed. '
+        'The account is still connected: do not ask the user to reconnect, offer to try again in a moment.'
+    )
+
+
 def none_found(subject: str, scope: str) -> str:
     """An empty result that names exactly what was searched, so absence is not over-generalized."""
     return f'No {subject} found {scope}. Only that scope was searched.'

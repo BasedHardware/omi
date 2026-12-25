@@ -8,7 +8,7 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from utils.model_text import DisplayClock, format_date, format_span, truncation_note, untrusted_block
+from utils.model_text import DisplayClock, format_date, format_instant, format_span, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,23 @@ def all_day_date(value: Any, clock: DisplayClock) -> Optional[Tuple[date, str]]:
         return None
     local_midnight = datetime.combine(day, time.min).replace(tzinfo=clock.tz)
     return day, format_date(local_midnight, clock)
+
+
+def searched_window(time_min: Optional[datetime], time_max: Optional[datetime], clock: DisplayClock) -> str:
+    """The range an event search really covered; with no dates that is only the coming week."""
+    if time_min and time_max:
+        return f" between {format_instant(time_min, clock)} and {format_instant(time_max, clock)}"
+    if time_max:
+        return f" between now and {format_instant(time_max, clock)}"
+    return " in the next 7 days, the only range searched. If it may be earlier or later, search again with its dates"
+
+
+def render_event_choices(events: List[Dict[str, Any]], clock: DisplayClock) -> str:
+    """Events the person has to choose between, each with the id a follow-up call needs."""
+    return "".join(
+        render_calendar_event(event, i, clock).rstrip() + f"\n   event_id: {event.get('id')}\n"
+        for i, event in enumerate(events, 1)
+    )
 
 
 def render_calendar_event(event: Dict[str, Any], index: int, clock: DisplayClock) -> str:
