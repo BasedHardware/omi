@@ -113,7 +113,7 @@ def _run_dev_probe_step(tmp_path: Path, *, stages: list[str], generations: list[
         'STATE': str(tmp_path),
         'RUNNER_TEMP': str(tmp_path),
         'GITHUB_RUN_ID': '1',
-        'FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT': 'signer@example.invalid',
+        'FIREBASE_PROBE_PASSWORD_SECRET': 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
     }
     result = subprocess.run(['bash', '-c', script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
     attempts = int((tmp_path / 'stages.count').read_text()) if (tmp_path / 'stages.count').exists() else 0
@@ -301,7 +301,7 @@ def test_prod_evidence_failure_halts_before_any_registry_or_helm_mutation() -> N
 
 
 def test_dev_qualification_runs_real_deployed_semantic_probe_before_recording_pass() -> None:
-    signer_preflight = AUTO.index("Validate Firebase probe signer configuration before publishing")
+    cred_preflight = AUTO.index("Validate Firebase probe credentials before publishing")
     probe = AUTO.index("Probe deployed development Pusher finalization semantics")
     build = AUTO.index("- name: Build and Push Docker image")
     diagnostics = AUTO.index("Upload development Pusher probe diagnostics")
@@ -310,19 +310,16 @@ def test_dev_qualification_runs_real_deployed_semantic_probe_before_recording_pa
     probe_block = AUTO[probe:qualification]
     qualification_block = AUTO[qualification:upload]
 
-    assert signer_preflight < build < probe < diagnostics < qualification < upload
-    assert (
-        "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}"
-        in AUTO[signer_preflight:build]
-    )
-    assert "@based-hardware.iam.gserviceaccount.com" in AUTO[signer_preflight:build]
+    assert cred_preflight < build < probe < diagnostics < qualification < upload
+    assert "FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS" in AUTO[cred_preflight:build]
     assert "firebase_release_probe_token.py" in probe_block
     assert "pusher_semantic_probe.py" in probe_block
     assert "--api-url http://127.0.0.1:18080" in probe_block
     assert "--allow-local-http" in probe_block
-    assert "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}" in probe_block
-    assert '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"' in probe_block
+    assert "FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS" in probe_block
+    assert '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in probe_block
     assert "--firebase-project based-hardware" in probe_block
+    assert "--signer-service-account" not in probe_block
     assert "secrets.GCP_CREDENTIALS" not in probe_block
     assert "secrets.GCP_SERVICE_ACCOUNT" not in probe_block
     assert "--signer-credentials-file" not in probe_block
@@ -334,48 +331,37 @@ def test_dev_qualification_runs_real_deployed_semantic_probe_before_recording_pa
     assert "NOT_RUN" not in qualification_block
 
 
-def test_dev_probe_impersonates_a_named_firebase_project_signer() -> None:
-    """7883c816db signed this probe as the lane's based-hardware-dev deploy
-    identity while minting for --firebase-project based-hardware; the token
-    minter failed closed (signer/project_mismatch) on every run and froze the
-    qualification lane -- and with it every production Pusher promotion -- from
-    2026-08-31. The signer must be named from
-    vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT and impersonated via IAM signJwt:
-    a materialized key is forbidden in this backend image builder, and signing
-    as the deploy identity is unsatisfiable by construction.
-    """
+def test_dev_probe_uses_fixed_synthetic_user_password_without_prod_signjwt() -> None:
+    """Development Pusher probes authenticate as the one fixed synthetic
+    omi-release-probe user via dev Secret Manager password credentials instead
+    of IAM signJwt on a production service account."""
     probe = AUTO.index("Probe deployed development Pusher finalization semantics")
     qualification = AUTO.index("Record development Pusher qualification evidence")
     block = AUTO[probe:qualification]
 
-    assert "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}" in block
-    assert '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"' in block
-    assert 'if [[ -z "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" ]]' in block
+    assert "FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS" in block
+    assert '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in block
+    assert 'if [[ -z "$FIREBASE_PROBE_PASSWORD_SECRET" ]]' in block
+    assert "--signer-service-account" not in AUTO
+    assert "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" not in AUTO
     assert "secrets.GCP_CREDENTIALS" not in block
     assert "--signer-credentials-file" not in block
     assert "GCP_SERVICE_ACCOUNT" not in AUTO
 
 
-def test_dev_fails_fast_when_the_deploy_identity_cannot_sign_as_the_named_signer() -> None:
-    """Since the named-signer cutover, every run discovered a signJwt denial
-    only after a full image build and Helm rollout, then failed at the
-    semantic probe -- whether the cause was a rotated credential or a missing
-    grant. The pre-publish signer validation must test the signing permission
-    itself, fail fast, and name the resolved caller alongside both causes."""
-    preflight = AUTO.index("Validate Firebase probe signer configuration before publishing")
+def test_dev_fails_fast_when_the_deploy_identity_cannot_sign_in_as_the_probe_user() -> None:
+    """The pre-publish probe validation must exercise the real password-auth
+    token acquisition primitive before building or rolling out, fail fast, and
+    name the resolved caller alongside a rotated-credential cause."""
+    preflight = AUTO.index("Validate Firebase probe credentials before publishing")
     build = AUTO.index("- name: Build and Push Docker image")
     block = AUTO[preflight:build]
-    # gcloud has no service-account test-iam-permissions, so the gate proves
-    # the grant by signing a throwaway JWT via the real sign-jwt primitive.
-    assert "iam service-accounts sign-jwt" in block
-    assert "test-iam-permissions" not in block
-    assert "roles/iam.serviceAccountTokenCreator" in block
-    assert "add-iam-policy-binding" in block
-    # The 2026-09-13 -> 09-20 outage was a GCP_CREDENTIALS key rotated to
-    # another service account, not a missing grant: the remediation must name
-    # the resolved caller and check the identity before prescribing the grant.
+    assert "firebase_release_probe_token.py" in block
+    assert '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in block
+    assert "iam service-accounts sign-jwt" not in block
+    assert "roles/iam.serviceAccountTokenCreator" not in block
     assert "Check the active identity first" in block
-    assert "GCP_CREDENTIALS key rotated to another" in block
+    assert "credential rotated to another" in block
 
 
 def test_dev_auto_deploy_skips_retired_dev_grafana_and_still_runs_semantic_probe() -> None:

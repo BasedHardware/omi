@@ -56,6 +56,14 @@ inputs:
     description: 'backend-sync memory input for dev; production uses backend/deploy/ops/prod.yaml'
     required: false
     default: '8Gi'
+  firebase_probe_password_secret:
+    description: >-
+      Optional Secret Manager secret name in project_id holding JSON
+      {"email","password"} for the fixed synthetic omi-release-probe user.
+      Used by development lanes so they never hold IAM signJwt on the
+      production Firebase project.
+    required: false
+    default: ''
   firebase_probe_signer_service_account:
     description: >-
       Optional service account for signing release-probe custom tokens when the
@@ -1673,13 +1681,13 @@ runs:
         candidate_api_url: ${{ steps.transcription-candidate.outputs.url }}
         project_id: ${{ inputs.project_id }}
         firebase_auth_project_id: based-hardware
-        # The development backend authenticates against production Firebase, so
-        # a development deploy identity cannot sign this gate's custom token as
-        # itself. It signs through IAM signJwt as the named no-role signer, on
-        # which the deploy identity holds roles/iam.serviceAccountTokenCreator.
-        # The deprecated key input is only consulted if a caller still passes it.
-        firebase_signer_service_account: ${{ inputs.firebase_probe_signer_credentials == '' && inputs.firebase_probe_signer_service_account || '' }}
-        firebase_signer_credentials: ${{ inputs.firebase_probe_signer_credentials }}
+        # The development backend authenticates against production Firebase.
+        # Sign in directly as the one fixed synthetic omi-release-probe user via
+        # Secret Manager password credentials so the development deploy identity
+        # holds no IAM signJwt right on the production Firebase project.
+        firebase_probe_password_secret: ${{ inputs.firebase_probe_password_secret }}
+        firebase_signer_service_account: ${{ inputs.firebase_probe_password_secret == '' && inputs.firebase_probe_signer_credentials == '' && inputs.firebase_probe_signer_service_account || '' }}
+        firebase_signer_credentials: ${{ inputs.firebase_probe_password_secret == '' && inputs.firebase_probe_signer_credentials || '' }}
 
     - name: Accept no-traffic Cloud Run candidate
       id: verify-cloud-run-candidate
