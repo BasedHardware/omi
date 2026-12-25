@@ -315,7 +315,7 @@ class UserProvider with ChangeNotifier {
     final owner = SharedPreferencesUtil().uid;
     if (owner.isEmpty) return;
     bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
-    // Only an unknown cloud setting is retried here: the journal itself repeats what the server did not take.
+    // For an unknown cloud setting or an unreadable journal. What the server did not take, the journal repeats.
     void retry() {
       if (!current()) return;
       _cancelJournalRetry();
@@ -343,6 +343,7 @@ class UserProvider with ChangeNotifier {
       }
     } catch (error) {
       Logger.debug('Pendant journal recovery pending: ${error.runtimeType}');
+      retry();
     }
   }
 
