@@ -10823,6 +10823,7 @@
     "captureSourceCall": "تماس",
     "captureSourcePhoneMic": "میکروفون تلفن",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi هنوز متوقف است",
     "resume": "ادامه",
     "finish": "پایان",
     "pendantPausedResumesWhenYouFinish": "آویز متوقف است · پس از پایان ادامه می‌یابد",

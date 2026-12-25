@@ -11103,6 +11103,9 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi ఇంకా పాజ్‌లో ఉంది';
+
+  @override
   String get resume => 'కొనసాగించు';
 
   @override

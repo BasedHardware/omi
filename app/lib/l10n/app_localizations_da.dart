@@ -11040,6 +11040,9 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi er stadig på pause';
+
+  @override
   String get resume => 'Genoptag';
 
   @override

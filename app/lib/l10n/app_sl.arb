@@ -10823,6 +10823,7 @@
     "captureSourceCall": "Klic",
     "captureSourcePhoneMic": "Mikrofon telefona",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi je še vedno začasno ustavljen",
     "resume": "Nadaljuj",
     "finish": "Končaj",
     "pendantPausedResumesWhenYouFinish": "Obesek je ustavljen · nadaljuje, ko končate",

@@ -3528,6 +3528,7 @@
     "captureSourceCall": "Opkald",
     "captureSourcePhoneMic": "Telefonmikrofon",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi er stadig på pause",
     "resume": "Genoptag",
     "finish": "Afslut",
     "pendantPausedResumesWhenYouFinish": "Vedhæng på pause · fortsætter, når du afslutter",

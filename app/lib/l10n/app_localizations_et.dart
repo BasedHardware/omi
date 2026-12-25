@@ -11048,6 +11048,9 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi on endiselt peatatud';
+
+  @override
   String get resume => 'Jätka';
 
   @override

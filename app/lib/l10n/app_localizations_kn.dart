@@ -11087,6 +11087,9 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi ಇನ್ನೂ ವಿರಾಮದಲ್ಲಿದೆ';
+
+  @override
   String get resume => 'ಮುಂದುವರಿಸಿ';
 
   @override

@@ -141,7 +141,7 @@ class SyncHealthWatchdog {
     }
 
     bool alertSent = false;
-    if (triggerNotification && SharedPreferencesUtil().syncAlertsEnabled && !_isQuietHours(currentTime)) {
+    if (triggerNotification && SharedPreferencesUtil().syncAlertsEnabled && !isQuietHours(currentTime)) {
       final lastAlertMillis = SharedPreferencesUtil().lastSyncAlertTimestamp;
       final sinceAlert = lastAlertMillis == 0
           ? const Duration(days: 999)
@@ -193,7 +193,8 @@ class SyncHealthWatchdog {
     return evaluation;
   }
 
-  bool _isQuietHours(DateTime at) => at.hour >= quietHoursStart || at.hour < quietHoursEnd;
+  /// Shared by every local reminder this app decides to post itself.
+  static bool isQuietHours(DateTime at) => at.hour >= quietHoursStart || at.hour < quietHoursEnd;
 
   DateTime _now() => _nowOverride?.call() ?? DateTime.now();
 

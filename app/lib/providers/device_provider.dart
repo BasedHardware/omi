@@ -371,6 +371,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// Mirrors every watchdog evaluation into the wedge monitor's Needs
   /// attention row and rebuilds listeners when the stall state flips.
   void _onSyncHealthEvaluation(SyncHealthEvaluation evaluation) {
+    captureProvider?.checkPausedReminder();
     _wedgeMonitor.observeSyncSilence(
       stalled: evaluation.isStalled,
       since: DateTime.fromMillisecondsSinceEpoch(SharedPreferencesUtil().lastSyncTimestamp),

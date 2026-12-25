@@ -3521,6 +3521,7 @@
     "captureSourceCall": "Appel",
     "captureSourcePhoneMic": "Micro du téléphone",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi est toujours en pause",
     "resume": "Reprendre",
     "finish": "Terminer",
     "pendantPausedResumesWhenYouFinish": "Pendentif en pause · reprend quand vous terminez",

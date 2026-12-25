@@ -13215,6 +13215,10 @@
             }
         }
     },
+    "omiStillPaused": "Omi is still paused",
+    "@omiStillPaused": {
+        "description": "Title of the one phone notification sent when a connected pendant has been paused for 12 hours."
+    },
     "resume": "Resume",
     "@resume": {
         "description": "Button that resumes a paused recording."

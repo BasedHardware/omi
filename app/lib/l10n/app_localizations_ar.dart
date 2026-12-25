@@ -10986,6 +10986,9 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'لا يزال Omi متوقفاً مؤقتاً';
+
+  @override
   String get resume => 'استئناف';
 
   @override

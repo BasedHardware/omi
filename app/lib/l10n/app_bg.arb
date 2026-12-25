@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Обаждане",
     "captureSourcePhoneMic": "Микрофон на телефона",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi все още е на пауза",
     "resume": "Продължи",
     "finish": "Приключи",
     "pendantPausedResumesWhenYouFinish": "Висулката е на пауза · продължава, когато приключите",

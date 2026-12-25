@@ -11136,6 +11136,9 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi இன்னும் இடைநிறுத்தப்பட்டுள்ளது';
+
+  @override
   String get resume => 'மீண்டும் தொடரவும்';
 
   @override

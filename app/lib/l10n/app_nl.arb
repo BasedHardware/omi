@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Gesprek",
     "captureSourcePhoneMic": "Telefoonmicrofoon",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi staat nog op pauze",
     "resume": "Hervatten",
     "finish": "Afronden",
     "pendantPausedResumesWhenYouFinish": "Hanger gepauzeerd · gaat verder als je klaar bent",

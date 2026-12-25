@@ -3486,6 +3486,7 @@
     "captureSourceCall": "通話",
     "captureSourcePhoneMic": "電話のマイク",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omiは一時停止したままです",
     "resume": "再開",
     "finish": "終了",
     "pendantPausedResumesWhenYouFinish": "ペンダント一時停止中 · 終了すると再開します",

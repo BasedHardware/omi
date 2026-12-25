@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Zvans",
     "captureSourcePhoneMic": "Tālruņa mikrofons",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi joprojām ir pauzēts",
     "resume": "Atsākt",
     "finish": "Pabeigt",
     "pendantPausedResumesWhenYouFinish": "Kulons apturēts · atsāksies, kad pabeigsiet",

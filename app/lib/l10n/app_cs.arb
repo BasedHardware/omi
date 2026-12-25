@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Hovor",
     "captureSourcePhoneMic": "Mikrofon telefonu",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi je stále pozastaven",
     "resume": "Pokračovat",
     "finish": "Dokončit",
     "pendantPausedResumesWhenYouFinish": "Přívěsek pozastaven · po dokončení pokračuje",

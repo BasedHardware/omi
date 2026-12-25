@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Anrop",
     "captureSourcePhoneMic": "Telefonmikrofon",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi er fortsatt satt på pause",
     "resume": "Fortsett",
     "finish": "Avslutt",
     "pendantPausedResumesWhenYouFinish": "Anheng på pause · fortsetter når du er ferdig",

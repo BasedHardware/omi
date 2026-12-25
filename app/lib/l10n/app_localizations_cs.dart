@@ -11056,6 +11056,9 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi je stále pozastaven';
+
+  @override
   String get resume => 'Pokračovat';
 
   @override

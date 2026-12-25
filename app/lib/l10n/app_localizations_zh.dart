@@ -10865,6 +10865,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi 仍处于暂停状态';
+
+  @override
   String get resume => '继续';
 
   @override

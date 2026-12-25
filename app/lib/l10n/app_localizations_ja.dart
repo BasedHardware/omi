@@ -10884,6 +10884,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omiは一時停止したままです';
+
+  @override
   String get resume => '再開';
 
   @override

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test that starts only from a server rule, which does not exist yet: without it every account sees today's app. When started, half of the owners whose connected Omi has been paused for 12 hours get one notification and a Resume button on Home."
+}

@@ -11069,6 +11069,9 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'O Omi continua em pausa';
+
+  @override
   String get resume => 'Retomar';
 
   @override

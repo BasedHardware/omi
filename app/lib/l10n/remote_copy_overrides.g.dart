@@ -2430,6 +2430,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'omiHas',
     'omiProPlanName',
     'omiSays',
+    'omiStillPaused',
     'omiSttProvider',
     'omiSyncsAudioFiles',
     'omiTraining',
@@ -15317,6 +15318,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get omiSays => RemoteCopy.active?.text('omiSays', localeName) ?? super.omiSays;
+
+  @override
+  String get omiStillPaused => RemoteCopy.active?.text('omiStillPaused', localeName) ?? super.omiStillPaused;
 
   @override
   String get omiSttProvider => RemoteCopy.active?.text('omiSttProvider', localeName) ?? super.omiSttProvider;

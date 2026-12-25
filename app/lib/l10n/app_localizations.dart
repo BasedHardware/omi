@@ -20175,6 +20175,12 @@ abstract class AppLocalizations {
   /// **'{status} · {source}'**
   String captureStatusWithSource(String status, String source);
 
+  /// Title of the one phone notification sent when a connected pendant has been paused for 12 hours.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still paused'**
+  String get omiStillPaused;
+
   /// Button that resumes a paused recording.
   ///
   /// In en, this message translates to:

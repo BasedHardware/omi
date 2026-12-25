@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Cuộc gọi",
     "captureSourcePhoneMic": "Micro điện thoại",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi vẫn đang tạm dừng",
     "resume": "Tiếp tục",
     "finish": "Kết thúc",
     "pendantPausedResumesWhenYouFinish": "Mặt dây chuyền tạm dừng · tiếp tục khi bạn xong",

@@ -11063,6 +11063,9 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi är fortfarande pausad';
+
+  @override
   String get resume => 'Återuppta';
 
   @override

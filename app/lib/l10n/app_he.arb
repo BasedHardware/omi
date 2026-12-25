@@ -10823,6 +10823,7 @@
     "captureSourceCall": "שיחה",
     "captureSourcePhoneMic": "מיקרופון הטלפון",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi עדיין מושהה",
     "resume": "המשך",
     "finish": "סיום",
     "pendantPausedResumesWhenYouFinish": "התליון מושהה · ימשיך כשתסיימו",

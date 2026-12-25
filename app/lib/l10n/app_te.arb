@@ -10823,6 +10823,7 @@
     "captureSourceCall": "కాల్",
     "captureSourcePhoneMic": "ఫోన్ మైక్",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi ఇంకా పాజ్‌లో ఉంది",
     "resume": "కొనసాగించు",
     "finish": "ముగించు",
     "pendantPausedResumesWhenYouFinish": "పెండెంట్ పాజ్‌లో ఉంది · మీరు ముగించాక కొనసాగుతుంది",

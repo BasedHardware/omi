@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Samtal",
     "captureSourcePhoneMic": "Telefonmikrofon",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi är fortfarande pausad",
     "resume": "Återuppta",
     "finish": "Avsluta",
     "pendantPausedResumesWhenYouFinish": "Hänge pausat · fortsätter när du är klar",

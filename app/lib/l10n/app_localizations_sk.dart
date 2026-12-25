@@ -11047,6 +11047,9 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi je stále pozastavený';
+
+  @override
   String get resume => 'Pokračovať';
 
   @override

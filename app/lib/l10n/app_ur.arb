@@ -10823,6 +10823,7 @@
     "captureSourceCall": "کال",
     "captureSourcePhoneMic": "فون مائیک",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi ابھی تک رکا ہوا ہے",
     "resume": "دوبارہ شروع کریں",
     "finish": "ختم کریں",
     "pendantPausedResumesWhenYouFinish": "پینڈنٹ موقوف · آپ کے ختم کرنے پر دوبارہ شروع ہوگا",

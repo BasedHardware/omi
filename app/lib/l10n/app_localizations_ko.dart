@@ -10887,6 +10887,9 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi가 아직 일시정지 상태예요';
+
+  @override
   String get resume => '재개';
 
   @override

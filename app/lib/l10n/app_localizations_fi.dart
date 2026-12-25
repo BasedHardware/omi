@@ -11056,6 +11056,9 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi on edelleen keskeytetty';
+
+  @override
   String get resume => 'Jatka';
 
   @override

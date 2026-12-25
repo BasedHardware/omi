@@ -11054,6 +11054,9 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi এখনও বিরতিতে আছে';
+
+  @override
   String get resume => 'আবার শুরু করুন';
 
   @override

@@ -3486,6 +3486,7 @@
     "captureSourceCall": "Κλήση",
     "captureSourcePhoneMic": "Μικρόφωνο τηλεφώνου",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Το Omi είναι ακόμα σε παύση",
     "resume": "Συνέχεια",
     "finish": "Ολοκλήρωση",
     "pendantPausedResumesWhenYouFinish": "Μενταγιόν σε παύση · συνεχίζει όταν τελειώσετε",

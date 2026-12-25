@@ -3521,6 +3521,7 @@
     "captureSourceCall": "Panggilan",
     "captureSourcePhoneMic": "Mikrofon ponsel",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi masih dijeda",
     "resume": "Lanjutkan",
     "finish": "Selesai",
     "pendantPausedResumesWhenYouFinish": "Liontin dijeda · lanjut saat Anda selesai",
