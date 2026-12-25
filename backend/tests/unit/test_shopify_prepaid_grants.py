@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+import stripe
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -32,6 +33,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (  # noqa: E402
     StrictFirestoreDocument,
     StrictFirestoreSnapshot,
 )
+from utils import checkout_guard, stripe_uid_heal  # noqa: E402
 from utils import shopify_prepaid_grants as grants  # noqa: E402
 
 SECRET = 'shpss_test_secret'
@@ -114,6 +116,10 @@ def env(monkeypatch):
     monkeypatch.setattr(grants_db, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(grants_db, 'writing', lambda family, uid: nullcontext())
     monkeypatch.setattr(grants_db, 'claim_auto_check_slot', lambda uid: True)
+    monkeypatch.setattr(stripe.Subscription, 'search', lambda **query: SimpleNamespace(data=[]))
+    # Inside a read budget stripe_read builds its own client: keep every card check on the fakes.
+    for module in (checkout_guard, stripe_uid_heal):
+        monkeypatch.setattr(module, 'stripe_read', lambda call, _service, _name, *args, **kwargs: call(*args, **kwargs))
     monkeypatch.setattr(grants, 'set_credits_invalidation_signal', credits.append)
     for module in (grants.conversations_db, grants.memories_db, grants.action_items_db):
         for name in ('unlock_all_conversations', 'unlock_all_memories', 'unlock_all_action_items'):

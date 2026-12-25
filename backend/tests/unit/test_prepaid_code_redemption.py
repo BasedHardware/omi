@@ -18,6 +18,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 from config import prepaid_code_redeem as switch  # noqa: E402
 from models.users import PlanType, Subscription, SubscriptionStatus  # noqa: E402
+from utils import checkout_guard, stripe_uid_heal  # noqa: E402
 from utils import prepaid_code_redemption as redemption  # noqa: E402
 from utils.prepaid_code_redemption import PrepaidCodeError, redeem_prepaid_code  # noqa: E402
 
@@ -64,6 +65,8 @@ class FakeStripe:
         self.idempotent = {}
         self.fail_create = None
         self.existing = []  # the customer's earlier subscriptions
+        self.sessions = {}  # checkout sessions by id
+        self.search_lags = False  # Stripe search can miss the last minute
         outer = self
 
         class _Obj(dict):
@@ -98,8 +101,18 @@ class FakeStripe:
             @staticmethod
             def list(customer, status, limit):
                 assert status == 'all'
-                subs = [_Obj(s) for s in outer.existing + list(outer.created)]
+                subs = [_Obj(s) for s in outer.existing + list(outer.created) if s.get('customer') in (None, customer)]
                 return SimpleNamespace(auto_paging_iter=lambda: iter(subs))
+
+            @staticmethod
+            def search(query, limit):
+                uid = query.split("'")[3]
+                subs = [] if outer.search_lags else outer.existing + list(outer.created)
+                return SimpleNamespace(data=[_Obj(s) for s in subs if (s.get('metadata') or {}).get('uid') == uid])
+
+            @staticmethod
+            def retrieve(sid):
+                return _Obj(next(s for s in outer.existing + list(outer.created) if s['id'] == sid))
 
             @staticmethod
             def create(idempotency_key, **params):
@@ -117,7 +130,25 @@ class FakeStripe:
                 outer.idempotent[idempotency_key] = sub
                 return sub
 
+        class Session:
+            @staticmethod
+            def retrieve(session_id, expand):
+                return _Obj(outer.sessions[session_id])
+
+            @staticmethod
+            def list(customer, created, limit, expand):
+                return SimpleNamespace(data=[_Obj(s) for s in outer.sessions.values() if s['customer'] == customer])
+
+            @staticmethod
+            def expire(session_id):
+                session = outer.sessions[session_id]
+                if session['status'] != 'open':
+                    raise real_stripe.InvalidRequestError('Only open sessions can be expired', 'session')
+                session['status'] = 'expired'
+                return _Obj(session)
+
         self.PromotionCode, self.Price, self.Customer, self.Subscription = PromotionCode, Price, Customer, Subscription
+        self.checkout = SimpleNamespace(Session=Session)
 
 
 class FakeLedger:
@@ -147,14 +178,25 @@ def world(monkeypatch):
         ledger=FakeLedger(),
         row=None,
         customer_id=None,
+        intent=None,  # the checkout reference on the user document
     )
-    monkeypatch.setattr(redemption, 'stripe', state.stripe)
+    for module in (redemption, checkout_guard, stripe_uid_heal):
+        monkeypatch.setattr(module, 'stripe', state.stripe)
     for name in ('claim', 'get', 'release', 'set_subscription'):
         monkeypatch.setattr(redemption.redemptions_db, name, getattr(state.ledger, name))
     monkeypatch.setattr(redemption.users_db, 'get_existing_user_subscription', lambda uid: state.row)
     monkeypatch.setattr(redemption.users_db, 'get_stripe_customer_id', lambda uid: state.customer_id)
     monkeypatch.setattr(
-        redemption.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state.row, {})
+        redemption.users_db,
+        'get_existing_user_subscription_and_fields',
+        lambda uid, fields: (
+            state.row,
+            {
+                name: value
+                for name, value in (('stripe_checkout_intent', state.intent), ('stripe_customer_id', state.customer_id))
+                if name in fields
+            },
+        ),
     )
 
     def set_customer(uid, customer_id):

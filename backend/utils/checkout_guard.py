@@ -4,14 +4,17 @@ import hashlib
 import json
 import logging
 import time
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Iterable, Mapping, TypeVar
 from uuid import uuid4
 
 import stripe
 
 from database import checkout_intents
+from utils import stripe_uid_heal
 from utils.observability.fallback import record_fallback
 from utils.observability import checkout as metrics
+from utils import subscription_mutation
+from utils.billing_reads import stripe_read
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
@@ -68,17 +71,6 @@ def _check_legacy(uid: str) -> None:
                 raise AlreadySubscribed
 
 
-def _owned(session: Any, uid: str, customer: str | None) -> bool:
-    meta = session.get('metadata') or {}
-    return (
-        session.get('mode') == 'subscription'
-        and session.get('client_reference_id') == uid
-        and meta.get('uid') == uid
-        and not meta.get('app_id')
-        and (not customer or session.get('customer') == customer)
-    )
-
-
 def _check_completed(session: Any) -> None:
     if session.get('status') != 'complete' and session.get('payment_status') != 'paid':
         return
@@ -92,53 +84,112 @@ def _check_completed(session: Any) -> None:
     raise AlreadySubscribed
 
 
-def _expire(session_id: str, uid: str, customer: str | None, lane: str) -> None:
+def _expire(session_id: str, uid: str, customer: str | None, lane: str) -> bool:
+    """True once the unpaid session is closed. Raises AlreadySubscribed when payment came first."""
     try:
         expired = stripe.checkout.Session.expire(session_id)
         _check_completed(expired)
         if expired.get('status') == 'expired':
-            return
+            return True
     except stripe.StripeError as error:
         logger.warning('Checkout expiry requires verification: %s', type(error).__name__)
     # Payment may have won the race, or Stripe may have applied the expiry and lost its response.
     try:
         current = stripe.checkout.Session.retrieve(session_id, expand=['subscription'])
-        if not _owned(current, uid, customer):
+        if not stripe_uid_heal.owned(current, uid, customer):
             raise checkout_intents.AccountChanged
         _check_completed(current)
         if current.get('status') == 'expired':
-            return
+            return True
     except stripe.StripeError as error:
         _degraded(error)
     metrics.UNCERTAIN.labels(lane).inc()
+    return False
+
+
+def _sessions(
+    started: str | None, customers: Iterable[str], failed: Callable[[stripe.StripeError], None]
+) -> dict[str, stripe.checkout.Session]:
+    """The checkout this account started last, and each one of the last day on these customers."""
+    sessions: dict[str, stripe.checkout.Session] = {}
+    if started:
+        try:
+            prior = stripe_read(
+                stripe.checkout.Session.retrieve, 'checkout.sessions', 'retrieve', started, expand=['subscription']
+            )
+            sessions[prior.id] = prior
+        except stripe.StripeError as error:
+            failed(error)
+    for customer in customers:
+        try:
+            recent = stripe_read(
+                stripe.checkout.Session.list,
+                'checkout.sessions',
+                'list',
+                customer=customer,
+                created={'gte': int(time.time()) - 86400},
+                limit=100,
+                expand=['data.subscription'],
+            )
+            for item in recent.data:
+                if item.id not in sessions or item.get('status') != 'open':
+                    sessions[item.id] = item
+        except stripe.StripeError as error:
+            failed(error)
+    return sessions
+
+
+def _required(error: stripe.StripeError) -> None:
+    if error.code != 'resource_missing':
+        raise error
+
+
+def already_bought(uid: str, user: Mapping[str, Any], counts: Callable[[Any], bool], *, close: bool) -> bool:
+    """Has this person paid by card for a plan the account may not show yet? Asked before a prepaid code or month.
+
+    ``user`` holds the account's checkout reference and Stripe customer. ``counts`` says which subscription stands
+    in the way. The checkout itself answers first: search can miss a payment made seconds ago. An unpaid checkout is
+    closed, so it cannot be paid next to the prepaid plan; with ``close`` off it is left alone and asks for a retry.
+    Raises a StripeError or Unavailable when the answer is not certain.
+    """
+    pending = user.get(checkout_intents.CHECKOUT_INTENT_FIELD) or {}
+    customers = {c for c in (pending.get('customer'), user.get('stripe_customer_id')) if c}
+    unpaid = []
+    for session in _sessions(pending.get('session'), sorted(customers), _required).values():
+        if not stripe_uid_heal.owned(session, uid, None):
+            continue
+        if session.get('status') == 'complete' or session.get('payment_status') == 'paid':
+            bought = session.get('subscription')
+            if not isinstance(bought, Mapping) or counts(bought):
+                return True
+        elif session.get('status') == 'open':
+            unpaid.append(session.id)
+    if any(counts(found) for found in stripe_uid_heal.verified_candidates(uid)):
+        return True
+    if unpaid and not close:
+        raise subscription_mutation.Unavailable('An open checkout can still be paid')
+    for session_id in unpaid:
+        try:
+            closed = _expire(session_id, uid, None, 'prepaid')
+        except AlreadySubscribed:
+            return True
+        except checkout_intents.AccountChanged:
+            closed = False
+        if not closed:
+            raise subscription_mutation.Unavailable('An open checkout could not be closed')
+    return False
 
 
 def _replace(
     uid: str, pending: dict[str, Any], lane: str, attempt: str | None, offer: str, billing_customer: str | None
 ) -> stripe.checkout.Session | None:
     customer = pending.get('customer')
-    sessions: dict[str, stripe.checkout.Session] = {}
-    if pending.get('session'):
-        try:
-            prior = stripe.checkout.Session.retrieve(pending['session'], expand=['subscription'])
-            sessions[prior.id] = prior
-        except stripe.StripeError as error:
-            _degraded(error)
-    if customer:
-        try:
-            recent = stripe.checkout.Session.list(
-                customer=customer, created={'gte': int(time.time()) - 86400}, limit=100, expand=['data.subscription']
-            )
-            for item in recent.data:
-                if item.id not in sessions or item.get('status') != 'open':
-                    sessions[item.id] = item
-        except stripe.StripeError as error:
-            _degraded(error)
+    sessions = _sessions(pending.get('session'), [customer] if customer else [], _degraded)
 
     opened = []
     current = None
     for session in sessions.values():
-        if not _owned(session, uid, customer):
+        if not stripe_uid_heal.owned(session, uid, customer):
             continue
         _check_completed(session)
         meta = session.get('metadata') or {}

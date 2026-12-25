@@ -68,6 +68,18 @@ LIVE_STATUSES = ('active', 'trialing')
 SEARCH_LIMIT = 100
 
 
+def owned(session: Any, uid: str, customer: str | None) -> bool:
+    """This Checkout session was started by this person, for a plan."""
+    meta = session.get('metadata') or {}
+    return (
+        session.get('mode') == 'subscription'
+        and session.get('client_reference_id') == uid
+        and meta.get('uid') == uid
+        and not meta.get('app_id')
+        and (not customer or session.get('customer') == customer)
+    )
+
+
 def query(uid: str) -> str:
     # Stripe search cannot mix AND with OR, so statuses are filtered after the search.
     escaped = uid.replace('\\', '\\\\').replace("'", "\\'")
