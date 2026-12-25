@@ -285,6 +285,22 @@ final class ActionItemLocalIdentityMutationTests: XCTestCase {
     XCTAssertTrue(settled.isEmpty)
   }
 
+  func testACompletionThatCouldNotBeSentStaysDoneAndPending() async throws {
+    let storage = ActionItemStorage.shared
+    try await storage.syncTaskActionItems([created("reminder-task")], authorization: .unrestricted)
+    try await storage.updateCompletionStatus(
+      backendId: "reminder-task", completed: true, keepsPendingUntilSent: true, authorization: .unrestricted)
+
+    let stale = TaskActionItem(
+      id: "reminder-task", description: "synced task to restore", completed: false, createdAt: Date(),
+      updatedAt: Date(timeIntervalSinceNow: 300))
+    try await storage.syncTaskActionItems([stale], authorization: .unrestricted)
+
+    let pending = try await storage.getPendingEdits()
+    XCTAssertEqual(pending.map(\.completed), [true])
+    XCTAssertEqual(pending.first?.pendingEdits, [.completed])
+  }
+
   func testAnEditMadeAfterTheSentOneStaysPending() async throws {
     let storage = ActionItemStorage.shared
     try await storage.syncTaskActionItems([created("edited-twice")], authorization: .unrestricted)

@@ -301,11 +301,23 @@ final class ContextReminderCoordinator {
   }
 
   static let liveActionItemCompleter: ActionItemCompleter = { id, ownerID, authorization in
-    _ = try? await APIClient.shared.updateActionItem(
-      id: id,
-      completed: true,
-      expectedOwnerId: ownerID,
-      authorizationSnapshot: authorization)
+    do {
+      _ = try await APIClient.shared.updateActionItem(
+        id: id,
+        completed: true,
+        expectedOwnerId: ownerID,
+        authorizationSnapshot: authorization)
+    } catch {
+      logError("ContextReminderCoordinator: task completion not sent", error: error)
+      // The reminder is done either way, so its task closes here and is sent on reconnect.
+      if !TasksStore.isPermanentRejection(error) {
+        try? await ActionItemStorage.shared.updateCompletionStatus(
+          backendId: id,
+          completed: true,
+          keepsPendingUntilSent: true,
+          authorization: TasksStore.localMutationAuthorization(snapshot: authorization))
+      }
+    }
     await TasksStore.shared.refreshDashboardTasksFromServer(
       expectedOwnerID: ownerID,
       authorizationSnapshot: authorization)

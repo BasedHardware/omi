@@ -1071,6 +1071,7 @@ actor ActionItemStorage {
   func updateCompletionStatus(
     backendId: String,
     completed: Bool,
+    keepsPendingUntilSent: Bool = false,
     authorization: LocalMutationAuthorization
   ) async throws {
     try authorization.require()
@@ -1083,6 +1084,7 @@ actor ActionItemStorage {
           throw ActionItemStorageError.recordNotFound
         }
         record.completed = completed
+        if keepsPendingUntilSent, !(record.backendId ?? "").isEmpty { record.pendingEdits.insert(.completed) }
         record.updatedAt = Date()
         try record.update(database)
         try authorization.require()
