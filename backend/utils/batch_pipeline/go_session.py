@@ -528,6 +528,11 @@ def claim_audio() -> list[tuple[str, str]]:
     return result
 
 
+def hand_back_audio(uid, session):
+    """Have workerd ask Cloud Run to finish this save. The saver may not list everything its conversation holds."""
+    _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'hand_back': True})
+
+
 def unsaved_audio(uid, session):
     """``(conversation_id, pieces)``: a published session's pieces without saved audio, or None once it is gone."""
     pieces, after = [], ''
@@ -590,11 +595,6 @@ def settle_audio(uid, session, states, *, finished):
             pieces.setdefault(states[key], []).append(key)
         done = finished and number == len(batches)
         _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'pieces': pieces, 'finished': done})
-
-
-def hand_back_audio(uid, session):
-    """Have workerd ask Cloud Run to finish this save. The saver may not list everything its conversation holds."""
-    _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'hand_back': True})
 
 
 def backfill_receipt(uid, content_id):
