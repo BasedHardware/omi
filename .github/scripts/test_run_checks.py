@@ -1926,7 +1926,7 @@ class DeferredMarkerTests(unittest.TestCase):
             (root / "lib/staged.py").write_text("new\n")
             git("add", "lib/staged.py")
             (root / "lib/untracked.py").write_text("one\ntwo\n")
-            paths = sorted(str(path.relative_to(root)) for path in (root / "lib").iterdir())
+            paths = sorted(path.relative_to(root).as_posix() for path in (root / "lib").iterdir())
             previous = os.getcwd()
             os.chdir(root)
             try:
