@@ -22,7 +22,7 @@ import { _electron as electron } from 'playwright'
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -186,6 +186,8 @@ test('never sends screen text, and merges already-stored vectors into FTS search
   const dir = mkdtempSync(path.join(tmpdir(), 'omi-e2e-rewind-'))
   const dbPath = path.join(dir, 'omi.db')
   seedDb(dbPath)
+  // Never picture the machine running the test: only the seeded frames exist.
+  writeFileSync(path.join(dir, 'rewind-settings.json'), JSON.stringify({ captureEnabled: false }))
 
   const stub = await startProxyStub()
   const app = await electron.launch({

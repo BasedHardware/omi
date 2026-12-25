@@ -59,7 +59,7 @@ export function StickyNotesConnector(): React.JSX.Element {
     <ConnectorRow
       iconNode={<ConnectorBrandMark brand="sticky" />}
       title="Sticky Notes"
-      description="Turn your Sticky Notes into memories. Omi and its AI providers read the note text to find the facts."
+      description="Sends your Sticky Notes to Omi and its AI providers to find memories."
       action={
         count > 0 ? (
           <PillButton tone="primary" onClick={runImport} disabled={importing}>

@@ -178,6 +178,8 @@ test('day-scoped Rewind: browse, calendar, search results, drill-down, empty day
   const dir = mkdtempSync(path.join(tmpdir(), 'omi-rewind-dayscope-'))
   const dbPath = path.join(dir, 'omi.db')
   seed(dir, dbPath)
+  // Never picture the machine running the test: only the seeded frames exist.
+  writeFileSync(path.join(dir, 'rewind-settings.json'), JSON.stringify({ captureEnabled: false }))
   const stub = await startProxyStub()
 
   const app = await electron.launch({
