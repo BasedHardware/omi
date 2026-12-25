@@ -196,6 +196,10 @@ def list_packs(
                 'generation': getattr(blob, 'generation', None),
                 'pcm_sha256': metadata.get('pcm_sha256'),
             }
+            if skipped is not None:
+                source['capture_codec'] = metadata['codec']
+                source['capture_session'] = metadata.get('capture_session_id') or blob.name
+                source['capture_rate'] = metadata.get('sample_rate')
             if source_metadata:
                 source.update(
                     metadata=dict(metadata),
@@ -277,7 +281,7 @@ def list_packs(
                 refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID))
             continue
     result = sorted(packs, key=lambda item: item['timestamp'])
-    if source_metadata:
+    if source_metadata or skipped is not None:
         return result
     with _index_lock:
         if len(_indexes) >= _MAX_INDEXES:
@@ -300,6 +304,43 @@ def raise_uncovered_refusals(refusals, chunks):
     for refusal in refusals:
         if refusal is not None and uncovered_raw_packs([refusal], chunks):
             raise ValueError(refusal['reason'])
+
+
+def _separate_merge_captures(packs, chunks, skipped):
+    """Keep a capture together when a spanless projection splits it differently.
+
+    One chunk start can hide just one run of a gapped pack. Copying the rest independently
+    would duplicate them in the result. With a second, arrival-clock recording, even whole
+    packs can fall between chunk starts. Require proof for those in the same session too.
+    """
+    stamps = [chunk['timestamp'] for chunk in chunks if not chunk_span(chunk)]
+    if not stamps:
+        return packs
+    by_session = any(item['reason'] == 'arrival_clock' for item in skipped)
+    key = 'capture_session' if by_session else 'path'
+    affected = {pack[key] for pack in packs if any(pack['timestamp'] <= t < pack['raw_end'] for t in stamps)}
+    # Entries are in capture order. The final native offset includes every frame, even
+    # when measured chunks already cover some runs and the merge only checks the others.
+    frame_samples = {
+        pack['path']: pack['raw_capture_offset_samples'] + pack['raw_capture_samples']
+        for pack in packs
+        if 'raw_capture_samples' in pack
+    }
+    remaining = []
+    for pack in packs:
+        if pack[key] in affected:
+            skipped.append(
+                {
+                    'reason': 'unmeasured_chunk',
+                    'start': pack['timestamp'],
+                    'end': pack['raw_end'],
+                    'run': pack,
+                    'frame_samples': frame_samples.get(pack['path']),
+                }
+            )
+        else:
+            remaining.append(pack)
+    return remaining
 
 
 def raw_chunks_for_listing(
@@ -344,21 +385,9 @@ def raw_chunks_for_listing(
             if include_raw or require_archive
             else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}), **strict)
         )
+        if skipped is not None and not include_raw:
+            packs = _separate_merge_captures(packs, chunks, skipped)
         raw_chunks = packs if include_raw else uncovered_raw_packs(packs, chunks)
-        if skipped is not None:
-            # uncovered_raw_packs drops a readable pack when a chunk without a length starts inside it.
-            stamps = [chunk['timestamp'] for chunk in chunks if not chunk_span(chunk)]
-            skipped.extend(
-                {
-                    'reason': 'unmeasured_chunk',
-                    'start': pack['timestamp'],
-                    'end': pack['raw_end'],
-                    'sample_rate': pack.get('raw_capture_rate', pack['span']['sample_rate']),
-                    'pcm_sha256': pack.get('pcm_sha256'),
-                }
-                for pack in packs
-                if any(pack['timestamp'] <= stamp < pack['raw_end'] for stamp in stamps)
-            )
         if refusals:
             raise_uncovered_refusals(refusals, chunks)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:

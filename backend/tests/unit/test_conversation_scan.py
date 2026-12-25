@@ -1148,5 +1148,7 @@ def test_speaker_marker_returning_after_total_deadline_never_ships_unverified_re
         monkeypatch, docs, 200, row_seconds=0.01, lookup_seconds=0.1, stall=True
     )
     assert batches == [100, 100] and scanned == 200
-    assert response.status_code == 503 and response.headers['Retry-After'] == '2'
-    assert 'items' not in response.json()
+    assert response.status_code == 200
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
+    # Only the first batch completed its marker check within the budget.
+    assert [item['id'] for item in response.json()['items']] == [str(i) for i in range(100)]
