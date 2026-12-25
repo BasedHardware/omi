@@ -1795,3 +1795,45 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
     assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
     assert not list(handoff.intake_collection(client, namespace).stream())
     assert capacity.sample(client) == {'bytes': 0, 'files': 0}
+
+
+def wal_view(store, body):
+    return store.run_read_only(body, deadline=time.monotonic() + 20)
+
+
+def minutes(count):
+    return datetime.fromtimestamp(1700000000 + 60 * count, timezone.utc)
+
+
+def test_a_time_another_recording_may_have_held_is_found_by_the_real_queries(world):
+    """SCA-9435: the lineage and deletion queries behind a copy saved outside its recording's own times."""
+    from database.recording_time_owner import held_by_another
+
+    client, namespace, uid, cid, conversation, _, _, _ = world
+    store = FirestoreStore(namespace, firestore_client=client)
+    entry = dict(capture_start=1700000000.0 + 600, sample_count=16000 * 60, sample_rate=16000)
+    origin = dict(external_data={'recording_origin_id': 'session'})
+    conversation.update(dict(origin, started_at=minutes(5), finished_at=minutes(20)))
+
+    def held():
+        return wal_view(store, lambda view: held_by_another(view, uid, cid, 'session', [entry], since=1700000000.0))
+
+    assert not held()
+    neighbor = conversation.parent.document('neighbor')
+    for start, end, expected in ((0, 9, False), (12, 30, False), (0, 10, True), (10.5, 30, True)):
+        neighbor.set(dict(origin, started_at=minutes(start), finished_at=minutes(end)))
+        assert held() is expected, (start, end)
+    neighbor.set(dict(external_data={'recording_origin_id': 'other'}, started_at=minutes(0), finished_at=minutes(30)))
+    assert not held()
+    # Deleting a recording removes its row, so only the deletion record can speak for it.
+    neighbor.delete()
+    deleted = client.collection('users').document(uid).collection('deleted_conversations').document('neighbor')
+    for fields, expected in (
+        (dict(started_at=minutes(3)), True),
+        (dict(created_at=minutes(3)), True),
+        (dict(started_at=minutes(-30)), False),
+        (dict(started_at=minutes(30)), False),
+        ({}, True),
+    ):
+        deleted.set(dict(fields, deleted_at=minutes(600)))
+        assert held() is expected, fields

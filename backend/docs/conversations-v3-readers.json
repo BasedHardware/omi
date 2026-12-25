@@ -419,6 +419,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/database/recording_time_owner.py:collection": {
+    "policy": "both",
+    "reason": "Capture custody: ids of the recordings of one phone session that overlap a span of time, kept or merged. No content is read."
+  },
   "backend/database/sync_recording_lineage.py:collection": {
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."

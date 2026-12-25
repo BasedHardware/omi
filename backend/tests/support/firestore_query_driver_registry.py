@@ -244,6 +244,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
     'database.conversation_batch_purge_jobs.run_job': '758954fabc31385776764b182faa5af4c4fa798811802a72db66f7e9e27d6123',
     'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
+    'database.recording_time_owner.held_by_another': 'b328e2809621ac5ccbe646680bbadb25750908e2d0b88e47e5d749a0c0ce055e',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
     'database.action_items.FirestoreActionItems.list_ids': '3948d1bcd948a5e6a36d39aef7d4a69bf19562b5fab40edf1e6775aa1165f7d7',
@@ -4112,6 +4113,31 @@ _add(
             'database.sync_recording_lineage.get_origin_generation',
         ),
         reason='list-materializing helper; its query.stream() terminal is observed for both lineage readers',
+    )
+)
+
+_add(
+    DriverEntry(
+        'database.recording_time_owner._session_recordings',
+        base={'uid': UID, 'session_id': 'recording-1', 'start': T0, 'end': T1, 'options': {}},
+    )
+)
+_add(
+    DriverEntry(
+        'database.recording_time_owner._deletions',
+        base={'uid': UID, 'since': T0, 'options': {}},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recording_time_owner.held_by_another',
+        covered_by=(
+            'database.recording_time_owner._session_recordings',
+            'database.recording_time_owner._deletions',
+        ),
+        reason='forwards one snapshot to its two bounded queries and issues none itself',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.recording_time_owner.held_by_another'],
     )
 )
 

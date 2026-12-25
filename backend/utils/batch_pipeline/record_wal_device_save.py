@@ -17,7 +17,7 @@ from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline_record_wal_handoff import device_save_selected
 from config.record_audio import record_identity
 from config.record_wal_duplicate import DEVICE_ORIGINAL_FIELD, DEVICE_ORIGINAL_IDS_FIELD, MAX_ORIGINALS
-from database import record_wal_handoff as receipts
+from database import record_wal_handoff as receipts, recording_time_owner
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from database.record_wal_capacity import CapacityExceeded
 from utils.batch_pipeline import record_wal_device_shadow as shadow
@@ -61,8 +61,7 @@ def _in_window(row, entry) -> bool:
     start, end = row.get('started_at'), row.get('finished_at')
     if not all(isinstance(at, datetime) and at.tzinfo is not None for at in (start, end)):
         return False
-    first = entry['capture_start']
-    last = first + entry['sample_count'] / entry['sample_rate']
+    first, last = recording_time_owner.span([entry])
     return start.timestamp() - WINDOW_SECONDS <= first and last <= end.timestamp() + WINDOW_SECONDS
 
 
