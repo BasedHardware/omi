@@ -20,7 +20,13 @@ from utils.conversations.media_disclosure import project_card
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code
 from utils.mcp_server.handlers import conversations as handlers
 
-WHOLE = dict(title='withdrawn', overview='withdrawn', category='health', emoji='x', sections=[dict(title='withdrawn')])
+WHOLE = dict(
+    title='withdrawn',
+    overview='withdrawn',
+    category='health',
+    emoji='x',
+    sections=[dict(heading='withdrawn', body_markdown='withdrawn')],
+)
 
 
 def _cut(store, cid='card', **fields):
