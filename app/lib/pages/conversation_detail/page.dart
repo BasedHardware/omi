@@ -612,6 +612,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       // Ensure the provider has the conversation data from the widget parameter
       provider.setCachedConversation(widget.conversation);
       _providerInitialized = true;
+      provider.announceUnsavedSummaryEdit();
 
       // Find the proper date and index for this conversation in the grouped conversations
       ConversationDetailPage._selectDay(provider, conversationProvider, widget.conversation);
@@ -1880,6 +1881,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           case 'SEGMENT_EDIT_FAILED':
             OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
           case 'SUMMARY_EDIT_FAILED':
+            // The provider is shared: another conversation reports its own failure when it is opened.
+            if (!detailProvider.hasUnsavedSummaryEdit(widget.conversation.id)) break;
             OmiFeedback.error(
               context,
               context.l10n.failedToSaveCheckConnection,

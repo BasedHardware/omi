@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -53,7 +54,8 @@ void main() {
     reads = 0;
   });
 
-  Future<void> open(WidgetTester tester, ServerConversation row) async {
+  Future<void> open(WidgetTester tester, ServerConversation row,
+      {Future<void> Function(ConversationDetailProvider)? before}) async {
     final conversations = ConversationProvider(isSignedIn: () => false)
       ..conversations = [row]
       ..groupedConversations = {
@@ -70,6 +72,7 @@ void main() {
       conversations.dispose();
       apps.dispose();
     });
+    await before?.call(detail);
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -114,6 +117,35 @@ void main() {
     // Trusted cached data still needs this open's narrow notes-escalation lease.
     expect(reads, 1);
   });
+
+  for (final own in [true, false]) {
+    testWidgets('opening ${own ? 'the' : 'another'} conversation ${own ? 'says' : 'does not say'} an edit is unsaved',
+        (tester) async {
+      await open(tester, _row(lines: [_line('current')]), before: (detail) async {
+        final edited = own
+            ? _row(lines: const [])
+            : ServerConversation(
+                id: 'conversation-2',
+                createdAt: DateTime.utc(2026, 10, 25, 9),
+                structured: Structured('Other', 'Overview'),
+                appResults: [AppResponse('summary', appId: 'app-1')],
+              );
+        detail.selectedDate = conversationLocalDayKey(edited.createdAt);
+        detail.setCachedConversation(edited);
+        // The summary changed under the editor, so the text is kept without a request.
+        await detail.saveEditingSummarySelection(
+          const ConversationSummarySelection(
+              content: 'before', kind: ConversationSummaryKind.app, appId: 'app-1', resultIndex: 0),
+          'My rewrite',
+        );
+        expect(detail.hasUnsavedSummaryEdit(edited.id), isTrue);
+      });
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Try Again'), own ? findsOneWidget : findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
 
   testWidgets('returning to the app re-reads the open conversation', (tester) async {
     await open(tester, _row(lines: [_line('current')]));

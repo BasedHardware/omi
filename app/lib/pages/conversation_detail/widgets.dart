@@ -493,6 +493,9 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
   ConversationSummarySelection? _editingSelection;
   String? _editingOriginalContent;
 
+  /// The kept text of a failed save that this editor opened with.
+  String? _restoredEdit;
+
   /// The store app the attribution row opens. The built-in template ("The Best Summarizer") is a
   /// local stand-in with no store entry, so its detail page could only fail; it gets no row.
   App? get _attributionApp {
@@ -513,7 +516,8 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     if (widget.canStartEditing != null && !widget.canStartEditing!()) return;
     OmiHaptics.medium();
     // Text whose save failed comes back into the editor instead of being typed again.
-    final unsaved = context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(selection);
+    final unsaved =
+        context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(widget.conversation.id, selection.appId);
     final controller = TextEditingController(text: unsaved ?? currentContent);
     final focusNode = FocusNode();
     setState(() {
@@ -522,6 +526,7 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
       _isEditing = true;
       _editingSelection = selection;
       _editingOriginalContent = currentContent;
+      _restoredEdit = unsaved;
     });
     widget.onEditStarted?.call(selection);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -533,19 +538,30 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     final controller = _controller;
     final focusNode = _focusNode;
     final selection = _editingSelection ?? widget.summarySelection;
+    final restored = _restoredEdit;
     setState(() {
       _isEditing = false;
       _controller = null;
       _focusNode = null;
       _editingSelection = null;
       _editingOriginalContent = null;
+      _restoredEdit = null;
     });
     controller?.dispose();
     focusNode?.dispose();
     if (cancelled) {
-      context.read<ConversationDetailProvider?>()?.discardUnsavedSummaryEdit();
+      _letGoOfRestoredEdit(restored, selection);
       widget.onEditCancelled?.call(selection);
     }
+  }
+
+  /// Drops the kept text this editor showed, once the reader gave it up. Text that failed to save
+  /// for another summary, or while this editor was open, was never shown here and stays kept.
+  void _letGoOfRestoredEdit(String? restored, ConversationSummarySelection selection) {
+    if (restored == null) return;
+    context
+        .read<ConversationDetailProvider?>()
+        ?.discardUnsavedSummaryEdit(widget.conversation.id, selection.appId, restored);
   }
 
   void _save() {
@@ -554,6 +570,9 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     final original = _editingOriginalContent ?? selection.content;
     if (newContent.isNotEmpty && newContent != original.trim()) {
       widget.onSaveSummarySelection?.call(selection, newContent);
+    } else if (newContent.isNotEmpty) {
+      // The original text again: the reader chose it over the kept text.
+      _letGoOfRestoredEdit(_restoredEdit, selection);
     }
     _exitEditing();
   }

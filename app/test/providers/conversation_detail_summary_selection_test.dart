@@ -307,4 +307,130 @@ void main() {
 
     expect(conversation.structured.overview, 'Newer edit');
   });
+
+  group('a summary edit that did not save', () {
+    String? kept(ConversationDetailProvider provider, {String id = 'conv-1', String? appId}) =>
+        provider.unsavedSummaryEdit(id, appId);
+
+    List<String> errorsOf(ConversationDetailProvider provider) {
+      final errors = <String>[];
+      provider.addListener(() {
+        final error = provider.error;
+        if (error == null) return;
+        provider.clearError();
+        errors.add(error);
+      });
+      return errors;
+    }
+
+    test('is kept per summary: a second failure and a discard leave the first one alone', () async {
+      final conversation = _conversation(appResults: [
+        AppResponse('One', appId: 'app-1'),
+        AppResponse('Two', appId: 'app-2'),
+      ]);
+      var online = false;
+      final saved = <String?, String>{};
+      final provider = _providerWithPersistence(conversation, (id, appId, content) async {
+        if (online) saved[appId] = content;
+        return online;
+      });
+      ConversationSummarySelection select(int index) => ConversationSummarySelection(
+          kind: ConversationSummaryKind.app,
+          content: conversation.appResults[index].content,
+          appId: conversation.appResults[index].appId,
+          resultIndex: index);
+      await provider.saveEditingSummarySelection(select(0), 'First rewrite');
+      await provider.saveEditingSummarySelection(select(1), 'Second rewrite');
+      expect(kept(provider, appId: 'app-1'), 'First rewrite');
+      expect(kept(provider, appId: 'app-2'), 'Second rewrite');
+
+      provider.discardUnsavedSummaryEdit('conv-2', 'app-1', 'First rewrite');
+      provider.discardUnsavedSummaryEdit('conv-1', 'app-1', 'Older words');
+      expect(kept(provider, appId: 'app-1'), 'First rewrite');
+
+      online = true;
+      await provider.retryUnsavedSummaryEdit();
+      expect(saved, {'app-1': 'First rewrite', 'app-2': 'Second rewrite'});
+      expect(kept(provider, appId: 'app-1'), isNull);
+      expect(kept(provider, appId: 'app-2'), isNull);
+    });
+
+    test('never leaves an unsaved text on screen as if it were saved', () async {
+      final conversation = _conversation();
+      final answers = [Completer<bool>(), Completer<bool>()];
+      var calls = 0;
+      final provider = _providerWithPersistence(conversation, (_, __, ___) => answers[calls++].future);
+      final errors = errorsOf(provider);
+      final first = provider.saveEditingSummarySelection(provider.getSummarySelection(), 'First rewrite');
+      final second = provider.saveEditingSummarySelection(provider.getSummarySelection(), 'Second rewrite');
+      answers[0].complete(false);
+      await first;
+      expect(conversation.structured.overview, 'Second rewrite');
+      answers[1].complete(false);
+      await second;
+      expect(conversation.structured.overview, 'Short compatibility paragraph.');
+      expect(conversation.structured.sections, isNotEmpty);
+      expect(kept(provider), 'Second rewrite');
+      expect(errors, ['SUMMARY_EDIT_FAILED']);
+    });
+
+    test('is kept when a refresh replaced the conversation meanwhile', () async {
+      final answer = Completer<bool>();
+      final provider = _providerWithPersistence(_conversation(), (_, __, ___) => answer.future);
+      final errors = errorsOf(provider);
+      final save = provider.saveEditingSummarySelection(provider.getSummarySelection(), 'My rewrite');
+      provider.setCachedConversation(_conversation());
+      answer.complete(false);
+      await save;
+      expect(kept(provider), 'My rewrite');
+      expect(errors, ['SUMMARY_EDIT_FAILED']);
+    });
+
+    test('is announced on return when the reader had opened another conversation', () async {
+      final answer = Completer<bool>();
+      final conversation = _conversation();
+      final provider = _providerWithPersistence(conversation, (_, __, ___) => answer.future);
+      final errors = errorsOf(provider);
+      final save = provider.saveEditingSummarySelection(provider.getSummarySelection(), 'My rewrite');
+      final other = ServerConversation(
+          id: 'conv-2', createdAt: conversation.createdAt, structured: Structured('Other', 'Other overview'));
+      provider.setCachedConversation(other);
+      answer.complete(false);
+      await save;
+      expect(conversation.structured.overview, 'Short compatibility paragraph.');
+      expect(kept(provider, id: 'conv-2'), isNull);
+      provider.announceUnsavedSummaryEdit();
+      expect(errors, isEmpty, reason: 'the message belongs to the other conversation');
+
+      provider.setCachedConversation(conversation);
+      provider.announceUnsavedSummaryEdit();
+      expect(errors, ['SUMMARY_EDIT_FAILED']);
+      expect(kept(provider), 'My rewrite');
+    });
+
+    test('is kept when the summary changed under the open editor', () async {
+      final conversation = _conversation();
+      final provider = _providerFor(conversation);
+      final errors = errorsOf(provider);
+      final selection = provider.getSummarySelection();
+      conversation.structured.overview = 'Refreshed overview';
+      await provider.saveEditingSummarySelection(selection, 'My rewrite');
+      expect(conversation.structured.overview, 'Refreshed overview');
+      expect(kept(provider), 'My rewrite');
+      expect(errors, ['SUMMARY_EDIT_FAILED']);
+    });
+
+    test('is not kept when it fails after the account is gone', () async {
+      final answer = Completer<bool>();
+      final conversation = _conversation();
+      final provider = _PersistingProvider((_, __, ___) => answer.future)
+        ..selectedDate = conversationLocalDayKey(conversation.createdAt)
+        ..setCachedConversation(conversation);
+      final save = provider.saveEditingSummarySelection(provider.getSummarySelection(), 'My rewrite');
+      provider.dispose();
+      answer.complete(false);
+      await save;
+      expect(kept(provider), isNull);
+    });
+  });
 }
