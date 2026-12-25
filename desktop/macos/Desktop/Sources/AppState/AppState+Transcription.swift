@@ -124,6 +124,10 @@ extension AppState {
       }
     }
 
+    // Still the previous recording's account here; what it could not send stays with it.
+    let account = OwnerBoundWork.accountToBind()
+    let replayPCM = Self.carriedAudio(replayPCM, from: captureAccount, to: account)
+
     do {
       // Get effective language from settings (handles auto-detect vs single language)
       let languageSelection = AssistantSettings.shared.transcriptionLanguageSelection
@@ -161,7 +165,8 @@ extension AppState {
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: clientConversationId,
-          conversationRole: currentConversationRole
+          conversationRole: currentConversationRole,
+          account: account
         )
         // PCM the previous session could not send (WS-1) goes out first on open.
         transcriptionService?.enqueueReplayPrefix(replayPCM)
@@ -228,6 +233,7 @@ extension AppState {
           },
           onError: { [weak self] error in
             Task { @MainActor in
+              if self?.stopRecordingIfItsAccountLeft() == true { return }
               logError("Transcription error", error: error)
               AnalyticsManager.shared.recordingError(
                 error: error.localizedDescription,
@@ -254,7 +260,7 @@ extension AppState {
       }
 
       isTranscribing = true
-      captureAccount = OwnerBoundWork.accountToBind()
+      captureAccount = account
       recordingGeneration &+= 1
       audioSource = effectiveSource
       currentTranscript = ""
@@ -300,7 +306,6 @@ extension AppState {
       let sessionConversationRole = currentConversationRole
       let sessionSource = currentConversationSource.rawValue
       let sessionCaptureAttemptId = captureAttempt?.attemptId
-      let account = captureAccount
       let sessionUsesLocalSTT = sttSession.useLocalSTT
       let initialInputDeviceName = recordingInputDeviceName
       sessionCreationTask = Task { () -> Int64? in
@@ -877,6 +882,28 @@ extension AppState {
   func stopButtonEventListener() {
     buttonStreamTask?.cancel()
     buttonStreamTask = nil
+  }
+
+  /// Stop a recording whose account signed out or was replaced: what it hears next is not that
+  /// account's, and what it heard so far is not the next one's. Returns whether the account left.
+  @discardableResult
+  func stopRecordingIfItsAccountLeft() -> Bool {
+    guard let captureAccount, !RuntimeOwnerIdentity.isAuthorizationCurrent(captureAccount) else { return false }
+    if isTranscribing {
+      log("Transcription: stopping, the recording's account left")
+      stopTranscription()
+    }
+    return true
+  }
+
+  /// Audio a stopped recording could not send, for the recording that replaces it; empty when the
+  /// next one belongs to another account.
+  static func carriedAudio(
+    _ audio: Data, from previous: RuntimeOwnerAuthorizationSnapshot?, to next: RuntimeOwnerAuthorizationSnapshot?
+  ) -> Data {
+    guard previous != next, !audio.isEmpty else { return audio }
+    log("Transcription: audio_dropped_on_account_change bytes=\(audio.count)")
+    return Data()
   }
 
   /// Stop real-time transcription.
@@ -1478,9 +1505,10 @@ extension AppState {
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: nextClientConversationId,
-          conversationRole: nextConversationRole ?? currentConversationRole
+          conversationRole: nextConversationRole ?? currentConversationRole,
+          account: nextAccount
         )
-        transcriptionService?.enqueueReplayPrefix(cloudReplay)
+        transcriptionService?.enqueueReplayPrefix(Self.carriedAudio(cloudReplay, from: account, to: nextAccount))
         transcriptionService?.start(
           onSegments: { [weak self] segments in
             Task { @MainActor in
@@ -1494,6 +1522,7 @@ extension AppState {
           },
           onError: { [weak self] error in
             Task { @MainActor in
+              if self?.stopRecordingIfItsAccountLeft() == true { return }
               logError("Transcription error (reconnect)", error: error)
               // Mirror startTranscription: on cloud reconnect exhaustion, fail
               // over to on-device Parakeet (Apple Silicon) instead of hard-

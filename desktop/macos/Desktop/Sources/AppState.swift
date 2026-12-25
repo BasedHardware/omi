@@ -766,6 +766,7 @@ class AppState: ObservableObject {
     ) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.resetOwnerScopedContent()
+        self?.stopRecordingIfItsAccountLeft()
       }
     }
     conversationRepository.activeLocalCaptureIds = { [weak self] in

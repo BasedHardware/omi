@@ -121,6 +121,9 @@ class TranscriptionService: @unchecked Sendable {
   private let contextKeywords: [String]
   private let clientConversationId: String?
   private let conversationRole: MeetingConversationBoundaryPolicy.Role
+  /// The account whose speech this is. Every connect signs in as this one, and audio held through an
+  /// outage is dropped, not sent, once its session ends. Nil when the caller has no account to bind.
+  private let account: RuntimeOwnerAuthorizationSnapshot?
 
   /// Python backend base URL for transcription endpoints.
   /// Resolution order: explicit OMI_PYTHON_API_URL → production https://api.omi.me/
@@ -245,7 +248,8 @@ class TranscriptionService: @unchecked Sendable {
     mode: StreamingMode = .conversation,
     contextKeywords: [String] = [],
     clientConversationId: String? = nil,
-    conversationRole: MeetingConversationBoundaryPolicy.Role = .ambient
+    conversationRole: MeetingConversationBoundaryPolicy.Role = .ambient,
+    account: RuntimeOwnerAuthorizationSnapshot? = nil
   ) throws {
     self.apiKey = ""  // Not needed — Python backend uses Firebase auth
     self.language = language
@@ -253,6 +257,7 @@ class TranscriptionService: @unchecked Sendable {
     self.contextKeywords = Self.sanitizedContextKeywords(contextKeywords)
     self.clientConversationId = clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.conversationRole = conversationRole
+    self.account = account
     log(
       "TranscriptionService: Initialized for \(mode == .conversation ? "/v4/listen" : "/v2/voice-message/transcribe-stream"), language=\(language), contextKeywords=\(self.contextKeywords.count)"
     )
@@ -274,6 +279,7 @@ class TranscriptionService: @unchecked Sendable {
     self.contextKeywords = []
     self.clientConversationId = nil
     self.conversationRole = .ambient
+    self.account = nil
     log("TranscriptionService: Initialized for batch (PTT) mode via Python backend")
   }
 
@@ -683,7 +689,22 @@ class TranscriptionService: @unchecked Sendable {
 
   // MARK: - Private Methods (Connection)
 
+  /// False once the recording's account has signed out or been replaced. Ends the service then: the
+  /// error is final, and no one but that account may receive the audio held here.
+  private func accountIsCurrent() -> Bool {
+    guard let account, !RuntimeOwnerIdentity.isAuthorizationCurrent(account) else { return true }
+    guard shouldReconnect else { return false }
+    audioBufferLock.lock()
+    let heldBytes = pendingAudioBytes + audioBuffer.count
+    audioBufferLock.unlock()
+    log("TranscriptionService: audio_dropped_on_account_change bytes=\(heldBytes)")
+    stop(discardBufferedAudio: true)
+    onError?(AuthError.userChangedDuringRequest)
+    return false
+  }
+
   private func connect() {
+    guard accountIsCurrent() else { return }
     #if DEBUG
       if let hook = connectHookForTesting {
         hook()
@@ -702,9 +723,19 @@ class TranscriptionService: @unchecked Sendable {
       guard let self = self else { return }
       do {
         let authService = await MainActor.run { AuthService.shared }
-        let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+        let authHeader: String
+        if let account = self.account {
+          authHeader = try await authService.getAuthHeader(
+            forceRefresh: self.reconnectAttempts > 0, expectedUserId: account.ownerID)
+        } else {
+          authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+        }
+        // The sign-in can take seconds; the recording may have stopped or changed hands meanwhile.
+        guard self.accountIsCurrent(), self.shouldReconnect else { return }
         self.connectToBackend(authHeader: authHeader)
       } catch {
+        // A replaced account is final, whatever the sign-in reported.
+        guard self.accountIsCurrent() else { return }
         logError("TranscriptionService: Failed to get auth token", error: error)
         self.onError?(TranscriptionError.connectionFailed(error))
       }
@@ -909,7 +940,7 @@ class TranscriptionService: @unchecked Sendable {
   #endif
 
   func handleWebSocketOpen() {
-    guard !isConnected else { return }
+    guard !isConnected, accountIsCurrent() else { return }
     openAndFlushPendingAudio()
     reconnectAttempts = 0
     lastDataReceivedAt = Date()

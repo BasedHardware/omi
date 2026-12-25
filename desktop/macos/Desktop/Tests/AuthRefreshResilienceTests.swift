@@ -168,6 +168,9 @@ import XCTest
       XCTAssertTrue(
         source.contains("getAuthHeader(forceRefresh: self.reconnectAttempts > 0)"),
         "WS reconnect must force-refresh auth after the first attempt")
+      XCTAssertTrue(
+        source.contains("forceRefresh: self.reconnectAttempts > 0, expectedUserId: account.ownerID"),
+        "so must one bound to its recording's account")
     }
 
     func testLongLivedModelRequestsRecoverAfterExpiryAndOfflineRefresh() async throws {

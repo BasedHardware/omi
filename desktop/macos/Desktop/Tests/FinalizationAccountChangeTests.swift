@@ -365,6 +365,27 @@ final class FinalizationAccountChangeTests: XCTestCase {
     XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, ["alice-live"])
   }
 
+  func testAnAccountChangeStopsTheRecording() async throws {
+    let state = makeState()
+    state.sttSession.activeMode = .cloud
+    state.isTranscribing = true
+    state.captureAccount = OwnerBoundWork.accountToBind()
+    XCTAssertFalse(state.stopRecordingIfItsAccountLeft())
+
+    await owners?.establish(authOwnerID: bob)
+    NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
+
+    XCTAssertFalse(state.isTranscribing)
+  }
+
+  func testAudioIsCarriedOnlyIntoTheSameAccountsNextRecording() async throws {
+    let audio = Data([1, 2, 3])
+    let aliceSession = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    XCTAssertEqual(AppState.carriedAudio(audio, from: aliceSession, to: aliceSession), audio)
+    await owners?.establish(authOwnerID: bob)
+    XCTAssertEqual(AppState.carriedAudio(audio, from: aliceSession, to: OwnerBoundWork.accountToBind()), Data())
+  }
+
   func testAFinishIsNotRetriedOnceItsAccountLeft() async throws {
     var attempts = 0
     let finished = await AppState.finishStoppedSession(
