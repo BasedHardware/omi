@@ -160,3 +160,9 @@ func sessionSwitch(lookup lookupEnv, name string) (bool, error) {
 		return false, errors.New("invalid " + name + "; want on or off")
 	}
 }
+
+// newSessionHTTP adds what GET /internal/batch/session-native-ready tells other services about this configuration.
+func newSessionHTTP(cfg config, s sessionHTTP) sessionHTTP {
+	s.nativeRecord, s.deletionsErase = cfg.session.nativeRecord, cfg.deletionsErase()
+	return s
+}
