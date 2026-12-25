@@ -2,12 +2,12 @@
 
 import asyncio
 import logging
-import os
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from prometheus_client import Gauge
 
+from config.refactor_modes import default_on
 from database import v3_home_stalls as store
 from database._client import get_firestore_client
 from utils.executors import db_executor, run_blocking
@@ -81,7 +81,7 @@ def classify(client, uid, now):
 
 
 async def measure(*, firestore_client=None, now=None):
-    if os.getenv('V3_HOME_STALL_CENSUS_ENABLED', '').lower() != 'true':
+    if not await run_blocking(db_executor, default_on, 'V3_HOME_STALL_CENSUS_ENABLED'):
         return {}
     moment = now or datetime.now(timezone.utc)
     try:

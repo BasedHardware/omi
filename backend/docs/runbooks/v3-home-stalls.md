@@ -56,10 +56,10 @@ exported.
 ## Release and disable
 
 Release must first verify the lease field group index and three conversation
-indexes in `firestore.indexes.json` are ready. Enable
-`V3_HOME_STALL_CENSUS_ENABLED=true` on backend-sync, verify one complete scrape,
-then provision the census rule. Disable by pausing this rule and unsetting the
-switch or setting it false. The shared batch census switch also stops sampling.
+indexes in `firestore.indexes.json` are ready before rollout. Sampling
+defaults on. Verify one complete backend-sync scrape before provisioning the rule.
+To disable or defer sampling, pause the rule and set
+`V3_HOME_STALL_CENSUS_ENABLED=false` on backend-sync. The shared batch census switch also stops sampling.
 No builder writes or cleanup are needed.
 
 One Redis-admitted pass per hour uses up to 513 projected lease reads (512

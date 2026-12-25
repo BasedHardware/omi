@@ -1054,7 +1054,7 @@ Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cach
 
 ## V3 Home stall census
 
-`V3_HOME_STALL_CENSUS_ENABLED` defaults off. With the batch census enabled,
-`true` adds a read-only builder check to the hourly age pass. The internal
+`V3_HOME_STALL_CENSUS_ENABLED` defaults on. With the batch census enabled,
+it adds a read-only builder check to the hourly age pass. The internal
 `v3_home` result carries distinct held and new counts, or an empty object
 when unmeasured. See the [runbook](../runbooks/v3-home-stalls.md).
