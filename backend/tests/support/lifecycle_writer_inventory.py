@@ -2022,6 +2022,20 @@ FIELD_SITES = {
             "'dead_letter'",
             ('expires_at', 'failure_code', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
         ),
+        (
+            'wait_for_audio.commit',
+            'status',
+            "'queued'",
+            (
+                'attempt_count',
+                'audio_wait_started_at',
+                'dispatch_generation',
+                'phase',
+                'reconcile_after_at',
+                'status',
+                'updated_at',
+            ),
+        ),
     ],
     # Transport acknowledgements use the same reviewed inventory as conversation mutations.
     'database/cells/mutations.py': [
