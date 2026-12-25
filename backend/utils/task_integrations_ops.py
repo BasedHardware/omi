@@ -350,9 +350,8 @@ async def create_task_internal(
                 }
 
         elif app_key == 'google_tasks':
-            list_id = integration.get('default_list_id')
-            if not list_id:
-                return {"success": False, "error": "No task list configured", "error_code": "no_list"}
+            # The list id is missing when its lookup failed while connecting; Google resolves this alias itself.
+            list_id = integration.get('default_list_id') or '@default'
 
             task_data = {'title': title}
             if description:

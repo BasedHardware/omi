@@ -9,6 +9,8 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
+from unittest.mock import MagicMock
+
 import pytest
 from PIL import Image
 
@@ -17,6 +19,7 @@ import utils.http_client  # noqa: F401  (prepare_video's STT semaphore)
 from database import chat as chat_db
 from routers import chat_video
 from models.chat import FileChat
+from utils import chat as chat_utils
 from utils import encryption
 from utils.media import video_frames, video_upload
 from utils.messaging.adapters.media import (
@@ -25,6 +28,7 @@ from utils.messaging.adapters.media import (
     MediaPreparationError,
     prepare_video,
 )
+from utils.messaging.adapters import media as media_adapter
 from utils.messaging.contracts import Artifact, InboundAttachment
 from utils.other import chat_file, storage
 from utils.retrieval.tools import file_tools
@@ -440,3 +444,19 @@ def test_video_thumbnail_keeps_the_overview_when_the_strip_is_unreadable(tmp_pat
 
     with Image.open(thumbnail) as kept:
         assert kept.size == (128, 128)
+
+
+@pytest.mark.parametrize(
+    'provider, expected',
+    [
+        (MagicMock(side_effect=TimeoutError('no reply')), media_adapter.SPEECH_UNAVAILABLE),
+        (MagicMock(return_value=('', 'en')), ''),
+    ],
+    ids=['outage', 'silent-clip'],
+)
+def test_a_clip_nobody_transcribed_is_not_a_silent_clip(monkeypatch, provider, expected):
+    monkeypatch.setattr(chat_utils, 'resolve_voice_message_language', lambda *_a: 'en')
+    monkeypatch.setattr(chat_utils, 'transcribe_pcm_bytes', provider)
+    monkeypatch.setattr(media_adapter, 'decode_audio_file', lambda _path: b'\x00\x00' * 1600)
+
+    assert video_upload._transcribe_file('clip.mp4', 'user-1') == expected

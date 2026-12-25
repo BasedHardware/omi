@@ -770,12 +770,10 @@ def load_people_names(uid: str) -> Dict[str, str]:
     """Person name key (``_name_key``) -> person ID, so named speakers bind to known people.
 
     A name two people share is left out: the label cannot say which of them spoke.
+    A failed read raises: importing without the names would lose them for good, because a second
+    import of the same file is skipped as already done.
     """
-    try:
-        people = users_db.get_people(uid)
-    except Exception as exc:
-        logger.warning('transcript import people lookup failed uid=%s error_class=%s', uid, type(exc).__name__)
-        return {}
+    people = users_db.get_people(uid)
     ids_by_name: Dict[str, set[str]] = {}
     for person in people:
         name, person_id = (person.get('name') or '').strip(), person.get('id')

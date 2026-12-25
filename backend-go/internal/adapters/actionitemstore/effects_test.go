@@ -317,8 +317,8 @@ func TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce(t *testing.T) {
 	if err != nil || len(token) != 32 {
 		t.Fatalf("token %q err %v", token, err)
 	}
-	share, found := b.store.GetShare(t.Context(), b.call, token)
-	if !found || share.UID != b.uid || share.DisplayName != "Sam" || !slices.Equal(share.TaskIDs, []string{"t1", "t2"}) {
+	share, found, err := b.store.GetShare(t.Context(), b.call, token)
+	if err != nil || !found || share.UID != b.uid || share.DisplayName != "Sam" || !slices.Equal(share.TaskIDs, []string{"t1", "t2"}) {
 		t.Errorf("share = %+v found %v", share, found)
 	}
 	raw, _, err := b.redis.Get(t.Context(), "task_share:"+token)
@@ -330,8 +330,13 @@ func TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce(t *testing.T) {
 	if err != nil || !expires || ttl > 30*24*time.Hour || ttl < 30*24*time.Hour-time.Minute {
 		t.Errorf("share ttl = %v, want thirty days", ttl)
 	}
-	if _, found := b.store.GetShare(t.Context(), b.call, "no-such-token"); found {
+	if _, found, err := b.store.GetShare(t.Context(), b.call, "no-such-token"); err != nil || found {
 		t.Error("an unknown token found a share")
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if _, found, err := b.store.GetShare(stopped, b.call, token); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) || found {
+		t.Errorf("a store that did not answer: found %v err %v, want unavailable", found, err)
 	}
 	for attempt, want := range []bool{true, false} {
 		if first, err := b.store.AcceptShare(t.Context(), b.call, token); err != nil || first != want {

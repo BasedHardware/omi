@@ -76,9 +76,13 @@ async def search_google_contacts(access_token: str, query: str) -> Optional[str]
         query: Name to search for (e.g., "Riddhi Gupta")
 
     Returns:
-        Email address if found, None otherwise
+        Email address if found, None when both searches answered and neither has one
+
+    Raises:
+        GoogleAPIError: a search failed and the contact was not found, so nobody knows
     """
     client = get_auth_client()
+    failure: Optional[GoogleAPIError] = None
 
     # First, search in "My Contacts"
     try:
@@ -105,18 +109,22 @@ async def search_google_contacts(access_token: str, query: str) -> Optional[str]
                     email = email_addresses[0].get('value')
                     return email
         elif response.status_code == 401:
-            logger.warning(f"❌ Google Contacts API 401 - token expired")
-            return None
+            raise GoogleAPIError(401, 'Google Contacts token expired')
         elif response.status_code == 403:
             # Will try Other Contacts
             pass
         else:
             error_body = response.text[:200] if response.text else "No error body"
             logger.error(f"⚠️ Google Contacts API error {response.status_code}: {sanitize(error_body)}")
+            failure = GoogleAPIError(response.status_code, 'Google Contacts unavailable')
+    except GoogleAPIError:
+        raise
     except httpx.HTTPError as e:
         _log_failure("Network error searching My Contacts", e)
+        failure = GoogleAPIError(503, 'Google Contacts unavailable')
     except Exception as e:
         _log_failure("Error searching My Contacts", e)
+        failure = GoogleAPIError(503, 'Google Contacts unavailable')
 
     # If not found in My Contacts, search in "Other Contacts"
     try:
@@ -168,21 +176,28 @@ async def search_google_contacts(access_token: str, query: str) -> Optional[str]
             else:
                 logger.info(f"⚠️ No contacts found in Other Contacts for: {sanitize_pii(query)}")
         elif response.status_code == 401:
-            logger.warning(f"❌ Google Contacts API 401 - token expired")
-            return None
+            raise GoogleAPIError(401, 'Google Contacts token expired')
         elif response.status_code == 403:
             logger.info(f"❌ Google Contacts API 403 - insufficient permissions (Other Contacts access required)")
-            return None
+            if failure is None:
+                return None
         else:
             error_body = response.text[:200] if response.text else "No error body"
             logger.error(
                 f"⚠️ Google Contacts API (Other Contacts) error {response.status_code}: {sanitize(error_body)}"
             )
+            failure = GoogleAPIError(response.status_code, 'Google Contacts unavailable')
+    except GoogleAPIError:
+        raise
     except httpx.HTTPError as e:
         _log_failure("Network error searching Other Contacts", e)
+        failure = GoogleAPIError(503, 'Google Contacts unavailable')
     except Exception as e:
         _log_failure("Error searching Other Contacts", e)
+        failure = GoogleAPIError(503, 'Google Contacts unavailable')
 
+    if failure is not None:
+        raise failure
     logger.info(f"⚠️ No contacts found in My Contacts or Other Contacts for: {sanitize_pii(query)}")
     return None
 
@@ -208,6 +223,28 @@ async def resolve_attendee_to_email(access_token: str, attendee: str) -> Optiona
     # It's a name, search Google Contacts
     logger.info(f"👤 '{sanitize_pii(attendee)}' appears to be a name, searching Google Contacts...")
     return await search_google_contacts(access_token, attendee)
+
+
+_CONTACTS_UNAVAILABLE = (
+    "Error: Google Contacts could not be searched right now, so the calendar was not changed. "
+    "Please try again, or give the attendees' email addresses."
+)
+
+
+async def _resolve_attendees(
+    uid: str, integration: Dict[str, Any], access_token: str, attendees: List[str]
+) -> tuple[str, List[Optional[str]]]:
+    """Each attendee's email (None when Google has none), refreshing an expired token once.
+
+    Returns the token that worked, so the calendar call after it does not expire again.
+    """
+    try:
+        return access_token, [await resolve_attendee_to_email(access_token, a) for a in attendees]
+    except GoogleAPIError as error:
+        new_token = await refresh_google_token(uid, integration) if error.is_auth_error else None
+        if not new_token:
+            raise
+        return new_token, [await resolve_attendee_to_email(new_token, a) for a in attendees]
 
 
 async def create_google_calendar_event(
@@ -1063,8 +1100,12 @@ async def create_calendar_event_tool(
             resolved_emails: List[str] = []
             unresolved_attendees: List[str] = []
 
-            for attendee in attendee_strings:
-                email = await resolve_attendee_to_email(access_token, attendee)
+            try:
+                access_token, emails = await _resolve_attendees(uid, integration, access_token, attendee_strings)
+            except GoogleAPIError:
+                return _CONTACTS_UNAVAILABLE
+
+            for attendee, email in zip(attendee_strings, emails):
                 if email:
                     resolved_emails.append(email)
                 else:
@@ -1599,8 +1640,12 @@ async def update_calendar_event_tool(
             resolved_emails: List[str] = []
             unresolved_attendees: List[str] = []
 
-            for attendee in attendee_strings:
-                email = await resolve_attendee_to_email(access_token, attendee)
+            try:
+                access_token, emails = await _resolve_attendees(uid, integration, access_token, attendee_strings)
+            except GoogleAPIError:
+                return _CONTACTS_UNAVAILABLE
+
+            for attendee, email in zip(attendee_strings, emails):
                 if email:
                     resolved_emails.append(email)
                 else:
@@ -1618,8 +1663,11 @@ async def update_calendar_event_tool(
             # Add attendees
             if add_attendees:
                 attendee_strings = [a.strip() for a in add_attendees.split(',') if a.strip()]
-                for attendee in attendee_strings:
-                    email = await resolve_attendee_to_email(access_token, attendee)
+                try:
+                    access_token, emails = await _resolve_attendees(uid, integration, access_token, attendee_strings)
+                except GoogleAPIError:
+                    return _CONTACTS_UNAVAILABLE
+                for attendee, email in zip(attendee_strings, emails):
                     if email and email not in current_emails:
                         current_emails.append(email)
                     elif not email:
@@ -1628,9 +1676,12 @@ async def update_calendar_event_tool(
             # Remove attendees
             if remove_attendees:
                 attendee_strings = [a.strip() for a in remove_attendees.split(',') if a.strip()]
+                try:
+                    access_token, emails = await _resolve_attendees(uid, integration, access_token, attendee_strings)
+                except GoogleAPIError:
+                    return _CONTACTS_UNAVAILABLE
                 emails_to_remove: List[str] = []
-                for attendee in attendee_strings:
-                    email = await resolve_attendee_to_email(access_token, attendee)
+                for attendee, email in zip(attendee_strings, emails):
                     if email:
                         emails_to_remove.append(email)
                     else:

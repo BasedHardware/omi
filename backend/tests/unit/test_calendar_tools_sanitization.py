@@ -55,7 +55,7 @@ async def _run_blocking_stub(executor, fn, *args, **kwargs):
 
 
 class GoogleAPIError(Exception):
-    def __init__(self, message, is_auth_error=False, is_permission_error=False, status_code=400):
+    def __init__(self, message, detail="", is_auth_error=False, is_permission_error=False, status_code=400):
         super().__init__(message)
         self.message = message
         self.is_auth_error = is_auth_error
@@ -700,7 +700,9 @@ class TestCalendarToolsSanitization(unittest.IsolatedAsyncioTestCase):
             patch.object(ct, "get_auth_client", return_value=client),
             self.assertLogs(ct.logger, level="ERROR") as logs,
         ):
-            self.assertIsNone(await ct.search_google_contacts("token", "Avery"))
+            with self.assertRaises(ct.GoogleAPIError) as raised:
+                await ct.search_google_contacts("token", "Avery")
+            self.assertNotIn(self.SENSITIVE, str(raised.exception))
         logged = "\n".join(logs.output)
         self.assertIn("Network error searching My Contacts: code=", logged)
         self.assertIn("Other Contacts warm-up failed (non-critical): code=", logged)
@@ -715,7 +717,9 @@ class TestCalendarToolsSanitization(unittest.IsolatedAsyncioTestCase):
             patch.object(ct.httpx, "HTTPError", ConnectError),  # the stub's HTTPError would catch everything
             self.assertLogs(ct.logger, level="ERROR") as logs,
         ):
-            self.assertIsNone(await ct.search_google_contacts("token", "Avery"))
+            with self.assertRaises(ct.GoogleAPIError) as raised:
+                await ct.search_google_contacts("token", "Avery")
+            self.assertNotIn(self.SENSITIVE, str(raised.exception))
         logged = "\n".join(logs.output)
         self.assertIn("Error searching My Contacts: code=", logged)
         self.assertIn("Error searching Other Contacts: code=", logged)

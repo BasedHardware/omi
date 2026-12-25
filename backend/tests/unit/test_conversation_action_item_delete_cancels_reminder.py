@@ -17,7 +17,7 @@ class _Item:
         return {'description': self.description}
 
 
-def _delete_task(monkeypatch, tasks, description='Send the budget'):
+def _delete_task(monkeypatch, tasks, description='Send the budget', index_error=None):
     cancelled = []
     deleted = []
     vectors = []
@@ -33,7 +33,13 @@ def _delete_task(monkeypatch, tasks, description='Send the budget'):
     monkeypatch.setattr(
         conversations_router.action_items_db, 'delete_action_item', lambda uid, item_id: deleted.append(item_id)
     )
-    monkeypatch.setattr(conversations_router, 'delete_action_item_vector', lambda uid, item_id: vectors.append(item_id))
+
+    def delete_vector(uid, item_id):
+        if index_error:
+            raise index_error
+        vectors.append(item_id)
+
+    monkeypatch.setattr(conversations_router, 'delete_action_item_vector', delete_vector)
     notifications = ModuleType('utils.notifications')
     notifications.sync_action_item_reminder = lambda **kwargs: cancelled.append(kwargs)
     monkeypatch.setitem(sys.modules, 'utils.notifications', notifications)
@@ -69,3 +75,13 @@ def test_tasks_without_an_armed_reminder_send_nothing(monkeypatch):
     assert deleted == ['no-due', 'done']
     assert vectors == ['no-due', 'done']
     assert cancelled == []
+
+
+def test_a_search_index_outage_does_not_refuse_the_deletion_or_leave_the_reminder(monkeypatch):
+    tasks = [
+        {'id': item_id, 'description': 'Send the budget', 'due_at': DUE, 'completed': False} for item_id in ('a', 'b')
+    ]
+    deleted, cancelled, _ = _delete_task(monkeypatch, tasks, index_error=TimeoutError('index did not answer'))
+
+    assert deleted == ['a', 'b']
+    assert [reminder['action_item_id'] for reminder in cancelled] == ['a', 'b']

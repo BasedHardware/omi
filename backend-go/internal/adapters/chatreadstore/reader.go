@@ -29,10 +29,8 @@ func (r Reader[C, L]) History(ctx C, live L, app, session string, limit, offset 
 // the Redis grant's owner. Neither the caller nor a query can choose the UID.
 func (r Reader[C, L]) Shared(ctx C, token string, scope func(string) L) (string, string, []Row, bool, error) {
 	value, ok, lookupErr := r.Get(ctx, "chat_share:"+token)
-	available := lookupErr == nil && ok
-	if !available {
-		// Python get_chat_share treats Redis failures as expired links.
-		return "", "", nil, false, nil
+	if lookupErr != nil || !ok {
+		return "", "", nil, false, lookupErr
 	}
 	share, ok := ParseShare(value)
 	if !ok {

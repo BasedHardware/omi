@@ -52,11 +52,20 @@ def store_video(uid: str, name: str, digest: VideoDigest, transcript: str) -> Di
 
 
 def _transcribe_file(path: Path, uid: str) -> str:
-    """Speech in the clip, or '' when there is none (a muted video note) or STT fails."""
-    from utils.messaging.adapters.media import ChatMediaStore, MediaPreparationError, decode_audio_file
+    """Speech in the clip, '' when there is none (a muted video note), or a note that STT failed."""
+    from utils.messaging.adapters.media import (
+        SPEECH_UNAVAILABLE,
+        ChatMediaStore,
+        MediaPreparationError,
+        SpeechUnavailableError,
+        decode_audio_file,
+    )
 
     try:
         return ChatMediaStore().transcribe_pcm(decode_audio_file(path), uid)
+    except SpeechUnavailableError as error:
+        logger.warning('chat video transcription failed type=%s', type(error.__cause__).__name__)
+        return SPEECH_UNAVAILABLE
     except MediaPreparationError:
         return ''
 

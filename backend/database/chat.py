@@ -684,20 +684,16 @@ def get_message(uid: str, message_id: str) -> tuple[Message, str] | None:
 def report_message(uid: str, msg_doc_id: str) -> Dict[str, str]:
     user_ref = db.collection('users').document(uid)
     message_ref = user_ref.collection('messages').document(msg_doc_id)
-    try:
-        snapshot = message_ref.get()
-        session_id = typed_message_document(snapshot).get('chat_session_id') or typed_message_document(snapshot).get(
-            'session_id'
-        )
-        batch = db.batch()
-        invalidate_sessions(batch, user_ref, [session_id])
-        batch.update(message_ref, {'reported': True})
-        batch.update(user_ref, {'chat_context_generation': firestore.Increment(1)})
-        batch.commit()
-        return {"message": "Message reported"}
-    except Exception as e:
-        logger.error(f"Update failed: {e}")
-        return {"message": f"Update failed: {e}"}
+    snapshot = message_ref.get()
+    session_id = typed_message_document(snapshot).get('chat_session_id') or typed_message_document(snapshot).get(
+        'session_id'
+    )
+    batch = db.batch()
+    invalidate_sessions(batch, user_ref, [session_id])
+    batch.update(message_ref, {'reported': True})
+    batch.update(user_ref, {'chat_context_generation': firestore.Increment(1)})
+    batch.commit()
+    return {"message": "Message reported"}
 
 
 def update_message_rating(uid: str, message_id: str, rating: Optional[int]) -> Optional[Dict[str, Any]]:
@@ -706,7 +702,7 @@ def update_message_rating(uid: str, message_id: str, rating: Optional[int]) -> O
 
     Returns the already-streamed message snapshot on success so analytics can
     copy identifiers (notification kind, app_id) without a second Firestore read.
-    Returns None if the message does not exist.
+    Returns None if the message does not exist; a failed write raises.
     """
     user_ref = db.collection('users').document(uid)
     message_ref = user_ref.collection('messages').where('id', '==', message_id).limit(1).stream()
@@ -716,14 +712,10 @@ def update_message_rating(uid: str, message_id: str, rating: Optional[int]) -> O
         return None
 
     snapshot = typed_message_document(message_doc)
-    try:
-        user_ref.collection('messages').document(message_doc.id).update({'rating': rating})
-        logger.info(f"✅ Updated message {message_id} rating to {rating}")
-        snapshot['rating'] = rating
-        return snapshot
-    except Exception as e:
-        logger.error(f"❌ Failed to update message rating: {e}")
-        return None
+    user_ref.collection('messages').document(message_doc.id).update({'rating': rating})
+    logger.info(f"✅ Updated message {message_id} rating to {rating}")
+    snapshot['rating'] = rating
+    return snapshot
 
 
 def batch_delete_messages(

@@ -104,6 +104,9 @@ bash backend/testing/e2e/run.sh -k "mobile_lifecycle"
 # Failure / edge modes
 bash backend/testing/e2e/run.sh -k "test_failure_modes"
 
+# Every GET route and the main writes, with each outside call failing in turn
+bash backend/testing/e2e/run.sh -k "test_outage_truthfulness"
+
 # Legacy shape compatibility
 bash backend/testing/e2e/run.sh -k "test_migration_safety"
 ```
@@ -135,6 +138,7 @@ run.sh
         ├── test_harness_guards.py
         ├── test_listen_stt.py
         ├── test_migration_safety.py
+        ├── test_outage_truthfulness.py
         ├── test_mobile_lifecycle_compatibility.py
         ├── test_retrieval_search.py
         ├── test_storage_speech_profile.py

@@ -2857,3 +2857,9 @@ def test_worker_failure_write_rejects_a_different_owner_atomically(monkeypatch):
     monkeypatch.setattr(tf.import_jobs_db, 'db', client)
     assert not tf.import_jobs_db.update_import_job_unless_cancelled('job-1', {'status': 'failed'}, worker_id='stale')
     assert ref.get().to_dict() == original
+
+
+def test_an_import_does_not_go_ahead_without_the_names_it_could_not_read(monkeypatch):
+    monkeypatch.setattr(tf.users_db, 'get_people', MagicMock(side_effect=TimeoutError('no answer')))
+    with pytest.raises(TimeoutError):
+        tf.load_people_names(UID)

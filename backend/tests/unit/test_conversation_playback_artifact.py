@@ -81,7 +81,9 @@ class _FakeAudioSegment:
 _PART_PCM = {1000.0: b'\x01' * 320_000, 1200.0: b'\x02' * 160_000}
 
 
-def _fake_download(uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000, *, raw_memo=None):
+def _fake_download(
+    uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000, *, raise_on_read_error=False, raw_memo=None
+):
     first = sorted(timestamps)[0]
     if first not in _PART_PCM:
         raise FileNotFoundError(f'no chunks at {first}')
@@ -330,7 +332,9 @@ def test_skewed_part_wall_offset_uses_persisted_playback_start(monkeypatch):
     """
     pcm = {1171.0: b'\x01' * 320_000, 1300.0: b'\x02' * 320_000}
 
-    def fake_download(uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000, *, raw_memo=None):
+    def fake_download(
+        uid, conversation_id, timestamps, fill_gaps=True, sample_rate=16000, *, raise_on_read_error=False, raw_memo=None
+    ):
         first = sorted(timestamps)[0]
         if first not in pcm:
             raise FileNotFoundError(f'no chunks at {first}')
