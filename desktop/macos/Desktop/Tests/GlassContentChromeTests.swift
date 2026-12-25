@@ -110,7 +110,6 @@ final class GlassContentChromeTests: XCTestCase {
     "MainWindow/Pages/ConversationDetailSections.swift",
     "MainWindow/Components/ConversationCaptureRecordings.swift",
     "MainWindow/Pages/MemoriesPage.swift",
-    "MainWindow/Pages/PersonaPage.swift",
     "MainWindow/Pages/TasksPage.swift",
     "MainWindow/Pages/MemoryExportDestinationSheet.swift",
     "MainWindow/Pages/MemoryGraph/CanonicalMemoryAtlasView.swift",
