@@ -573,8 +573,9 @@ class StrictFirestoreIdQuery:
                     value if whole else {field: value[field] for field in self._projection if field in value}
                 )
                 snapshot.reference = StrictFirestoreDocument(self._database, path)
-                # Only "written again since its creation" is modelled, for transactional updates.
-                snapshot.create_time, snapshot.update_time = 0, int(path in self._database.rewritten)
+                if whole:
+                    # Only "written again since its creation" is modelled, for transactional updates.
+                    snapshot.create_time, snapshot.update_time = 0, int(path in self._database.rewritten)
                 rows.append(snapshot)
         return iter(rows[: self._limit])
 
