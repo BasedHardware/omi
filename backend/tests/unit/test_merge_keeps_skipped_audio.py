@@ -28,7 +28,7 @@ PCM = struct.pack('<h', 7) * RATE  # one second
 
 
 @pytest.fixture
-def world(remote, monkeypatch):  # noqa: F811
+def world(remote, monkeypatch, no_regional_merge_routes):  # noqa: F811
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: False)
     monkeypatch.setattr(merge, '_get_storage_client', lambda: storage._get_storage_client())

@@ -51,6 +51,25 @@ def test_only_document_embeddings_are_ocr_indexing(action, body, document):
     assert ocr.ocr_document_embedding(action, b"not json") is False
 
 
+@pytest.mark.parametrize(
+    ("items", "contains"),
+    [
+        ([{"taskType": "RETRIEVAL_DOCUMENT"}, {"taskType": "RETRIEVAL_QUERY"}], True),
+        ([{"content": {}}, {"taskType": "RETRIEVAL_DOCUMENT"}], True),
+        ([{"task_type": "RETRIEVAL_DOCUMENT"}], True),
+        ([{"taskType": "RETRIEVAL_DOCUMENT "}], True),
+        ([{"taskType": "retrieval_document"}], True),
+        ([{"taskType": 2}], True),
+        ([{"taskType": "RETRIEVAL_QUERY"}, {"content": {}}, {"task_type": "SEMANTIC_SIMILARITY"}], False),
+        ([], False),
+    ],
+)
+def test_any_document_in_any_accepted_spelling_is_found(items, contains):
+    assert ocr.contains_document_embedding("batchEmbedContents", json.dumps({"requests": items}).encode()) is contains
+    if len(items) == 1:
+        assert ocr.contains_document_embedding("embedContent", json.dumps(items[0]).encode()) is contains
+
+
 @pytest.fixture
 def company_paid(monkeypatch):
     monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
