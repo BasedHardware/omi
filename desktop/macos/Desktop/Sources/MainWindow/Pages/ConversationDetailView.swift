@@ -152,7 +152,8 @@ struct ConversationDetailView: View {
 
   // Full conversation loaded from API (with transcript segments)
   @State private var loadedConversation: ServerConversation?
-  @State private var isLoadingConversation = false
+  /// True from the start: until a load ends, an empty transcript means "not here yet".
+  @State private var isLoadingConversation = true
   @State private var detailOpenAdmission = ConversationDetailOpenAdmission()
   // True while a lazily-deferred conversation is being enriched (polled) on first open.
   @State private var isEnrichingDeferred = false
@@ -355,7 +356,7 @@ struct ConversationDetailView: View {
       retrySpeakerAssignment = nil
       speakerAssignmentTail = nil
       detailReadyConversationID = nil
-      isLoadingConversation = false
+      isLoadingConversation = true
       isEnrichingDeferred = false
       loadedConversation = nil
       if previous.conversationID != current.conversationID {
@@ -1032,11 +1033,17 @@ struct ConversationDetailView: View {
         GlassEmptyState(
           systemImage: "lock", title: "Transcript locked",
           message: "This transcript is available again once your subscription is active.")
-      } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation {
+      } else if displayConversation.transcriptPresenceState == .omittedFromResponse && !isLoadingConversation
+        && !isEnrichingDeferred
+      {
+        GlassEmptyState(
+          systemImage: "wifi.exclamationmark", title: "Couldn't load the transcript",
+          message: "Check your connection, then open this conversation again.")
+      } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation && !isEnrichingDeferred {
         GlassEmptyState(
           systemImage: "text.quote", title: "No transcript",
           message: "Nothing was transcribed for this conversation.")
-      } else if isLoadingConversation {
+      } else if displayConversation.transcriptSegments.isEmpty {
         VStack(spacing: OmiSpacing.md) {
           ProgressView()
             .controlSize(.small)
