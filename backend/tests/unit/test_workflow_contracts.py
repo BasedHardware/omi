@@ -1119,19 +1119,22 @@ def test_backend_unit_inline_merge_group_runs_the_same_work_as_the_matrix():
 
 
 @pytest.mark.parametrize(
-    "event, nightly, draft, job",
+    "event, nightly, draft, head_ref, same_repo, job",
     [
-        ("pull_request", "", False, "backend-unit-shard-pr"),
-        ("pull_request", "", True, None),
-        ("workflow_dispatch", "", False, "backend-unit-shard-pr"),
-        ("merge_group", "", False, "backend-unit-shard"),
-        ("push", "", False, "backend-unit-shard"),
+        ("pull_request", "", False, "feat/x", True, "backend-unit-shard-pr"),
+        ("pull_request", "", True, "feat/x", True, None),
+        ("pull_request", "", False, "train/20261225T091205Z-176ac1", True, "backend-unit-shard"),
+        ("pull_request", "", True, "train/20261225T091205Z-176ac1", True, None),
+        ("pull_request", "", False, "train/20261225T091205Z-176ac1", False, "backend-unit-shard-pr"),
+        ("workflow_dispatch", "", False, "feat/x", True, "backend-unit-shard-pr"),
+        ("merge_group", "", False, "main", True, "backend-unit-shard"),
+        ("push", "", False, "main", True, "backend-unit-shard"),
         # The nightly caller runs on its schedule or by hand.
-        ("schedule", "a" * 40, False, "backend-unit-shard"),
-        ("workflow_dispatch", "a" * 40, False, "backend-unit-shard"),
+        ("schedule", "a" * 40, False, "main", True, "backend-unit-shard"),
+        ("workflow_dispatch", "a" * 40, False, "main", True, "backend-unit-shard"),
     ],
 )
-def test_backend_unit_shards_run_in_exactly_one_job_per_event(event, nightly, draft, job):
+def test_backend_unit_shards_run_in_exactly_one_job_per_event(event, nightly, draft, head_ref, same_repo, job):
     jobs = yaml.safe_load(
         (BACKEND_DIR.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
     )["jobs"]
@@ -1144,10 +1147,19 @@ def test_backend_unit_shards_run_in_exactly_one_job_per_event(event, nightly, dr
             ("needs.ci-tier.outputs.unit_inline", "false"),
             ("inputs.nightly_main_sha", nightly),
             ("github.event_name", event),
+            ("github.event.pull_request.head.repo.full_name", "BasedHardware/omi" if same_repo else "fork/omi"),
+            ("github.repository", "BasedHardware/omi"),
+            ("github.head_ref", head_ref),
         ):
             text = text.replace(name, repr(value))
+        text = text.replace("!(", " not (").replace("&&", " and ").replace("||", " or ")
         # A leftover name raises, so an unknown term fails the test.
-        return bool(eval(" ".join(text.replace("&&", " and ").replace("||", " or ").split()), {"__builtins__": {}}))
+        return bool(
+            eval(
+                " ".join(text.split()),
+                {"__builtins__": {}, "startsWith": lambda s, prefix: s.startswith(prefix)},
+            )
+        )
 
     assert [job_id for job_id in ("backend-unit-shard", "backend-unit-shard-pr") if runs(job_id)] == (
         [job] if job else []
