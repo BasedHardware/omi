@@ -139,7 +139,7 @@ def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
     """Add conversations to the links of one upload's stored originals and return all links. Safe to repeat.
 
     ``conversation_ids`` is None if nobody can say who needs the files: they lose their links, and nothing erases them.
-    They get none back from another upload of the same files, which knows only its own conversations.
+    That is counted once for each file (``lost``). They get none back from another upload of the same files, which knows only its own conversations.
     ``holder`` tells which conversation now holds what a linked one recorded. Its label takes that one's place.
     """
     found = set()
@@ -159,7 +159,7 @@ def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
             with write_gate():
                 _relink(blob, links)
         if links != linked or not links:
-            ORIGINALS.labels('linked' if links else 'unnamed').inc()
+            ORIGINALS.labels('linked' if links else 'lost' if conversation_ids is None else 'unnamed').inc()
         found |= links
     return found
 

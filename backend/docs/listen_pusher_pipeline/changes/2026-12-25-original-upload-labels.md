@@ -100,7 +100,9 @@ If no other conversation is left on the label, the uploads that list the file de
 - Storage errors leave these steps as their type only, because their text names the object.
 
 `omi_audio_purge_originals_total{outcome}` counts stored versions: `erased`, `still_used`, `awaited`, `moved`, `linked`,
-`unreadable` and `unnamed` (no conversation is known). A purge that is repeated counts again.
+`unreadable` and `unnamed` (no conversation is known). A purge that is repeated counts again. `lost` counts each file
+once, when it loses its links because nobody can say who needs it. No job erases such a file later; only the deletion of
+the account does. It can be found in a listing by its label: `multiple` with the empty list.
 
 The label format is unchanged: `conversation_id` (one ID, `multiple` or `unknown`) and `conversation_ids` (a sorted JSON
 list). Smart merges and sync bridges keep the originals under the earlier conversation's ID. The deletion rules are in

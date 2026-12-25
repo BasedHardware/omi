@@ -37,7 +37,8 @@ def part(conversation_id=None, **fields):
 def met():
     value = lambda outcome: REGISTRY.get_sample_value('omi_audio_purge_originals_total', {'outcome': outcome}) or 0
     before = {
-        outcome: value(outcome) for outcome in ('linked', 'erased', 'still_used', 'awaited', 'unreadable', 'unnamed')
+        outcome: value(outcome)
+        for outcome in ('linked', 'erased', 'still_used', 'awaited', 'unreadable', 'unnamed', 'lost')
     }
     return lambda: {outcome: value(outcome) - count for outcome, count in before.items() if value(outcome) != count}
 
@@ -314,8 +315,9 @@ def test_a_purge_that_cannot_tell_every_conversation_leaves_the_file_and_counts_
     elif other != 'has no rows':
         phone.place(unit_1=part())
     phone.purge('job', 'deleted')
-    assert phone.label(path) == (NONE if other == 'and this one are silent' else LOST)
-    assert phone.world.run_later() == [] and met() == {'unnamed': 1}
+    silent = other == 'and this one are silent'
+    assert phone.label(path) == (NONE if silent else LOST)
+    assert phone.world.run_later() == [] and met() == ({'unnamed': 1} if silent else {'lost': 1})
 
 
 @pytest.mark.parametrize('sign', ['its rows expire', 'a unit is completed'])
@@ -347,7 +349,7 @@ def test_a_file_that_lost_its_links_gets_none_back_from_another_upload(phone, me
     phone.rows[marker('deleted')] = BY_OWNER
     phone.place(unit_0=part('deleted'))
     phone.purge('job', 'deleted')  # Nobody can say where the speech of unit 1 went.
-    assert phone.label(path) == LOST and met() == {'unnamed': 1}
+    assert phone.label(path) == LOST and met() == {'lost': 1}
     assert phone.upload('again', 1000) == [path]
     phone.finish('again', 'conversation')
     phone.delete('conversation')
@@ -472,7 +474,8 @@ def test_a_unit_whose_purge_stopped_halfway_keeps_the_file_of_a_finished_upload(
         phone.purge('job', 'named')
     phone.delete('named')
     assert phone.label(path) == (LOST if again else ('named', None))
-    assert met() == ({'unnamed': 2} if again else {'awaited': 1})
+    # The later purge meets it again, and only the first one counts it as lost.
+    assert met() == ({'lost': 1, 'unnamed': 1} if again else {'awaited': 1})
 
 
 @pytest.mark.parametrize('then', ['finish', 'purge', 'delete'])
