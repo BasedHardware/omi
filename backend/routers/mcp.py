@@ -187,7 +187,7 @@ def _incremental_sync_unsupported(resource: str, alternative: str) -> None:
     )
 
 
-def _http_error_from_tool_error(exc: ToolExecutionError) -> HTTPException:
+def _http_error_from_tool_error(exc: ToolExecutionError, *, invalid_input_status: int = 400) -> HTTPException:
     """Map a shared-handler failure back to the REST status surface."""
     if exc.http_status is not None:
         status_code = exc.http_status
@@ -197,10 +197,12 @@ def _http_error_from_tool_error(exc: ToolExecutionError) -> HTTPException:
         status_code = 429
     else:
         status_code = {
-            -32602: 400,
-            -32000: 400,
+            -32602: invalid_input_status,
+            -32000: invalid_input_status,
             -32001: 404,
             -32002: 402,
+            # -32009 is the "temporarily unavailable" domain code (index still
+            # building, store outage) — it maps to a retryable 503, not a 500.
             -32009: 503,
         }.get(exc.code, 500)
     headers = {"Retry-After": _REST_RETRY_AFTER} if status_code in (429, 503) else None
@@ -1147,35 +1149,14 @@ class McpUpdateActionItem(BaseModel):
     due_at: Optional[datetime] = None
 
 
-def _action_item_http_error(exc: ToolExecutionError) -> HTTPException:
-    """Map a shared action-item handler error to the released REST statuses."""
-    if exc.http_status is not None:
-        status_code = exc.http_status
-    elif exc.analytics_authorization_denied:
-        status_code = 403
-    elif exc.analytics_rate_limited:
-        status_code = 429
-    else:
-        status_code = {
-            -32602: 422,
-            -32000: 422,
-            -32001: 404,
-            -32002: 402,
-            # -32009 is the "temporarily unavailable" domain code (index still
-            # building, store outage) — it maps to a retryable 503, not a 500.
-            -32009: 503,
-        }.get(exc.code, 500)
-    headers = {"Retry-After": _REST_RETRY_AFTER} if status_code in (429, 503) else None
-    return HTTPException(status_code=status_code, detail=exc.message, headers=headers)
-
-
 def _call_action_item_handler(tool_name: str, uid: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     spec = spec_for_tool(tool_name)
     assert spec is not None
     try:
         return spec.handler(uid, arguments, None)
     except ToolExecutionError as e:
-        raise _action_item_http_error(e)
+        # The released action-item endpoints answer 422, not 400, for invalid input.
+        raise _http_error_from_tool_error(e, invalid_input_status=422)
 
 
 @router.get("/v1/mcp/action-items/search", response_model=List[SimpleActionItem], tags=["mcp"])

@@ -24,7 +24,7 @@ import uuid
 import base64
 from contextlib import aclosing
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pathlib import Path
 
 import anyio
@@ -1519,12 +1519,7 @@ def safe_upload_filename(filename: Optional[str]) -> str:
     return Path(filename.replace("\\", "/")).name if filename else "upload"
 
 
-@router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
-@max_part_size(CHAT_FILE_MAX_PART_SIZE)
-def upload_file_chat(
-    files: List[UploadFile] = File(...),
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
-):
+def _store_chat_files(files: List[UploadFile], uid: str, *, allow_video: bool) -> List[Dict[str, Any]]:
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
@@ -1536,7 +1531,7 @@ def upload_file_chat(
             with temp_file.open("wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
 
-            if chat_video.is_video_upload(safe_suffix, file.content_type):
+            if allow_video and chat_video.is_video_upload(safe_suffix, file.content_type):
                 stored_videos[len(files_chat) + len(stored_videos)] = chat_video.store_uploaded_clip(
                     uid, temp_file, safe_suffix
                 )
@@ -1589,6 +1584,15 @@ def upload_file_chat(
     ]
 
 
+@router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
+@max_part_size(CHAT_FILE_MAX_PART_SIZE)
+def upload_file_chat(
+    files: List[UploadFile] = File(...),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
+):
+    return _store_chat_files(files, uid, allow_video=True)
+
+
 # CLEANUP: Remove after new app goes to prod ----------------------------------------------------------
 
 
@@ -1603,57 +1607,7 @@ def upload_file_chat_v1(
     files: List[UploadFile] = File(...),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
 ):
-    thumbs_name = []
-    thumb_source_by_name = {}
-    files_chat = []
-    for file in files:
-        safe_suffix = safe_upload_filename(file.filename)
-        temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
-        try:
-            with temp_file.open("wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-
-            try:
-                result = FileChatTool.upload(temp_file, file_name=safe_suffix)
-            except UnsupportedChatFileError as error:
-                raise HTTPException(status_code=400, detail=str(error))
-
-            thumb_name = result.get("thumbnail_name", "")
-            if thumb_name != "":
-                thumbnail_path = result.get("thumbnail", "")
-                if thumbnail_path:
-                    thumbs_name.append(thumbnail_path)
-                    thumb_source_by_name[thumb_name] = thumbnail_path
-
-            filechat = FileChat(
-                id=str(uuid.uuid4()),
-                name=result.get("file_name", ""),
-                mime_type=result.get("mime_type", ""),
-                openai_file_id=result.get("file_id", ""),
-                created_at=datetime.now(timezone.utc),
-                thumb_name=thumb_name,
-            )
-            files_chat.append(filechat)
-        finally:
-            if temp_file.exists():
-                temp_file.unlink()
-
-    if len(thumbs_name) > 0:
-        thumbs_path = storage.upload_multi_chat_files(thumbs_name, uid)
-        for fc in files_chat:
-            if not fc.is_image():
-                continue
-            source_path = thumb_source_by_name.get(fc.thumb_name, "")
-            thumb_path = thumbs_path.get(source_path, "")
-            fc.thumbnail = thumb_path
-            if source_path:
-                Path(source_path).unlink(missing_ok=True)
-
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
-
-    chat_db.add_multi_files(uid, files_chat_dict)
-
-    return [chat_file_thumbnails.sign_chat_file_dict(uid, fc.model_dump()) for fc in files_chat]
+    return _store_chat_files(files, uid, allow_video=False)
 
 
 @router.post(
