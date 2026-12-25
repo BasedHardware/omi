@@ -249,6 +249,72 @@ describe('useConversations', () => {
     expect(ids(result.current.conversations)).toContain('c50');
   });
 
+  it('follows the server past hidden rows instead of counting what it can see', async () => {
+    vi.mocked(getConversations)
+      .mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows: 200, hasMore: true });
+        return page(0, 3) as never;
+      })
+      .mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows: 7, hasMore: false });
+        return page(200, 5) as never;
+      });
+    const { result } = renderHook(() => useConversations({ limit: 50 }));
+    await waitFor(() => expect(result.current.conversations).toHaveLength(3));
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(200);
+    expect(result.current.conversations).toHaveLength(8);
+    expect(result.current.hasMore).toBe(false);
+  });
+
+  describe('when the first page holds only hidden rows', () => {
+    // Pages 0..hidden-1 show nothing; the one after them ends the list with `rows`.
+    function serve(hidden: number, rows: unknown[]) {
+      vi.mocked(getConversations).mockImplementation(async (params) => {
+        const hasMore = (params?.offset ?? 0) < hidden * 200;
+        params?.onPage?.({ storageRows: 200, hasMore });
+        return (hasMore ? [] : rows) as never;
+      });
+    }
+    const offsets = () =>
+      vi.mocked(getConversations).mock.calls.map(([params]) => params?.offset);
+
+    it('loads on to the first conversation, and is never empty meanwhile', async () => {
+      serve(2, page(400, 3));
+      const shown: string[] = [];
+      const { result } = renderHook(() => {
+        const list = useConversations({ limit: 50 });
+        if (!list.loading) shown.push(ids(list.conversations).join());
+        return list;
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(offsets()).toEqual([0, 200, 400]);
+      expect(new Set(shown)).toEqual(new Set(['c400,c401,c402']));
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('says the list is empty only at the real end', async () => {
+      serve(2, []);
+      const { result } = renderHook(() => useConversations({ limit: 50 }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(offsets()).toEqual([0, 200, 400]);
+      expect(result.current.error).toBeNull();
+    });
+
+    it('stops after ten pages and says the load failed', async () => {
+      serve(1000, []);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { result } = renderHook(() => useConversations({ limit: 50 }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(getConversations).toHaveBeenCalledTimes(10);
+      expect(result.current.error).toBe('Failed to load conversations');
+      log.mockRestore();
+    });
+  });
+
   it.each([undefined, null, 'processing'])(
     'keeps legacy processing visible and polling for home_step=%s',
     async (home_step) => {
