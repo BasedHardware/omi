@@ -15,7 +15,6 @@ from config.memory_rollout import (
     universal_memory_capabilities,
 )
 from database.memory_collections import MemoryCollections
-from database.firestore_retry import within
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get
 
 SUPPORTED_DEFAULT_READ_CONSUMERS = {'mcp', 'developer_api', 'omi_chat'}
@@ -316,7 +315,7 @@ def _get_firestore_document_snapshot(document_ref: Any, *, budget: Optional[List
     if budget is not None:
         return budgeted_document_get(document_ref, budget, max_timeout=DEFAULT_READ_ROLLOUT_TIMEOUT_SECONDS)
     try:
-        return document_ref.get(**within(DEFAULT_READ_ROLLOUT_TIMEOUT_SECONDS))
+        return document_ref.get(timeout=DEFAULT_READ_ROLLOUT_TIMEOUT_SECONDS)
     except TypeError as exc:
         if 'timeout' not in str(exc):
             raise

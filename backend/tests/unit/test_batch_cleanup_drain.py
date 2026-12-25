@@ -70,13 +70,13 @@ class Reference:
         self.table, self.key = table, key
         self.fail_deletes = 0
 
-    def delete(self, timeout=None, retry=None):
+    def delete(self, timeout=None):
         if self.fail_deletes:
             self.fail_deletes -= 1
             raise RuntimeError('row delete unavailable')
         self.table.live.pop(self.key, None)
 
-    def update(self, changes, option=None, timeout=None, retry=None):
+    def update(self, changes, option=None, timeout=None):
         if changes.get('cleanup_hold') == 'legal_hold':
             assert option is not None, 'a re-date is conditional on the row as read'
             self.table.legal_held[self.key] = changes
@@ -101,7 +101,7 @@ class Batch:
     def delete(self, reference):
         self.refs.append(reference)
 
-    def commit(self, timeout=None, retry=None):
+    def commit(self, timeout=None):
         if self.client.fail_batches:
             self.client.fail_batches -= 1
             raise RuntimeError('batch unavailable')

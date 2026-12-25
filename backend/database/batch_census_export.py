@@ -42,7 +42,6 @@ from config.batch_census import (
     CensusEntry,
 )
 from database.firestore_document_probe import record_raw_count_aggregation
-from database.firestore_retry import within
 
 logger = logging.getLogger(__name__)
 DEFAULT_RPC_TIMEOUT_SECONDS = 60.0
@@ -596,7 +595,7 @@ def _oldest_clock(query: Any, entry: CensusEntry, *, timeout: float) -> float | 
         return None
     # Projection read: the clock field only, never document content.
     try:
-        rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(**within(timeout)))
+        rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
     except Exception as error:
         raise CensusOperationError(OLDEST_CLOCK_PROJECTION) from error
     if not rows:
@@ -642,7 +641,7 @@ def sample_waiting_ages(client: Any, entry: CensusEntry, *, now: float, timeout:
                 # and zero placeholders. Only valid acceptance clocks contribute.
                 epoch = datetime.fromtimestamp(0, timezone.utc) if stamp else 0.0
                 query = base.where(filter=FieldFilter(clock, '>', epoch)).where(filter=FieldFilter(clock, '<', cutoff))
-                counts[age] = int(query.count().get(**within(timeout))[0][0].value)
+                counts[age] = int(query.count().get(timeout=timeout)[0][0].value)
             by_days[days] += counts[age]
     return by_days
 

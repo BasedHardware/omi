@@ -18,7 +18,6 @@ from database.llm_gateway_accounting import (
 )
 from database.llm_usage import build_llm_usage_update, canonical_usage_plan_id
 from database.usage_units import gateway_shadow
-from database.firestore_retry import within
 from llm_gateway.gateway.accounting import AccountingEvent
 from llm_gateway.gateway.idempotency_store import (
     CLAIM_TTL,
@@ -99,7 +98,7 @@ class NotesOperationStore(Store):
         @firestore.transactional
         def read(transaction):
             self._fence(transaction)
-            row = self.claim.get(transaction=transaction, **within(5)).to_dict()
+            row = self.claim.get(transaction=transaction, timeout=5).to_dict()
             if not row:
                 raise IdempotencyError(404, 'idempotency_not_found')
             now = datetime.now(timezone.utc)
@@ -154,7 +153,7 @@ class NotesOperationStore(Store):
             daily_usage = {}
             if event:
                 user = self.client.collection('users').document(self.operation.owner)
-                subscription = (user.get(['subscription'], transaction=transaction, **within(5)).to_dict() or {}).get(
+                subscription = (user.get(['subscription'], transaction=transaction, timeout=5).to_dict() or {}).get(
                     'subscription'
                 )
                 raw_plan = subscription.get('plan') if isinstance(subscription, dict) else None

@@ -17,7 +17,6 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import utils.other.retention_push_config as push_config
 import utils.other.wear_sequence_config as config
-from database.firestore_retry import within
 
 DAY_SECONDS = 86400
 # The reactivation pass looks at a next step from two hours before its full wait (GAP_SLACK there).
@@ -171,7 +170,7 @@ def next_pass(
     if key == 'wear-trial-morning-v1':
         now_plan, proposed = _read(config.read_lessons, current_payload), config.read_lessons(proposed_payload)
         try:
-            row = flags_client.collection('wear_experiments').document(key).get(**within(10)).to_dict() or {}
+            row = flags_client.collection('wear_experiments').document(key).get(timeout=10).to_dict() or {}
         except Exception as error:
             return {'unavailable': f'the trial roster could not be read ({type(error).__name__})'}
         members = row.get('members')

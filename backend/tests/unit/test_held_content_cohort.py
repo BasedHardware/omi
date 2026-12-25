@@ -282,7 +282,7 @@ def _snapshot_client(*, oldest, backlog, pending_existence=False):
         def sum(self, field, alias=None):
             return self
 
-        def get(self, timeout=None, retry=None):
+        def get(self, timeout=None):
             return [[SimpleNamespace(alias=key, value=value) for key, value in self.values.items()]]
 
     class Query:
@@ -303,7 +303,7 @@ def _snapshot_client(*, oldest, backlog, pending_existence=False):
         def sum(self, field, alias=None):
             return Aggregate({'items': backlog})
 
-        def stream(self, timeout=None, retry=None):
+        def stream(self, timeout=None):
             if self.name == 'processing_backlog':
                 raise AssertionError('the fleet must not stream the backlog collection')
             if len(self.filters) > 1:
@@ -366,7 +366,7 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
         def sum(self, field, alias=None):
             return self
 
-        def get(self, timeout=None, retry=None):
+        def get(self, timeout=None):
             seen.append(timeout)
             return [[SimpleNamespace(alias=self.alias, value=0)]]
 
@@ -383,7 +383,7 @@ def test_fleet_snapshot_rpc_budget_is_env_configured_and_clamped(monkeypatch):
         def sum(self, field, alias=None):
             return Aggregate(alias)
 
-        def stream(self, timeout=None, retry=None):
+        def stream(self, timeout=None):
             seen.append(timeout)
             return iter(())
 

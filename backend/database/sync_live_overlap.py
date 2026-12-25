@@ -7,7 +7,6 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from utils.sync.live_overlap import discoverable_live_overlap
 from utils.observability.fallback import record_fallback
-from database.firestore_retry import within
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +49,7 @@ def find_sync_live_overlap_candidates(user_ref, incoming: dict, *, diagnostics: 
             .select(fields)
             .limit(128)
         )
-        rows = [dict(doc.to_dict(), id=doc.id) for doc in query.stream(**within(10))]
+        rows = [dict(doc.to_dict(), id=doc.id) for doc in query.stream(timeout=10)]
         if diagnostics is not None:
             # A full page may omit further rows. Missing-device discovery only
             # admits explicit capture keys, not the whole unknown-device partition.

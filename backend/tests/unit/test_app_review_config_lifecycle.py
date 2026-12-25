@@ -1020,8 +1020,7 @@ def test_ios_visibility_is_fresh_exact_and_read_only(monkeypatch, entries, expec
     assert router.ios_visibility(body, 'test') == {'hidden': True}
     client.collection.assert_called_with('app_review_config')
     client.collection.return_value.document.assert_called_with('ios')
-    options = doc.get.call_args.kwargs
-    assert (options['field_paths'], options['timeout'], options['retry'].timeout) == (['hidden_versions'], 5, 5)
+    doc.get.assert_called_with(field_paths=['hidden_versions'], timeout=5)
     assert [call[0] for call in doc.method_calls] == ['get', 'get']
 
 

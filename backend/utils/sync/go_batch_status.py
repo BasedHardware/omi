@@ -11,7 +11,6 @@ from config.reliability_experiments import enabled as experiment
 from utils.sync.admission_responses import privacy_blocked_response, sync_finalization_retrying
 from utils.sync.poll_limit import with_custody_hold_poll_hint
 from utils.sync.stage import collection_name
-from database.firestore_retry import within
 
 # Go admission uses an opaque handle in this namespace. Python and legacy
 # handles keep their existing poll path, including when the Go cohort is empty.
@@ -32,7 +31,7 @@ def _go_status_ledger_row(job_id: str, uid: str) -> dict:
 
     @transactional
     def read(transaction: Transaction) -> dict[str, Any]:
-        rows = query.get(transaction=transaction, **within(5.0))
+        rows = query.get(transaction=transaction, timeout=5.0)
         if len(rows) != 1:
             raise HTTPException(status_code=404, detail='Sync job not found')
         row = rows[0].to_dict() or {}
@@ -60,7 +59,7 @@ def _go_poll_privacy_blocked(
     # Python may revoke authority independently of the Go writer. Read the
     # authority at the same Firestore snapshot as the materialized result.
     def read(collection: str, key: str):
-        return client.collection(collection).document(key).get(transaction=transaction, **within(5.0))
+        return client.collection(collection).document(key).get(transaction=transaction, timeout=5.0)
 
     marker = read('account_deletions', uid)
     marker_status = normalize_account_deletion_status(
@@ -86,7 +85,7 @@ def _go_poll_privacy_blocked(
         return True
     subjects = batch_go.get('status_subjects') or []
     return any(
-        user.collection('deleted_conversations').document(cid).get(transaction=transaction, **within(5.0)).exists
+        user.collection('deleted_conversations').document(cid).get(transaction=transaction, timeout=5.0).exists
         for cid in subjects
     )
 

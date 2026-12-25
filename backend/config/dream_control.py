@@ -12,11 +12,10 @@ _refreshing = False
 
 def load_flag(*, budget=None):
     from database._client import get_firestore_client
-    from database.firestore_retry import within
 
     ref = get_firestore_client().collection('dream_control').document('global')
     if budget is None:
-        snapshot = ref.get(**within(0.5))
+        snapshot = ref.get(timeout=0.5)
     else:
         from utils.other.list_budget import budgeted_document_get
 

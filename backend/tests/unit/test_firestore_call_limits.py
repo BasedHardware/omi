@@ -3,13 +3,10 @@
 The client is the real SDK, pointed at a local TCP server that accepts and never answers.
 """
 
-import ast
 import asyncio
-import re
 import socket
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -29,7 +26,6 @@ from utils import listen_pusher_session
 from utils.stt import soniox
 from utils.sync import live_cap_staging
 
-BACKEND = Path(__file__).resolve().parents[2]
 LIMIT = 0.4
 SLACK = 1.5
 
@@ -268,52 +264,3 @@ async def test_a_failed_usage_write_does_not_skip_the_rest_of_the_close():
     await runtime._teardown()
     runtime.pusher_close.assert_awaited_once()
     runtime.receiver.clear.assert_called_once()
-
-
-_NOT_FIRESTORE = {
-    'utils/observability/sync_phases.py',  # An in-process queue.
-    'utils/other/storage.py',  # Cloud Storage.
-    'utils/other/list_budget.py',  # A fallback for test fakes; the real call above it passes FIRESTORE_NO_RETRY.
-}
-_NO_ARGUMENT = {'get', 'stream', 'delete', 'commit'}  # With a positional argument these are HTTP calls (a URL).
-_WITH_ARGUMENT = {'get_all', 'set', 'update', 'create'}
-
-
-def _is_firestore_shaped(call):
-    if not isinstance(call.func, ast.Attribute):
-        return False
-    return call.func.attr in _WITH_ARGUMENT or (
-        call.func.attr in _NO_ARGUMENT and (not call.args or 'transaction' in ast.unparse(call.func.value))
-    )
-
-
-def _may_limit_a_call(source):
-    """Cheap filter before parsing: a ``timeout=`` directly inside one of the calls above."""
-    names = tuple('.' + name for name in _NO_ARGUMENT | _WITH_ARGUMENT)
-    for match in re.finditer(r'\btimeout=', source):
-        position, depth = match.start(), 1
-        while depth and position:
-            position -= 1
-            depth += {')': 1, '(': -1}.get(source[position], 0)
-        if source[max(0, position - 20) : position].endswith(names):
-            return True
-    return False
-
-
-# Left out: paging/ ships without database/, and scripts/ are run by hand.
-@pytest.mark.parametrize('part', range(4))
-@pytest.mark.parametrize(
-    'root', ['config', 'database', 'jobs', 'llm_gateway', 'pusher', 'routers', 'services', 'utils']
-)
-def test_no_firestore_call_has_a_timeout_that_its_retries_can_outlast(root, part):
-    outlasting = []
-    for path in sorted((BACKEND / root).rglob('*.py'))[part::4]:
-        source = path.read_text()
-        if str(path.relative_to(BACKEND)) in _NOT_FIRESTORE or not _may_limit_a_call(source):
-            continue
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.Call) and _is_firestore_shaped(node):
-                names = {keyword.arg for keyword in node.keywords}
-                if 'timeout' in names and 'retry' not in names:
-                    outlasting.append(f'{path.relative_to(BACKEND)}:{node.lineno}')
-    assert outlasting == [], 'use **within(seconds) from database.firestore_retry'

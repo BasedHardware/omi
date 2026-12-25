@@ -17,7 +17,6 @@ from google.cloud.firestore_v1 import FieldFilter
 from ._client import get_firestore_client
 from .firestore_index_registry import SYNC_RECORDING_LINEAGE_QUERY
 from .firestore_read_metrics import FirestoreReadFamily, FirestoreReadMode, record_firestore_read
-from database.firestore_retry import within
 
 CONVERSATIONS_COLLECTION = 'conversations'
 
@@ -84,7 +83,7 @@ def get_recording_generations(
 
 def get_recording_id_probe(uid: str, origin_id: str, *, firestore_client: Any = None) -> dict[str, Any] | None:
     snapshot = (
-        _collection(uid, firestore_client).document(origin_id).get(field_paths=list(LINEAGE_FIELD_PATHS), **within(5.0))
+        _collection(uid, firestore_client).document(origin_id).get(field_paths=list(LINEAGE_FIELD_PATHS), timeout=5.0)
     )
     data = snapshot.to_dict()
     record_firestore_read(

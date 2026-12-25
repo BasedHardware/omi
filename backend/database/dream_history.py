@@ -3,7 +3,6 @@
 from hashlib import sha256
 
 from database._client import get_firestore_client
-from database.firestore_retry import within
 
 COLLECTIONS = ('conversations', 'action_items', 'people', 'memory_items')
 
@@ -25,12 +24,12 @@ def history_page(uid, collection, *, after=None, limit=40, firestore_client=None
     query = source.order_by('__name__').select(['id'])
     if after:
         query = query.start_after({'__name__': source.document(after)})
-    return [snapshot.id for snapshot in query.limit(max(1, min(limit, 40))).stream(**within(3))]
+    return [snapshot.id for snapshot in query.limit(max(1, min(limit, 40))).stream(timeout=3)]
 
 
 def history_count(uid, collection, *, firestore_client=None):
     return int(
-        history_collection(uid, collection, firestore_client=firestore_client).count().get(**within(3))[0][0].value
+        history_collection(uid, collection, firestore_client=firestore_client).count().get(timeout=3)[0][0].value
     )
 
 
@@ -39,8 +38,8 @@ def history_from_key(uid, collection, key, *, firestore_client=None):
         raise ValueError('dream_history_key')
     source = history_collection(uid, collection, firestore_client=firestore_client)
     query = source.order_by('__name__').select(['id'])
-    found = next((s.id for s in query.start_at({'__name__': source.document(key)}).limit(1).stream(**within(3))), None)
-    return found or next((s.id for s in query.limit(1).stream(**within(3))), None)
+    found = next((s.id for s in query.start_at({'__name__': source.document(key)}).limit(1).stream(timeout=3)), None)
+    return found or next((s.id for s in query.limit(1).stream(timeout=3)), None)
 
 
 def review_id(ref):
@@ -57,5 +56,5 @@ def review_states(uid, refs, *, firestore_client=None):
         return {}
     return {
         keys[snapshot.id]: snapshot.to_dict() or {}
-        for snapshot in database.get_all([source.document(key) for key in keys], **within(3))
+        for snapshot in database.get_all([source.document(key) for key in keys], timeout=3)
     }

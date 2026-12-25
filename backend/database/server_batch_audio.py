@@ -18,7 +18,6 @@ from database._client import get_firestore_client, run_transactional, is_retryab
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.home_feed_writer import note_stored_conversation
-from database.firestore_retry import within
 
 
 def _bound_job(client, transaction, row, uid, conversation_id):
@@ -239,7 +238,7 @@ def claim_server_batch_lane(uid: str, conversation_id: str, *, language: str, fi
 
     @firestore.transactional
     def claim(transaction):
-        row = admissible(ref.get(transaction=transaction, **within(3)))
+        row = admissible(ref.get(transaction=transaction, timeout=3))
         if row is None:
             return None
         if server_batch_owned(row):
@@ -260,5 +259,5 @@ def claim_server_batch_lane(uid: str, conversation_id: str, *, language: str, fi
             raise
         # The last commit can succeed while its reply is lost. Resolve durable
         # ownership before the receiver takes its fail-open live branch.
-        row = admissible(ref.get(**within(3)))
+        row = admissible(ref.get(timeout=3))
         return row if row is not None and server_batch_owned(row) and language_compatible(row, language) else None

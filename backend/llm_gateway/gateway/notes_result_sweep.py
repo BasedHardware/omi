@@ -8,7 +8,6 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
-from database.firestore_retry import within
 from llm_gateway.gateway.idempotency_store import idempotency_firestore_client
 from llm_gateway.gateway.notes_operation_store import CLEANUP_AT_FIELD, SEALED_RESULT_FIELD
 
@@ -32,13 +31,13 @@ def sweep_expired_notes_results(*, client: Any = None, now: datetime | None = No
     )
     removed = 0
     for _ in range(MAX_PAGES):
-        page = due.get(**within(10))
+        page = due.get(timeout=10)
         for row in page:
             try:
                 row.reference.update(
                     {SEALED_RESULT_FIELD: firestore.DELETE_FIELD, CLEANUP_AT_FIELD: firestore.DELETE_FIELD},
                     option=client.write_option(last_update_time=row.update_time),
-                    **within(5, write=True),
+                    timeout=5,
                 )
             except (NotFound, FailedPrecondition):
                 # An erasure or concurrent writer won. A stale sweep cannot recreate the claim.

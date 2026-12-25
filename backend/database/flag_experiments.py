@@ -18,7 +18,6 @@ from typing import Any, Optional
 from google.cloud.firestore_v1 import transactional
 
 from database._client import get_firestore_client, run_transactional
-from database.firestore_retry import within
 
 USER_FIELD = 'flag_experiments'
 _USER_FIELDS = [USER_FIELD, 'subscription', 'first_device_paired_at', 'paired_pendants']
@@ -28,7 +27,7 @@ READ_TIMEOUT_SECONDS = 3.0
 def read_user(uid: str, *, firestore_client: Any = None) -> Optional[dict[str, Any]]:
     """The account's stored arms and audience fields; None when the account is gone."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = client.collection('users').document(uid).get(field_paths=_USER_FIELDS, **within(READ_TIMEOUT_SECONDS))
+    snapshot = client.collection('users').document(uid).get(field_paths=_USER_FIELDS, timeout=READ_TIMEOUT_SECONDS)
     return (snapshot.to_dict() or {}) if snapshot.exists else None
 
 

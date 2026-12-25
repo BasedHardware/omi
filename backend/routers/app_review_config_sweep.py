@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from database._client import get_firestore_client
 from database.announcements import compare_versions
 from database.firestore_read_origin import read_origin
-from database.firestore_retry import within
 from services.app_review_config_lifecycle import (
     SubmissionConfigConflict,
     StoreCredentialsUnavailable,
@@ -89,7 +88,7 @@ def ios_visibility(
             get_firestore_client()
             .collection('app_review_config')
             .document('ios')
-            .get(field_paths=['hidden_versions'], **within(5))
+            .get(field_paths=['hidden_versions'], timeout=5)
         )
         config = snapshot.to_dict()
         if not snapshot.exists or not isinstance(config, dict):

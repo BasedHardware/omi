@@ -6,7 +6,6 @@ from google.cloud import firestore
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.memory_collections import MemoryCollections
 from database.required_intake_fence import assert_account_active
-from database.firestore_retry import within
 
 
 def _ref(uid, phase, client):
@@ -16,8 +15,8 @@ def _ref(uid, phase, client):
 
 
 def load(uid, phase, *, db_client):
-    before = _ref(uid, phase, db_client).get(**within(3)).to_dict() or None
-    control = db_client.document(MemoryCollections(uid=uid).memory_apply_control_state).get(**within(3)).to_dict() or {}
+    before = _ref(uid, phase, db_client).get(timeout=3).to_dict() or None
+    control = db_client.document(MemoryCollections(uid=uid).memory_apply_control_state).get(timeout=3).to_dict() or {}
     cursor = (
         before
         if (

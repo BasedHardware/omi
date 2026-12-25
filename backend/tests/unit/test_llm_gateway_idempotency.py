@@ -314,7 +314,7 @@ def test_fresh_claim_create_transaction_does_not_read_the_missing_claim(monkeypa
         def collection(self, name):
             return FakeCollection(f'{self.path}/{name}')
 
-        def get(self, *, transaction: Any = None, timeout: Any = None, retry: Any = None):
+        def get(self, *, transaction: Any = None, timeout: Any = None):
             transaction.reads.append(self.path)
             data = docs.get(self.path)
             return SimpleNamespace(exists=data is not None, to_dict=lambda: data)

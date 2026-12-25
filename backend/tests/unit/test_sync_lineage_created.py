@@ -512,9 +512,7 @@ def test_existing_discovery_query_preserves_limit_and_reports_completeness(size,
     elif not device:
         expected['incomplete_reason'] = 'no_device'
     assert status == expected
-    query.stream.assert_called_once()
-    options = query.stream.call_args.kwargs
-    assert options['timeout'] == options['retry'].timeout == 10
+    query.stream.assert_called_once_with(timeout=10)
     query.limit.assert_called_once_with(128)
     assert 'transcript_segments' not in query.select.call_args.args[0]
 

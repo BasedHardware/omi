@@ -21,7 +21,6 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config.batch_census import ALLOWANCE_HOLD_REASONS, COLLECTIONS
 from database.redis_connection import create_bounded_redis_client
-from database.firestore_retry import within
 
 DAY = 86400
 # A file nobody has retried for this long is forgotten; a phone that was off for
@@ -196,7 +195,7 @@ def next_held_job(
             'last_policy_hold.reason',
         ]
     )
-    docs = list(query.limit(1).stream(**within(30)))
+    docs = list(query.limit(1).stream(timeout=30))
     return docs[0].to_dict() if docs else None
 
 
@@ -209,7 +208,7 @@ def oldest_owner_job(client: Any, state: str, owner_id: str) -> dict[str, Any] |
         .order_by('enqueued_at')
         .select(['enqueued_at'])
     )
-    docs = list(query.limit(1).stream(**within(30)))
+    docs = list(query.limit(1).stream(timeout=30))
     return docs[0].to_dict() if docs else None
 
 

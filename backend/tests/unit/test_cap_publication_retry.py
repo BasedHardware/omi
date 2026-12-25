@@ -253,7 +253,7 @@ class _Doc:
             raise AlreadyExists('exists')
         self.client.write(self.key, copy.deepcopy(payload), merge=False, create=True, plain=True)
 
-    def update(self, payload, option=None, timeout=None, retry=None) -> None:
+    def update(self, payload, option=None, timeout=None) -> None:
         self.client.last_update_option = option
         if self.client.reject_precondition == self.key:
             self.client.precondition_rejections += 1
