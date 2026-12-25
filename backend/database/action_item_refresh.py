@@ -8,10 +8,11 @@ stale work. Any error aborts; callers must not fall through to destructive repla
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
+from prometheus_client import Counter
 
 from database.space_store import FirestoreSpaceStore
 from database.action_item_fence import fenced_action_item_commit
@@ -19,8 +20,14 @@ from database._client import get_firestore_client, run_transactional
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
-from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
+from database.action_item_refresh_policy import LIMIT, RECEIPT, plan, protected_donor
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
+
+UNDONE = Counter(
+    'omi_merge_rollback_tasks_total',
+    'Tasks of a merge that rolled back. kept_unknown: its owner touched it, and it does not say whose words it repeats.',
+    ['outcome'],
+)
 
 
 class RefreshRevisionChanged(ValueError):
@@ -224,3 +231,38 @@ def pending_rows(uid: str, conversation_id: str, task_ids: list[str], *, firesto
         if row.get('conversation_id') == conversation_id and not row.get('deleted'):
             rows.append(dict(row, id=task_id))
     return rows
+
+
+def undo_merge(
+    uid: str, conversation_id: str, *, from_deleted: Callable[[dict], bool | None], firestore_client: Any = None
+) -> list[dict]:
+    """Hide the tasks a merge wrote before it rolled back, and return them for deletion. Safe to repeat until then.
+
+    One that its owner added or touched stays, as a task without a conversation. ``from_deleted`` tells whether a task
+    comes from words of a source deleted meanwhile: that goes, touched or not, as when that conversation is deleted.
+    None if it cannot tell: that stays, and is counted.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    tasks = client.collection('users').document(uid).collection('action_items')
+    query = tasks.where(filter=FieldFilter('conversation_id', '==', conversation_id))
+    going: list[dict] = []
+    for ref in [snapshot.reference for snapshot in query.select([]).stream()]:
+
+        def settle(space_tx):
+            row = typed_doc(ref.get(transaction=space_tx.transaction))
+            if row.get('conversation_id') != conversation_id:
+                return None, None
+            if row.get('deleted'):
+                return None, row
+            goes = not protected_donor(row, []) or from_deleted(row)
+            patch = {'deleted': True} if goes else {'conversation_id': None}
+            space_tx.action_items.stage_write('update', ref.id, patch)
+            return ('deleted', row) if goes else ('kept_unknown' if goes is None else 'kept', None)
+
+        outcome, row = FirestoreSpaceStore(uid, firestore_client=client).run(settle)
+        if outcome:
+            UNDONE.labels(outcome).inc()
+        if row:
+            going.append(dict(row, id=ref.id))
+    bump_action_items_list_version(uid)
+    return going

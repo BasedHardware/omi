@@ -12,8 +12,10 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
 
+from database import action_item_refresh
 from database import action_items
 from database import conversation_merge_jobs as merges
+from database import conversation_tombstones
 from database import conversations
 from utils.conversations import merge_conversations as worker
 from utils.conversations import merge_conversations_job as coordinator
@@ -195,14 +197,39 @@ def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(w
     )
     monkeypatch.setattr(merges, '_now', lambda: datetime.now(timezone.utc) + merges.LEASE + timedelta(seconds=1))
     # The merged conversation got its notes before the transfer, so it has tasks of its own.
+    living = 'b' if deleted == 'a' else 'a'
     tasks = user.collection('action_items')
-    for task, cid in (('merged-task', target.id), ('own-task-a', 'a'), ('own-task-b', 'b')):
-        now = datetime.now(timezone.utc)
-        tasks.document(task).set(
-            {'description': 'synthetic', 'conversation_id': cid, 'completed': False, 'created_at': now}
-        )
-    monkeypatch.setattr(action_items, 'db', client)
-    monkeypatch.setattr(conversations, 'db', client)
+    wrote, later = datetime.now(timezone.utc), datetime.now(timezone.utc) + timedelta(minutes=1)
+
+    def task(name, cid, *words, **edit):
+        row = {
+            'description': 'synthetic',
+            'conversation_id': cid,
+            'source': 'conversation',
+            'completed': False,
+            'created_at': wrote,
+            'updated_at': wrote,
+            'provenance': [{'kind': 'conversation', 'id': cid, 'transcript_segment_ids': list(words)}],
+            **edit,
+        }
+        tasks.document(name).set(row)
+        return row
+
+    done = {'completed': True, 'completed_at': later, 'updated_at': later}
+    own = {
+        'own-a': task('own-a', 'a', 'a'),
+        'own-b': task('own-b', 'b', 'b'),
+        'own-done': task('own-done', living, living, **done),
+    }
+    for name, words in (('living', [living]), ('deleted', [deleted]), ('both', ['a', 'b']), ('unnamed', [])):
+        task(f'untouched-{name}', target.id, *words)
+        task(f'done-{name}', target.id, *words, **done)
+        task(f'edited-{name}', target.id, *words, description='synthetic edit', updated_at=later)
+    task('added-by-hand', target.id, source='manual', provenance=None)
+    task('removed-by-owner', target.id, living, deleted=True, updated_at=later)
+    for module in (action_items, conversations, conversation_tombstones):
+        monkeypatch.setattr(module, 'db', client)
+    monkeypatch.setattr(worker, 'firestore_db', client)
     for name in (
         'MemoryService',
         'delete_conversation_audio_files',
@@ -211,12 +238,32 @@ def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(w
     ):
         monkeypatch.setattr(worker, name, Mock())
     monkeypatch.setattr(worker, '_erase_later', dict)
+    count = lambda outcome: action_item_refresh.UNDONE.labels(outcome)._value.get()
+    before = {outcome: count(outcome) for outcome in ('deleted', 'kept', 'kept_unknown')}
+    reminders = Mock()
+    monkeypatch.setattr(worker, '_cancel_open_dated_task_reminders', reminders)
+    delete = action_items.delete_action_items_for_conversation
+    monkeypatch.setattr(action_items, 'delete_action_items_for_conversation', Mock(side_effect=RuntimeError('stopped')))
+    assert coordinator.reconcile(job['job_id'], firestore_client=client) == 'cleanup_pending'
+    assert target.get().exists and tasks.document('untouched-living').get().to_dict()['deleted']
+    monkeypatch.setattr(action_items, 'delete_action_items_for_conversation', delete)
+    monkeypatch.setattr(merges, '_now', lambda: datetime.now(timezone.utc) + merges.LEASE * 2 + timedelta(seconds=2))
     assert coordinator.reconcile(job['job_id'], firestore_client=client) == 'rolled_back'
+    first, again = ({row['id'] for row in call.args[1]} for call in reminders.call_args_list)
+    assert first == again and len(first) == 9
     assert not target.get().exists and marker.get().exists
-    assert {task.id for task in tasks.stream()} == {'own-task-a', 'own-task-b'}
-    assert user.collection('conversations').document('b' if deleted == 'a' else 'a').get().to_dict()['status'] == (
-        'completed'
-    )
+    assert {outcome: count(outcome) - before[outcome] for outcome in before} == {
+        'deleted': 8,
+        'kept': 3,
+        'kept_unknown': 2,
+    }
+    left = {row.id: row.to_dict() for row in tasks.stream()}
+    assert {name: left.pop(name) for name in own} == own
+    # What the owner did not touch goes. What they did stays, unless it repeats the deleted words.
+    assert set(left) == {'done-living', 'edited-living', 'done-unnamed', 'edited-unnamed', 'added-by-hand'}
+    assert all(row['conversation_id'] is None for row in left.values())
+    assert left['done-living']['completed'] and left['edited-living']['description'] == 'synthetic edit'
+    assert user.collection('conversations').document(living).get().to_dict()['status'] == 'completed'
 
 
 def test_preexisting_partial_merge_receipt_fences_new_admission(world):

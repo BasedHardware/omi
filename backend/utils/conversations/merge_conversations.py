@@ -15,13 +15,14 @@ from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from config.record_wal_storage import canonical_regional_bucket
 
 import copy
+import functools
 import random
 import time
 import uuid
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from google.api_core import exceptions as google_exceptions
 
@@ -1108,6 +1109,10 @@ def _delete_conversation_tasks(uid: str, conversation_id: str) -> None:
     # conversation delete path does.
     items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
     action_items_db.delete_action_items_for_conversation(uid, conversation_id)
+    _forget_deleted_tasks(uid, conversation_id, items)
+
+
+def _forget_deleted_tasks(uid: str, conversation_id: str, items: List[Dict]) -> None:
     try:
         _cancel_open_dated_task_reminders(uid, items)
     except Exception as e:
@@ -1120,6 +1125,30 @@ def _delete_conversation_tasks(uid: str, conversation_id: str) -> None:
             delete_action_item_vectors_batch(uid, [item['id'] for item in items])
     except Exception as e:
         logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
+
+
+def _says_deleted_words(uid: str, source_ids: Sequence[str]) -> Callable[[Dict], Optional[bool]]:
+    """Whether a merged task repeats words of a source that is deleted by now. None if nobody can tell."""
+
+    @functools.cache
+    def living() -> Optional[Set[str]]:
+        rows = [conversations_db.get_conversation(uid, cid) for cid in kept()]
+        words = [segment.get('id') for row in rows if row for segment in row.get('transcript_segments') or []]
+        # A segment without its own id got another one in the merge, so its task looks like a deleted one's.
+        return set(words) if all(rows) and all(words) else None
+
+    @functools.cache
+    def kept() -> List[str]:
+        return [cid for cid in source_ids if not conversation_tombstones.is_deleted(uid, cid)]
+
+    def said(task: Dict) -> Optional[bool]:
+        heard = task.get('provenance')
+        if not heard or len(kept()) == len(source_ids):
+            return False  # Its owner wrote it, or no source is deleted.
+        words = {word for ref in heard for word in ref.get('transcript_segment_ids') or []}
+        return None if not words or living() is None else not words <= living()
+
+    return said
 
 
 def retract_sync_bridge_source(uid: str, source_id: str) -> None:
@@ -1328,8 +1357,8 @@ def _delete_conversation_and_related_data(
         logger.error(f"Error deleting conversation {conversation_id}: {e}")
 
 
-def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
-    """Retract merged-target memories and remove its tasks and artifacts.
+def cleanup_failed_merge_target(uid: str, merged_conversation_id: str, source_ids: Sequence[str]) -> bool:
+    """Retract merged-target memories and remove its tasks and artifacts. The sources' own tasks stay as they are.
 
     Returns True when cleanup completed. Canonical retraction failure aborts
     artifact deletion so live memories cannot be left dangling. Nor does it
@@ -1349,8 +1378,17 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
         return False
 
     try:
-        # They repeat what the sources said, also one that its owner has deleted meanwhile.
-        _delete_conversation_tasks(uid, merged_conversation_id)
+        from database import action_item_refresh, action_items as action_items_db
+
+        going = action_item_refresh.undo_merge(
+            uid,
+            merged_conversation_id,
+            from_deleted=_says_deleted_words(uid, source_ids),
+            firestore_client=firestore_db,
+        )
+        # Before the rows go, so that an attempt that stops in between is repeated with the same tasks.
+        _forget_deleted_tasks(uid, merged_conversation_id, going)
+        action_items_db.delete_action_items_for_conversation(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation tasks for {merged_conversation_id}: {e}")
         return False
@@ -1404,7 +1442,7 @@ def _handle_merge_failure(
     )
     if merged_conversation_id:
         if failure_phase == MergeFailurePhase.BEFORE_SOURCE_DELETION:
-            cleanup_failed_merge_target(uid, merged_conversation_id)
+            cleanup_failed_merge_target(uid, merged_conversation_id, conversation_ids)
         else:
             logger.error(
                 "Preserving merged target after source deletion started",
