@@ -381,6 +381,17 @@
       "source": "Code bound for utils/batch_pipeline/go_usage.publish_owner: the start document and at most two month cursors, read once outside and once inside the transaction, plus one retry. The daily budget allows 200,000 deliveries. Point reads only, no queries.",
       "retention": "One small document per owner per month plus one start document; erased with the owner.",
       "reviewed": "2026-12-22"
+    },
+    {
+      "collection": "conversation_search_index_jobs",
+      "owner": "Goal: Churn / SCA-10957",
+      "unit": "one retry attempt for one conversation",
+      "reads_per_unit_budget": 8,
+      "reads_per_day_budget": 500000,
+      "basis": "planning-bound",
+      "source": "Code bound for utils/conversations/search_index_retry.py. One attempt: one row from the due query and at most four point reads (account and conversation, again after an upsert); the rest of the per-unit budget covers a repeated attempt. The fleet runs one tick per 55 s of at most 25 rows, so at most 1,571 ticks and 39,275 attempts a day: 196,375 reads. The queue-age sample adds one query per 5 minutes that reads at most 1,000 rows: 288,000 reads a day only while 1,000 rows are pending. An empty queue costs about 1,900 reads a day.",
+      "retention": "The worker deletes a row when the index confirms it. A row that keeps failing is retried hourly and reported by omi_queue_oldest_ready_age_seconds. Account deletion erases rows by uid. No TTL.",
+      "reviewed": "2026-12-24"
     }
   ],
   "dynamic": [
