@@ -6,6 +6,7 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
+import 'package:omi/services/sockets/unsent_transcripts.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/mutex.dart';
 
@@ -47,6 +48,10 @@ abstract interface class ISocketServiceSubsciption {}
 class SocketServicePool extends ISocketService {
   TranscriptSegmentSocketService? _socket;
   TranscriptSegmentSocketService? _speechProfileSocket;
+
+  SocketServicePool() {
+    UnsentTranscripts.instance.recording = () => _socket?.state == SocketServiceState.connected;
+  }
 
   @override
   void start() {}
