@@ -1675,6 +1675,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get onlyYouCanUse => 'Только вы можете использовать это приложение';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Платное приложение';
 
   @override

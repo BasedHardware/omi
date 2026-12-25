@@ -1679,6 +1679,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onlyYouCanUse => 'Chỉ bạn mới có thể sử dụng ứng dụng này';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Ứng dụng trả phí';
 
   @override

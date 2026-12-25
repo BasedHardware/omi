@@ -1682,6 +1682,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onlyYouCanUse => 'Μόνο εσείς μπορείτε να χρησιμοποιήσετε αυτή την εφαρμογή';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Επί πληρωμή εφαρμογή';
 
   @override

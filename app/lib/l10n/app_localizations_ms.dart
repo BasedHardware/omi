@@ -1675,6 +1675,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get onlyYouCanUse => 'Hanya anda boleh menggunakan aplikasi ini';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Aplikasi berbayar';
 
   @override

@@ -1672,6 +1672,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get onlyYouCanUse => 'Kun du kan bruge';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Betalt app';
 
   @override

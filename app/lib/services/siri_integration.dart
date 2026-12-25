@@ -63,6 +63,7 @@ bool siriMemoryIsIndexable(Memory row, DateTime now, {String? owner}) =>
     !row.deleted &&
     !row.isDismissed &&
     !row.isLocked &&
+    !row.ownerOnly &&
     row.siriVisibilityValid &&
     row.siriTierValid &&
     (row.layer == null || row.layer == MemoryLayer.shortTerm || row.layer == MemoryLayer.longTerm) &&

@@ -1671,6 +1671,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onlyYouCanUse => 'Vain sinä voit käyttää tätä sovellusta';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Maksullinen sovellus';
 
   @override

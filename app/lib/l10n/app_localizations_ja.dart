@@ -1651,6 +1651,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onlyYouCanUse => '自分だけがこのアプリを使用できます';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => '有料アプリ';
 
   @override

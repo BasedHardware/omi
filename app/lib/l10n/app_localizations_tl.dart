@@ -1679,6 +1679,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onlyYouCanUse => 'Ikaw lang ang maaaring gumamit ng app na ito';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Paid app';
 
   @override

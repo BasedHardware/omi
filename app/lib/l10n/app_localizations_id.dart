@@ -1674,6 +1674,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get onlyYouCanUse => 'Hanya Anda yang dapat menggunakan aplikasi ini';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Aplikasi berbayar';
 
   @override

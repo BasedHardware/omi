@@ -1673,6 +1673,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onlyYouCanUse => 'Толькі вы можаце выкарыстоўваць гэтае прыкладанне';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Платнае прыкладанне';
 
   @override

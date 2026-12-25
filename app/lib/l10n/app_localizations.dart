@@ -3297,6 +3297,12 @@ abstract class AppLocalizations {
   /// **'Only you can use this app'**
   String get onlyYouCanUse;
 
+  /// Shown with a small lock under a memory that is returned to its owner and to nobody else.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can see this'**
+  String get memoryOnlyYouCanSee;
+
   /// No description provided for @paidApp.
   ///
   /// In en, this message translates to:

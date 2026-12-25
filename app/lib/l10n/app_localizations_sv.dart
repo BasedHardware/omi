@@ -1673,6 +1673,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get onlyYouCanUse => 'Endast du kan använda denna app';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Betald app';
 
   @override

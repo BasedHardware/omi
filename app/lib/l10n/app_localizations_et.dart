@@ -1668,6 +1668,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onlyYouCanUse => 'Ainult teie saate seda rakendust kasutada';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Tasuline rakendus';
 
   @override

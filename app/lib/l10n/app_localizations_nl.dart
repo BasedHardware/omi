@@ -1673,6 +1673,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onlyYouCanUse => 'Alleen jij kunt deze app gebruiken';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Betaalde app';
 
   @override

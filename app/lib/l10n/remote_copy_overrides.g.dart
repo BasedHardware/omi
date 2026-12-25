@@ -2179,6 +2179,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'memoryHistory',
     'memoryHistoryPartial',
     'memoryManagement',
+    'memoryOnlyYouCanSee',
     'memoryProvenanceAndroid',
     'memoryProvenanceIphone',
     'memoryProvenanceMac',
@@ -14310,6 +14311,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get memoryManagement => RemoteCopy.active?.text('memoryManagement', localeName) ?? super.memoryManagement;
+
+  @override
+  String get memoryOnlyYouCanSee =>
+      RemoteCopy.active?.text('memoryOnlyYouCanSee', localeName) ?? super.memoryOnlyYouCanSee;
 
   @override
   String get memoryProvenanceAndroid =>

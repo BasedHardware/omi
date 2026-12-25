@@ -1674,6 +1674,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onlyYouCanUse => 'Tikai jūs varat izmantot šo lietotni';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Maksas lietotne';
 
   @override

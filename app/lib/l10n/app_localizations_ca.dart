@@ -1680,6 +1680,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onlyYouCanUse => 'Només vós podeu utilitzar aquesta aplicació';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Aplicació de pagament';
 
   @override

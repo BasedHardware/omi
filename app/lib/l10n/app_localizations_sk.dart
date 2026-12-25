@@ -1675,6 +1675,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get onlyYouCanUse => 'Túto aplikáciu môžete používať len vy';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Platená aplikácia';
 
   @override

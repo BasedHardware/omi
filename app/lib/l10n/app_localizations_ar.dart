@@ -1658,6 +1658,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onlyYouCanUse => 'أنت فقط يمكنك استخدام هذا التطبيق';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'تطبيق مدفوع';
 
   @override

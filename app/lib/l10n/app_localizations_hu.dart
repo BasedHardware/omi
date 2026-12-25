@@ -1682,6 +1682,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onlyYouCanUse => 'Csak te használhatod ezt az alkalmazást';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Fizetős alkalmazás';
 
   @override

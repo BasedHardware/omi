@@ -1670,6 +1670,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get onlyYouCanUse => 'Само ви можете користити ову апликацију';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Плаћена апликација';
 
   @override

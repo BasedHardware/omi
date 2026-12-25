@@ -1651,6 +1651,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onlyYouCanUse => '본인만 이 앱을 사용할 수 있습니다';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => '유료 앱';
 
   @override
