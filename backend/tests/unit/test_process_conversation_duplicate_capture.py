@@ -5,23 +5,18 @@ The durable-finalizer and transaction cases live in test_duplicate_capture_polic
 """
 
 import os
-import sys
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from tests.support.loaded_process_conversation import loaded_process_conversation
 
 os.environ.setdefault(
     'ENCRYPTION_SECRET',
     'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFgX7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv',
 )
-
-BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 T0 = datetime(2026, 9, 12, 15, 0, tzinfo=timezone.utc)
 ROOM_TEXT = (
@@ -37,107 +32,15 @@ OTHER_TEXT = (
     'we agreed to revisit hiring for the support team after the next board meeting closes'
 )
 
-_STUBBED = [
-    'anthropic',
-    'av',
-    'database._client',
-    'database.firestore_read_metrics',
-    'database.cache',
-    'database.redis_db',
-    'database.conversations',
-    'database.memories',
-    'database.short_term_memories',
-    'database.action_items',
-    'database.folders',
-    'database.users',
-    'database.user_usage',
-    'database.vector_db',
-    'database.chat',
-    'database.apps',
-    'database.goals',
-    'database.notifications',
-    'database.trends',
-    'database.calendar_meetings',
-    'database.screen_activity',
-    'database.auth',
-    'deepgram',
-    'firebase_admin',
-    'firebase_admin.messaging',
-    'firebase_admin.auth',
-    'google.cloud.firestore',
-    'google.cloud.firestore_v1',
-    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
-    'google.cloud.firestore_v1.base_query',
-    'langchain_core',
-    'langchain_core.output_parsers',
-    'langchain_core.callbacks',
-    'langchain_core.language_models',
-    'langchain_core.prompts',
-    'langchain_core.runnables',
-    'langchain_core.tools',
-    'langchain_openai',
-    'openai',
-    'pinecone',
-    'pytz',
-    'tiktoken',
-    'typesense',
-    'modal',
-    'utils.cloud_tasks',
-    'utils.other.storage',
-    'utils.webhooks',
-    'utils.task_sync',
-    'utils.analytics',
-    'utils.llm.memories',
-    'utils.llm.conversation_processing',
-    'utils.llm.external_integrations',
-    'utils.llm.trends',
-    'utils.llm.goals',
-    'utils.llm.chat',
-    'utils.llm.clients',
-    'utils.llm.usage_tracker',
-    'utils.conversations.factory',
-    'utils.conversations.subjects',
-    'utils.conversations.transcript_chunks',
-    'utils.conversations.calendar_linking',
-    'utils.notifications',
-    'utils.apps',
-    'utils.executors',
-    'utils.subscription',
-    'utils.task_intelligence.workstream_association',
-]
-
 pc = None
 
 
 @pytest.fixture(scope='module', autouse=True)
 def _loaded_process_conversation():
     global pc
-    fakes: dict[str, ModuleType | None] = {}
-    for name in _STUBBED:
-        module = AutoMockModule(name)
-        if name == 'langchain_core' or name.startswith('langchain_core.'):
-            module.__path__ = []  # type: ignore[attr-defined]
-        fakes[name] = module
-
-    import hashlib
-    import uuid as uuid_mod
-
-    def _document_id_from_seed(seed: str) -> str:
-        return str(uuid_mod.UUID(hashlib.sha256(seed.encode()).hexdigest()[:32]))
-
-    fakes['database._client'].document_id_from_seed = _document_id_from_seed  # type: ignore[attr-defined]
-
-    with stub_modules(fakes):
-        module = load_module_fresh(
-            'utils.conversations.process_conversation',
-            str(BACKEND_DIR / 'utils' / 'conversations' / 'process_conversation.py'),
-        )
-        pc = module
-        try:
-            yield module
-        finally:
-            pc = None
-            sys.modules.pop('utils.conversations.process_conversation', None)
+    with loaded_process_conversation() as pc:
+        yield pc
+    pc = None
 
 
 def _segments(text: str, seconds: float):

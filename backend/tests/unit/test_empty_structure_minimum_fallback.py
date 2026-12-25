@@ -38,10 +38,10 @@ def _process_conversation_module_loaded():
     import sys
 
     from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
-    from tests.unit.test_process_conversation_duplicate_capture import BACKEND_DIR, _STUBBED
+    from tests.support.loaded_process_conversation import BACKEND_DIR, STUBBED
 
     fakes: dict = {}
-    for name in _STUBBED:
+    for name in STUBBED:
         module = AutoMockModule(name)
         if name == 'langchain_core' or name.startswith('langchain_core.'):
             module.__path__ = []

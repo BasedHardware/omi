@@ -2,7 +2,7 @@
 
 Owns one contract: each shared hand-built stub recipe still lets the real module under test import,
 and this file reports the break by name. The recipes covered are the chat router harness
-(``wire_common_stubs``) and the process_conversation ``_STUBBED`` list that six suites reuse.
+(``wire_common_stubs``) and the process_conversation ``STUBBED`` list that six suites reuse.
 
 Evidence (main 062592ca10e, 2026-12-10). Three merges added an import that a recipe did not serve:
 - #27961: ``utils.observability.firestore_request_reads`` and module-level counters.
@@ -18,7 +18,7 @@ builds plain ModuleType stubs calls it before loading (both database.users suite
 
 When this fails, serve the new name from the recipe instead of from each suite:
 - in ``_chat_router_test_harness``, either stub the name or serve the real module once per process;
-- in ``_STUBBED``, add the stubbed submodule.
+- in ``STUBBED``, add the stubbed submodule.
 """
 
 from __future__ import annotations
@@ -35,12 +35,12 @@ os.environ.setdefault(
 import tests.unit._chat_router_test_harness as harness  # noqa: E402
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_import_gaps, stub_modules  # noqa: E402
 from tests.unit._chat_router_test_harness import BACKEND_DIR  # noqa: E402
-from tests.unit.test_process_conversation_duplicate_capture import _STUBBED  # noqa: E402
+from tests.support.loaded_process_conversation import STUBBED  # noqa: E402
 
 
 def test_process_conversation_stub_recipe_loads_the_real_module():
     fakes: dict[str, ModuleType | None] = {}
-    for name in _STUBBED:
+    for name in STUBBED:
         module = AutoMockModule(name)
         if name == 'langchain_core' or name.startswith('langchain_core.'):
             module.__path__ = []  # type: ignore[attr-defined]

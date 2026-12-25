@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
-from tests.unit.test_process_conversation_duplicate_capture import BACKEND_DIR, _STUBBED
+from tests.support.loaded_process_conversation import BACKEND_DIR, STUBBED
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource, ConversationStatus
 from models.structured import Structured
@@ -24,7 +24,7 @@ STALE_FINISHED = NOW - timedelta(hours=3)
 def isolated_processing_module():
     # One fresh load per module: re-importing the stubbed graph per test trips
     # jsonschema's rpds extension on the second load.
-    fakes = {name: AutoMockModule(name) for name in _STUBBED}
+    fakes = {name: AutoMockModule(name) for name in STUBBED}
     for name in fakes:
         if name == 'langchain_core' or name.startswith('langchain_core.'):
             fakes[name].__path__ = []
