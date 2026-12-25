@@ -16,9 +16,6 @@ import {
   query,
   where,
   getDocs,
-  orderBy,
-  startAfter,
-  limit,
   doc,
   setDoc,
   or,
@@ -26,14 +23,12 @@ import {
 } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { PostHog } from '@/lib/posthog';
-import { useInView } from 'react-intersection-observer';
 import { ulid } from 'ulid';
 import { auth, googleProvider } from '@/lib/firebase';
 import { Header } from '@/components/Header';
 import { InputArea } from '@/components/InputArea';
-import { ChatbotList } from '@/components/ChatbotList';
 import { Footer } from '@/components/Footer';
-import { Chatbot, TwitterProfile, LinkedinProfile } from '@/types/profiles';
+import { TwitterProfile, LinkedinProfile } from '@/types/profiles';
 import { PreorderBanner } from '@/components/shared/PreorderBanner';
 import { Button } from '@/components/ui/button';
 import {
@@ -161,14 +156,7 @@ const PlatformSelectionModal = ({
 
 export default function HomePage() {
   const router = useRouter();
-  const [chatbots, setChatbots] = useState<Chatbot[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>('');
   const [isCreating, setIsCreating] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-  const [lastDoc, setLastDoc] = useState<any>(null);
-  const { ref, inView } = useInView();
   const [handle, setHandle] = useState('');
   //modal state variables
   const [showPlatformModal, setShowPlatformModal] = useState(false);
@@ -494,8 +482,6 @@ export default function HomePage() {
     setPendingCleanHandle(null);
   };
 
-  const BOTS_PER_PAGE = 50;
-
   useEffect(() => {
     // Track the page view
     PostHog.track('Page View', {
@@ -509,106 +495,6 @@ export default function HomePage() {
     // Identify once the Firebase uid is available.
     if (currentUserUid) PostHog.identify(currentUserUid);
   }, [currentUserUid]);
-
-  const fetchChatbots = async (isInitial = true) => {
-    try {
-      const chatbotsCollection = collection(db, 'plugins_data');
-      let q = query(chatbotsCollection, orderBy('sub_count', 'desc'));
-
-      if (!isInitial && lastDoc) {
-        q = query(q, startAfter(lastDoc), limit(BOTS_PER_PAGE));
-      } else {
-        q = query(q, limit(BOTS_PER_PAGE));
-      }
-
-      const querySnapshot = await getDocs(q);
-
-      // Single Map for all bots, keyed by lowercase username and category
-      const allBotsMap = new Map();
-
-      querySnapshot.docs.forEach((doc) => {
-        const bot = { id: doc.id, ...doc.data() } as Chatbot;
-        const normalizedUsername = bot.username?.toLowerCase().trim();
-        const category = bot.category;
-
-        if (!normalizedUsername || !bot.name) return;
-
-        const key = `${normalizedUsername}-${category}`;
-        const existingBot = allBotsMap.get(key);
-
-        // Only update if new bot has higher sub_count
-        if (!existingBot || (bot.sub_count || 0) > (existingBot.sub_count || 0)) {
-          allBotsMap.set(key, bot);
-        }
-      });
-
-      const uniqueBots = Array.from(allBotsMap.values());
-
-      if (isInitial) {
-        setChatbots(uniqueBots);
-      } else {
-        setChatbots((prev) => {
-          const masterMap = new Map();
-
-          // First add existing bots to master map
-          prev.forEach((bot) => {
-            const username = bot.username?.toLowerCase().trim();
-            const category = bot.category;
-            if (username) {
-              const key = `${username}-${category}`;
-              masterMap.set(key, bot);
-            }
-          });
-
-          // Then add new bots, only updating if sub_count is higher
-          uniqueBots.forEach((bot) => {
-            const username = bot.username?.toLowerCase().trim();
-            const category = bot.category;
-            if (username) {
-              const key = `${username}-${category}`;
-              const existingBot = masterMap.get(key);
-              if (!existingBot || (bot.sub_count || 0) > (existingBot.sub_count || 0)) {
-                masterMap.set(key, bot);
-              }
-            }
-          });
-
-          return Array.from(masterMap.values()).sort(
-            (a, b) => (b.sub_count || 0) - (a.sub_count || 0),
-          );
-        });
-      }
-
-      setLastDoc(querySnapshot.docs[querySnapshot.docs.length - 1]);
-      setHasMore(querySnapshot.docs.length === BOTS_PER_PAGE);
-    } catch (error: any) {
-      console.error('Error fetching chatbots:', error);
-      setError('Failed to load chatbots.');
-      toast.error('Failed to load chatbots.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchChatbots();
-  }, []);
-
-  useEffect(() => {
-    if (inView && hasMore && !loading) {
-      fetchChatbots(false);
-    }
-  }, [inView]);
-
-  const handleChatbotClick = (bot: Chatbot) => {
-    router.push(`/chat?id=${encodeURIComponent(bot.id)}`);
-  };
-
-  const filteredChatbots = chatbots.filter(
-    (bot) =>
-      bot.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (bot.username && bot.username.toLowerCase().includes(searchQuery.toLowerCase())),
-  );
 
   const redirectToChat = (id: string) => {
     router.push(`/chat?id=${encodeURIComponent(id)}`);
