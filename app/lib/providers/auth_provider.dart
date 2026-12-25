@@ -140,19 +140,33 @@ class AuthenticationProvider extends BaseProvider {
     return _deletionStatus!;
   }
 
+  /// Whether [uid] is the onboarded account this phone was already signed in to at launch
+  /// ([startupUid]), with no deletion the server has reported.
+  static bool _isKnownAccount(String uid, String startupUid) {
+    final prefs = SharedPreferencesUtil();
+    return canUseCachedAccountOffline(
+      uid: uid,
+      startupUid: startupUid,
+      pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
+      onboardingCompleted: prefs.onboardingCompleted,
+    );
+  }
+
+  /// Whether launch may show the restored account's Home from the phone while its token, cutover and
+  /// deletion checks are still on the network. Each check still takes the screen over if it must.
+  static bool canOpenRestoredAccount(User? user) =>
+      user != null && !user.isAnonymous && _isKnownAccount(user.uid, SharedPreferencesUtil().uid);
+
+  /// [canOpenRestoredAccount] for the running app: only until the account changes.
+  bool get opensBeforeDeletionCheck =>
+      _accountGeneration == 0 && _isKnownAccount(_auth.currentUser?.uid ?? '', _startupUid);
+
   Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid) async {
     if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     final prefs = SharedPreferencesUtil();
     final auth = AuthService.instance;
     final result = await readForSettledSession(
-      read: () => requestDeletionStatus(
-        allowCachedOfflineAccount: canUseCachedAccountOffline(
-          uid: uid,
-          startupUid: _startupUid,
-          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
-          onboardingCompleted: prefs.onboardingCompleted,
-        ),
-      ),
+      read: () => requestDeletionStatus(allowCachedOfflineAccount: _isKnownAccount(uid, _startupUid)),
       session: () => auth.captureSessionSnapshot(expectedUid: uid),
       isCurrent: auth.isSessionSnapshotCurrent,
     );

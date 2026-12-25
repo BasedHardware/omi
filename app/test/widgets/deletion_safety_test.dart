@@ -364,6 +364,101 @@ void main() {
       expect((restarts, admissions), (0, 0));
     });
   });
+
+  group('opening while the first check is in flight', () {
+    late Completer<ApiResult<AccountDeletionStatus>> answer;
+    late int mounts;
+
+    late int admissions;
+
+    Future<void> show(WidgetTester tester) => tester.pumpWidget(deletionTestHost(AccountDeletionGate(
+          openWhileChecking: true,
+          onAdmitted: () => admissions++,
+          check: ({bool refresh = false}) => answer.future,
+          productBuilder: (_) => _Product(onSetup: () => mounts++),
+          onFinished: () {},
+          onRestored: () {},
+        )));
+
+    Future<void> open(WidgetTester tester) async {
+      answer = Completer();
+      mounts = 0;
+      admissions = 0;
+      await show(tester);
+      await tester.pump();
+      expect(find.text('Product'), findsOneWidget);
+    }
+
+    testWidgets('an active answer keeps the product and what was opened over it', (tester) async {
+      await open(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).push(
+            MaterialPageRoute<void>(builder: (_) => const Text('Opened')),
+          );
+      await tester.pumpAndSettle();
+      answer.complete(const ApiSuccess(AccountDeletionStatus()));
+      await tester.pumpAndSettle();
+      expect(find.text('Opened'), findsOneWidget);
+      expect(mounts, 1);
+    });
+
+    testWidgets('a pending deletion takes the screen over, whatever was opened', (tester) async {
+      await open(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).push(
+            MaterialPageRoute<void>(builder: (_) => const Text('Opened')),
+          );
+      await tester.pumpAndSettle();
+      answer.complete(const ApiSuccess(AccountDeletionStatus(pendingDeletion: true)));
+      await tester.pumpAndSettle();
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Opened'), findsNothing);
+      expect(find.text('Product'), findsNothing);
+    });
+
+    testWidgets('a failed answer offers retry, which waits for its result', (tester) async {
+      await open(tester);
+      answer.complete(const ApiFailure(ApiProblem(ApiProblemKind.server)));
+      await tester.pumpAndSettle();
+      expect(find.text('Product'), findsNothing);
+      answer = Completer();
+      await tester
+          .tap(find.descendant(of: find.byKey(const Key('deletion_status_retry')), matching: find.byType(OmiButton)));
+      await tester.pump();
+      expect(find.text('Product'), findsNothing);
+      answer.complete(const ApiSuccess(AccountDeletionStatus()));
+      await tester.pumpAndSettle();
+      expect(find.text('Product'), findsOneWidget);
+    });
+
+    testWidgets('a newer "active" that lands first keeps the product, whatever the first check says', (tester) async {
+      await open(tester);
+      final first = answer;
+      answer = Completer()..complete(const ApiSuccess(AccountDeletionStatus()));
+      await show(tester);
+      await tester.pumpAndSettle();
+      first.complete(const ApiFailure(ApiProblem(ApiProblemKind.authTerminal)));
+      await tester.pumpAndSettle();
+      expect(find.text('Product'), findsOneWidget);
+      expect(mounts, 1);
+      expect(admissions, 1);
+    });
+
+    testWidgets('a newer "being deleted" that lands first takes the screen over', (tester) async {
+      await open(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).push(
+            MaterialPageRoute<void>(builder: (_) => const Text('Opened')),
+          );
+      await tester.pumpAndSettle();
+      final first = answer;
+      answer = Completer()..complete(const ApiSuccess(AccountDeletionStatus(pendingDeletion: true)));
+      await show(tester);
+      await tester.pumpAndSettle();
+      first.complete(const ApiSuccess(AccountDeletionStatus()));
+      await tester.pumpAndSettle();
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Opened'), findsNothing);
+      expect(find.text('Product'), findsNothing);
+    });
+  });
 }
 
 /// Stands for the app behind the gate: counts its setup and has one screen to open.

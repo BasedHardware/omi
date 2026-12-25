@@ -69,6 +69,7 @@ class _MobileAppState extends State<MobileApp> {
           return AccountDeletionGate(
             key: ValueKey(authProvider.user?.uid ?? SharedPreferencesUtil().uid),
             check: authProvider.checkAccountDeletion,
+            openWhileChecking: authProvider.opensBeforeDeletionCheck,
             onAdmitted: widget.onAdmitted,
             onErrorShown: (kind) => const TypedEvents().emit(AccountCheckErrorShown(
               reason: switch (kind) {

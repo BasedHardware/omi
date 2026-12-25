@@ -150,6 +150,8 @@ class _RestoreAccountState extends State<RestoreAccount> {
 
 /// Construct product widgets only after status is known. Older endpoints are
 /// supported, while network failures remain retryable rather than masquerading as active accounts.
+/// With [openWhileChecking] the account this phone already knows shows its product during the first
+/// check; the answer still replaces it.
 class AccountDeletionGate extends StatefulWidget {
   const AccountDeletionGate(
       {super.key,
@@ -158,7 +160,9 @@ class AccountDeletionGate extends StatefulWidget {
       required this.onFinished,
       required this.onRestored,
       this.onAdmitted,
-      this.onErrorShown});
+      this.onErrorShown,
+      this.openWhileChecking = false});
+  final bool openWhileChecking;
 
   /// Without `refresh`, answers with the account's latest check: the same future until a newer one starts.
   final Future<ApiResult<AccountDeletionStatus>> Function({bool refresh}) check;
@@ -181,6 +185,9 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
   Future<ApiResult<AccountDeletionStatus>>? _following;
   bool _answered = false;
 
+  /// No check has refused the account yet, so the product may show while one is running.
+  bool _mayOpenEarly = true;
+
   @override
   void initState() {
     super.initState();
@@ -198,10 +205,14 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     _following = null;
     unawaited(status.then((result) {
       if (!mounted || !identical(status, _status)) return;
+      final active = result is ApiSuccess<AccountDeletionStatus> && !result.data.pendingDeletion;
+      // Anything opened over the product meanwhile would cover the answer that replaces it.
+      if (widget.openWhileChecking && !active) Navigator.of(context).popUntil((route) => route.isFirst);
+      if (!active) _mayOpenEarly = false;
       switch (result) {
-        case ApiSuccess<AccountDeletionStatus>(:final data):
+        case ApiSuccess<AccountDeletionStatus>():
           _answered = true;
-          if (admits && !data.pendingDeletion) widget.onAdmitted?.call();
+          if (admits && active) widget.onAdmitted?.call();
         case ApiFailure<AccountDeletionStatus>(:final problem):
           // Counted once drawn: a newer answer that is already here replaces it within the same frame.
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -240,6 +251,9 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
         future: _status,
         builder: (context, snapshot) {
           final result = snapshot.data;
+          if (_mayOpenEarly && widget.openWhileChecking && snapshot.connectionState != ConnectionState.done) {
+            return widget.productBuilder(context);
+          }
           if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
             if (!data.pendingDeletion) return widget.productBuilder(context);
             return RestoreAccount(
