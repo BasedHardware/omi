@@ -115,7 +115,10 @@ class AppProvider extends BaseProvider {
     }
     var app = apps.firstWhereOrNull((app) => app.id == id);
     if (app == null) {
-      var appRes = await getAppDetailsServer(id);
+      final account = _accountEpoch;
+      final uid = SharedPreferencesUtil().uid;
+      var appRes = await (appDetailsOverride ?? getAppDetailsServer)(id);
+      if (account != _accountEpoch || uid != SharedPreferencesUtil().uid) return null;
       if (appRes != null) {
         app = App.fromJson(appRes);
       }
@@ -599,6 +602,7 @@ class AppProvider extends BaseProvider {
 
       // Delay filtering to prevent UI freezing with large datasets
       await Future.delayed(const Duration(milliseconds: 50));
+      if (account != _accountEpoch) return;
       filterApps();
       updatePrefApps();
     } catch (e) {

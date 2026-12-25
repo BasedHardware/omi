@@ -293,8 +293,9 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   Future<void> refreshAfterManualFinish() async {
     final owner = _owner;
+    final account = _accountEpoch;
     await _reading?.then<void>((_) {}, onError: (Object _) {});
-    if (owner != _uid()) return;
+    if (account != _accountEpoch || owner != _uid()) return;
     if (!_disposed && finishFeedbackEnabled) await refresh();
   }
 
@@ -518,8 +519,9 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   Future<void> _read() async {
     final owner = _owner;
+    final account = _accountEpoch;
     final result = await _fetchLive();
-    if (_disposed || owner != _uid()) return;
+    if (_disposed || account != _accountEpoch || owner != _uid()) return;
     final wasLive = _live;
     switch (result) {
       case ApiSuccess(:final data):

@@ -158,6 +158,33 @@ void main() {
       expect(SharedPreferencesUtil().appsList, isEmpty);
     });
 
+    test('a load that ends after the account left does not write over the saved list', () async {
+      provider.retrieveAppsGroupedOverride = () async => _groups([_app('first')]);
+      final first = provider.getApps();
+      while (provider.apps.isEmpty) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      provider.clearUserData();
+      SharedPreferencesUtil().appsList = [_app('second')];
+      await first;
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(SharedPreferencesUtil().appsList.single.id, 'second');
+    });
+
+    for (final signedOut in [true, false]) {
+      test('an app opened by its id is dropped when it loads late (${signedOut ? 'sign-out' : 'expiry'})', () async {
+        final late = Completer<Map<String, dynamic>?>();
+        provider.appDetailsOverride = (_) => late.future;
+        final opened = provider.getAppFromId('app');
+        signedOut ? provider.clearUserData() : SharedPreferencesUtil().uid = 'second';
+        late.complete(_app('app').toJson());
+        expect(await opened, isNull);
+
+        provider.appDetailsOverride = (_) async => _app('app').toJson();
+        expect((await provider.getAppFromId('app'))?.id, 'app');
+      });
+    }
+
     test('the next account does not wait for, or stop loading with, the previous one', () async {
       final late = Completer<List<Map<String, dynamic>>>();
       provider.retrieveAppsGroupedOverride = () => late.future;
@@ -293,6 +320,29 @@ void main() {
       expect(provider.selectedChatAppId, isEmpty);
       expect(provider.pendingDisables, isEmpty);
     });
+  });
+
+  test('Home drops the live conversation of an account that is signing out', () async {
+    final late = Completer<ApiResult<ConversationsLiveRead>>();
+    var asked = 0;
+    final provider = ConversationsV3Provider(
+      fetchLive: () {
+        asked++;
+        return late.future;
+      },
+      uid: () => 'first', // the uid goes only after the state is cleared
+    );
+    addTearDown(provider.dispose);
+    final read = provider.refresh();
+    final afterEnd = provider.refreshAfterManualFinish();
+    provider.clearUserData();
+    late.complete(ApiSuccess(
+        ConversationsLiveRead.fromGeneratedWireJson({'v3': true, 'conversation': _conversationJson('first')})));
+    await read;
+    await afterEnd;
+    expect(provider.live, isNull);
+    expect(provider.liveOrEnding, isNull);
+    expect(asked, 1);
   });
 
   for (final signedOut in [true, false]) {
