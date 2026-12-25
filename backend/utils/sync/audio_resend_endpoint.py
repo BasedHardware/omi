@@ -1,8 +1,9 @@
 """A phone sends the sound of recordings whose text is already stored. Mounted by ``routers.sync``.
 
 ``GET /v2/sync-local-files/audio-resend`` names stretches of time, ``POST .../audio-resend/{window_id}`` takes the
-files of one. Its own path, so a server without it answers 404 and can never take the files for a new recording.
-The answer never says that a phone may delete its copy. The app reads both by hand, so neither is in the client schema.
+files of one, ``POST .../audio-resend/{page}/held`` how many of a page's stretches the phone still has. Their own path,
+so a server without it answers 404 and can never take the files for a new recording. No answer says that a phone may
+delete its copy. The app calls them by hand, so they are not in the client schema.
 """
 
 import logging
@@ -12,9 +13,10 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from config.reliability_experiments import AUDIO_RESEND_FLAG_KEY, enabled
+from database.audio_resend import PAGES
 from utils.batch_pipeline import resent_audio
 from utils.batch_pipeline.go_session_audio import transient
 from utils.executors import db_executor, run_blocking, sync_executor
@@ -28,7 +30,7 @@ router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
 MAX_FILES = 20
 MAX_BODY = 24 * MB  # Five minutes of raw 16 kHz sound and what its first and last file add around it.
-MAX_PAGE = 99
+MAX_PAGE = PAGES - 1
 
 _owner = auth.with_rate_limit(auth.get_current_user_uid, 'sync:audio_resend')
 
@@ -48,6 +50,13 @@ class AudioResendResult(BaseModel):
     result: Literal['stored', 'not_needed', 'unproven', 'later']
 
 
+class AudioResendHeld(BaseModel, extra='forbid'):
+    """Two numbers and nothing else: no names, no times."""
+
+    windows: int = Field(ge=0, le=1000)
+    seconds: float = Field(ge=0, le=1_000_000, allow_inf_nan=False)
+
+
 async def admitted(uid: str = Depends(_owner)) -> str:
     if not await run_blocking(db_executor, enabled, AUDIO_RESEND_FLAG_KEY, uid):
         raise HTTPException(status_code=404, detail='Not found')
@@ -60,6 +69,13 @@ async def list_audio_resend_windows(
 ) -> AudioResendWindows:
     windows, following = await run_blocking(db_executor, resent_audio.wanted, uid, page)
     return AudioResendWindows(windows=windows, next_page=following)
+
+
+@router.post('/v2/sync-local-files/audio-resend/{page}/held', status_code=204, include_in_schema=False)
+async def report_audio_resend_held(
+    page: Annotated[int, Path(ge=0, le=MAX_PAGE)], held: AudioResendHeld, uid: str = Depends(admitted)
+) -> None:
+    await run_blocking(db_executor, resent_audio.report, uid, page, held.windows, held.seconds)
 
 
 def _receive(uid: str, window_id: str, files: list[UploadFile]) -> str:

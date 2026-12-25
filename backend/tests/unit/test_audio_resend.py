@@ -1,5 +1,8 @@
 """A phone sends a recording's sound again: it is stored only where it is proven, and never twice."""
 
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import struct
 from unittest.mock import Mock
 
@@ -79,17 +82,21 @@ class Phone:
             {'key': p['key'], 'capture_start': p['start'], 'capture_end': p['end'], 'segments': 1} for p in self.pieces
         ]
         rows = [{'uid': UID, 'session': SESSION, 'keys': [p['key'] for p in self.pieces]}]
-        loader.run(rows, lambda uid, session: (CID, listed), write=self._write)
+        loader.run(rows, lambda uid, session: (CID, listed), resent_audio.in_place, lambda _uid: 0, write=self._write)
+        monkeypatch.setattr(audio_resend, 'account_deletion_firestore_client', lambda: world.client)
         monkeypatch.setattr(audio_resend, 'read', lambda uid, page: self.pages.get(page) if uid == UID else None)
         monkeypatch.setattr(audio_resend, '_update', self._update)
         monkeypatch.setattr(storage, 'list_audio_chunks', lambda uid, cid, **_options: list(self.stored_chunks))
 
-    def _write(self, uid, page, windows, *, last):
+    def _write(self, uid, page, windows, *, last, consent):
         assert uid == UID
-        self.pages[page] = {'windows': windows, 'last': last}
+        self.pages[page] = {'windows': windows, 'last': last, 'consent': consent}
 
     def _update(self, _uid, page, change):
         ((path, value),) = change.items()
+        if path == 'phone':
+            self.pages[page]['phone'] = value
+            return
         _, name, *rest = path.split('.')
         if rest:
             self.pages[page]['windows'][name]['attempts'] += value.value
@@ -159,10 +166,37 @@ def test_files_that_cannot_be_decoded_are_unproven(phone):
     assert resent_audio.receive(UID, phone.window, [str(path)]) == 'unproven'
 
 
-def test_another_accounts_files_prove_nothing(phone):
-    assert resent_audio.prove('another-owner', _files(phone.folder / 'again'), phone.pieces) == {}
-    assert phone.send(uid='another-owner') == 'not_needed'
-    assert phone.world.stored == {}
+OTHER = 'another-owner'
+
+
+@pytest.fixture
+def next_account(phone, monkeypatch):
+    """The phone's second account after a sign-out: it wants stretches of the very same time."""
+    phone.world.client.rows[('users', OTHER)] = {'private_cloud_sync_enabled': True}
+    theirs = list(decode_units(_files(phone.folder / 'theirs', ((0, 10, 5), (10, 8, 6), (20, 6, 7))), max_seconds=15))
+    pieces = [
+        {**piece, 'key': go_session.chunk_key(OTHER.encode(), unit.wav, unit.capture_at)}
+        for piece, unit in zip(phone.pieces, theirs)
+    ]
+    window = {'start': START, 'end': START + 26, 'attempts': 0, 'pieces': pieces}
+    pages = {OTHER: {'windows': {'wother': window}, 'last': True, 'consent': 0}, UID: phone.pages[0]}
+    monkeypatch.setattr(audio_resend, 'read', lambda uid, page: pages[uid] if page == 0 else None)
+    monkeypatch.setattr(audio_resend, '_update', lambda *_args: None)
+    monkeypatch.setattr(go_session, 'owns_pieces', Mock(side_effect=AssertionError('nothing was proven')))
+    return pages[OTHER]
+
+
+def test_the_last_accounts_files_prove_nothing_for_the_next_account(phone, next_account):
+    assert phone.send(uid=OTHER, window='0.wother') == 'unproven'
+    assert phone.world.stored == {} and phone.world.projected == []
+
+
+def test_the_next_account_cannot_reach_the_last_accounts_list(phone, next_account):
+    assert phone.send(uid=OTHER, window=phone.window) == 'not_needed'
+    # Not even with the last account's own pieces on its list: the key names the account.
+    next_account['windows']['wother']['pieces'] = phone.pieces
+    assert phone.send(uid=OTHER, window='0.wother') == 'unproven'
+    assert phone.world.stored == {} and phone.world.projected == []
 
 
 @pytest.mark.parametrize('known_length', [True, False])
@@ -198,7 +232,7 @@ def test_two_wanted_pieces_over_the_same_time_store_one(phone):
 
 
 def test_an_answer_that_never_arrived_is_repeated_without_a_second_copy(phone):
-    pages = {0: {'windows': dict(phone.pages[0]['windows']), 'last': True}}
+    pages = {0: {**phone.pages[0], 'windows': dict(phone.pages[0]['windows'])}}
     phone.send()
     names = set(phone.world.bucket.names)
     phone.pages = pages
@@ -206,13 +240,11 @@ def test_an_answer_that_never_arrived_is_repeated_without_a_second_copy(phone):
 
 
 @pytest.mark.parametrize(
-    'refusal', ['sync_off', 'tombstone', 'row_gone', 'other_session', 'session_gone', 'off_back_then', 'words_gone']
+    'refusal', ['tombstone', 'row_gone', 'other_session', 'session_gone', 'off_back_then', 'words_gone', 'merged']
 )
 def test_what_the_owner_deleted_or_switched_off_stays_away(phone, refusal):
     world = phone.world  # noqa: F811
-    if refusal == 'sync_off':
-        world.user['private_cloud_sync_enabled'] = False
-    elif refusal == 'tombstone':
+    if refusal == 'tombstone':
         world.client.rows[('users', UID, 'deleted_conversations', CID)] = {'deleted': True}
     elif refusal == 'row_gone':
         world.client.rows.pop(('users', UID, 'conversations', CID))
@@ -222,10 +254,83 @@ def test_what_the_owner_deleted_or_switched_off_stays_away(phone, refusal):
         world.chunks = []
     elif refusal == 'off_back_then':
         world.states = {piece['key']: 'sync_off' for piece in phone.pieces}
+    elif refusal == 'merged':
+        world.client.rows[('users', UID, 'conversations', 'survivor')] = {**world.row, 'id': 'survivor'}
+        world.row.update(deleted=True, sync_merged_into='survivor')
     else:
         world.row['transcript_segments'] = []
     assert phone.send() == 'not_needed'
-    assert world.stored == {} and world.projected == [] and phone.asked == 0
+    assert world.stored == {} and phone.asked == 0
+
+
+def _hold(active):
+    return {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': active}
+
+
+ALONE = {
+    'sync off': {('users', UID): {'private_cloud_sync_enabled': False}},
+    'sync off and on again': {('users', UID): {'speaker_auto_enroll_privacy_version': 1}},
+    'a deletion request': {('users', UID): {'deletion_requested_at': 1}},
+    'a deleted account': {('users', UID): {'deleted': True}},
+    'a started deletion': {('account_deletions', UID): {'wipe_status': 'pending_deletion'}},
+    'a deletion taken back': {('account_deletions', UID): {'wipe_status': 'cancelled'}},
+    'a legal hold': {('legal_holds', UID): _hold(True)},
+}
+
+
+@pytest.mark.parametrize('when', ['before the upload', 'while it is proven'])
+@pytest.mark.parametrize('why', ALONE)
+def test_an_account_that_is_left_alone_stores_nothing_and_lists_nothing(phone, monkeypatch, why, when):
+    def change():
+        for path, fields in ALONE[why].items():
+            phone.world.client.rows.setdefault(path, {}).update(fields)
+
+    prove = resent_audio.prove
+    if when == 'before the upload':
+        change()
+        monkeypatch.setattr(resent_audio, 'prove', Mock(side_effect=AssertionError('decoded')))
+    else:
+        monkeypatch.setattr(resent_audio, 'prove', lambda *args: (prove(*args), change())[0])
+    assert phone.send() == 'later'
+    assert phone.world.stored == {} and phone.world.projected == [] and phone.asked == 1
+    assert resent_audio.wanted(UID, 0) == ([], None)
+
+
+def test_an_ended_hold_keeps_nobody_out(phone):
+    phone.world.client.rows[('legal_holds', UID)] = _hold(False)
+    assert phone.send() == 'stored'
+
+
+def _deleted(first, last):
+    start = datetime.fromtimestamp(START, timezone.utc)
+    return [
+        {'conversation_id': 'card', 'start': start + timedelta(seconds=first), 'end': start + timedelta(seconds=last)}
+    ]
+
+
+def test_a_card_the_owner_deleted_gets_no_sound_while_its_words_are_still_in_the_recording(phone):
+    phone.world.row['deleted_spans'] = _deleted(14, 26)
+    assert phone.send() == 'stored' and phone.asked == 0
+    assert set(phone.world.stored) == {'1790000001.000'}  # The other piece, cut to its line.
+
+
+def test_a_line_split_later_does_not_bring_its_deleted_half_back(phone, monkeypatch):
+    whole = [
+        {'start': 1.0, 'end': 5.0, 'unit': f'final:batch:{phone.pieces[0]["key"]}', 'split_piece': False},
+        {'start': 5.0, 'end': 9.0, 'unit': f'final:batch:{phone.pieces[0]["key"]}', 'split_piece': True},
+    ]
+    from utils.batch_pipeline import go_session_audio
+
+    monkeypatch.setattr(go_session_audio, '_segments', lambda *_args: whole)
+    phone.world.row['deleted_spans'] = _deleted(5, 26)
+    assert phone.send() == 'stored'
+    assert phone.world.stored == {'1790000001.000': (4.0, 'standard')}
+
+
+def test_a_deletion_under_way_is_waited_for(phone):
+    phone.world.row.update(recording=True, claims=[{'conversation_id': 'card'}])
+    phone.world.row['v3_audio_purge_pending'] = True
+    assert phone.send() == 'later' and phone.world.stored == {} and phone.asked == 1
 
 
 def test_deleted_words_take_their_sound_with_them(phone):
@@ -252,8 +357,12 @@ def test_an_older_workerd_is_asked_again_later(phone):
 
 def test_the_list_is_paged_in_time_order_and_empty_without_cloud_sync(phone):
     phone.pages = {
-        0: {'windows': {'wb': {'start': 9.0, 'end': 10.0}, 'wa': {'start': 1.0, 'end': 2.0}}, 'last': False},
-        1: {'windows': {}, 'last': True},
+        0: {
+            'windows': {'wb': {'start': 9.0, 'end': 10.0}, 'wa': {'start': 1.0, 'end': 2.0}},
+            'last': False,
+            'consent': 0,
+        },
+        1: {'windows': {}, 'last': True, 'consent': 0},
     }
     windows, following = resent_audio.wanted(UID, 0)
     assert [window['id'] for window in windows] == ['0.wa', '0.wb'] and following == 1
@@ -310,6 +419,7 @@ def test_switched_off_nothing_is_listed_taken_or_read(http, phone, monkeypatch):
     monkeypatch.setattr(audio_resend, 'read', Mock(side_effect=AssertionError('read while off')))
     assert http.get(PATH).status_code == 404
     assert http.post(f'{PATH}/0.w{"0" * 15}', files=_parts(phone)).status_code == 404
+    assert http.post(f'{PATH}/0/held', json={'windows': 1, 'seconds': 1}).status_code == 404
     assert phone.world.stored == {}
 
 
@@ -372,12 +482,14 @@ def test_the_list_holds_only_asked_pieces_workerd_still_lists(monkeypatch):
     totals = loader.run(
         [{'uid': UID, 'session': SESSION, 'keys': asked}, {'uid': UID, 'session': 'gone', 'keys': ['f' * 64]}],
         lambda _uid, session: (CID, listed) if session == SESSION else None,
-        write=lambda uid, page, windows, last: written.append((page, windows, last)),
+        lambda _uid, _session, conversation_id: conversation_id == CID,
+        lambda _uid: 7,
+        write=lambda uid, page, windows, last, consent: written.append((page, windows, last, consent)),
     )
-    assert [(page, len(windows), last) for page, windows, last in written] == [
-        (2, 1, True),
-        (1, 2, False),
-        (0, 2, False),
+    assert [(page, len(windows), last, consent) for page, windows, last, consent in written] == [
+        (2, 1, True, 7),
+        (1, 2, False, 7),
+        (0, 2, False, 7),
     ]
     assert totals == {
         **{'owners': 1, 'pieces': 5, 'pages': 3, 'windows': 5},
@@ -387,9 +499,83 @@ def test_the_list_holds_only_asked_pieces_workerd_still_lists(monkeypatch):
     assert window['pieces'][0]['conversation_id'] == CID and window['pieces'][0]['segments'] == 1
 
 
-def test_owners_who_may_not_keep_sound_get_no_list():
-    write, published = Mock(), Mock()
-    rows = [{'uid': UID, 'session': SESSION, 'keys': ['1' * 64]}]
-    assert loader.run(rows, published, write=write, allowed=lambda _uid: False) == {'left_out_owners': 1}
+ROWS = [{'uid': UID, 'session': SESSION, 'keys': ['1' * 64]}]
+
+
+def test_owners_who_are_left_alone_or_left_out_get_no_list():
+    write, published, clear = Mock(), Mock(), Mock()
+    assert loader.run(ROWS, published, None, lambda _uid: None, write=write, clear=clear) == {'left_alone_owners': 1}
+    clear.assert_not_called()
+    out = loader.run(ROWS, published, None, lambda _uid: 0, leave_out={UID, 'stranger'}, write=write, clear=clear)
+    assert out == {'left_out_owners': 1}
+    clear.assert_called_once_with(UID)  # A list written earlier is taken back.
     write.assert_not_called()
     published.assert_not_called()
+
+
+@pytest.mark.parametrize('gone', ['deleted', 'tombstone', 'merged'])
+def test_a_deleted_or_merged_recording_is_not_listed(phone, gone):
+    rows = phone.world.client.rows
+    if gone == 'tombstone':
+        rows[('users', UID, 'deleted_conversations', CID)] = {'deleted': True}
+    else:
+        phone.world.row['deleted'] = True
+    if gone == 'merged':
+        rows[('users', UID, 'conversations', 'survivor')] = {'id': 'survivor', 'status': 'completed'}
+        phone.world.row['sync_merged_into'] = 'survivor'
+    write = Mock()
+    listed = lambda _uid, _session: (CID, [_listed(1, START)])
+    totals = loader.run(ROWS, listed, resent_audio.in_place, lambda _uid: 0, write=write)
+    assert totals == {'left_out_sessions': 1, 'owners_without_pieces': 1}
+    write.assert_not_called()
+
+
+def test_only_the_approved_input_is_written(tmp_path, monkeypatch, capsys):
+    pieces, names = tmp_path / 'pieces.jsonl', tmp_path / 'names.txt'
+    pieces.write_text(json.dumps(ROWS[0]))
+    names.write_text('stranger\n')
+    asked = []
+    monkeypatch.setattr(loader, 'run', lambda *_args, write=None, **_options: asked.append(write) or loader.Counter())
+    base = ['x', '--input', str(pieces), '--leave-out', str(names)]
+    digest = hashlib.sha256(pieces.read_bytes()).hexdigest()
+    monkeypatch.setattr('sys.argv', base)
+    loader.main()
+    assert json.loads(capsys.readouterr().out) == {'mode': 'dry_run', 'input': digest}
+    monkeypatch.setattr('sys.argv', [*base, '--apply', digest])
+    loader.main()
+    assert asked == [None, audio_resend.write]
+    pieces.write_text(json.dumps(ROWS[0]) + ' ')
+    with pytest.raises(SystemExit):
+        loader.main()
+    names.write_text('')
+    monkeypatch.setattr('sys.argv', base)
+    with pytest.raises(SystemExit):
+        loader.main()
+    assert len(asked) == 2 and loader.PAGES == audio_resend.PAGES
+
+
+def test_a_phone_says_how_much_it_still_has_and_nothing_else(http, phone):
+    path = f'{PATH}/0/held'
+    assert http.post(path, json={'windows': 0, 'seconds': 0}).status_code == 204
+    assert phone.pages[0]['phone'] == {'wanted': 1, 'wanted_seconds': 26.0, 'held': 0, 'held_seconds': 0.0}
+    http.post(path, json={'windows': 900, 'seconds': 90_000})  # Never more than was asked for.
+    assert phone.pages[0]['phone'] == {'wanted': 1, 'wanted_seconds': 26.0, 'held': 1, 'held_seconds': 26.0}
+    http.post(path, json={'windows': 0, 'seconds': 0})  # Another phone without the files changes nothing.
+    assert phone.pages[0]['phone']['held'] == 1
+    for extra in ({'file': 'x'}, {'windows': -1}, {'seconds': 'x'}):
+        assert http.post(path, json={'windows': 1, 'seconds': 1, **extra}).status_code == 422
+    assert loader.report([UID, UID], lambda _uid, page: phone.pages.get(page)) == {
+        **{'owners': 1, 'owners_who_said': 1, 'wanted': 1, 'held': 1},
+        **{'wanted_seconds': 26.0, 'held_seconds': 26.0},
+    }
+    phone.world.user['private_cloud_sync_enabled'] = False
+    phone.pages[0].pop('phone')
+    assert http.post(path, json={'windows': 1, 'seconds': 1}).status_code == 204 and 'phone' not in phone.pages[0]
+
+
+def test_taking_a_list_back_removes_every_page(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(audio_resend, 'get_firestore_client', lambda: client)
+    audio_resend.clear(UID)
+    assert client.batch().delete.call_count == audio_resend.PAGES
+    client.batch().commit.assert_called_once_with()
