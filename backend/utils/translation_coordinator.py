@@ -60,6 +60,8 @@ class SegmentState:
     assembled_translation: Optional[str] = None
     detected_lang: Optional[str] = None
     version: int = 0  # monotonic for stale-write protection
+    speaker_id: Optional[int] = None
+    waiting: bool = False  # put off as unfinished; sent once the speaker changes or the session ends
 
 
 # Stability signal flags
@@ -287,12 +289,16 @@ class TranslationCoordinator:
             return
 
         state = self._get_or_create_state(segment.id)
+        state.speaker_id = segment.speaker_id
+        state.waiting = False
         if self._admission() in {DemandPolicy.hidden, DemandPolicy.lease_expired, DemandPolicy.closed}:
             self._invalidate_segment_work(segment.id, state)
             state.latest_text = text
             state.last_update_at = now
             self._decision_metrics.decision(self.target_language, 'skip', 'no_demand')
             return
+        if segment.speaker_id is not None:
+            self._queue_waiting(conversation_id, next_speaker_id=segment.speaker_id)
         if not self.realtime_interpreter and not self.language_state.source_is_plausible(text, self.expected_languages):
             self._invalidate_segment_work(segment.id, state)
             state.latest_text = text
@@ -344,8 +350,25 @@ class TranslationCoordinator:
         elif need == TranslationNeed.DEFER:
             self.metrics['classify_defers'] += 1
             self._decision_metrics.decision(self.target_language, 'defer', 'uncertain')
+            state.waiting = True
         else:
             self._queue_translation(segment.id, text, conversation_id, state)
+
+    def _queue_waiting(self, conversation_id: str, next_speaker_id: Optional[int] = None) -> None:
+        """Send lines put off as unfinished: nothing more is coming once someone else speaks or the session ends."""
+        for segment_id, state in self._segment_states.items():
+            if not state.waiting:
+                continue
+            if next_speaker_id is not None and state.speaker_id in (None, next_speaker_id):
+                continue
+            state.waiting = False
+            new_text = state.latest_text[len(state.committed_text) :].strip()
+            if (
+                expected_foreign_language(new_text, self.target_language, self.expected_languages)
+                or classify_translation_need(new_text, self.target_language, is_stable=True)
+                == TranslationNeed.TRANSLATE
+            ):
+                self._queue_translation(segment_id, state.latest_text, conversation_id, state)
 
     async def _reconcile_changed_prefix(
         self,
@@ -729,6 +752,8 @@ class TranslationCoordinator:
         self._cancel_batch_timer()
         await self.wait_inflight()
         if self._admission() not in {DemandPolicy.hidden, DemandPolicy.lease_expired, DemandPolicy.closed}:
+            if self._conversation_id is not None:
+                self._queue_waiting(self._conversation_id)
             await self._flush_batch()
         else:
             self._batch_buffer.clear()
