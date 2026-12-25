@@ -177,10 +177,25 @@ void main() {
     expect(deleted, isEmpty);
   });
 
-  test('more missing reminders than the limit deletes none of them, now or later', () async {
+  test('more than five removed reminders delete their tasks only after three days', () async {
     final phone = _Phone(_reminders(tasks));
     await resume(phone);
     phone.reminders = _reminders(Iterable.generate(14));
+    await resume(phone);
+    await resume(phone);
+    await resume(phone, after: const Duration(hours: 23));
+    expect(deleted, isEmpty);
+    await resume(phone, after: const Duration(hours: 1));
+    expect(deleted, [for (var n = 14; n < 20; n++) 'task-$n']);
+  });
+
+  test('more than five missing reminders that come back within three days keep their tasks', () async {
+    final phone = _Phone(_reminders(tasks));
+    await resume(phone);
+    phone.reminders = _reminders(Iterable.generate(14));
+    await resume(phone);
+    await resume(phone);
+    phone.reminders = _reminders(tasks);
     await resume(phone);
     await resume(phone);
     expect(deleted, isEmpty);

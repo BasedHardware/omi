@@ -40,7 +40,8 @@ typedef SeenReminder = ({String id, DateTime? missingSince});
 /// [seen] maps task to reminder as the previous pass left it. A missing reminder counts as removed
 /// only when it is in [seen], nothing in the list has its title, another reminder from [seen] is
 /// still there, and it has stayed missing for [settle], which outlasts an iCloud list filling up
-/// again. When more than [maxRemovals] are missing the store is the likelier cause, so none count.
+/// again. While more than [fewRemovals] are missing the store is the likelier cause, so each must
+/// stay missing for [settleMany] instead.
 ///
 /// The returned `seen` replaces the old one. A missing reminder that breaks the rule is not in it,
 /// so its task can't be deleted by a later pass either.
@@ -51,8 +52,9 @@ typedef SeenReminder = ({String id, DateTime? missingSince});
   required Set<String> listTitles,
   required Map<String, SeenReminder> seen,
   required DateTime now,
-  int maxRemovals = 5,
+  int fewRemovals = 5,
   Duration settle = const Duration(days: 1),
+  Duration settleMany = const Duration(days: 3),
 }) {
   final found = <String, SeenReminder>{};
   final missing = <String, SeenReminder>{};
@@ -68,11 +70,12 @@ typedef SeenReminder = ({String id, DateTime? missingSince});
     }
   }
   final storeIsIntact = found.entries.any((entry) => seen[entry.key]?.id == entry.value.id);
-  if (!storeIsIntact || missing.length > maxRemovals) return (removed: const [], seen: found);
+  if (!storeIsIntact) return (removed: const [], seen: found);
+  final wait = missing.length > fewRemovals ? settleMany : settle;
   return (
     removed: [
       for (final entry in missing.entries)
-        if (now.difference(entry.value.missingSince!) >= settle) entry.key,
+        if (now.difference(entry.value.missingSince!) >= wait) entry.key,
     ],
     // Removed ones stay until their deletes are confirmed, so a failed delete is tried again.
     seen: {...found, ...missing},
