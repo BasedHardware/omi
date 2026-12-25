@@ -189,12 +189,14 @@ func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
 		old, recent := "old"+strconv.Itoa(i), "new"+strconv.Itoa(i)
 		f.seed("owner", old, old, 1)
 		f.seed("owner", recent, recent, 1)
-		f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id=$2", f.now.Add(time.Duration(i-96)*time.Hour), old)
-		f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id=$2", f.now.Add(time.Duration(i-12)*time.Hour), recent)
+		f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$1 WHERE session_id=$2", f.now.Add(time.Duration(i-96)*time.Hour), old)
+		f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$1 WHERE session_id=$2", f.now.Add(time.Duration(i-12)*time.Hour), recent)
 	}
+	// Claimed today and left unfinished, an old recording is still old.
+	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='old0'", f.now.Add(-20*time.Hour))
 	for _, want := range []string{
-		"new0 new1 new2 new3 new4 new5 old0 old1",
-		"new6 new7 old2 old3 old4 old5 old6 old7", // Too few new ones: their places are not wasted.
+		"new0 new1 new2 new3 new4 new5 old1 old2",
+		"new6 new7 old0 old3 old4 old5 old6 old7", // Too few new ones: their places are not wasted.
 		"",
 	} {
 		claims, err := f.s.ClaimAudio(t.Context(), f.now, 8)
