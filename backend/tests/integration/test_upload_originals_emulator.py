@@ -333,18 +333,25 @@ def test_a_new_protection_level_that_stops_halfway_keeps_who_needs_the_file(
     assert phone.label(finished.path) is None
 
 
-def test_a_purge_of_one_conversation_that_stops_halfway_keeps_the_file(lane, phone, stops, finished):  # noqa: F811
+@pytest.mark.parametrize('named', [True, False])
+def test_a_purge_of_one_conversation_that_stops_halfway_keeps_the_file(
+    lane, phone, stops, finished, named  # noqa: F811
+):
     """The first part went on in the second conversation, and the purge erased that before it reached the upload."""
     first, last = (lane.projector.store.ref('results', unit) for unit in finished.batch.ids)
     went_on = [{'conversation_id': finished.named}, {'conversation_id': 'second'}]
     first.update({'projection': {'conversation_id': finished.named, 'size_rollover_outputs': went_on}})
     first.update({'projection_parts': firestore.DELETE_FIELD})
     last.update({'projection': {'conversation_id': finished.named}})
+    intake = lane.projector.store.ref('intakes', finished.batch.binding.job_id)
+    if named:
+        intake.update({'conversation_id': finished.named})
     phone.tombstone(finished.named)
     stops('projections', lane, conversation_id=finished.named)
     purge(lane, conversation_id=finished.named)
+    assert intake.get().exists is not named  # Only its own name still leads the second attempt to it.
     phone.delete(finished.named)
-    assert phone.label(finished.path) is not None
+    assert phone.label(finished.path) == (('multiple', '[]') if named else (finished.named, None))
 
 
 def test_the_end_of_an_account_links_nothing(lane, phone):  # noqa: F811
