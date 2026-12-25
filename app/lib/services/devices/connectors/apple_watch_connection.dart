@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/models.dart';
@@ -19,7 +20,8 @@ const String watchFirmwareCharacteristicUuid = 'watch-firmware';
 class AppleWatchDeviceConnection extends DeviceConnection {
   AppleWatchDeviceConnection(super.device, super.transport);
 
-  /// Returns true if recording started, false if permission is needed
+  /// Returns true if the Watch was asked to record, false if permission is needed. Its answer comes later, in
+  /// [AppleWatchFlutterBridge.recording].
   Future<bool> checkPermissionAndStartRecording() async {
     try {
       if (transport is WatchTransport) {
@@ -28,6 +30,7 @@ class AppleWatchDeviceConnection extends DeviceConnection {
         Logger.debug('Apple Watch: Microphone permission status: $hasPermission');
 
         if (hasPermission) {
+          AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
           await watchTransport.startRecording();
           return true;
         } else {

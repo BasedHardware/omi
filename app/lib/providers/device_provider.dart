@@ -89,9 +89,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   BtDevice? connectedDevice;
 
-  /// The connected device whose sound the app has started to stream. [connectedDevice] is set before that.
-  String? get capturedDeviceId => _capturedDeviceId;
-  String? _capturedDeviceId;
+  /// The connected device whose sound the app streams now. [connectedDevice] is set before that, and a phone
+  /// recording or a call can hold the capture.
+  String? get capturedDeviceId => (captureProvider?.isStreamingDevice ?? false) ? _startedDeviceId : null;
+  String? _startedDeviceId;
   BtDevice? pairedDevice;
 
   /// The last connection of this run and who was signed in for it.
@@ -535,7 +536,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     } else {
       _recordPendantLoss();
     }
-    if (isNewConnection || device == null) _capturedDeviceId = null;
+    if (isNewConnection || device == null) _startedDeviceId = null;
     connectedDevice = device;
     pairedDevice = device;
     if (device != null) _connectedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
@@ -1649,9 +1650,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     updateConnectingStatus(false);
     await captureProvider?.streamDeviceRecording(device: normalizedDevice);
     if (!_isCurrent(generation)) return;
-    if (_isCurrentBatterySession(generation, batterySession, device.id) &&
-        (captureProvider?.isStreamingDevice ?? false)) {
-      _capturedDeviceId = device.id;
+    if (_isCurrentBatterySession(generation, batterySession, device.id)) {
+      _startedDeviceId = device.id;
       notifyListeners();
     }
 
@@ -2182,7 +2182,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           // Invalidate immediately, before disconnect UI/capture work is debounced.
           _resetBatteryState();
           _resetOfflineStorageCapability();
-          _capturedDeviceId = null;
+          _startedDeviceId = null;
           notifyListeners();
           _disconnectDebouncer.run(() {
             if (!_isCurrent(generation)) return;
