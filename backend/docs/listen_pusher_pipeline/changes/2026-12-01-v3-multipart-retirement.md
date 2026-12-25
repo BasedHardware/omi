@@ -27,7 +27,9 @@ and operator paths. Confirm those images or compatible successors serve every re
 has drained before the pilot writes compact parts. An earlier decoder cannot read the compact envelope. Rehearse
 disabling publication and reclaiming and restoring the verified image set with compact parts already present.
 Reclamation requires a ready collection-group due index and separate Release approval. Disabling the writer stops
-both new seals and reclaiming. Compact parts remain readable at the verified rollback floor.
+new seals; only `CONVERSATIONS_V3_MULTIPART_RECLAIM` stops reclaiming, because a conversation already in parts keeps
+retiring parts with the writer off and its queue holds at most 128. Compact parts remain readable at the verified
+rollback floor.
 
 One successful supersession adds one marker read and write. The sweep scans one page of at most eight due markers
 in timestamp and document order, then attempts at most three transactional reads and 32 deletes per marker, including

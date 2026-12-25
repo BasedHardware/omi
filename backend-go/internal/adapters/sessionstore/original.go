@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -16,6 +17,34 @@ func (s *Store) ExternalUpload(ctx context.Context, a queue.Admitting, content s
 	if err := a.Err(); err != nil {
 		return "", err
 	}
+	return s.lookupUpload(ctx, a, content, epoch, false)
+}
+
+// ReplayUpload allows workerd to check the surviving sessions of a partially
+// purged manifest. Other receipt consumers retain their cancellation contract.
+func (s *Store) ReplayUpload(ctx context.Context, a queue.Admitting, content string, epoch int64) (string, error) {
+	if err := a.Err(); err != nil {
+		return "", err
+	}
+	return s.lookupUpload(ctx, a, content, epoch, true)
+}
+
+// SurvivingUpload returns the committed receipt of an upload while any part of
+// it is left. Purging one part cancels the receipt, the others keep their audio.
+func (s *Store) SurvivingUpload(ctx context.Context, a queue.Admitting, content string, epoch int64) (string, error) {
+	handle, err := s.ReplayUpload(ctx, a, content, epoch)
+	if err != nil || handle == "" {
+		return "", err
+	}
+	err = s.CheckVendorDeletion(ctx, a, "", handle)
+	if errors.Is(err, docstore.ErrPath) {
+		// The parts were merged into a card that is gone. Asking again never helps.
+		return "", session.ErrDeleted
+	}
+	return handle, err
+}
+
+func (s *Store) lookupUpload(ctx context.Context, a queue.Admitting, content string, epoch int64, replay bool) (string, error) {
 	var sealed bool
 	var handle string
 	var committed, cancelled bool
@@ -32,7 +61,7 @@ func (s *Store) ExternalUpload(ctx context.Context, a queue.Admitting, content s
 	if sealed {
 		return "", ErrEpochSealed
 	}
-	if cancelled {
+	if cancelled && (!replay || !committed) {
 		return "", session.ErrDeleted
 	}
 	if !committed {

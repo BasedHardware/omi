@@ -9151,7 +9151,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get syncStatusRetrying => 'Hindi naproseso — sinusubukang muli';
 
   @override
-  String get syncStatusFailed => 'Nabigo — i-tap ang Subukan Muli';
+  String get syncStatusFailed => 'Nabigo ang pag-upload';
 
   @override
   String get syncStatusFileUnavailable => 'Hindi available ang file';
@@ -14549,7 +14549,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get syncCardUploadsPaused =>
-      'Pansamantalang naka-pause ang mga upload — awtomatikong magpapatuloy ang mga ito';
+      'Pansamantalang naka-pause ang mga upload. Awtomatikong magpapatuloy ang mga ito.';
 
   @override
   String episodeContinues(Object title) {
@@ -15462,7 +15462,7 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Nagre-record pa rin ang Omi.';
+  String get freeCapBody => 'Pansamantalang huminto ang libreng transcription mo sa cloud.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15477,10 +15477,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freeCapProWaiting => 'Itina-transcribe ang mga naghihintay mong recording';
 
   @override
-  String get planChoiceRowTitle => 'Nagre-record pa rin ang Omi';
+  String get planChoiceRowTitle => 'Piliin kung paano magpapatuloy ang transcription';
 
   @override
-  String get planChoiceRowSubtitle => 'Piliin kung paano magpapatuloy ang transcription';
+  String get planChoiceRowSubtitle => 'Omi Pro o sa teleponong ito';
 
   @override
   String get freeCapPhoneSubtitle => 'Libre. Mananatiling naka-on hanggang ibalik mo.';
@@ -16207,7 +16207,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ligtas na nakaimbak · i-unlock para basahin';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Ligtas na naka-imbak · I-upgrade para i-process';
+  String get homeLockedSubtitleNoPlans => 'Ligtas na nakaimbak · nakahinto ang pagproseso';
 
   @override
   String get homeTakingLonger => 'Mas matagal kaysa karaniwan';
@@ -16589,7 +16589,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Lampas na sa cloud minutes ngayong buwan. Libreng ita-transcribe ito ng telepono mo habang nagcha-charge.';
+      'Pinanatili ng Omi ito sa iyong phone. Iki-transcribe ito ng iyong phone nang libre habang nagcha-charge.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Nagta-transcribe sa teleponong ito…';
@@ -16602,10 +16602,10 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Hindi ito kayang i-transcribe ng teleponong ito. Gamitin ang minutes ngayong buwan o mag-upgrade.';
+      'Hindi kayang mag-transcribe on-device ang phone na ito. Mag-upgrade sa Omi Pro para sa cloud transcription.';
 
   @override
-  String get processOnPhoneNow => 'Iproseso sa Telepono Ngayon';
+  String get processOnPhoneNow => 'I-transcribe sa Phone na Ito';
 
   @override
   String get useThisMonthsMinutes => 'Gamitin ang Minutes Ngayong Buwan';
@@ -17927,6 +17927,92 @@ class AppLocalizationsTl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Hindi natapos ang pag-restore';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'Nagta-transcribe ang libreng plan sa iyong phone. Mag-upgrade para i-transcribe sa cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Ang bawat pindot ay gumagamit ng mga minuto ngayong buwan para gawing transcript ang isang recording, nang walang buod.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Ang audio na ito ay kabilang sa mga pag-uusap na na-save na, kaya hindi ito kayang i-transcribe ng iyong phone. Mag-upgrade sa Omi Pro para sa cloud transcription.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Iki-transcribe ng iyong phone nang libre ang $freeAmount habang nagcha-charge. Ang natitirang $linkedAmount ay kabilang sa mga na-save na pag-uusap at kailangan ng Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Magpatuloy sa Phone na Ito';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Matatapos ang cloud transcription sa $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Cloud transcription hanggang $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Panatilihin ang mga instant na cloud transcript sa Omi Pro. Kapag hindi, lilipat ang Omi sa unlimited na libreng on-device transcription—awtomatiko sa gabi habang nagcha-charge ang iyong phone, o on demand anumang oras (gumagamit ng baterya).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Hindi kayang mag-transcribe on-device ang phone na ito. Mag-upgrade sa Omi Pro para makapag-transcribe pa pagkatapos ng $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Bakit hindi makapag-transcribe ang phone na ito';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Pansamantalang naka-pause ang offline transcription sa Android 17 para maiwasan ang mga crash. Ligtas na nananatili sa iyong phone ang iyong mga recording—o mag-upgrade sa Omi Pro para sa instant na cloud transcription.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Ang on-device transcription ay nangangailangan ng suportadong 64-bit na phone processor. Ligtas na nananatili sa iyong phone ang iyong mga recording—o mag-upgrade sa Omi Pro para sa instant na cloud transcription.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Ang on-device transcription ay hindi pa available sa phone na ito o sa wikang ito. Ligtas na nananatili sa iyong phone ang iyong mga recording—o mag-upgrade sa Omi Pro para sa instant na cloud transcription.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Bakit hindi ito mai-transcribe ng iyong phone';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Ang audio na ito ay dagdag na pagsasalita para sa mga pag-uusap na na-save na sa cloud. Ang pag-transcribe nito sa iyong phone ay gagawa ng mga dobleng pag-uusap. Mag-upgrade sa Omi Pro para awtomatiko itong pagsamahin sa mga pag-uusap na na-save mo.';
+
+  @override
+  String get phoneHelpHowTitle => 'Paano gumagana ang transcription sa phone';
+
+  @override
+  String get phoneHelpChargingTitle => 'Libre sa gabi habang nagcha-charge';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Awtomatikong iki-transcribe ng Omi ang mga naka-keep na recording habang nakasaksak (kailangan ng Wi-Fi nang isang beses para i-download ang speech model).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'On demand anumang oras';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'I-tap ang $button para agad maproseso (gumagamit ng baterya).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Instant sa Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Mag-upgrade para sa mga real-time na cloud transcript at mga label ng speaker nang hindi naghihintay sa charger.';
+
+  @override
   String get leadAgentTitle => 'Pangunahing Agent';
 
   @override
@@ -17968,4 +18054,65 @@ class AppLocalizationsTl extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Naipadala kay $name · Nakapila';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

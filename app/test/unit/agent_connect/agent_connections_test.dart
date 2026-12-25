@@ -21,13 +21,15 @@ class _TestEnv implements EnvFields {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-McpApiKey key(String id, String name, {String createdAt = '2026-10-16T12:00:00Z', String? lastUsedAt}) =>
+McpApiKey key(String id, String name,
+        {String createdAt = '2026-10-16T12:00:00Z', String? lastUsedAt, Object? voiceInbox}) =>
     McpApiKey.fromJson({
       'id': id,
       'name': name,
       'key_prefix': 'omi_mcp_ab',
       'created_at': createdAt,
       if (lastUsedAt != null) 'last_used_at': lastUsedAt,
+      if (voiceInbox != null) 'voice_inbox': voiceInbox,
     });
 
 final instinct = KeyAgent.listed(ComputerAgent.instinct);
@@ -168,6 +170,26 @@ void main() {
       expect(KeyAgent.named(' instinct '), instinct);
       expect(KeyAgent.named('My Bot').label, 'custom');
       expect(instinct.label, 'instinct');
+    });
+
+    test('a key made elsewhere is listed only when it takes voice, and never joins another agent', () {
+      const webhook = {'mode': 'webhook', 'ready': true, 'listening': true};
+      final keys = [
+        key('app', 'Hermes (Omi app)', lastUsedAt: '2026-10-17T00:00:00Z'),
+        key('web', 'Hermes', createdAt: '2026-10-01T00:00:00Z', voiceInbox: webhook),
+        key('web-2', 'Hermes', voiceInbox: webhook),
+        key('lead', 'Script'),
+        key('plain', 'Other script'),
+      ];
+      AgentConnections from({required bool manual}) =>
+          AgentConnections.from(grants: const [], keys: keys, leadAgentKeyId: 'lead', includeManualVoiceKeys: manual);
+      final connections = from(manual: true);
+      expect(
+          [for (final agent in connections.customAgents) agent.manualKeyId], unorderedEquals(['web', 'web-2', 'lead']));
+      expect(connections.keyFor(KeyAgent.listed(ComputerAgent.hermes))!.id, 'app');
+      expect(connections.leadAgent, KeyAgent.manual(keys[3]));
+      expect(from(manual: false).customAgents, isEmpty);
+      expect(supersededAgentKeys(keys), isEmpty);
     });
 
     test('an agent row shows its newest used key, else its newest key', () {
@@ -355,6 +377,18 @@ void main() {
       expect(deleted..sort(), ['k-pending-link', 'k-shown']);
     });
 
+    test('revoking a key made elsewhere revokes that key alone', () async {
+      final deleted = <String>[];
+      final manual = key('k-web', 'Hermes');
+      final service = AgentConnectService(
+        channel: () => AppChannel.beta,
+        loadKeys: () async => [manual, key('k-web-2', 'Hermes'), key('k-app', 'Hermes (Omi app)')],
+        deleteKey: (id) async => deleted.add(id),
+      );
+      await service.revokeAgent(KeyAgent.manual(manual), shownKeyId: 'k-web');
+      expect(deleted, ['k-web']);
+    });
+
     test('a revoke that cannot delete every key fails instead of looking done', () async {
       final service = AgentConnectService(
         channel: () => AppChannel.store,
@@ -489,7 +523,17 @@ void _registerPromptAndGrantTests() {
       expect(prompt, contains('POST https://api.omi.me/v1/mcp/voice-inbox/test'));
       expect(prompt, contains('the Omi API key you already have'));
       expect(prompt, isNot(contains('omi_mcp_')));
-      expect(prompt.split('\n'), hasLength(5));
+      expect(prompt.split('\n'), hasLength(6));
+    });
+
+    test('the voice add-on prompt names the key the person is choosing', () {
+      final prompt = buildVoiceControlAddonPrompt('https://api.omi.me/v1/mcp',
+          agentName: 'Grok Bot', keyPrefix: 'omi_mcp_0123...cdef');
+      expect(prompt, contains('Use your Omi API key starting with `omi_mcp_0123...cdef`'));
+      expect(prompt, contains('configure that one and tell me its exact name so I can select it as Lead Agent'));
+      expect(prompt, contains('never print it'));
+      expect(prompt, contains('(POST, not GET)'));
+      expect(prompt.split('\n'), hasLength(6));
     });
 
     test('the key prompt offers every way in, sign-in first, and says when it is done', () {

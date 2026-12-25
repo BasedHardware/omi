@@ -305,14 +305,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/conversations/speaker_grouping_shadow.py",
-      "function": "count",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "utils/conversations/speaker_resolution.py",
       "function": "_resolve",
       "label": "outcome",

@@ -40,8 +40,7 @@ For `release_now` and `force_release`:
 2. **build-and-publish** (Windows)
    - Checks out the `v<version>-windows` tag (so `package.json` already has the
      right version).
-   - Provisions `.env` from the tracked `.env.beta.example` profile (public
-     Firebase/PostHog config plus the Beta API and desktop-backend endpoints),
+   - Provisions `.env` from the tracked `.env.example` production profile,
      then `pnpm install --frozen-lockfile` (rebuilds `better-sqlite3`, builds
      the .NET OCR/automation helpers).
    - Builds the NSIS installer. **Signed** if the Azure Trusted Signing secrets
@@ -52,13 +51,11 @@ For `release_now` and `force_release`:
      together before publishing a **prerelease** GitHub
      Release named `Omi for Windows <version> (beta)`, using `gh`.
 
-The release workflow is the Windows Beta path: it copies
-`desktop/windows/.env.beta.example` to `.env` before installing and building.
-That profile points memory-enabled requests at the development serving plane
-(`api.omiapi.com` and the development desktop backend), while retaining the
-same Firebase project and analytics settings as the stable app. The checked-in
-`.env.example` remains the stable production profile for local or stable builds;
-the workflow must not be changed to copy it for a Beta release.
+All Windows release modes, including `draft_beta`, use production services
+from `.env.example`. Before uploading, `scripts/verify-release-origins.mjs`
+checks the packaged renderer clients and the main process's allowed URL
+patterns in `app.asar`. A mismatch stops the release. Keep `.env.beta.example`
+for explicit local tests against the development services.
 
 ### electron-builder config (`--config electron-builder.config.mjs`)
 
@@ -116,9 +113,9 @@ tag with no `latest.yml`. Before every check, the app asks
 `/v2/desktop/update-feed/windows` for the selected Windows channel and points the
 generic provider at that immutable release directory.
 
-**Deploy before ship.** The stable profile resolves updates on `api.omi.me`.
-The Beta build uses `api.omiapi.com` even when the user leaves beta updates
-off. Before tagging and again from the release tag before publication,
+**Deploy before ship.** Windows Beta and stable resolve updates on
+`api.omi.me`. The local development profile uses `api.omiapi.com`.
+Before tagging and again from the release source before publication,
 `desktop_windows_release.yml` runs
 `.github/scripts/probe_windows_update_feed.py --release-profiles`. It checks
 both tracked profiles against the approved origins and probes both channels

@@ -25,10 +25,13 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		proof bool
+		parts bool
 		want  rules.QuietAction
 	}{
-		{"proved-empty", true, rules.QuietRetire},
-		{"storage-appeared", false, rules.QuietRepair},
+		{"proved-empty", true, false, rules.QuietRetire},
+		{"storage-appeared", false, false, rules.QuietRepair},
+		// Transcript parts need a full delete, so the empty cleanup leaves the row.
+		{"transcript-parts", true, true, rules.QuietRepair},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -41,6 +44,9 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 			row["private_cloud_sync_enabled"] = true
 			put(t, bench, "users/"+ref.Owner, document{"private_cloud_sync_enabled": true})
 			put(t, bench, conversationPath, row)
+			if tc.parts {
+				put(t, bench, conversationPath+"/transcript_parts/"+strings.Repeat("a", 64), document{"blob": []byte("part")})
+			}
 			a := queuetest.Admitting(t, ref.Owner)
 			check, err := store.ArmQuiet(t.Context(), a, ref, 1, false)
 			if err != nil {
@@ -53,10 +59,11 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 				t.Fatalf("wake: %+v %v", wake, err)
 			}
 			tombstone := "users/" + ref.Owner + "/deleted_conversations/" + ref.ID
-			if bench.Exists(t, benchPath(ref)) == tc.proof || bench.Exists(t, tombstone) != tc.proof {
+			deleted := tc.proof && !tc.parts
+			if bench.Exists(t, benchPath(ref)) == deleted || bench.Exists(t, tombstone) != deleted {
 				t.Fatalf("incorrect deletion with storage proof=%t", tc.proof)
 			}
-			if tc.proof && read(t, bench, tombstone)["started_at"] != start.UTC() {
+			if deleted && read(t, bench, tombstone)["started_at"] != start.UTC() {
 				t.Fatal("quiet cleanup lost recording start")
 			}
 		})

@@ -60,6 +60,7 @@ from utils import ladder_v1
 from database import cloud_admission_grace
 from utils import support_credit as credits
 from utils.cloud_admission import (
+    FIRST_PAIRING_WINDOW_SECONDS,
     Facts,
     FundingReason,
     Grace,
@@ -938,7 +939,28 @@ def get_plan_limits(plan: PlanType) -> PlanLimits:
     )
 
 
-def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
+def free_plan_has_monthly_minutes(uid: str, plan: PlanType) -> bool:
+    """False once cloud admission is enforced for a free user: no monthly cloud minutes for live transcription."""
+    return not (plan == PlanType.basic and cloud_admission_enabled(uid))
+
+
+def free_plan_uploads_use_cloud(
+    uid: str, plan: PlanType, allowance: TranscriptionAllowance, window_ends_at: Optional[int] = None
+) -> bool:
+    """False when uploaded or kept recordings are refused and stay on the phone.
+
+    A percentage stage refuses only phone-first uploads, so there this is False while live minutes stay.
+    Support credit, the declined-charge grace, the user's own key and an open first-pairing window
+    (``window_ends_at``) still pay for a free account's uploads.
+    """
+    if allowance.managed and allowance.reason != 'plan_within_allowance':
+        return True
+    if window_ends_at is not None and time.time() < window_ends_at:
+        return True
+    return not (plan == PlanType.basic and cloud_admission_upload_scope(uid, phone_first=True) is not None)
+
+
+def get_plan_features(plan: PlanType, simplified: bool = False, *, monthly_cloud_minutes: bool = True) -> List[str]:
     """Returns the list of feature strings for the given plan.
 
     Args:
@@ -977,6 +999,14 @@ def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
                 if plan == PlanType.operator
                 else "Desktop capture with Free-tier allowance"
             ),
+        ]
+
+    if plan == PlanType.basic and not monthly_cloud_minutes:
+        return [
+            'Unlimited transcription on your phone',
+            'Cloud transcription on paid plans',
+            'Unlimited insights',
+            'Unlimited memories',
         ]
 
     if plan == PlanType.basic:
@@ -1612,6 +1642,18 @@ def _monthly_allowance(uid, limit, usage, support_credit):
         return _with_go_published(plan, usage)
     exhausted = TranscriptionAllowance(TRANSCRIPTION_MODE_ON_DEVICE, 0, 'plan_allowance_exhausted', limit_seconds=limit)
     return _with_go_published(credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted, usage)
+
+
+def pairing_cloud_window_ends_at(uid: str, subscription: Any, first_paired_at: Optional[int]) -> Optional[int]:
+    """Unix second the first-pairing window ends (or ended) for a Free account the policy covers, else None.
+
+    None while the policy is off for this account: nothing ends then, so no client may say it does.
+    """
+    if first_paired_at is None or subscription is None or is_paid_plan(subscription.plan):
+        return None
+    if cloud_admission_upload_scope(uid, phone_first=True) is None:
+        return None
+    return first_paired_at + FIRST_PAIRING_WINDOW_SECONDS
 
 
 def _percentage_pairing_window(uid, subscription, now, firestore_client, *, credit_funded) -> bool:

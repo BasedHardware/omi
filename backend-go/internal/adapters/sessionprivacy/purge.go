@@ -44,9 +44,26 @@ type Capture = pg.SessionCapture
 
 // Admit checks the owner and capture fences while serializing upload admission.
 func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float64, upload func() error) error {
+	return s.AdmitPrepared(ctx, uid, func() ([]Capture, error) { return spans, nil }, gap, upload)
+}
+
+// PrepareCaptures selects the current page while the shared erasure lock is held.
+type PrepareCaptures func() ([]Capture, error)
+
+// AdmitPrepared keeps selection of surviving chunks, checking their capture
+// fences and staging them on the same side of an owner purge.
+func (s Store) AdmitPrepared(ctx context.Context, uid string, prepare PrepareCaptures, gap float64, upload func() error) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+ownerLockKey+")", uid); err != nil {
 			return err
+		}
+		var spans []Capture
+		if prepare != nil {
+			var e error
+			spans, e = prepare()
+			if e != nil {
+				return e
+			}
 		}
 		blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, gap)
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -95,6 +96,11 @@ func emptyHasSidecars(tx *docstore.Tx, path docstore.Ref, ref finalization.Ref) 
 	hasPhoto, err := tx.HasChildren(path, "photos")
 	if err != nil || hasPhoto {
 		return hasPhoto, err
+	}
+	// Transcript parts leave with a full conversation delete, never this empty cleanup.
+	hasParts, err := tx.HasChildren(path, transcriptparts.Collection)
+	if err != nil || hasParts {
+		return hasParts, err
 	}
 	link, err := docstore.Doc("users", ref.Owner, "episode_links", ref.ID)
 	if err != nil {

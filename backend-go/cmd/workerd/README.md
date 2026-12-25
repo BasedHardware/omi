@@ -379,9 +379,24 @@ allowance; without it, workerd reads the plan and releases nothing for an unpaid
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
+A chunk is not released when a live recording already has the words of more than 2 s or a tenth of it: the app
+streamed that audio live and sent it again as a file, and transcribing it would write the words twice. One with more
+than 10 s that no recording has, or with more new than repeated audio, is released whole, so that this audio never waits for
+the bucket to delete it. The rest is set aside: `failed`, with the repeated seconds in `metadata.already_recorded`, its stored copy untouched. Its upload still
+answers `allowance_held`, so the phone keeps its copy and does not send it again, and no release takes it. Next to a
+chunk that failed it reads as failed too, because the phone sends an upload again only once it is over.
+A recording proves words only when every unit of its last seal landed with words (`capture_end.units_landed`, no
+`record_transcription_empty`) and nothing came after that seal (closed, no open or failed upload, not partial, not
+`retained_without_transcription_at`), and only for its exact `chunk_spans`: stored audio can still wait for allowance. It
+proves them only for audio of the same `source` and iPhone (`client_device_id`): two phones can record the same minutes in
+different rooms. An Android ID is a hash of the firmware label and phones of one model can share it, so Android audio is not
+compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
+log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
+one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
+The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
-The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit"}`, 410 for an erased owner
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 
@@ -390,6 +405,43 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
 | Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
+| Audio whose words a live recording already has is set aside, not released or charged; a gap, more than 10 s of new audio, more new than repeated audio, another phone or source, an Android or unknown phone, a recording whose words are not all proven and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioOfAnUnknownTimeOrPhoneIsNotCompared`, `TestAFileWithMoreNewThanRepeatedAudioIsReleased` in sessionstore |
+| The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |
+| Set-aside audio stays closed and held on the phone until an operator clears it, and does not keep the phone from resending a failed neighbour | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded`, `TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour` |
+
+## What happened to a recording's audio
+
+`POST /internal/batch/session-pieces` takes `{"conversation_id","source","client_device_id","start","end"}`
+under the session owner proof and lists the owner's chunks that can hold audio of that stretch (at most a day)
+of the capture clock: `{"version":1,"pieces":[{"key","start","end","state"}]}`. It only reads, and answers with
+neither words nor audio. An erased owner answers `{"version":1,"gone":true}`. A stretch with more than 256
+chunks, audio of other devices included, or more than 32 sessions answers `{"version":1,"too_many":true}`: ask
+for a shorter one. There are no pages, because a chunk admitted between two pages could be missed.
+
+`text`: the words are in the conversation. `silence`: admitted without speech, never recognized. `no_words`: came
+back without words and with less than two seconds of measured speech, or its recognition failed for good with less
+than one second of it. `speech_no_text`: came back without words although at least two seconds of speech were
+measured; the phone keeps such audio. `working`: waits for recognition, allowance or writing. `failed`: ended
+without a result. `unknown`: the chunk may hold this recording's audio, but its time is a guess, it belongs to
+another conversation of the same device, it was aimed here and written to another conversation, it does not say
+which device made it, its session was deleted, lost its live recording or has more than 256 chunks and still no
+conversation, its words were withheld or cannot be read, a phone retry of it came back empty, its session was
+closed with an old result that does not say whether it was written, or it is a native recording, which keeps a
+corrected or translated line instead of the recognized words. A caller must neither skip nor resend audio on
+`unknown`. A chunk of another device is not listed unless something named or aimed it at this conversation.
+
+A hole in the list proves nothing, and the caller waits on it as on `unknown`. Audio whose capture time is a
+guess is listed only where the guess falls, and rows that a privacy purge removed are not listed. The caller
+checks deletions itself.
+
+| Rule | Test |
+| --- | --- |
+| Every state; text counts only once written and readable; withheld words are not "nothing said" | `TestSessionPiecesNameWhatHappenedToEachPiece` |
+| Silence without a session is listed; a card named by any chunk counts for its whole session; uncertain audio is `unknown`; another device is left out unless it was named or aimed here | `TestSessionPiecesKeepUncertainAudioApart` |
+| Only the asking owner and only the stretch | `TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner` |
+| An answer is whole or refused, and fits the 64 KiB Python reads | `TestSessionPiecesAnswerWholeOrNotAtAll` |
+| A long session without a conversation is `unknown`, and a crowd of sessions is refused | `TestSessionPiecesStopAtTooMuchToRead` |
+| An owner with 50,000 chunks costs a bounded read of chunks, for each of the owner's recordings; the owner's older sessions are walked in the index, as admission does | `TestPiecesReadABoundedPartOfALargeOwner` in sessionstore |
 
 ## Session cleanup and publication failures
 
@@ -413,7 +465,11 @@ only, not for transcription or publication; without the field its answer is unch
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
 `omi_go_batch_publication_failures_total` counts deferred publication attempts
 by cause. Handoffs and erased or absent sessions are excluded. Neither counter
-measures distinct owners or proves that objects remain in storage.
+measures distinct owners or proves that objects remain in storage. `size` is a
+Firestore document or field size rejection. Each failed attempt also logs
+`go_batch_publication_failed` with its cause, the chunks and stored result bytes
+it read, and how many revisions the conversation lags, never an identifier or
+text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
 
 ## Compute route metrics
 
@@ -431,7 +487,9 @@ Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
 settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`
 measures time since intake of the oldest eligible chunk. `active_leases`
-counts unexpired reservations, including external GPU leases.
+counts unexpired reservations, including external GPU leases. The elected
+replica samples these four gauges once a minute; the others export none, and a
+sample older than three minutes is withdrawn.
 
 Sum local Soniox and Modulate `slots_in_use`, and use the rate of
 `slot_seconds_total` for average busy slots over a window. Both include claim

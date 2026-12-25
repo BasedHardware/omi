@@ -8,6 +8,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 
 /// SCA-6157 C, contract §3-§5: held cloud audio from the subscription, Process with this month's
 /// minutes (idempotent), and the pre-emptive keep when a free account is known to be out of minutes.
@@ -168,6 +169,46 @@ void main() {
       expect(usage.hasAllowanceLeft, isFalse);
       usage.debugSetSubscription(subscription(remaining: null, plan: PlanType.unlimited));
       expect(usage.hasAllowanceLeft, isTrue);
+    });
+  });
+
+  group('an upload pause for the plan', () {
+    final limiter = SyncRateLimiter.instance;
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
+      await SharedPreferencesUtil.init();
+      limiter.markLimited(retryAfterSeconds: 86400, reason: RateLimitReason.planRefused);
+    });
+    tearDown(limiter.clear);
+
+    Future<void> read(UserSubscriptionResponse? answer) async {
+      final usage = UsageProvider(subscriptionRequest: () async => answer);
+      addTearDown(usage.dispose);
+      await usage.fetchSubscription();
+    }
+
+    test('ends with the plan read after an upgrade, before linked recordings are sent', () async {
+      final usage =
+          UsageProvider(subscriptionRequest: () async => subscription(remaining: null, plan: PlanType.unlimited));
+      addTearDown(usage.dispose);
+      bool? pausedAtRelease;
+      usage.onUpgradeMinutes = (_) async => pausedAtRelease = limiter.isLimited;
+      await usage.fetchSubscription();
+      expect(limiter.isLimited, isFalse);
+      expect(pausedAtRelease, isFalse);
+    });
+
+    test('stays while the plan still cannot take uploads, or the read failed', () async {
+      await read(subscription(remaining: 0));
+      await read(null);
+      expect(limiter.reason, RateLimitReason.planRefused);
+    });
+
+    test('ends at sign-out: the next account is not paused for this plan', () {
+      final usage = UsageProvider(subscriptionRequest: () async => null);
+      addTearDown(usage.dispose);
+      usage.clearUserData();
+      expect(limiter.isLimited, isFalse);
     });
   });
 

@@ -9,6 +9,14 @@ const _nativeVoiceQuestionDirectory = 'pendant-voice-pending';
 /// A question that old is no longer what the person is waiting for.
 const _nativeVoiceQuestionMaxAge = Duration(hours: 24);
 
+/// Pendant motor pulses: 1 runs 100 ms, 2 runs 300 ms, 3 runs 500 ms (firmware `haptic.c`). A pulse
+/// sent while one runs restarts the motor, so separate ticks need a rest between them.
+const _questionStartedPulse = 2;
+const _questionFailedPulse = 3;
+
+/// From the first tick to the second: 100 ms of motor, then 100 ms of rest.
+const _sentToAgentTickGap = Duration(milliseconds: 200);
+
 /// Terminal outcomes for a submitted pendant question. Capture and the tutorial
 /// share this path; chat-list projections never establish completion.
 extension _CaptureVoiceQuestions on CaptureController {
@@ -159,6 +167,7 @@ extension _CaptureVoiceQuestions on CaptureController {
           }));
         },
       );
+      if (result.routedToAgent && isCurrent()) unawaited(_confirmSentToAgent(deviceId));
       finish(result);
     } catch (error) {
       Logger.warning('Pendant voice question failed: ${error.runtimeType}');
@@ -167,11 +176,18 @@ extension _CaptureVoiceQuestions on CaptureController {
     }
   }
 
-  Future<void> _acknowledgeButton(String deviceId, DeviceConnection? link) async {
+  /// Two ticks: the Lead Agent has the question. However it was stopped, this is the only sign,
+  /// since the agent replies in its own chat.
+  Future<void> _confirmSentToAgent(String deviceId) async {
+    await _acknowledgeButton(deviceId, null);
+    _scheduling.once(_sentToAgentTickGap, () => unawaited(_acknowledgeButton(deviceId, null)));
+  }
+
+  Future<void> _acknowledgeButton(String deviceId, DeviceConnection? link, {int level = 1}) async {
     // The notification already identifies the live link. A second connection lookup
     // can block behind resume or return null while the button is still delivering taps.
     try {
-      final sent = await _playSpeakerHaptic(deviceId, 1, link: link);
+      final sent = await _playSpeakerHaptic(deviceId, level, link: link);
       if (!sent) Logger.warning('Pendant button haptic was not sent');
     } catch (error) {
       Logger.warning('Pendant button haptic failed: ${error.runtimeType}');
@@ -188,9 +204,7 @@ extension _CaptureVoiceQuestions on CaptureController {
   }
 
   Future<void> _playVoiceQuestionFailureHaptic(String deviceId) async {
-    if (!await _playSpeakerHaptic(deviceId, 1)) return;
-    await Future<void>.delayed(const Duration(milliseconds: 80));
-    await _playSpeakerHaptic(deviceId, 1);
+    await _playSpeakerHaptic(deviceId, _questionFailedPulse);
   }
 }
 

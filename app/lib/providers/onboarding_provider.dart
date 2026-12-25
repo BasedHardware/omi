@@ -275,7 +275,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       surface: ProductSurface.onboarding,
     );
     try {
-      var isAllowed = await NotificationService.instance.requestNotificationPermissions();
+      var isAllowed = await NotificationService.instance.requestNotificationPermissions(onboarding: true);
       updateNotificationPermission(isAllowed);
       final status = await Permission.notification.status;
       _recordOnboardingPermission(
@@ -391,6 +391,37 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     deviceProvider = provider;
   }
 
+  /// The link of the device tapped in the list.
+  ///
+  /// On Android the tapped device is kept in the service's list first: every scan replaces that list, and the
+  /// one Android's own question cut short can end without it, which failed the connect while Android already
+  /// held the link. Android also often drops a first link within seconds (GATT status 133) and makes the next
+  /// one, so a quick failure is tried once more before the reader sees it.
+  @visibleForTesting
+  Future<DeviceConnection?> linkTapped(
+    BtDevice device, {
+    required bool Function() cancelled,
+    required bool android,
+    Duration pause = const Duration(seconds: 1),
+  }) async {
+    final service = ServiceManager.instance().device;
+    if (android) service.addAuthorizedDevice(device);
+    final tried = Stopwatch()..start();
+    final first = await service.ensureConnection(device.id, force: true, cancelled: cancelled);
+    if (!android ||
+        first?.status == DeviceConnectionState.connected ||
+        tried.elapsed > const Duration(seconds: 15) ||
+        const {BluetoothAdapterState.off, BluetoothAdapterState.unauthorized}
+            .contains(BluetoothReadiness.instance.state)) {
+      return first;
+    }
+    await Future<void>.delayed(pause);
+    // Forgetting the device meanwhile also ends the attempt: a second link would bring it back.
+    if (cancelled() || !service.canAutoReconnectDevice(device.id)) return null;
+    service.addAuthorizedDevice(device);
+    return service.ensureConnection(device.id, force: true, cancelled: cancelled);
+  }
+
   // Method to handle taps on devices
   Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
     VoidCallback? finishFirstChargePreparation;
@@ -424,8 +455,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
           !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
       if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
-      final connection =
-          await ServiceManager.instance().device.ensureConnection(device.id, force: true, cancelled: cancelled);
+      final connection = await linkTapped(device, cancelled: cancelled, android: Platform.isAndroid);
       if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (connection == null || connection.status != DeviceConnectionState.connected) {
         throw StateError('Device initialization did not complete');

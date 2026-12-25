@@ -46,13 +46,17 @@ def _row(world, job):
 
 
 def _redrive(monkeypatch, old, world):
-    # Run ordinary dispatch with the pre-PR jobs API while delayed execution
-    # is closed. Only Cloud Tasks transport and probing are replaced.
+    # Run ordinary dispatch with the pre-PR jobs API, which has no delayed queue
+    # to read. Only Cloud Tasks transport and probing are replaced.
     from utils.conversations import deletion_batch_purge as reconcile
 
     queued = []
+    ordinary_due = old.jobs.due_jobs
     with monkeypatch.context() as scoped:
         scoped.setattr(reconcile, 'purge_jobs', old.jobs)
+        scoped.setattr(
+            old.jobs, 'due_jobs', lambda *, post_window=False, **kwargs: [] if post_window else ordinary_due(**kwargs)
+        )
         scoped.setattr(reconcile, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_consumer_ready', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_task_pending', lambda *a, **k: False)

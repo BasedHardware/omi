@@ -975,8 +975,6 @@ def test_mobile_generated_files_only_run_for_codegen_or_localization_changes():
     assert "needs.changes.outputs.has_flutter_generated == 'true'" in generated
     assert "HAS_APP_CODEGEN: ${{ needs.changes.outputs.has_app_codegen }}" in generated
     assert "HAS_APP_L10N: ${{ needs.changes.outputs.has_app_l10n }}" in generated
-    assert "steps.merge_group_scope.outputs.has_app_codegen == 'true'" in generated
-    assert "steps.merge_group_scope.outputs.has_app_l10n == 'true'" in generated
     assert 'fetch-depth: 1' in generated
     assert 'fetch-depth: 1' in android
     assert 'fetch-depth: 0' in changes
@@ -997,6 +995,7 @@ def test_mobile_jobs_share_the_repository_flutter_toolchain_pin():
     # android-compile-smoke); android-unit-tests, dart-tests-kiritimati, and
     # ios-compile-check add three more.
     action_count = mobile_checks.count("uses: subosito/flutter-action")
+    action_count += mobile_checks.count("uses: ./.github/actions/restore-flutter-cache")
     assert action_count == mobile_checks.count(pinned)
     assert action_count >= 6
 
@@ -1246,24 +1245,17 @@ def test_mobile_android_compile_smoke_uploads_debug_apk_and_runs_jvm_tests_in_pa
     assert "app/build/app/outputs/flutter-apk/app-dev-debug.apk" in android
     assert "retention-days: 5" in android
     assert "${{ secrets." not in android
-    # Cold Gradle homes took 11-12m (40022514904 / 40025498700), and
-    # 40030083284 hit the 25m cap. Compile-smoke must seed its own cache on
-    # PRs and main; basic and enhanced use separate key namespaces, avoiding
-    # the old ReserveCacheError race with the parallel JVM writer.
-    android_gradle = next(
-        step["with"]
-        for step in yaml.safe_load(android)["steps"]
-        if step.get("uses") == "gradle/actions/setup-gradle@v6"
-    )
-    unit_gradle = next(
-        step["with"]
-        for step in yaml.safe_load(unit_tests)["steps"]
-        if step.get("uses") == "gradle/actions/setup-gradle@v6"
-    )
-    assert android_gradle["cache-provider"] == "basic"
-    assert android_gradle["cache-read-only"] is False
-    assert unit_gradle.get("cache-provider", "enhanced") == "enhanced"
-    assert "cache-read-only: ${{ github.ref != 'refs/heads/main' }}" not in android
+    # setup-gradle saves the whole Gradle home, 4.99 GB of a 10 GB repository
+    # quota. Its caching stays off; the restore step beside it brings back the
+    # downloaded modules and the wrapper (test_mobile_ci_infra_guards.py).
+    parsed_jobs = yaml.safe_load(mobile_checks)["jobs"]
+    for job_id in ("android-compile-smoke", "android-unit-tests"):
+        setup = next(
+            step["with"]
+            for step in parsed_jobs[job_id]["steps"]
+            if step.get("uses") == "gradle/actions/setup-gradle@v6"
+        )
+        assert setup == {"cache-provider": "external"}, job_id
 
     # Size report is a zip breakdown of the debug APK this job already built.
     # --analyze-size would need a second release compile; this is never a gate.
@@ -1283,14 +1275,12 @@ def test_mobile_android_compile_smoke_uploads_debug_apk_and_runs_jvm_tests_in_pa
     assert "uses: gradle/actions/setup-gradle@v6" in unit_tests
     # Configuration cache broke AGP 8.11.1 + Kotlin 2.2.20 in CI
     # (run 35207698338): warn mode does not downgrade a cache-state
-    # serialization failure. Savings stay in the Gradle User Home cache
-    # and the parallel JVM job.
+    # serialization failure.
     assert "org.gradle.configuration-cache" not in android
     assert "org.gradle.configuration-cache" not in unit_tests
     assert "--config-only" not in android
     assert "flutter build apk --debug --flavor dev --target-platform android-arm64 --config-only" in unit_tests
     assert "${{ secrets." not in unit_tests
-    assert "cache-read-only: ${{ github.ref != 'refs/heads/main' }}" in unit_tests
     # Fork PRs must keep working: debug keystore is the in-repo prebuilt file.
     assert "app/setup/prebuilt/debug.keystore" in android
     assert "app/setup/prebuilt/debug.keystore" in unit_tests
@@ -1543,9 +1533,8 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "has_app_ios_compile" in changes
     assert "has_app_ios_compile:" in detect_changes
     assert "timeout-minutes: 50" in ios
-    assert "fetch-depth: ${{ github.event_name == 'merge_group' && '1' || '0' }}" in ios
+    assert "fetch-depth: 0" in ios
     assert 'BASE_SHA: ${{ needs.changes.outputs.diff_base }}' in ios
-    assert 'echo "BASE_SHA=${{ steps.merge_group_scope.outputs.diff_base }}"' in ios
     assert '--exclusive-platform --base "$BASE_SHA"' in ios
     assert "run-swift-ci.sh --select-toolchain" in ios
     assert "Prove stable iOS compiler emits no Siri metadata" in ios

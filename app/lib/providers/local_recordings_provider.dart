@@ -14,7 +14,7 @@ import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
-enum LocalUploadOutcome { started, fairUseLimited, backendBusy, failed, busy }
+enum LocalUploadOutcome { started, fairUseLimited, backendBusy, planRefused, failed, busy }
 
 /// Home's view of explicit Transcribe Later custody. No queue, scanner or uploader.
 class LocalRecordingsProvider extends ChangeNotifier {
@@ -201,6 +201,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
         SyncRateLimitKind.fairUse => LocalUploadOutcome.fairUseLimited,
         SyncRateLimitKind.backendCapacity => LocalUploadOutcome.backendBusy,
         SyncRateLimitKind.edgeThrottle => LocalUploadOutcome.busy,
+        SyncRateLimitKind.planRefused => LocalUploadOutcome.planRefused,
       };
     } on SyncOfflineQueueQuarantinedException {
       return LocalUploadOutcome.backendBusy;
