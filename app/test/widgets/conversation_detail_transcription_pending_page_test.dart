@@ -404,7 +404,8 @@ void main() {
       {...heldDetailJson(), 'transcription_wait': TranscriptionPendingConversations.failedWait});
 
   void expectGaveUp(AppLocalizations l10n) {
-    expect(find.text(l10n.summaryTranscriptionFailedTitle), findsOneWidget);
+    // Said once: the title shows the recording's date, not the server's stand-in.
+    expect(_shownTitle(l10n.summaryTranscriptionFailedTitle), findsOneWidget);
     expect(find.text(l10n.summaryTranscriptionPendingTitle), findsNothing);
     expect(find.text(l10n.summaryTranscriptionPendingBody), findsNothing);
     expect(find.text(l10n.errorProcessingConversation), findsNothing);
