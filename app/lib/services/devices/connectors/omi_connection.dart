@@ -75,7 +75,10 @@ class OmiDeviceConnection extends DeviceConnection {
   int get ringCustodyEpoch => _custodyEpoch;
 
   @override
-  Future<void> get ringCustodyReady => _probeFuture ?? Future.value();
+  Future<void> get ringCustodyReady {
+    // Taken now, so a caller waits for this link and never for the next one.
+    return Future.wait([_probeFuture ?? Future.value(), _clockFuture ?? Future.value()]);
+  }
 
   @override
   bool get ringLivePersistEnabled => _livePersistEnabled;
@@ -98,8 +101,10 @@ class OmiDeviceConnection extends DeviceConnection {
     super.transport, {
     PendantRingCustody? custody,
     Duration enableAckTimeout = _defaultEnableAckTimeout,
+    Duration clockRetryDelay = const Duration(seconds: 1),
   })  : _custody = custody ?? PendantRingCustody.shared,
-        _enableAckTimeout = enableAckTimeout {
+        _enableAckTimeout = enableAckTimeout,
+        _clockRetryDelay = clockRetryDelay {
     final t = transport;
     if (t is NativeBleTransport) {
       t.beforeAudioResubscribe = (_) => _audioResubscribeGate();
@@ -111,6 +116,15 @@ class OmiDeviceConnection extends DeviceConnection {
   /// over an in-memory transport; the default matches real hardware.
   static const Duration _defaultEnableAckTimeout = Duration(seconds: 5);
   final Duration _enableAckTimeout;
+
+  static const int _clockAttempts = 3;
+  final Duration _clockRetryDelay;
+
+  /// Setting the pendant clock on this link, retries included.
+  Future<void>? _clockFuture;
+
+  /// connect() sends the time itself, once it knows the firmware version.
+  bool _connecting = false;
 
   /// Tries of one opt-in. Without the grant the pendant keeps no copy of live
   /// audio; until somebody subscribes it stores all of it. So asking again
@@ -149,6 +163,10 @@ class OmiDeviceConnection extends DeviceConnection {
     _optInUnsettled = false;
     _probeFuture = null;
     _enableFuture = null;
+    // The system can restore the link without connect(), and the pendant may
+    // have restarted meanwhile. The probe goes first: it notes whether the
+    // clock was valid before the phone set it.
+    _clockFuture = _connecting ? null : _setClockAfterProbe();
     final ready = _physicalReady;
     final epoch = _custodyEpoch;
     final token = _custodyToken;
@@ -464,10 +482,36 @@ class OmiDeviceConnection extends DeviceConnection {
 
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
-    await super.connect(onConnectionStateChanged: onConnectionStateChanged);
+    _connecting = true;
+    try {
+      await super.connect(onConnectionStateChanged: onConnectionStateChanged);
+    } finally {
+      _connecting = false;
+    }
     await retryRingCustodyProbe();
 
-    await performSyncTime();
+    final token = _custodyToken;
+    if (await performSyncTime() || token == null) return;
+    _clockFuture = _retryClock(token);
+  }
+
+  Future<void> _setClockAfterProbe() async {
+    final token = _custodyToken;
+    try {
+      await _probeRingCustody();
+    } catch (_) {
+      // The clock does not depend on the probe's answer.
+    }
+    if (token == null || !identical(token, _custodyToken)) return;
+    if (!await performSyncTime()) await _retryClock(token);
+  }
+
+  /// Until the time lands, stored audio carries no date or a stale one.
+  Future<void> _retryClock(Object token) async {
+    for (var attempt = 2; attempt <= _clockAttempts; attempt++) {
+      await Future<void>.delayed(_clockRetryDelay);
+      if (!identical(token, _custodyToken) || await performSyncTime()) return;
+    }
   }
 
   Future<bool> performSyncTime() async {
