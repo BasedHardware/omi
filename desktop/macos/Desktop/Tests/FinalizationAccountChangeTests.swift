@@ -231,6 +231,23 @@ final class FinalizationAccountChangeTests: XCTestCase {
     XCTAssertTrue(ended.backendSynced, "a pass that skipped a row runs again")
   }
 
+  /// The clock moved back after the crash, so the words seem to end in the future.
+  func testAnUnfinishedRecordingThatCannotBeQueuedYetIsTriedAgain() async throws {
+    let id = try await makeUnfinishedRecording(clientID: "alice-crashed")
+    try await setWordsEnd(Date().timeIntervalSince(CaptureLaunchContext.launchedAt) + 2 * 60 * 60, of: id)
+    await TranscriptionRetryService.shared.processRetryQueue()
+    let waiting = try await session(id)
+    XCTAssertEqual(waiting.status, .recording)
+
+    // Time catches up with the words.
+    try await setWordsEnd(1, of: id)
+    await TranscriptionRetryService.shared.processRetryQueue()
+
+    XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, ["alice-crashed"])
+    let done = try await session(id)
+    XCTAssertTrue(done.backendSynced)
+  }
+
   func testAnAccountLeavingIsNotCountedAsADatabaseFailure() async throws {
     let service = TranscriptionRetryService.shared
     let ended = try XCTUnwrap(OwnerBoundWork.accountToBind())
@@ -457,6 +474,13 @@ final class FinalizationAccountChangeTests: XCTestCase {
         arguments: [earlier, earlier, earlier, id])
     }
     return id
+  }
+
+  private func setWordsEnd(_ end: TimeInterval, of id: Int64) async throws {
+    try await TranscriptionStorage.shared.ensureInitialized().write { database in
+      try database.execute(
+        sql: "UPDATE transcription_segments SET endTime = ? WHERE sessionId = ?", arguments: [end, id])
+    }
   }
 
   /// Bob and then Alice each have a live row with the same number. Ends signed in as Alice.

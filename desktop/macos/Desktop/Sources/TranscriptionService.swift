@@ -123,7 +123,7 @@ class TranscriptionService: @unchecked Sendable {
   private let conversationRole: MeetingConversationBoundaryPolicy.Role
   /// The account whose speech this is. Every connect signs in as this one, and audio held through an
   /// outage is dropped, not sent, once its session ends. Nil when the caller has no account to bind.
-  private let account: RuntimeOwnerAuthorizationSnapshot?
+  let account: RuntimeOwnerAuthorizationSnapshot?
 
   /// Python backend base URL for transcription endpoints.
   /// Resolution order: explicit OMI_PYTHON_API_URL → production https://api.omi.me/

@@ -33,7 +33,8 @@ extension AppState {
     userInitiated: Bool = true,
     armedRetry: Bool = false,
     launchContext: CaptureLaunchContext.Kind? = nil,
-    replayPCM: Data = Data()
+    replayPCM: Data = Data(),
+    account continuedAccount: RuntimeOwnerAuthorizationSnapshot? = nil
   ) {
     guard !isTranscribing else { return }
     if ArmedCaptureRecoveryPolicy.shouldDeferStart(
@@ -94,7 +95,8 @@ extension AppState {
       // alert); automatic starts abandon and let the intent wait for an explicit
       // Listen/Grant action instead of re-prompting after a skip.
       let action = MicrophoneCaptureAuthorizationPolicy.action(
-        for: AudioCaptureService.authorizationStatus(), userInitiated: userInitiated)
+        for: microphoneAuthorizationForTesting ?? AudioCaptureService.authorizationStatus(),
+        userInitiated: userInitiated)
       guard action == .proceed else {
         if action == .abandonAutomaticStart {
           log(
@@ -125,7 +127,7 @@ extension AppState {
     }
 
     // Still the previous recording's account here; what it could not send stays with it.
-    let account = OwnerBoundWork.accountToBind()
+    let account = continuedAccount ?? OwnerBoundWork.accountToBind()
     let replayPCM = Self.carriedAudio(replayPCM, from: captureAccount, to: account)
 
     do {
@@ -406,7 +408,7 @@ extension AppState {
               }
             }
           }
-          self.startTranscription(conversationRole: conversationRole, userInitiated: false, replayPCM: replay)
+          self.startNextPart(of: account, conversationRole: conversationRole, replayPCM: replay)
         }
       }
 
@@ -896,6 +898,22 @@ extension AppState {
     return true
   }
 
+  /// Start the next part of a recording that was cut: at the 4-hour limit, or to change speech
+  /// engine. It stays with the account the recording began in. Once that account has left, there is
+  /// no next part, even while the account change is still under way and nobody is signed in.
+  func startNextPart(
+    of account: RuntimeOwnerAuthorizationSnapshot?, source: AudioSource? = nil,
+    conversationRole: MeetingConversationBoundaryPolicy.Role, replayPCM: Data = Data()
+  ) {
+    if let account, !RuntimeOwnerIdentity.isAuthorizationCurrent(account) {
+      log("Transcription: not continuing, the recording's account left bytes=\(replayPCM.count)")
+      return
+    }
+    startTranscription(
+      source: source, conversationRole: conversationRole, userInitiated: false, replayPCM: replayPCM,
+      account: account)
+  }
+
   /// Audio a stopped recording could not send, for the recording that replaces it; empty when the
   /// next one belongs to another account.
   static func carriedAudio(
@@ -1150,6 +1168,7 @@ extension AppState {
       stage: "fallback"
     )
     let source = audioSource
+    let account = captureAccount
     let conversationRole = currentConversationRole
     captureAttempt?.noteErrorTerminal()
     stopTranscription(finalizationReason: .sttFallback)
@@ -1161,7 +1180,7 @@ extension AppState {
         if !self.isTranscribing { break }
         try? await Task.sleep(nanoseconds: 100_000_000)
       }
-      self.startTranscription(source: source, conversationRole: conversationRole, userInitiated: false)
+      self.startNextPart(of: account, source: source, conversationRole: conversationRole)
       self.sttSession.completeFallback()
     }
   }
@@ -1208,6 +1227,7 @@ extension AppState {
       stage: "fallback"
     )
     let source = audioSource
+    let account = captureAccount
     let conversationRole = currentConversationRole
     captureAttempt?.noteErrorTerminal()
     // The cloud replay buffer holds the audio of the outage; hand it to Parakeet.
@@ -1219,8 +1239,7 @@ extension AppState {
         if !self.isTranscribing { break }
         try? await Task.sleep(nanoseconds: 100_000_000)
       }
-      self.startTranscription(
-        source: source, conversationRole: conversationRole, userInitiated: false, replayPCM: replay)
+      self.startNextPart(of: account, source: source, conversationRole: conversationRole, replayPCM: replay)
       self.sttSession.completeFallback()
     }
   }
@@ -1298,10 +1317,11 @@ extension AppState {
     if sessionToFinalize == nil {
       let creation = sessionCreationTask
       sessionCreationTask = nil
-      let adopted = await adoptStoppedRecordingSession(
-        sessionAtStop: nil,
-        bufferedSegments: takeSegmentsBufferedBeforeSession(),
-        creation: creation)
+      let buffered = takeSegmentsBufferedBeforeSession()
+      // Bound like a stop: the wait can outlast this recording, and the live one may be another's.
+      let adopted = await OwnerBoundWork.$account.withValue(account) {
+        await adoptStoppedRecordingSession(sessionAtStop: nil, bufferedSegments: buffered, creation: creation)
+      }
       sessionToFinalize = adopted
       await flushTranscriptPersistence()
       guard isTranscribing, recordingGeneration == rotationGeneration else {
@@ -1336,6 +1356,15 @@ extension AppState {
     }
     guard isTranscribing, recordingGeneration == rotationGeneration else {
       return .error("transcription session changed during rotation")
+    }
+    // The next conversation stays with the recording's account. If that account left, stop here:
+    // during an account change nobody is signed in, and going on would leave the recording, and
+    // the cloud connection, with no account at all. One begun signed out takes whoever is here now.
+    let nextAccount = account ?? OwnerBoundWork.accountToBind()
+    guard nextAccount.map(RuntimeOwnerIdentity.isAuthorizationCurrent) ?? finishedUsesLocalSTT else {
+      log("Transcription: stopping at the rotation, the recording's account left bytes=\(cloudReplay.count)")
+      stopTranscription()
+      return .error("the recording's account left")
     }
 
     // Clear currentSessionId BEFORE reconnecting — any segments arriving on the new WebSocket
@@ -1429,7 +1458,7 @@ extension AppState {
             }
           }
         }
-        self.startTranscription(conversationRole: conversationRole, userInitiated: false, replayPCM: replay)
+        self.startNextPart(of: account, conversationRole: conversationRole, replayPCM: replay)
       }
     }
 
@@ -1452,8 +1481,6 @@ extension AppState {
     let sessionGeneration = recordingGeneration
     let sessionUsesLocalSTT = sttSession.useLocalSTT
     let sessionCaptureAttemptId = captureAttempt?.attemptId
-    // The next conversation belongs to whoever is signed in when it starts.
-    let nextAccount = OwnerBoundWork.accountToBind()
     captureAccount = nextAccount
     sessionCreationTask = Task { () -> Int64? in
       var createdSessionId: Int64?

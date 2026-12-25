@@ -91,7 +91,10 @@ class TranscriptionRetryService {
         continue
       }
       do {
-        try await recoverUnfinishedRecordingSession(session, label: "crashed")
+        guard try await recoverUnfinishedRecordingSession(session, label: "crashed") else {
+          settledAll = false
+          continue
+        }
       } catch let error as CancellationError {
         throw error
       } catch {
@@ -119,9 +122,13 @@ class TranscriptionRetryService {
   }
 
   /// Delete an empty `recording` row, or queue one with segments for upload
-  /// with its end taken from the captured evidence (`.crashRecovery`).
-  private func recoverUnfinishedRecordingSession(_ session: TranscriptionSessionRecord, label: String) async throws {
-    guard let sessionId = session.id else { return }
+  /// with its end taken from the captured evidence (`.crashRecovery`). Returns whether the row left
+  /// `recording`: it stays when no captured end can be trusted yet, as when the clock moved back.
+  @discardableResult
+  private func recoverUnfinishedRecordingSession(
+    _ session: TranscriptionSessionRecord, label: String
+  ) async throws -> Bool {
+    guard let sessionId = session.id else { return true }
     let segmentCount = try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId)
     if segmentCount == 0 {
       log("TranscriptionRetryService: Deleting empty \(label) session \(sessionId)")
@@ -133,6 +140,7 @@ class TranscriptionRetryService {
       )
       try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .crashRecovery)
     }
+    return try await TranscriptionStorage.shared.getSession(id: sessionId)?.status != .recording
   }
 
   /// A row stays `recording` after its recording ended when the stop's

@@ -657,6 +657,8 @@ class AppState: ObservableObject {
   /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
   /// rebuild) during conversation rotation, so a stop can land in that await.
   var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
+  /// Tests only: stands in for the microphone grant, which a test process doesn't have.
+  var microphoneAuthorizationForTesting: AVAuthorizationStatus?
   /// True while a bridge-owned hermetic capture session is active (T2 E2E only).
   var automationCaptureTestSessionActive = false
   var currentBackendConversationId: String?
