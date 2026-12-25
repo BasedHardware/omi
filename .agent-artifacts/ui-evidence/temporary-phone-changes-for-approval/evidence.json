@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-launch-home.png",
+      "platform": "mobile-ios",
+      "description": "Launch with a slow or dead connection: Home at once instead of a spinner. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-chat-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Chat that could not be read. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-dictation-keeps-draft.png",
+      "platform": "mobile-ios",
+      "description": "Dictation added to words already typed. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-phone-calls-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Phone Calls when the verified numbers did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-phone-call-settings-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Phone Call Settings when the numbers did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-call-contact.png",
+      "platform": "mobile-ios",
+      "description": "Call to a picked contact. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-call-number-invalid.png",
+      "platform": "mobile-ios",
+      "description": "A number that cannot be dialled (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-usage-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Plan & Usage when a period did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-plan-changed-now.png",
+      "platform": "mobile-ios",
+      "description": "Plan changed and charged now (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-plan-changed-trial.png",
+      "platform": "mobile-ios",
+      "description": "Plan changed during a free trial (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-plan-scheduled-monthly.png",
+      "platform": "mobile-ios",
+      "description": "Yearly to monthly scheduled (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-person-name-not-saved.png",
+      "platform": "mobile-ios",
+      "description": "A name that was not saved. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-voice-sample-not-deleted.png",
+      "platform": "mobile-ios",
+      "description": "A voice sample the server did not delete. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-voice-sample-not-played.png",
+      "platform": "mobile-ios",
+      "description": "A voice sample that does not play. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-task-order-not-saved.png",
+      "platform": "mobile-ios",
+      "description": "Task order not saved (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-task-app-not-disconnected.png",
+      "platform": "mobile-ios",
+      "description": "A task app the server did not disconnect. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-folder-move-refused.png",
+      "platform": "mobile-ios",
+      "description": "A folder move the server refused. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-share-still-public.png",
+      "platform": "mobile-ios",
+      "description": "A cancelled share that is still public (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-mobile-ios-transcript-line-changed.png",
+      "platform": "mobile-ios",
+      "description": "A corrected line that no longer exists (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "020-mobile-ios-calendar-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Calendar event picker when the calendar was not read. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "021-mobile-ios-recap-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "A recap that did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "022-mobile-ios-recap-conversation-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "A conversation opened from a recap that did not load (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "023-mobile-ios-shared-tasks-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "A shared tasks link that did not load (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "024-mobile-ios-app-search-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "App search that did not reach the server. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "025-mobile-ios-app-category-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "An app category that did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "026-mobile-ios-app-capability-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Apps of one kind that did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "027-mobile-ios-app-keys-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "API keys that did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "028-mobile-ios-manage-app-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Manage Your App when its choices did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "029-mobile-ios-app-icon-failed.png",
+      "platform": "mobile-ios",
+      "description": "App generator when only the icon failed. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "030-mobile-ios-app-screenshot-not-uploaded.png",
+      "platform": "mobile-ios",
+      "description": "App screenshot that did not upload (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "031-mobile-ios-submit-app-dialog.png",
+      "platform": "mobile-ios",
+      "description": "Submit App question without the checkbox. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "032-mobile-ios-private-app-deleted.png",
+      "platform": "mobile-ios",
+      "description": "Deleted private app (message placed on the page). Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "033-mobile-ios-payments-not-loaded.png",
+      "platform": "mobile-ios",
+      "description": "Payments when the status did not load. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "034-mobile-ios-stripe-connected.png",
+      "platform": "mobile-ios",
+      "description": "Stripe page as soon as the account is connected. Before and after, in light, dark, large text and on a small phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

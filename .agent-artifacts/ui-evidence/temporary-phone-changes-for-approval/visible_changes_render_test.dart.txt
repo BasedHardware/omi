@@ -1,0 +1,505 @@
+// Temporary: draws every screen this branch changes, with invented data and a loopback server, in
+// light, dark, large text and on a small phone. Writes nothing unless OMI_RENDER_OUTPUT is set.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nested/nested.dart';
+import 'package:provider/provider.dart';
+
+import 'package:omi/app_globals.dart';
+import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/schema/app.dart';
+import 'package:omi/backend/schema/folder.dart';
+import 'package:omi/backend/schema/person.dart';
+import 'package:omi/backend/schema/phone_call.dart';
+import 'package:omi/backend/schema/schema.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/action_items/action_items_page.dart';
+import 'package:omi/pages/apps/explore_install_page.dart';
+import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/apps/add_app.dart';
+import 'package:omi/pages/apps/update_app.dart';
+import 'package:omi/pages/apps/widgets/api_keys_widget.dart';
+import 'package:omi/pages/apps/widgets/capability_apps_page.dart';
+import 'package:omi/pages/apps/widgets/category_apps_page.dart';
+import 'package:omi/pages/chat/page.dart';
+import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversation_detail/widgets/calendar_event_sheets.dart';
+import 'package:omi/pages/conversations/conversation_actions.dart';
+import 'package:omi/pages/payments/payment_method_provider.dart';
+import 'package:omi/pages/payments/payments_page.dart';
+import 'package:omi/pages/payments/stripe_connect_setup.dart';
+import 'package:omi/pages/phone_calls/active_call_page.dart';
+import 'package:omi/pages/phone_calls/phone_calls_page.dart';
+import 'package:omi/pages/settings/ai_app_generator_page.dart';
+import 'package:omi/pages/settings/daily_summary_detail_page.dart';
+import 'package:omi/pages/settings/integration_settings_page.dart';
+import 'package:omi/pages/settings/person_detail_page.dart';
+import 'package:omi/pages/settings/person_name_dialog.dart';
+import 'package:omi/pages/settings/phone_call_settings_page.dart';
+import 'package:omi/pages/settings/usage_page.dart';
+import 'package:omi/providers/action_items_provider.dart';
+import 'package:omi/providers/app_provider.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/folder_provider.dart';
+import 'package:omi/providers/message_provider.dart';
+import 'package:omi/providers/people_provider.dart';
+import 'package:omi/providers/phone_call_provider.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/widgets/confirmation_dialog.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
+
+import '../../integration_test/journeys/support/hermetic_boot.dart';
+import '../../integration_test/visual_audit/fakes.dart';
+import '../../integration_test/visual_audit/harness.dart' show LoopbackOnly;
+import '../helpers/render_shells.dart';
+
+/// Set when the same file is run on the revision before this branch.
+const _before = bool.fromEnvironment('OMI_RENDER_BEFORE');
+
+typedef _Look = ({String name, Brightness brightness, Size size, double text});
+const _looks = <_Look>[
+  (name: 'light', brightness: Brightness.light, size: Size(390, 844), text: 1),
+  (name: 'dark', brightness: Brightness.dark, size: Size(390, 844), text: 1),
+  (name: 'large-text', brightness: Brightness.light, size: Size(390, 844), text: 2),
+  (name: 'small-phone', brightness: Brightness.light, size: Size(320, 568), text: 1),
+];
+
+/// Answers of the loopback server by path; anything else is refused.
+final _answers = <String, Object>{};
+
+class _Scene {
+  _Scene(this.tester, this.look);
+  final WidgetTester tester;
+  final _Look look;
+
+  Future<void> show(Widget page, [List<SingleChildWidget> providers = const []]) async {
+    tester.platformDispatcher.textScaleFactorTestValue = look.text;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpRenderApp(tester, page, brightness: look.brightness, viewport: look.size, providers: providers);
+    await settle();
+  }
+
+  Future<void> home([List<SingleChildWidget> providers = const []]) async {
+    tester.platformDispatcher.textScaleFactorTestValue = look.text;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpHomeShell(tester, brightness: look.brightness, viewport: look.size, providers: providers);
+    await settle();
+  }
+
+  /// Lets real loopback answers arrive, then draws them.
+  Future<void> settle([int rounds = 12]) async {
+    for (var i = 0; i < rounds; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<void> tap(Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(finder);
+    await settle();
+  }
+
+  BuildContext get context => globalNavigatorKey.currentContext!;
+
+  /// Shows a message the app sends from a place this file does not walk to. Nothing on the revision
+  /// before, which had no such message.
+  Future<void> message(String key, {String? action, bool good = false}) async {
+    if (_before) return;
+    // By key, so that the file also compiles where the string does not exist yet.
+    final text = (jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync()) as Map)[key] as String;
+    final host = tester.element(find.byType(Scaffold).first);
+    good
+        ? OmiFeedback.confirm(host, text)
+        : OmiFeedback.error(host, text, actionLabel: action, onAction: action == null ? null : () {});
+    await settle(6);
+  }
+}
+
+class _Call extends ChangeNotifier implements PhoneCallProvider {
+  _Call({this.state = PhoneCallState.idle});
+  final PhoneCallState state;
+  @override
+  PhoneCallState get callState => state;
+  @override
+  String? get contactName => _before ? null : 'Priya Shah';
+  @override
+  String? get remoteNumber => '+447700900123';
+  @override
+  Duration get callDuration => const Duration(seconds: 42);
+  @override
+  TranscriptionStatus get transcriptionStatus => TranscriptionStatus.active;
+  @override
+  List<TranscriptSegment> get transcriptSegments => const [];
+  @override
+  bool get isMuted => false;
+  @override
+  bool get isSpeakerOn => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Folders extends FolderProvider {
+  @override
+  List<Folder> get folders => [
+        for (final name in ['Work', 'Family'])
+          Folder(
+            id: name,
+            name: name,
+            color: '#6B7280',
+            icon: 'folder',
+            createdAt: DateTime(2026),
+            updatedAt: DateTime(2026),
+            order: 0,
+            isDefault: false,
+            isSystem: false,
+            conversationCount: 3,
+          ),
+      ];
+}
+
+/// Chat rises over Home and paints no background of its own.
+Widget _chat(Widget page) => Builder(builder: (_) => ColoredBox(color: OmiColors.surface0, child: page));
+
+App _app() => App(
+      id: 'app-1',
+      name: 'Workout Coach',
+      author: 'Alex',
+      description: 'Counts workouts',
+      image: '',
+      capabilities: {'chat'},
+      status: 'approved',
+      category: 'productivity',
+      approved: true,
+      ratingCount: 0,
+      enabled: false,
+      deleted: false,
+      isPaid: false,
+      isUserPaid: false,
+    );
+
+Person _alex() => Person(
+      id: 'p1',
+      name: 'Alex',
+      createdAt: DateTime.utc(2026, 9),
+      updatedAt: DateTime.utc(2026, 9),
+      speechSamples: const ['https://example.invalid/sample-0.wav'],
+      speechSampleTranscripts: const ['Hello there, shall we start?'],
+    );
+
+/// A sample whose address has expired.
+class _ExpiredSample extends PeopleProvider {
+  _ExpiredSample() : super(loadPeople: () async => PeopleListResponse(people: [_alex()]));
+  @override
+  Future<void> playPause(int personIdx, int sampleIdx, String fileUrl) async => throw StateError('expired');
+}
+
+Future<PeopleProvider> _people(_Scene s) async {
+  final people = _ExpiredSample();
+  addTearDown(people.dispose);
+  await people.setPeople();
+  await s.show(const PersonDetailPage(personId: 'p1'), [ChangeNotifierProvider<PeopleProvider>.value(value: people)]);
+  return people;
+}
+
+TranscriptSegment _line(String id, String text, {bool mine = false}) => TranscriptSegment(
+      id: id,
+      text: text,
+      speaker: mine ? 'SPEAKER_0' : 'SPEAKER_1',
+      isUser: mine,
+      personId: null,
+      start: int.parse(id) * 60.0,
+      end: int.parse(id) * 60.0 + 50,
+      translations: [],
+    );
+
+final _conversation = auditConversation('conversation-1', segments: [
+  _line('0', 'So, the widgets. Do we wait for the chat?'),
+  _line('1', 'I would rather not. They are done.', mine: true),
+  _line('2', 'Then let us push them separately.'),
+]);
+
+class _Detail extends ConversationDetailProvider {
+  @override
+  ServerConversation get conversation => _conversation;
+}
+
+final _scenes = <String, Future<void> Function(_Scene s)>{
+  'call-contact': (s) => s.show(const ActiveCallPage(),
+      [ChangeNotifierProvider<PhoneCallProvider>.value(value: _Call(state: PhoneCallState.active))]),
+  'call-number-invalid': (s) async {
+    _answers['/v1/phone/numbers'] = {
+      'numbers': [
+        {'id': 'n1', 'phone_number': '+447700900100', 'verified_at': '2026-01-01T00:00:00Z', 'is_primary': true}
+      ]
+    };
+    final calls = PhoneCallProvider.forTesting();
+    await s.tester.runAsync(calls.loadVerifiedNumbers);
+    await s.show(const PhoneCallsPage(), [ChangeNotifierProvider<PhoneCallProvider>.value(value: calls)]);
+    await s.message('phoneCallNumberInvalid');
+  },
+  'phone-calls-not-loaded': (s) async {
+    final calls = PhoneCallProvider.forTesting();
+    await s.tester.runAsync(calls.loadVerifiedNumbers);
+    await s.show(const PhoneCallsPage(), [ChangeNotifierProvider<PhoneCallProvider>.value(value: calls)]);
+  },
+  'phone-call-settings-not-loaded': (s) async {
+    final calls = PhoneCallProvider.forTesting();
+    await s.tester.runAsync(calls.loadVerifiedNumbers);
+    await s.show(const PhoneCallSettingsPage(), [ChangeNotifierProvider<PhoneCallProvider>.value(value: calls)]);
+  },
+  'chat-not-loaded': (s) async {
+    final messages = MessageProvider();
+    await s.show(_chat(const ChatPage()), [ChangeNotifierProvider<MessageProvider>.value(value: messages)]);
+    await s.tester.runAsync(() => messages.refreshMessages());
+    await s.settle();
+  },
+  'usage-not-loaded': (s) => s.show(const UsagePage()),
+  'plan-changed-now': (s) async {
+    await s.show(const UsagePage(debugSkipFetch: true));
+    await s.message('planChangedNowMessage', good: true);
+  },
+  'plan-changed-trial': (s) async {
+    await s.show(const UsagePage(debugSkipFetch: true));
+    await s.message('planChangedAfterTrialMessage', good: true);
+  },
+  'plan-scheduled-monthly': (s) async {
+    await s.show(const UsagePage(debugSkipFetch: true));
+    await s.message('planChangeScheduledMonthlyMessage', good: true);
+  },
+  'transcript-line-changed': (s) async {
+    await s.show(ConversationDetailPage(conversation: _conversation, initialTab: ConversationTab.transcript), [
+      ChangeNotifierProvider(
+          create: (_) => ConversationProvider(isSignedIn: () => true)..conversations = [_conversation]),
+      ChangeNotifierProvider(
+          create: (_) => ConversationDetailProvider()..selectedDate = conversationLocalDayKey(_conversation.createdAt)),
+    ]);
+    await s.message('transcriptLineChanged');
+  },
+  'app-icon-failed': (s) async {
+    _answers['/v1/app/generate'] = {
+      'status': 'ok',
+      'app': {
+        'name': 'Coach',
+        'description': 'Counts workouts',
+        'category': 'other',
+        'capabilities': ['chat'],
+        'chat_prompt': 'You are a coach',
+      }
+    };
+    await s.show(const AiAppGeneratorPage());
+    await s.tester.enterText(find.byType(TextField).first, 'A coach that counts my workouts');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await s.settle(4);
+    await s.tap(find.bySemanticsLabel('Send').last);
+    await s.settle(20);
+  },
+  'app-screenshot-not-uploaded': (s) async {
+    await s.show(const AddAppPage(), [ChangeNotifierProvider<AddAppProvider>(create: (_) => InertAddAppProvider())]);
+    await s.message('addAppErrorSelectingThumbnailRetry');
+  },
+  'submit-app-dialog': (s) async {
+    await s.show(const AddAppPage(), [ChangeNotifierProvider<AddAppProvider>(create: (_) => InertAddAppProvider())]);
+    final l10n = AppLocalizations.of(s.context);
+    showDialog<void>(
+      context: s.context,
+      builder: (_) => ConfirmationDialog(
+        title: l10n.submitAppQuestion,
+        description: l10n.submitAppPrivateDescription,
+        checkboxText: _before ? l10n.dontShowAgain : null,
+        checkboxValue: _before ? false : null,
+        onCheckboxChanged: _before ? (_) {} : null,
+        confirmText: l10n.submitApp,
+        onConfirm: () {},
+        onCancel: () {},
+      ),
+    );
+    await s.settle(5);
+  },
+  'person-name-not-saved': (s) async {
+    final people = await _people(s);
+    showPersonNameDialog(s.context, people, person: people.people.single);
+    await s.settle(5);
+    await s.tester.enterText(find.byType(EditableText), 'Alexandra');
+    await s.tester.tap(find.text('Save'));
+    await s.settle();
+  },
+  'voice-sample-not-deleted': (s) async {
+    await _people(s);
+    await s.tap(find.byTooltip('Delete sample'));
+    await s.tester.tap(find.text('Delete').last);
+    await s.settle();
+  },
+  'voice-sample-not-played': (s) async {
+    await _people(s);
+    await s.tap(find.text('Sample 1'));
+  },
+  'task-app-not-disconnected': (s) async {
+    await s.show(Scaffold(appBar: AppBar(title: const Text('Task Integrations'))));
+    globalNavigatorKey.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) =>
+            IntegrationSettingsPage(appName: 'Todoist', appKey: 'todoist', disconnectService: () async => false)));
+    await s.settle();
+    await s.tap(find.widgetWithText(OmiButton, 'Disconnect'));
+    await s.tester.tap(find.text('Disconnect').last);
+    await s.settle();
+  },
+  'share-still-public': (s) async {
+    await s.home();
+    await s.message('conversationStillPublic', action: 'Make Private');
+  },
+  'folder-move-refused': (s) async {
+    await s.home([ChangeNotifierProvider<FolderProvider>(create: (_) => _Folders())]);
+    moveConversationToFolder(s.tester.element(find.byType(Scaffold).first), auditConversation('conversation-1'));
+    await s.settle(5);
+    await s.tester.tap(find.text('Work').last);
+    await s.settle();
+  },
+  'task-order-not-saved': (s) async {
+    final tasks = ActionItemsProvider(
+      getActionItems: (
+              {limit = 100,
+              offset = 0,
+              completed,
+              conversationId,
+              startDate,
+              endDate,
+              dueStartDate,
+              dueEndDate}) async =>
+          ActionItemsResponse(actionItems: [
+        for (final (i, text) in ['Send the notes', 'Book the venue', 'Call Sam'].indexed)
+          ActionItemWithMetadata(id: 't$i', description: text, completed: false, createdAt: DateTime(2026, 9, 20)),
+      ]),
+    );
+    await s.show(const Scaffold(body: SafeArea(child: ActionItemsPage())),
+        [ChangeNotifierProvider<ActionItemsProvider>.value(value: tasks)]);
+    await s.message('failedToUpdateActionItem');
+  },
+  'app-search-not-loaded': (s) async {
+    final apps = AppProvider();
+    await s.show(const Scaffold(body: ExploreInstallPage()), [
+      ChangeNotifierProvider<AppProvider>.value(value: apps),
+      ChangeNotifierProvider<AddAppProvider>(create: (_) => InertAddAppProvider()),
+    ]);
+    apps.searchApps('workout');
+    await s.settle();
+  },
+  'app-category-not-loaded': (s) =>
+      s.show(CategoryAppsPage(category: Category(title: 'Productivity', id: 'productivity'), apps: const [])),
+  'app-capability-not-loaded': (s) =>
+      s.show(CapabilityAppsPage(capability: AppCapability(title: 'Chat', id: 'chat'), apps: const [])),
+  'app-keys-not-loaded': (s) => s.show(
+        Scaffold(
+          appBar: AppBar(leading: const OmiBackButton(), title: const Text('Manage App')),
+          body: const SingleChildScrollView(child: ApiKeysWidget(appId: 'app-1')),
+        ),
+        [ChangeNotifierProvider<AddAppProvider>(create: (_) => AddAppProvider()..setAppProvider(AppProvider()))],
+      ),
+  'manage-app-not-loaded': (s) => s.show(UpdateAppPage(app: _app()),
+      [ChangeNotifierProvider<AddAppProvider>(create: (_) => AddAppProvider()..setAppProvider(AppProvider()))]),
+  'calendar-not-loaded': (s) async {
+    await s.show(ConversationDetailPage(conversation: _conversation), [
+      ChangeNotifierProvider(
+          create: (_) => ConversationProvider(isSignedIn: () => true)..conversations = [_conversation]),
+      ChangeNotifierProvider<ConversationDetailProvider>(
+          create: (_) => _Detail()..selectedDate = conversationLocalDayKey(_conversation.createdAt)),
+    ]);
+    showLinkEventSheet(s.tester.element(find.byType(Scaffold).first));
+    await s.settle();
+  },
+  'recap-not-loaded': (s) => s.show(const DailySummaryDetailPage(summaryId: 'summary-1')),
+  'recap-conversation-not-loaded': (s) async {
+    await s.home();
+    await s.message('couldNotLoadPage');
+  },
+  'payments-not-loaded': (s) async {
+    final payments = PaymentMethodProvider();
+    await s.show(const PaymentsPage(), [ChangeNotifierProvider<PaymentMethodProvider>.value(value: payments)]);
+    await s.tester.runAsync(() async => payments.getPaymentMethodsStatus());
+    await s.settle();
+  },
+  'stripe-connected': (s) async {
+    _answers['/v1/stripe/supported-countries'] = [
+      {'id': 'GB', 'name': 'United Kingdom'}
+    ];
+    _answers['/v1/stripe/onboarded'] = {'onboarding_complete': true};
+    final payments = PaymentMethodProvider();
+    addTearDown(payments.dispose);
+    await s.show(const StripeConnectSetup(), [ChangeNotifierProvider<PaymentMethodProvider>.value(value: payments)]);
+    payments.startStripePolling();
+    await s.settle();
+    payments.stopStripePolling();
+    if (_before) payments.startStripePolling();
+    await s.tester.pump();
+  },
+  'shared-tasks-not-loaded': (s) async {
+    await s.home();
+    await s.message('checkConnectionTryAgain');
+  },
+  'private-app-deleted': (s) async {
+    await s.show(const Scaffold(body: ExploreInstallPage()),
+        [ChangeNotifierProvider<AddAppProvider>(create: (_) => InertAddAppProvider())]);
+    await s.message('appDeletedSuccessfully', good: true);
+  },
+  'dictation-keeps-draft': (s) {
+    _answers['/v2/messages'] = <Object>[];
+    return s.show(_chat(ChatPage(
+        initialDraft: _before ? 'and what is due on Friday?' : 'What did Priya ask for and what is due on Friday?')));
+  },
+  'launch-home': (s) => _before ? s.show(const Scaffold(body: OmiLoadingState())) : s.home(),
+};
+
+void main() {
+  late HttpServer server;
+
+  setUpAll(() async {
+    await loadFonts();
+    HttpOverrides.global = LoopbackOnly();
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final answer = _answers[request.uri.path];
+      request.response
+        ..statusCode = answer == null ? 400 : 200
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(answer ?? {'detail': 'refused'}));
+      await request.response.close();
+    });
+  });
+  tearDownAll(() => server.close(force: true));
+
+  setUp(() async {
+    _answers.clear();
+    await JourneyHermeticBoot.start();
+    Env.overrideApiBaseUrl('http://127.0.0.1:${server.port}/');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('com.omi/phone_calls/events'), (_) async => null);
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('com.ryanheise.just_audio.methods'), (_) async => <String, dynamic>{});
+    messenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => '/tmp');
+  });
+  tearDown(JourneyHermeticBoot.stop);
+
+  for (final MapEntry(key: name, value: draw) in _scenes.entries) {
+    for (final look in _looks) {
+      testWidgets('$name, ${look.name}', (tester) async {
+        await draw(_Scene(tester, look));
+        var error = tester.takeException();
+        if (_before && name == 'voice-sample-not-played') error = null; // Nobody caught it then.
+        // Rows of the app form that are too wide at twice the text size, before and after this branch.
+        final tooWide = look.text > 1 && RegExp('overflowed|Multiple exceptions').hasMatch('$error');
+        if (_before && name == 'manage-app-not-loaded') error = null; // The page itself failed then.
+        if (error != null && !tooWide) fail('$name: $error');
+        await captureRenderFrame(tester, '$name--${look.name}', pixelRatio: 1.5);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 20));
+      });
+    }
+  }
+}
