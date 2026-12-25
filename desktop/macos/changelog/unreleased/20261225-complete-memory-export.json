@@ -1,0 +1,3 @@
+{
+  "change": "Memory exports now stop with an error instead of saving a partial list when Omi can't be reached"
+}
