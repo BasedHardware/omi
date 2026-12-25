@@ -37,25 +37,28 @@ internal class PendingVoiceQuestion(
             else value[0].toInt() and 0xFF
     }
 
-    private class Question(val address: String, val startedAt: Long) {
+    private class Question(val address: String, val startedAt: Long, val owner: String) {
         val frames = mutableListOf<ByteArray>()
     }
 
     @Volatile private var question: Question? = null
 
-    /** [paused]: the person paused recording, so the pendant sends no audio to ask with. */
+    /**
+     * [paused]: the person paused recording, so the pendant sends no audio to ask with.
+     * [owner]: the account the question belongs to; Dart sends it from no other.
+     */
     @Synchronized
-    fun press(address: String, value: ByteArray, paused: Boolean) {
+    fun press(address: String, value: ByteArray, paused: Boolean, owner: String) {
         val open = question
         when (state(value)) {
             1 -> when {
                 open != null && open.address == address -> finish(open, stoppedByTap = true)
-                paused || open != null -> {
+                paused || owner.isEmpty() || open != null -> {
                     haptic(address, PULSE_FAILED)
                     onLost()
                 }
                 else -> {
-                    val started = Question(address, nowMs())
+                    val started = Question(address, nowMs(), owner)
                     question = started
                     haptic(address, PULSE_STARTED)
                     schedule(MAX_MS) { timeUp(started) }
@@ -99,6 +102,7 @@ internal class PendingVoiceQuestion(
         val json = JSONObject()
             .put("version", 1)
             .put("peripheral_uuid", ended.address)
+            .put("owner", ended.owner)
             .put("created_at_ms", ended.startedAt)
             .put("frames", JSONArray(ended.frames.map(encoder::encodeToString)))
         return try {

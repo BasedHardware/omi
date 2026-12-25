@@ -81,11 +81,13 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  File save(String name, {String peripheral = 'PENDANT-1', DateTime? createdAt, List<List<int>>? frames}) =>
+  File save(String name,
+          {String peripheral = 'PENDANT-1', String? owner, DateTime? createdAt, List<List<int>>? frames}) =>
       File('${pending.path}/$name.json')
         ..writeAsStringSync(jsonEncode({
           'version': 1,
           'peripheral_uuid': peripheral,
+          if (owner != null) 'owner': owner,
           'created_at_ms': (createdAt ?? world.clock.now()).millisecondsSinceEpoch,
           'frames': [
             for (final frame in frames ??
@@ -108,6 +110,14 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await world.settle();
   }
+
+  test('a question goes out only from the account that asked it', () async {
+    final other = save('1000-a', owner: 'someone-else');
+    final own = save('2000-b', owner: 'owner');
+    await connect();
+    expect(own.existsSync(), isFalse);
+    expect(other.existsSync(), isTrue);
+  });
 
   test('questions saved by native are sent in order, unspoken, once the pendant button is heard', () async {
     final first = save('1000-a', frames: const [

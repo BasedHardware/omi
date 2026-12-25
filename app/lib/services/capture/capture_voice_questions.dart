@@ -56,6 +56,7 @@ extension _CaptureVoiceQuestions on CaptureController {
           continue;
         }
         if (question.peripheralUuid.toLowerCase() != deviceId.toLowerCase()) continue;
+        if (question.owner != null && question.owner != _preferences.uid) continue;
         final codec = await _getAudioCodec(deviceId).timeout(const Duration(seconds: 10));
         final result = await externalActions.sendVoiceMessageStreamToServer(
           question.frames,
@@ -221,9 +222,12 @@ extension _CaptureVoiceQuestions on CaptureController {
 
 /// A question iOS `OmiPendingVoiceQuestion` saved: headerless audio frames from one pendant.
 class _NativeVoiceQuestion {
-  _NativeVoiceQuestion(this.peripheralUuid, this.createdAt, this.frames);
+  _NativeVoiceQuestion(this.peripheralUuid, this.owner, this.createdAt, this.frames);
 
   final String peripheralUuid;
+
+  /// The account that asked, when native recorded it.
+  final String? owner;
   final DateTime createdAt;
   final List<List<int>> frames;
 
@@ -233,11 +237,13 @@ class _NativeVoiceQuestion {
       final decoded = jsonDecode(json);
       if (decoded is! Map || decoded['version'] != 1) return null;
       final peripheralUuid = decoded['peripheral_uuid'];
+      final owner = decoded['owner'];
       final createdAt = decoded['created_at_ms'];
       final frames = decoded['frames'];
       if (peripheralUuid is! String || createdAt is! int || frames is! List || frames.isEmpty) return null;
       return _NativeVoiceQuestion(
         peripheralUuid,
+        owner is String ? owner : null,
         DateTime.fromMillisecondsSinceEpoch(createdAt),
         [for (final frame in frames) base64Decode(frame as String)],
       );

@@ -156,7 +156,7 @@ class OmiBleManager private constructor(private val application: Application) {
     private fun onButtonBeforeFlutter(address: String, value: ByteArray) {
         if (!flutterPreferences.getBoolean("flutter.omiButtonActionsEnabled", true)) return
         val paused = CaptureAdmissionPolicy.load(SharedPreferencesValues(flutterPreferences)).muted
-        pendingVoiceQuestion.press(address, value, paused)
+        pendingVoiceQuestion.press(address, value, paused, owner = flutterPreferences.getString("flutter.uid", null).orEmpty())
     }
 
     fun handOverPendingVoiceQuestion() = pendingVoiceQuestion.handOver()

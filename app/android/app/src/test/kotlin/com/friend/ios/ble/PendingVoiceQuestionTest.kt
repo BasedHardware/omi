@@ -22,8 +22,8 @@ class PendingVoiceQuestionTest {
         PendingVoiceQuestion(directory, { _, level -> pulses += level }, { ms, task -> timers += ms to task }, { lost++ }, { 1_797_000_000_500L })
     }
 
-    private fun press(state: Int, paused: Boolean = false, address: String = "PENDANT-1") =
-        questions.press(address, byteArrayOf(state.toByte(), 0, 0, 0), paused)
+    private fun press(state: Int, paused: Boolean = false, address: String = "PENDANT-1", owner: String = "fixture-owner") =
+        questions.press(address, byteArrayOf(state.toByte(), 0, 0, 0), paused, owner)
 
     private fun files() = directory.listFiles().orEmpty().toList()
 
@@ -42,6 +42,7 @@ class PendingVoiceQuestionTest {
         val json = JSONObject(file.readText())
         assertEquals(1, json.getInt("version"))
         assertEquals("PENDANT-1", json.getString("peripheral_uuid"))
+        assertEquals("fixture-owner", json.getString("owner"))
         assertEquals(1_797_000_000_500L, json.getLong("created_at_ms"))
         assertEquals(1, json.getJSONArray("frames").length())
         assertArrayEquals(byteArrayOf(10, 11, 12), Base64.getDecoder().decode(json.getJSONArray("frames").getString(0)))
@@ -55,6 +56,13 @@ class PendingVoiceQuestionTest {
         timeUp()
         timeUp()
         assertEquals(1, files().size)
+    }
+
+    @Test fun `with nobody signed in a tap is refused`() {
+        press(1, owner = "")
+        assertEquals(listOf(PendingVoiceQuestion.PULSE_FAILED), pulses)
+        assertEquals(1, lost)
+        assertEquals(0, timers.size)
     }
 
     @Test fun `opening the app keeps a question that is still open`() {
@@ -97,7 +105,7 @@ class PendingVoiceQuestionTest {
 
     @Test fun `release states and unknown payloads are not presses`() {
         press(5)
-        questions.press("PENDANT-1", byteArrayOf(1, 0, 0), false)
+        questions.press("PENDANT-1", byteArrayOf(1, 0, 0), false, "fixture-owner")
         assertEquals(emptyList<Int>(), pulses)
         assertNull(PendingVoiceQuestion.state(byteArrayOf(1, 1, 0, 0)))
     }

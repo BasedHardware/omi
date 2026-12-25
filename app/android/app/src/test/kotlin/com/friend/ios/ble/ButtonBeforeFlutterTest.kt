@@ -43,6 +43,7 @@ class ButtonBeforeFlutterTest {
 
     private fun link(): BluetoothGatt {
         OmiBleManager.isFlutterAlive = false
+        preferences.edit().putString("flutter.uid", "fixture-owner").commit()
         service.onConnectRequest(address, requiresBond = false, source = "Dart")
         return manager.connectedGatts.getValue(address)
     }
