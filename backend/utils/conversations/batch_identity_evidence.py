@@ -9,7 +9,7 @@ retention extension, whole-pass diarization or transcription is performed.
 import hashlib
 import math
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -17,7 +17,7 @@ import numpy as np
 from google.api_core.exceptions import DeadlineExceeded
 
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
-from utils.batch_pipeline import voice_centroids
+from utils.batch_pipeline import go_unit_slots, go_units, voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
@@ -72,6 +72,7 @@ def check_all(checks, waited=None):
     ``waited`` receives how long the last check of this pass waited to start, so
     a slow pass can be told apart from a saturated shared executor.
     """
+    checks = go_units.joined(checks)
     if len(checks) <= 1:
         return all(check() for check in checks)
     submitted = time.monotonic()
@@ -193,7 +194,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         while True:
             # Reads, embedding and the next decode all stop at the work
             # deadline; the remainder belongs to revalidation.
-            work_deadline = deadline - revalidation_reserve(len(checks), check_seconds, budget_seconds)
+            work_deadline = deadline - revalidation_reserve(len(go_units.joined(checks)), check_seconds, budget_seconds)
             budget.deadline = work_deadline
             if time.monotonic() >= work_deadline:
                 raise ArtifactReadLimit('artifact read deadline')
@@ -269,9 +270,14 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                         raise TimeoutError('batch identity embedding budget')
                     result.attempted += 1
                     batch_embedding('attempted')
-                    vector = extract(
-                        clip, 'batch_voice.wav', timeout=min(10, work_deadline - time.monotonic()), use_cache=False
-                    )
+                    go_slot = isinstance(item, go_units.GoUnit)
+                    with go_unit_slots.slot(uid, work_deadline) if go_slot else nullcontext():
+                        # The wait may outlast the check made before this piece.
+                        if go_slot and not validate():
+                            raise PermissionError('batch evidence changed')
+                        vector = extract(
+                            clip, 'batch_voice.wav', timeout=min(10, work_deadline - time.monotonic()), use_cache=False
+                        )
                     result.successful += 1
                     batch_embedding('successful')
                     return vector

@@ -443,6 +443,25 @@ checks deletions itself.
 | A long session without a conversation is `unknown`, and a crowd of sessions is refused | `TestSessionPiecesStopAtTooMuchToRead` |
 | An owner with 50,000 chunks costs a bounded read of chunks, for each of the owner's recordings; the owner's older sessions are walked in the index, as admission does | `TestPiecesReadABoundedPartOfALargeOwner` in sessionstore |
 
+## Whose voice is on a published piece
+
+`POST /internal/batch/session-evidence` takes `{"keys","results"}`: 1 to 480 chunk keys, under the session owner
+proof. Python's speaker step asks for the units it has no job for, because their lines came from here. The answer
+is `{"version":1,"pieces":[{"key","state","conversation_id","capture_start","capture_end","audio_uri","privacy_generation","language","result_sha256"}]}`,
+plus `result` when `results` is true. It only reads. An erased owner answers `{"version":1,"gone":true}`.
+
+`ready`: its words are in the conversation and its staged audio is still there. `refused`: the owner, the session
+or the conversation was deleted or is being purged, or cloud sync was off. `expired`: the audio was deleted, or its
+deletion is scheduled. The last two answer with nothing but the key and the state. A piece that is unknown, belongs
+to someone else, was withheld or is not written yet is left out. Results stop at 4 MiB but always include the first
+one, so the caller asks again for the rest. Python checks privacy, deletion and cloud sync in Firestore as well.
+
+| Rule | Test |
+| --- | --- |
+| The owner is recognised on a card built here, from this answer alone; both sides read one fixture | `TestSessionEvidenceMatchesTheAnswerPythonReads`, `TestPublishedLinesMatchTheCardPythonReads` in batchconv, `test_owner_is_recognised_on_a_card_go_built` in `backend/tests/unit/test_go_units.py` |
+| Only the asking owner; nothing unwritten or withheld; deleted, revoked or expired pieces answer only their state | `TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse` |
+| Bad bodies are 422; a large answer keeps the first result and leaves out the rest | `TestSessionEvidenceBoundsQuestionAndAnswer` |
+
 ## Session cleanup and publication failures
 
 Use `max by (kind) (omi_session_privacy_pending_age_seconds)` across replicas.

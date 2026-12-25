@@ -71,8 +71,8 @@ func TestFirstTextCompletesThisSessionsPlaceholder(t *testing.T) {
 				place["latitude"] != 1.0 || place["longitude"] != 2.0 || place["captured_at"] != at || len(place) != 9 {
 				t.Fatalf("placeholder: %v", got)
 			}
-			if _, set := got["private_cloud_sync_enabled"]; set {
-				t.Fatal("the cloud sync flag must arrive with saved audio")
+			if got["private_cloud_sync_enabled"] != true {
+				t.Fatal("without the cloud sync flag Python never looks for the owner's voice")
 			}
 			if tc.edit != nil {
 				set(tc.edit)

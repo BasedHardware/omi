@@ -121,6 +121,14 @@ def test_a_deletion_during_the_merge_still_owes_the_purge(delete, rows):
     assert SOURCE not in store
 
 
+@pytest.mark.parametrize('flag', [{}, {'private_cloud_sync_enabled': True}, {'private_cloud_sync_enabled': False}])
+def test_a_deletion_owes_gos_purge_whatever_the_cloud_sync_flag_says(delete, flag):
+    # The purge itself finds the audio in workerd, which stores no such flag.
+    store = {SOURCE: _source(**flag)}
+    assert delete(store, merged_into=None) == ['source']
+    assert SOURCE not in store
+
+
 def test_a_source_without_a_go_session_is_removed_as_before(delete):
     row = _source()
     del row[purge.GO_SESSION_BINDING]

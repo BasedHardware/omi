@@ -23,16 +23,19 @@ const CoverReleaseSeconds = 8 * 3600.0
 // bounds a release to a few rounds of small reads, inside the route's five seconds.
 const copyChecks = 512
 
+// copyKept holds while the bucket's age rule isn't about to delete the chunk's stored copy.
+const copyKept = `CASE WHEN c.object_generation>1000000000000000
+  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
+  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
+
 // expiredFence keeps an expired chunk closed when its stored copy is about to be
 // deleted by age, when an owner privacy purge began after its upload, or once a
 // handback to Python could have finished. A sealed epoch is still Go's while one
 // of its chunks is unsettled. The bucket deletes a copy by its own age, and a GCS
 // generation is the time the copy was written: earlier than admission when a copy
 // is reused, later when a new upload replaced it. The bucket's 14-day rule returns
-// to 7 days by January 5, 14:00 UTC (deploy/workerd/README.md), and so does this.
-const expiredFence = `(c.kind='external_upload' AND CASE WHEN c.object_generation>1000000000000000
-  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
-  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END
+// to 7 days by January 5, 14:00 UTC (deploy/workerd/README.md), and so does copyKept.
+const expiredFence = `(c.kind='external_upload' AND ` + copyKept + `
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
   AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
