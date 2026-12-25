@@ -101,3 +101,23 @@ def test_no_price_in_the_common_range_is_underbilled(stripe_mock):
         if stripe_mock.create_app_monthly_recurring_price.call_args[0][1] != round(price * 100):
             wrong.append(price)
     assert wrong == []
+
+
+def test_saving_again_after_stripe_failed_creates_the_missing_link(stripe_mock, monkeypatch):
+    """The price is saved before Stripe is called, so the retry sees the same price and no link."""
+    stripe_mock.create_app_payment_link.side_effect = [RuntimeError('stripe'), SimpleNamespace(id='l', url='https://p')]
+    saved = []
+    monkeypatch.setattr(apps_mod, 'update_app_in_db', saved.append)
+
+    with pytest.raises(RuntimeError):
+        upsert_app_payment_link('app1', True, 5.0, 'monthly_recurring', 'u1', previous_price=4.0)
+    assert saved == []
+    upsert_app_payment_link('app1', True, 5.0, 'monthly_recurring', 'u1', previous_price=5.0)
+    assert [row['payment_link'] for row in saved] == ['https://p']
+
+
+def test_saving_the_same_price_keeps_an_existing_link(stripe_mock, monkeypatch):
+    monkeypatch.setattr(apps_mod, 'get_app_by_id_db', lambda app_id: _app_data(payment_link='https://pay/x'))
+    upsert_app_payment_link('app1', True, 5.0, 'monthly_recurring', 'u1', previous_price=5.0)
+    stripe_mock.create_product.assert_not_called()
+    stripe_mock.create_app_payment_link.assert_not_called()
