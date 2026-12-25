@@ -135,10 +135,12 @@ function broadcastTasksChanged(): void {
 
 /** Mac `parseDueDate(from:)` (TaskAssistant.swift:74–): "" / null → null; parse an
  *  ISO8601 or `yyyy-MM-dd` deadline to epoch-ms; REJECT a date before the start of
- *  today (a past due date is dropped, not stored). */
+ *  today (a past due date is dropped, not stored). A bare date is LOCAL midnight:
+ *  `Date.parse` alone reads it as UTC, which is the evening before west of UTC. */
 function parseDueDate(inferredDeadline: string | null): number | null {
   if (!inferredDeadline || inferredDeadline.trim().length === 0) return null
-  const t = Date.parse(inferredDeadline)
+  const deadline = inferredDeadline.trim()
+  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(deadline) ? `${deadline}T00:00:00` : deadline)
   if (Number.isNaN(t)) return null
   const startOfToday = new Date()
   startOfToday.setHours(0, 0, 0, 0)

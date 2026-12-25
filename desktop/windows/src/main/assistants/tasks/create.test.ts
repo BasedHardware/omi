@@ -222,6 +222,35 @@ describe('createStagedTaskFromExtraction — local row + POST body', () => {
     })
   })
 
+  // The prompt asks for yyyy-MM-dd. A bare date parses as midnight UTC, so west of UTC
+  // "today" was dropped as past and "tomorrow" landed on this evening.
+  it.each(['America/New_York', 'UTC', 'Asia/Tokyo'])(
+    'reads a date-only deadline as local midnight (%s)',
+    async (tz) => {
+      vi.stubEnv('TZ', tz)
+      try {
+        const midnight = (days: number): Date => {
+          const d = new Date()
+          d.setHours(0, 0, 0, 0)
+          d.setDate(d.getDate() + days)
+          return d
+        }
+        for (const days of [0, 1, 3]) {
+          const due = midnight(days)
+          const pad = (n: number): string => String(n).padStart(2, '0')
+          const inferredDeadline = `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}`
+          h.insertLocalStagedTask.mockClear()
+          await createStagedTaskFromExtraction({ ...task, inferredDeadline }, frame, 5, context)
+          expect(h.insertLocalStagedTask).toHaveBeenCalledWith(
+            expect.objectContaining({ dueAt: due.getTime() })
+          )
+        }
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    }
+  )
+
   it('sends the Bearer token', async () => {
     await createStagedTaskFromExtraction(task, frame, 5, context)
     const [, opts] = createCall() as unknown as [string, { headers: Record<string, string> }]
