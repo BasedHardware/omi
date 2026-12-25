@@ -1,16 +1,11 @@
 """Server-owned backfill evidence. Never constructed from upload context."""
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import math
 import re
-import time
 
 from config.go_batch import backfill_route_enabled, external_session_cohort_contains, step0_session_cohort_contains
-from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage, monthly_usage_totals
-from database.batch_pipeline_projection_usage import charge_chain, commit_usage
-from utils.batch_pipeline import go_session, speech_steps
-from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 
 
@@ -97,49 +92,3 @@ def terminal_hold(uid, content_id, handle):
     ):
         return row
     return None
-
-
-def settle_journal(repo, uid, key, dispatch, handle):
-    """Poll without re-admitting audio. Retry fair-use delivery from the durable work ledger."""
-    row = receipt(uid, dispatch.id)
-    seconds = row.get('journal_seconds')
-    if (
-        row.get('found') is not True
-        or row.get('job_id') != handle
-        or type(seconds) not in (float, int)
-        or not math.isfinite(seconds)
-        or not 0 <= seconds <= 128 * 7200
-    ):
-        return
-    work = repo.owner_ref(key).collection('pendant_journal_work').document(dispatch.id)
-    binding = ProjectionBinding(uid, handle, dispatch.id, (dispatch.id,))
-    stamp = datetime.now(timezone.utc)
-    plan = llm_usage.resolve_usage_plan_id(uid, firestore_client=repo.client) if int(seconds) else None
-    accounting = {
-        'hour': stamp.strftime('%Y-%m-%d-%H'),
-        'updates': backfill_usage.usage_updates(stamp, int(seconds), plan) if int(seconds) else {},
-    }
-
-    def debit(tx):
-        repo.check_settlement(tx, uid, key)
-        ledger = work.get(transaction=tx).to_dict() or {}
-        if ledger.get('state') != 'admitted' or ledger.get('batch_job') != handle or ledger.get('key') != key.payload:
-            raise RuntimeError('journal work changed')
-        if ledger.get('usage_committed_at') is not None:
-            return charge_chain(ledger)
-        commit_usage(
-            repo.client,
-            tx,
-            work,
-            ledger,
-            binding,
-            accounting,
-            seconds,
-            stamp.timestamp(),
-            monthly_usage_totals.queue_increment,
-        )
-        return [0.0, seconds], [stamp.timestamp()]
-
-    steps, times = backfill_usage.publish(repo.client, uid, debit)
-    speech_steps.record_speech_steps(binding, 'sync_backfill', steps, times, time.time())
-    dispatch.delete()

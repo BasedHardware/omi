@@ -347,9 +347,6 @@ def authorize_buffered_writes(view) -> None:
         )
         if job.get('journal_generation') is not None:
             # A revoked journal generation leaves the account privacy row unchanged.
-            from database.pendant_journal_intake import check_journal_generation
-
-            view.direct_reads.add('pendant_journal_owner')
-            check_journal_generation(view.client, view.transaction, job['owner_id'], job['journal_generation'])
+            raise BatchPrivacyBlocked('recording_privacy_changed')
         if table == 'jobs' and value.get('privacy_generation') is None:
             value['privacy_generation'] = generation

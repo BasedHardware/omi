@@ -8,7 +8,9 @@ import pytest
 from google.api_core.exceptions import NotFound
 
 from database import batch_pipeline_purge as purge, conversation_tombstones
-from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.batch_pipeline import retention
 from database.user_data_deletion import purge_user_subtree
 from scripts.batch_pipeline_ttl import ttl_resources
 from utils.batch_pipeline.retention import delete_batch_object, purge_batch_storage_owner
@@ -19,6 +21,18 @@ from database import owner_data_registry
 def _no_declared_root_stores(monkeypatch):
     # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
     monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
+
+
+def test_retired_journal_is_never_authorized_for_artifact_io():
+    store = SimpleNamespace(client=StrictFirestore(), namespace='batch')
+    item = SimpleNamespace(journal_generation=0, owner_id='u')
+    with pytest.raises(BatchPrivacyBlocked, match='recording_privacy_changed'):
+        retention.batch_artifact_authorize(store, item)
+    with pytest.raises(BatchPrivacyBlocked, match='recording_privacy_changed'):
+        retention._register_batch_artifact(store, 'u', 'job', 'uri', 'audio', 0, item=item)
+    store.client.rows[('batch_jobs', 'job')] = {'owner_id': 'u', 'journal_generation': 1}
+    with pytest.raises(BatchPrivacyBlocked, match='recording_privacy_changed'):
+        retention._register_batch_artifact(store, 'u', 'job', 'uri', 'audio', 0)
 
 
 def test_pending_privacy_artifact_repairs_identity_only_after_object_erasure(monkeypatch):
@@ -177,7 +191,6 @@ def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
     client = MagicMock()
     client.bucket.return_value.list_blobs.side_effect = list_blobs
     monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: client)
-    monkeypatch.setattr('database.pendant_journal_erasure.erase_owner', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_record_wal_owner', lambda *a: None)
     monkeypatch.setattr(purge.queries, 'owner_documents', lambda *a, **k: [])
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])

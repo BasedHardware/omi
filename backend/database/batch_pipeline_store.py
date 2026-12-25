@@ -47,7 +47,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
 from database import batch_privacy_cert
-from database.batch_pipeline_privacy import assert_batch_write_allowed
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_privacy_attempt import batch_transaction_reads, transaction_snapshot
@@ -321,13 +321,8 @@ class FirestoreTransaction:
         return self._check_privacy(uid, conversation_ids, expected_generation)
 
     def _check_journal_generation(self, uid: str, generation: int | None) -> None:
-        """Refuse a journal job whose generation was revoked, as authorize_buffered_writes does at flush."""
-        if generation is None:
-            return
-        from database.pendant_journal_intake import check_journal_generation
-
-        self.direct_reads.add('pendant_journal_owner')
-        check_journal_generation(self.client, self.transaction, uid, generation)
+        if generation is not None:
+            raise BatchPrivacyBlocked('recording_privacy_changed')
 
     def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
@@ -666,7 +661,7 @@ class FirestoreStore:
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
-        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
@@ -691,9 +686,7 @@ class FirestoreStore:
                 )
                 # A revoked journal generation leaves the account privacy row unchanged.
                 if job.get('journal_generation') is not None:
-                    from database.pendant_journal_intake import check_journal_generation
-
-                    check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
+                    raise BatchPrivacyBlocked('recording_privacy_changed')
             except BatchPrivacyBlocked as error:
                 if error.reason in STRUCTURAL_REASONS:
                     return False

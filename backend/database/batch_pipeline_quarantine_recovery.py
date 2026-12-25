@@ -1468,9 +1468,7 @@ def cancel_fenced_recovery(store, segment_id):
             )
             # A revoked journal generation leaves the account privacy row unchanged.
             if job.get('journal_generation') is not None:
-                from database.pendant_journal_intake import check_journal_generation
-
-                check_journal_generation(store.client, transaction, binding.owner_id, job['journal_generation'])
+                raise BatchPrivacyBlocked('recording_privacy_changed')
         except BatchPrivacyBlocked as error:
             if error.reason in STRUCTURAL_REASONS:
                 return False

@@ -42,7 +42,6 @@ from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provid
 from config.translation import resolve_ondemand_config
 from routers.listen.contracts import ConversationCaptureOrigin
 from routers.listen.batch_preview import capture_batch_preview
-from utils.batch_pipeline import pendant_journal_shadow
 from utils.other.audio_opus import opus_decode_capacity
 from routers.listen.local_preview import (
     admit_local_preview,
@@ -2798,8 +2797,6 @@ class ListenReceiver(ReplayFilterMixin):
                                     or source_claim.get('type') != 'capture_evidence_frame'
                                 ):
                                     raise EdgeProtocolError('bad_claim')
-                            if getattr(request, 'source', None) in ('omi', None):
-                                pendant_journal_shadow.socket(data, source_claim)
                             if len(data) <= 2:
                                 if data:
                                     operation = ReceiveOperation.ARCHIVE

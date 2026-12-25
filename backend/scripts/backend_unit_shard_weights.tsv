@@ -272,7 +272,6 @@ tests/unit/test_recovered_release_sim.py	8.1
 tests/unit/test_silent_device_push.py	8.1
 tests/unit/test_speaker_label_rerun.py	8.1
 tests/unit/test_batch_final_pass.py	8.1
-tests/unit/test_pendant_journal_service_cohort.py	8.0
 tests/unit/test_conversation_search_date_validation.py	8.0
 tests/unit/test_dev_api_memories_pagination.py	8.0
 tests/unit/test_memories_archive_and_read_contracts.py	8.0
