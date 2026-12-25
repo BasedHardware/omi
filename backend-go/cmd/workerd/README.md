@@ -334,9 +334,12 @@ a closed one reopens it. A minute pass reopens external uploads that older worke
 closed too early, 32 at a time, and the publish loop does the rest. A closed
 session that was bound to a recording by device no longer knows which one. It
 publishes only if every deletion since the audio arrived can be ruled out.
-A deleted recording must start strictly after the upload ends. For old markers
-without a start field, creation must be more than an hour later and no retained
-donor may point to that marker. The same transaction checks redirects in groups
+A deleted recording must start strictly after the upload ends, or more than an
+hour before the device's latest recording that is still there and was made before
+the audio arrived: the match was always the latest one, so an older recording
+cannot have been it. For old markers without a start field, creation counts, more
+than an hour after the end or before that recording, and no retained donor may
+point to that marker. The same transaction checks redirects in groups
 of up to 30 IDs until each donor has its own deletion record. Missing times,
 possible merged sources and more than 64 retained markers keep the text hidden.
 The check stops after 25 days because tombstones are kept for 30. The session keeps its
