@@ -668,6 +668,7 @@ class UsageProvider with ChangeNotifier {
     _playManageFollowUp = null;
     _openedPlayManage = false;
     _lastResumeRefreshAt = null;
+    _subscriptionFetch = null; // The next account's read must not join this one's.
     _freshFetch = null;
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
@@ -771,14 +772,15 @@ class UsageProvider with ChangeNotifier {
       if (!fresh) return inflight;
       final generation = _sessionGeneration;
       return _freshFetch ??= inflight.then((_) async {
+        if (generation != _sessionGeneration) return;
         _freshFetch = null;
-        if (generation == _sessionGeneration) await fetchSubscription();
+        await fetchSubscription();
       });
     }
     final completer = Completer<void>();
-    _subscriptionFetch = completer.future;
+    final fetch = _subscriptionFetch = completer.future;
     _fetchSubscription().whenComplete(() {
-      _subscriptionFetch = null;
+      if (identical(_subscriptionFetch, fetch)) _subscriptionFetch = null;
       completer.complete();
     });
     return completer.future;
