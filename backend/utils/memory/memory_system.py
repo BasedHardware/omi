@@ -214,7 +214,6 @@ def delete_canonical_memory_maintenance_registry_entry(uid: str, *, db_client: A
 
 
 __all__ = [
-    "CANONICAL_MEMORY_MAINTENANCE_CURSOR_PATH",
     "CANONICAL_MEMORY_MAINTENANCE_REGISTRY_COLLECTION",
     "CANONICAL_MEMORY_MAINTENANCE_REGISTRY_SCHEMA_VERSION",
     "CanonicalApplyStateUnavailable",
