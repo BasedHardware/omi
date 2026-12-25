@@ -655,7 +655,10 @@ one version (`deploy/runtime_env/prod.overlay.yaml`). Version 1 is `none` and ad
 the first measured owner (#27655); version 3 is version 2 plus one watch-high parked owner (David 2026-12-15,
 SCA-9095); version 4 is version 3 plus Support's parked account (Chief of Staff 2026-12-15 after #28497 24h
 clean check; paired with `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'40'` on all four loaders). Rollback from
-version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`. Owner tags never go in Git (this repository is public), so the list reaches
+version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`.
+Version 5 is version 4 plus the first account of the stopped-builder catch-up (Chief of Staff 2026-12-25; needs the
+quiet repair of #30368 on every builder first, or an old recording goes out as new). Rollback from version 5: pin
+`version: '4'`. Owner tags never go in Git (this repository is public), so the list reaches
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
