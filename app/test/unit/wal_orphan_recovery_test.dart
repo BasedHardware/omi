@@ -676,7 +676,7 @@ void main() {
     for (var i = 0; i < 200 && scans == 0; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    expect(scans, 1);
+    expect(scans, greaterThan(0));
     expect(sync.orphanRecoveryDueNow, isFalse);
   });
 
@@ -4868,22 +4868,22 @@ void main() {
         scans++;
         return census();
       },
-      onEvent: (_) {
-        if (!done.isCompleted) done.complete();
+      onEvent: (event) {
+        if (event['short_pass'] == false && !done.isCompleted) done.complete();
       },
     );
     sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
     await done.future;
-    expect(scans, 1);
+    expect(scans, 2, reason: 'the short pass and the full census of one wake');
     timers[2].fire();
     sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
     await pumpEventQueue(times: 100);
-    expect(scans, 1);
+    expect(scans, 2);
     seconds += 15 * 60;
     done = Completer<void>();
     timers[2].fire();
     await done.future;
-    expect(scans, 2);
+    expect(scans, 4);
   });
 
   test('live audio does not census until two hours, including the first wake', () async {
@@ -4901,8 +4901,8 @@ void main() {
         scans++;
         return census();
       },
-      onEvent: (_) {
-        if (!done.isCompleted) done.complete();
+      onEvent: (event) {
+        if (event['short_pass'] == false && !done.isCompleted) done.complete();
       },
     );
     sync.onFrameCaptured(WalFrame(payload: const [0xAA], syncKey: FrameSyncKey([1])));
@@ -4924,7 +4924,7 @@ void main() {
     expect(sync.orphanRecoveryDueNow, isTrue);
     sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
     await done.future.timeout(const Duration(seconds: 30));
-    expect(scans, 1, reason: 'a two-hour stream still gets one census');
+    expect(scans, 2, reason: 'a two-hour stream still gets one wake');
   });
 
   test('streaming anchor persists across process restarts so short-lived sessions cannot starve census', () async {
@@ -4979,15 +4979,15 @@ void main() {
         scans++;
         return census();
       },
-      onEvent: (_) {
-        if (!done.isCompleted) done.complete();
+      onEvent: (event) {
+        if (event['short_pass'] == false && !done.isCompleted) done.complete();
       },
     );
     sync3.onFrameCaptured(WalFrame(payload: const [0xCC], syncKey: FrameSyncKey([3])));
     expect(sync3.orphanRecoveryDueNow, isTrue);
     sync3.didChangeAppLifecycleState(AppLifecycleState.resumed);
     await done.future.timeout(const Duration(seconds: 30));
-    expect(scans, 1, reason: 'persisted anchor must not reset on restart');
+    expect(scans, 2, reason: 'persisted anchor must not reset on restart');
   });
 
   test('reclaim does not walk again when the recovery census has nothing to delete', () async {
@@ -5029,7 +5029,7 @@ void main() {
       final order = <String>[];
       final reclaimed = Completer<void>();
       final sync = await ledger(
-        onEvent: (_) => order.add('recovery'),
+        onEvent: (event) => order.add(event['short_pass'] == true ? 'short recovery' : 'recovery'),
         reclaimOff: () async => false,
         onReclaim: (_) {
           order.add('reclaim');
@@ -5038,7 +5038,7 @@ void main() {
       );
       sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await reclaimed.future.timeout(const Duration(seconds: 10));
-      expect(order, ['recovery', 'reclaim']);
+      expect(order, ['short recovery', 'recovery', 'reclaim']);
     },
   );
 

@@ -6493,6 +6493,11 @@
         "outsideDocuments": {
           "type": "int",
           "wire_name": "outside_documents"
+        },
+        "shortPassOpened": {
+          "type": "int",
+          "wire_name": "short_pass_opened",
+          "optional": true
         }
       },
       "consumers": [

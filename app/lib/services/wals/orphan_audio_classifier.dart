@@ -39,7 +39,11 @@ class RecordingOrphanCensus {
     this.owner,
     this.frameCache, {
     this.quarantinedIndexAudio = const [],
+    this.shortPass,
   });
+
+  /// Set when this is a short pass: [orphans] then holds only the files it can return.
+  final OrphanShortPassResult? shortPass;
   Map<String, Object?>? _dryRun;
   Map<String, Object?>? get dryRun => _dryRun;
   final Map<String, Object?> summary;
@@ -217,9 +221,10 @@ const orphanAudioClasses = [
   int phoneSeconds,
   bool owned,
   OrphanAudioFrameCache frameCache,
-  _CensusPacer? pace,
-) {
-  final buffer = pace == null ? null : Uint8List(64 * 1024);
+  _CensusPacer? pace, [
+  Uint8List? scratch,
+]) {
+  final buffer = scratch ?? (pace == null ? null : Uint8List(64 * 1024));
   final entries = <String, _CachedAudioFrames>{};
   final files = <OrphanAudioFile>[];
   var reads = 0, hits = 0;
@@ -234,11 +239,7 @@ const orphanAudioClasses = [
       receiptlessManagedBytes += file.bytes;
       continue;
     }
-    final working = name.endsWith('.part') ||
-        name.endsWith('.torn') ||
-        name.startsWith('audio_omibatch') ||
-        name.startsWith('audio_omimobilebatch') ||
-        name.startsWith('audio_omilocked');
+    final working = _isWorkingFile(name);
     BatchRecordingInfo? info;
     String? clockRun;
     var frames = 0;
@@ -342,6 +343,112 @@ const orphanAudioClasses = [
     receiptlessManagedCount: receiptlessManagedCount,
     receiptlessManagedBytes: receiptlessManagedBytes,
   );
+}
+
+/// A recovery pass that fits one short app session. It takes names from the directory, opens the
+/// oldest lost recordings only, and stops at [want] usable ones or after [readFor].
+class OrphanShortPass {
+  const OrphanShortPass({required this.want, required this.readFor, this.from});
+  final int want;
+  final Duration readFor;
+
+  /// Where the previous pass stopped.
+  final OrphanStop? from;
+}
+
+/// Every lost recording up to this one was opened and cannot return.
+class OrphanStop {
+  const OrphanStop(this.at, this.name, this.passed, this.since);
+
+  /// Capture time and file name of the last one.
+  final int at;
+  final String name;
+
+  /// How many lost files lie up to here. More of them on the next pass means that the list lost older
+  /// recordings meanwhile, so that pass starts over.
+  final int passed;
+
+  /// When the round began. After [round] the next pass starts over in any case.
+  final int since;
+  static const round = 86400;
+
+  bool isBefore(({int at, String name}) file) => at != file.at ? at < file.at : name.compareTo(file.name) < 0;
+}
+
+class OrphanShortPassResult {
+  const OrphanShortPassResult(this.files, {this.opened = 0, this.reached, this.unusable, this.ended = false});
+  final List<OrphanAudioFile> files;
+  final int opened;
+
+  /// Where to go on when all [files] return, and when not all of them do.
+  final OrphanStop? reached, unusable;
+
+  /// No lost file is left after [reached].
+  final bool ended;
+}
+
+/// Another writer still owns it, so it is neither recovered nor reclaimed.
+bool _isWorkingFile(String name) =>
+    name.endsWith('.part') ||
+    name.endsWith('.torn') ||
+    name.startsWith('audio_omibatch') ||
+    name.startsWith('audio_omimobilebatch') ||
+    name.startsWith('audio_omilocked');
+
+/// A file this young may still get its row from the import that writes it, whatever its capture time.
+const orphanSettledSeconds = 3600;
+
+Future<OrphanShortPassResult> _oldestOrphans(
+  Iterable<_Metadata> unreferenced,
+  OrphanShortPass pass,
+  String documents,
+  int phoneSeconds,
+  OrphanAudioFrameCache frameCache,
+  _CensusPacer? pace,
+) async {
+  final lost = <({int at, String name})>[];
+  for (final file in unreferenced) {
+    final name = path.basename(file.filePath), at = _filenameTime(name);
+    if (at == null || at < 1704067200 || at > phoneSeconds || phoneSeconds - at > orphanRecoveryWindowSeconds) continue;
+    if (path.dirname(file.filePath) != documents || _isWorkingFile(name) || LiveWalReceipt.isManagedBasename(name)) {
+      continue;
+    }
+    lost.add((at: at, name: name));
+  }
+  lost.sort((a, b) => a.at != b.at ? a.at.compareTo(b.at) : a.name.compareTo(b.name));
+  var next = 0, since = phoneSeconds;
+  if (pass.from case final from? when phoneSeconds >= from.since && phoneSeconds - from.since < OrphanStop.round) {
+    final behind = lost.indexWhere(from.isBefore);
+    final passed = behind < 0 ? lost.length : behind;
+    if (passed <= from.passed) (next, since) = (passed, from.since);
+  }
+  final files = <OrphanAudioFile>[], buffer = Uint8List(64 * 1024), reading = Stopwatch()..start();
+  // Waiting for a scroll to end is not reading.
+  Duration held() => pace?._heldFor.elapsed ?? Duration.zero;
+  final heldBefore = held();
+  OrphanStop? stop() =>
+      next == 0 ? null : OrphanStop(lost[next - 1].at, lost[next - 1].name, next - files.length, since);
+  final from = next;
+  var unusable = stop();
+  try {
+    while (next < lost.length && files.length < pass.want && reading.elapsed - (held() - heldBefore) < pass.readFor) {
+      final file = path.join(documents, lost[next].name), stat = await File(file).stat();
+      final read =
+          _Metadata(file, stat.size, stat.modified.microsecondsSinceEpoch, stat.changed.microsecondsSinceEpoch);
+      if (stat.type == FileSystemEntityType.file && phoneSeconds - read.modifiedMs ~/ 1000 >= orphanSettledSeconds) {
+        files.addAll(_classifyOrphans([read], phoneSeconds, true, frameCache, pace, buffer)
+            .files
+            .where((f) => f.classification == 'recoverable'));
+      }
+      next++;
+      if (files.isEmpty) unusable = stop();
+      pace?.checkpoint();
+    }
+  } on RecordingCensusCancelled {
+    // The app left the screen. What was read so far still tells the next pass where to go on.
+  }
+  return OrphanShortPassResult(files,
+      opened: next - from, reached: stop(), unusable: unusable, ended: next == lost.length);
 }
 
 /// Streaming strict framing, off the UI isolate. Unlike native crash recovery,
