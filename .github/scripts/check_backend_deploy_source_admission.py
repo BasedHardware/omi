@@ -803,6 +803,10 @@ WORKERD_HELM_FRAGMENTS = (
     'helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m',
     'check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
     'check-intake-transition.sh restore "" "$install_values" "$prior_values"',
+    # The automatic restore keeps a setting changed outside Helm instead of overwriting it.
+    "if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install'\n",
+    'python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"',
+    'if [[ -d "$RUNNER_TEMP/restore" ]]; then',
     'if [[ "$REVISION" == 0 ]]; then',
     'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
     '[[ "${ready%/*}" == "${ready#*/}" ]]',
@@ -852,6 +856,8 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:
             errors.append(f"workerd helm must not touch Cloud Run: {fragment}")
+    if "--force" in job:
+        errors.append("workerd helm must not force over another field manager")
     return errors
 
 

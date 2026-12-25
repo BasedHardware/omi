@@ -1764,9 +1764,10 @@ jobs:
             exit 1
           fi
 
-      # The admitted release predates this reader. Only workflow control supplies the code.
+      # The admitted release may predate the ledger reader and the restore planner. Only workflow control supplies the
+      # code, and before any change, so a failed install never depends on this checkout.
       - name: Checkout ledger reader
-        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'apply-approved:')
+        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -2072,8 +2073,15 @@ jobs:
             prior_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json)"
             install_values="$(cat "$RELEASE_VALUES")"
             bash backend-go/deploy/workerd/check-intake-transition.sh restore "" "$install_values" "$prior_values"
+            # Writes the directory only if a setting changed outside Helm, which an ordinary rollback cannot apply over.
+            python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          if [[ -d "$RUNNER_TEMP/restore" ]]; then
+            helm -n "$NAMESPACE" upgrade "$RELEASE" "$RUNNER_TEMP/restore/chart" -f "$RUNNER_TEMP/restore/values.json" \
+              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --wait --timeout 5m
+          else
+            helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          fi
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m
           {
             echo "- **Install failed; restored Helm revision \`$REVISION\`.**"
