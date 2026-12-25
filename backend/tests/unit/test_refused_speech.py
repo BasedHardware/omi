@@ -27,6 +27,8 @@ from tests.unit.test_record_wal_rollover import (
     INTAKE,
     LATEST,
     ORIGIN,
+    OWNER,
+    RECORD,
     UNIT,
     client,  # noqa: F401
     rollover,  # noqa: F401
@@ -338,6 +340,19 @@ def test_a_go_account_reports_why_a_file_was_skipped(pinned, path, change, outco
 
 def ledger_path(record):
     return sync_content_document(StrictFirestore({}), UID, record).path
+
+
+def test_changed_device_on_go_owned_recording_is_outside_the_sample(pinned, monkeypatch):
+    pinned.rows[OWNER] = dict(batch_engine='go', batch_engine_epoch=3, go_batch_external=True)
+    pinned.rows[ledger_path(RECORD)] = dict(engine='go', kind='native_record')
+    launch = MagicMock()
+    monkeypatch.setattr(measure, 'launch', launch)
+    response = pinned.send(device='87654321')
+    assert response.json() == dict(code='record_capture_conflict', detail='Retain local audio', retryable=False)
+    launch.assert_not_called()
+    assert [(e['branch'], e['go_pinned']) for e in pinned.events('sync_upload_decision')] == [
+        ('owner_context_mismatch', True)
+    ]
 
 
 def test_a_neighbor_held_by_go_is_skipped_and_said_so(pinned):

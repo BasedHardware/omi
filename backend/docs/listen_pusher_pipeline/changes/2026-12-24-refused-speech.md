@@ -14,8 +14,13 @@ Redis deduplicates content for 14 days and admits up to 3,000 samples per UTC da
 20-document budget across lineage, privacy, intakes, jobs and plan reads. Skip incomplete samples.
 ## Accounts pinned to Go
 
-The counters cover only accounts not pinned to Go. Pinned accounts are sampled by account: 5%, then 6% of their files.
-Each file writes one `refused_speech_go` log line instead: outcome, phone id `same` or `changed`, and the seconds. A
+The counters cover only accounts not pinned to Go. For pinned accounts, sample 5% of accounts and then 6% of
+eligible files on Python-owned recordings. Go replay handles uploads with a Go fence on the recording or WAL
+before sampling. This excludes changed-device refusals on Go-owned recordings because Go cannot establish which
+intervals failed. These refusals appear in `sync_upload_decision` but contribute neither measured nor skipped
+files. Do not extrapolate the measured share to all pinned refusals.
+
+Each sampled file writes one `refused_speech_go` log line with outcome, phone id `same` or `changed`, and the seconds. A
 measured file adds totals so far: distinct accounts, the largest one's share of the audio, the speech share, and its
 standard error by account. The line holds no id, trace, text or audio; per-account sums stay in Redis for 30 days under
 hashed keys.

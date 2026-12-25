@@ -72,6 +72,7 @@ def test_actual_rollover_refusal_and_replay(archived, route, s1, capsys):
             'route': route,
             'reason': 'record_capture_conflict',
             'branch': 'session_mismatch',
+            'go_pinned': False,
             'rollover': outcome,
             'logging.googleapis.com/trace': f'projects/test-project/traces/{TRACE}',
         }
