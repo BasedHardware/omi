@@ -950,7 +950,7 @@ async function sendEdit(backendId: string, epoch: number, edited?: EditField[]):
       to = pick(settling, (field) => edit.shown[field]?.includes(server[field]) ?? false)
       // The store shields a fresh local edit from older server rows; this one lost.
       if (Object.keys(to).length < Object.keys(settling).length)
-        updateActionItemFields(backendId, {}, server.updatedAt)
+        updateActionItemFields(backendId, {}, server.updatedAt ?? server.createdAt)
     }
     if (Object.keys(to).length > 0) {
       const path = `/v1/action-items/${encodeURIComponent(backendId)}`
