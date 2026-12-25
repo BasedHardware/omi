@@ -1,7 +1,6 @@
 package seqsearch
 
 import (
-	"io"
 	"slices"
 	"testing"
 	"time"
@@ -18,7 +17,7 @@ func TestSearchFindsShrinksAndRepeats(t *testing.T) {
 	}
 	var lines []string
 	for range 2 {
-		found := Search(Config{Seed: 7, Length: 24, Runs: 60, Now: time.Now, Log: io.Discard}, run).Failures
+		found := Search(Config{Seed: 7, Length: 24, Runs: 60, Now: time.Now, Log: func(string) {}}, run).Failures
 		if len(found) != 1 || len(found[0].Events) != 2 {
 			t.Fatalf("want one failure of two events, got %+v", found)
 		}
@@ -49,7 +48,7 @@ func TestPromises(t *testing.T) {
 		"lost edits":     {func(m *Model, _ *View) { m.Titles["c"], m.People[p.Token()] = "x", "bo" }, []string{"edits-survive", "edits-survive"}},
 		"paid twice":     {func(m *Model, _ *View) { m.Of(p).Sends++ }, []string{"pays-once"}},
 		"stale notes":    {func(_ *Model, v *View) { v.Cards[0].Noted = nil }, []string{"notes-cover-words"}},
-		"mixed":          {func(m *Model, v *View) { v.Cards = []Card{card(p.Token(), live.Token())} }, []string{"recordings-apart"}},
+		"mixed":          {func(_ *Model, v *View) { v.Cards = []Card{card(p.Token(), live.Token())} }, []string{"recordings-apart"}},
 		"not repeatable": {func(_ *Model, v *View) { v.Again = &View{} }, []string{"repeat-changes-nothing"}},
 		"live gone":      {func(m *Model, _ *View) { m.Live[3] = true }, slices.Repeat([]string{"live-words-kept"}, Pieces)},
 	} {

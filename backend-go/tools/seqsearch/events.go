@@ -172,7 +172,7 @@ func Parse(line string) (out []Event, err error) {
 	for word := range strings.FieldsSeq(line) {
 		var e Event
 		text := strings.ReplaceAll(word, ":", " ")
-		if n, _ := fmt.Sscan(text, &e.Op, &e.Rec, &e.Piece, &e.N, &e.Arg); n != 5 || !e.valid() {
+		if _, err := fmt.Sscan(text, &e.Op, &e.Rec, &e.Piece, &e.N, &e.Arg); err != nil || !e.valid() {
 			return nil, fmt.Errorf("event %q: want op:rec:piece:n:arg with known values", word)
 		}
 		e.Arg = strings.TrimPrefix(e.Arg, "-")

@@ -33,8 +33,8 @@ OMI_PIPELINE_LAB_REDIS=127.0.0.1:6379 ./scripts/with-postgres.sh ./scripts/with-
 **Another commit.** Copy `tools/seqsearch` into a checkout of it, plus
 `backend/testing/pipeline_lab/scenario/builder_loop.py` for the builder, and run the same command. `run.sh` adds the
 driver to `cmd/workerd` as test files through a build overlay, so no product file changes. It uses names inside
-package `main` and its tests, so a much older or newer commit can need small fixes in `testdata/driver/`. This was only ever run
-on the commit it was written on.
+package `main` and its tests, so a much older or newer commit can need small fixes in `testdata/driver/`. This
+was only ever run on the commit it was written on.
 
 ## How it works
 
@@ -135,7 +135,8 @@ Go, so neither overlaps.
 ## What it cannot reach
 
 - **Two document transactions at once.** The proxy lets one run at a time, because two can block each other in the
-  emulator in real time. Lock contention between workers is not covered. Neither are two workers, or the four parallel publishers.
+  emulator in real time. Lock contention between workers is not covered. Neither are two workers, or
+  the four parallel publishers.
 - **Edits on a live row.** The product refuses them until the builder made the card, so a title or speaker edit on
   recording 1 does nothing. With the builder on, an edit before the end of the sequence rarely meets its card.
 - **The real edit route.** Edits go through `convwritestore`, which only tests mount today. The Python route is not driven.

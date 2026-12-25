@@ -2,7 +2,6 @@ package seqsearch
 
 import (
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -26,7 +25,7 @@ type Config struct {
 	Length, Runs int
 	Until        time.Time
 	Now          func() time.Time
-	Log          io.Writer
+	Log          func(string)
 }
 
 // Failure is one distinct broken promise with its shortest known replay.
@@ -90,7 +89,7 @@ func Search(cfg Config, run Runner) (report Report) {
 			})
 			failures[kind] = true
 			report.Failures = append(report.Failures, f)
-			fmt.Fprintf(cfg.Log, "FAILED at sequence %d after %s\n  %s\n  replay: %s\n", f.Run, f.After.Round(time.Second), b, Format(f.Events))
+			cfg.Log(fmt.Sprintf("FAILED at sequence %d after %s\n  %s\n  replay: %s\n", f.Run, f.After.Round(time.Second), b, Format(f.Events)))
 		}
 	}
 	return report

@@ -241,10 +241,7 @@ func notesCoverWords(_ *Model, v View) (out []string) {
 	return out
 }
 
-func recordingOf(token string) (rec int) {
-	fmt.Sscanf(strings.TrimLeft(token, "recliv"), "%d", &rec)
-	return rec
-}
+func recordingOf(token string) int { return int(strings.TrimLeft(token, "recliv")[0] - '0') }
 
 func recordingsApart(_ *Model, v View) (out []string) {
 	for _, c := range v.Cards {

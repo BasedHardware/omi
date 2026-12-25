@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -40,7 +39,7 @@ func TestSequences(t *testing.T) {
 		return
 	}
 	report := seqsearch.Search(seqsearch.Config{Seed: *seed, Length: *length, Runs: *limit, Now: time.SeqReal,
-		Until: time.SeqReal().Add(time.Duration(*minutes * float64(time.Minute))), Log: os.Stdout}, w.run)
+		Until: time.SeqReal().Add(time.Duration(*minutes * float64(time.Minute))), Log: func(line string) { fmt.Print(line) }}, w.run)
 	fmt.Printf("seed %d: %d sequences and %d shrinking runs in %s, %d states, %d transitions, %d distinct failures\n", *seed,
 		report.Runs, report.ShrinkRuns, report.Elapsed.Round(time.Second), report.States, report.Transitions, len(report.Failures))
 	if report.Err != nil || len(report.Failures) > 0 {
