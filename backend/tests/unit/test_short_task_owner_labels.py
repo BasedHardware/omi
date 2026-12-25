@@ -9,13 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from config.action_item_extraction_policy import clearly_other_owner, is_sole_voice_label
+from config.action_item_extraction_policy import clearly_other_owner, is_owner_voice_label
 from models.conversation import Conversation
 from utils.conversations import action_item_extraction as extraction
 from utils.conversations.v3 import models as v3_models
 
 START = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
 OWNER, FIRST, SECOND, OMI = {'speaker_id': 0, 'is_user': True}, {'speaker_id': 1}, {'speaker_id': 2}, {'speaker_id': 99}
+MORGAN = {**FIRST, 'person_id': 'person-morgan'}
 
 FLYER_TALK = ['Can you design the flyer by Friday?', "Sure, I'll do the flyer.", "Then I'll book the hall."]
 GARAGE_NOTE = ['The van is making that grinding noise again.', "I'll call the garage tomorrow."]
@@ -91,6 +92,24 @@ def test_with_several_unknown_voices_no_label_is_taken_as_the_owner(written_task
     assert tasks == []
 
 
+def test_you_is_not_taken_as_the_owner_when_no_voice_carries_that_label(written_tasks):
+    tasks, transcript = written_tasks(
+        zip([FIRST, SECOND, FIRST], FLYER_TALK), [{'description': 'Design the flyer', 'owner_name': 'You'}]
+    )
+    assert 'You:' not in transcript
+    assert tasks == []
+
+
+@pytest.mark.parametrize('voices', [[MORGAN, MORGAN], [MORGAN, FIRST]])
+def test_the_only_voice_is_not_the_owner_when_it_is_a_known_person(written_tasks, voices):
+    # Batch naming from speech ("I'm Morgan") binds the person without marking the voice not_user.
+    tasks, transcript = written_tasks(
+        zip(voices, GARAGE_NOTE), [{'description': 'Call the garage', 'owner_name': 'Speaker A'}]
+    )
+    assert "Speaker A: I'll call the garage tomorrow." in transcript
+    assert tasks == []
+
+
 def test_a_named_other_person_is_still_dropped_when_only_one_voice_speaks(written_tasks):
     tasks, _ = written_tasks(
         zip([FIRST, FIRST], GARAGE_NOTE), [{'description': 'Call the garage', 'owner_name': 'Morgan Vale'}]
@@ -99,23 +118,27 @@ def test_a_named_other_person_is_still_dropped_when_only_one_voice_speaks(writte
 
 
 @pytest.mark.parametrize(
-    'owner_name, labels, expected',
+    'owner_name, labels, person_known, expected',
     [
-        ('Speaker A', {'Speaker A'}, True),
-        ('speaker a', {'Speaker A'}, True),
-        ('Speaker B', {'Speaker A'}, False),
-        ('Speaker A', {'Speaker A', 'Speaker B'}, False),
-        ('Speaker A', {'Speaker A', 'You'}, False),
-        ('Speaker A', {'Speaker A', 'Morgan Vale'}, False),
-        ('Morgan Vale', {'Morgan Vale'}, False),
-        ('Unknown speaker', {'Unknown speaker'}, False),
-        (None, {'Speaker A'}, False),
+        ('You', {'You', 'Speaker A'}, True, True),
+        ('You', {'Speaker A', 'Speaker B'}, False, False),
+        ('You', {'Speaker A'}, False, False),
+        ('Speaker A', {'Speaker A'}, False, True),
+        ('speaker a', {'Speaker A'}, False, True),
+        ('Speaker A', {'Speaker A'}, True, False),
+        ('Speaker B', {'Speaker A'}, False, False),
+        ('Speaker A', {'Speaker A', 'Speaker B'}, False, False),
+        ('Speaker A', {'Speaker A', 'You'}, False, False),
+        ('Speaker A', {'Speaker A', 'Morgan Vale'}, False, False),
+        ('Morgan Vale', {'Morgan Vale'}, False, False),
+        ('Unknown speaker', {'Unknown speaker'}, False, False),
+        (None, {'Speaker A'}, False, False),
     ],
 )
-def test_when_an_anonymous_label_is_the_only_voice(owner_name, labels, expected):
-    assert is_sole_voice_label(owner_name, labels) is expected
+def test_when_a_voice_label_stands_for_the_owner(owner_name, labels, person_known, expected):
+    assert is_owner_voice_label(owner_name, labels, person_known=person_known) is expected
 
 
-def test_the_filter_itself_accepts_you_and_never_a_letter_label():
-    assert not clearly_other_owner('You', 'Dana Whitfield')
-    assert clearly_other_owner('Speaker A', 'Dana Whitfield')
+@pytest.mark.parametrize('label', ['You', 'Speaker A'])
+def test_the_filter_itself_never_accepts_a_voice_label(label):
+    assert clearly_other_owner(label, 'Dana Whitfield')

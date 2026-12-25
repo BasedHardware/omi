@@ -24,8 +24,7 @@ UNKNOWN_OWNERS = {
     'one speaker',
     'another speaker',
 }
-# 'you' is how display_participants labels the account owner's voice in a prompt.
-OWNER_ALIASES = {'user', 'the user', 'me', 'myself', 'i', 'you', 'account owner'}
+OWNER_ALIASES = {'user', 'the user', 'me', 'myself', 'i', 'account owner'}
 
 
 def _given_name(name: str) -> str:
@@ -48,13 +47,17 @@ def clearly_other_owner(owner_name: object, profile_name: str | None) -> bool:
     return bool(owner_given and profile_given and owner_given != profile_given)
 
 
-def is_sole_voice_label(owner_name: object, voice_labels: Collection[str]) -> bool:
-    """Whether ``owner_name`` is the anonymous label ("Speaker A") of the only voice in the transcript.
+def is_owner_voice_label(owner_name: object, voice_labels: Collection[str], *, person_known: bool) -> bool:
+    """Whether ``owner_name`` is a transcript label that stands for the account owner, given every voice label shown.
 
-    With a second voice, named or not, an anonymous label says nothing about who it is.
+    "You" counts only when a voice carries it. An anonymous label ("Speaker A") counts only for the single voice in
+    the transcript, and not when any segment is already bound to another person.
     """
     name = normalized_name(owner_name)
-    return bool(re.fullmatch(r'speaker [a-z]+', name)) and {normalized_name(label) for label in voice_labels} == {name}
+    labels = {normalized_name(label) for label in voice_labels}
+    if name == 'you':
+        return name in labels
+    return bool(re.fullmatch(r'speaker [a-z]+', name)) and labels == {name} and not person_known
 
 
 _STATUS = re.compile(
