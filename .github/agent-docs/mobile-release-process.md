@@ -510,7 +510,8 @@ existing releases:
   Firebase installs of that build in 24h with zero fatal crashes or ANRs.
   Both Firebase feeds and the latest non-test session must be at most 2h old.
   Play reads must succeed with no issues or nonzero rates, and capture must
-  pass. Recheck all evidence at every step after its own observation window.
+  pass. After 1927, crashes, ANRs and Play issues that a person has decided do
+  not block this step. Recheck all evidence at every step after its own observation window.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -551,15 +552,15 @@ native) and every ANR, in Play and in Firebase, at every stage and share:
 | The same issue id on two or more phones | Halt, even after a decision |
 | Two or more phones with different issues, share above the limits below | Halt |
 | The same with the share inside the limits | Pause |
-| A Play rate above zero with no listed issue | Pause on `play-unlisted-<type>` until Play lists it |
-| Missing, stale or failed data | Pause, unless the part that was read already shows a halt |
+| Play rates show more phones than the listed issues | Pause on `play-unlisted-<crash or anr>-<phones>` |
+| Missing, stale or failed data | Pause, unless the issues already read show a halt |
 
-Play shares need 20 users in a day or an hour; Firebase shares need fresh sessions and
-two affected phones.
+A share breach needs two affected phones. On a hop, Play also needs 20 users in one day
+or hour. Firebase needs fresh sessions.
 
 A pause has no timer, and new installs do not end it. Issues are read for 28 days, so
 halt a build before it has been paused that long. The health summary names the
-open issues and ends with `paused until a person sets ANDROID_HOLD_DECISION=<build>:<ids>`.
+open issues and ends with `paused until a person sets ANDROID_HOLD_DECISION to <build>:<ids>`.
 The mobile release owner reads the stack of every listed issue, then either
 halts the build or accepts the issues with that exact value:
 

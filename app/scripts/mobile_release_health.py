@@ -51,6 +51,7 @@ import argparse
 import base64
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -262,9 +263,9 @@ class VitalsMetrics:
     anr_rate: float | None
     distinct_users: int
     granularity: str  # DAILY | HOURLY
-    # Most phones affected within one row. Rows of different days or hours can hold the same phone.
-    crash_phones: float = 0.0
-    anr_phones: float = 0.0
+    # Fewest phones one row proves. Rows of different days or hours can hold the same phone.
+    crash_phones: int = 0
+    anr_phones: int = 0
 
 
 @dataclass(frozen=True)
@@ -363,7 +364,10 @@ class PlayVitalsClient:
                     ))
                 token = payload.get("nextPageToken")
                 if not token:
-                    if any(not (i.cause or i.location or i.issue_id == SHERPA_DECODE_ISSUE) for i in issues):
+                    # The rule for older builds recognizes a native crash by its text.
+                    if int(version_code) <= ONE_PHONE_HALT_LAST_BUILD and any(
+                        not (i.cause or i.location or i.issue_id == SHERPA_DECODE_ISSUE) for i in issues
+                    ):
                         raise ReleaseHealthError("Incomplete Play error issue")
                     return issues
                 params["pageToken"] = token
@@ -382,12 +386,18 @@ def _freshness_end(meta: Mapping[str, Any], period: str) -> dict[str, Any] | Non
     return None
 
 
-def _parse_vitals_rows(rows: Iterable[Mapping[str, Any]], rate_metric: str) -> dict[str, tuple[float, int, float]]:
-    """Aggregate Play Vitals rows into {versionCode: (user_weighted_rate, peak_distinct_users, peak_affected_users)}."""
+def _fewest_phones(rate: float, users: int) -> int:
+    """Fewest phones behind a rate. Play rounds the rate to 4 decimals and the users to tens, hundreds or thousands."""
+    fewest_users = users - (5 if users <= 100 else 50 if users <= 1000 else 500)
+    return max(1, math.ceil((rate - 0.00005) * fewest_users)) if rate else 0
+
+
+def _parse_vitals_rows(rows: Iterable[Mapping[str, Any]], rate_metric: str) -> dict[str, tuple[float, int, int]]:
+    """Aggregate Play Vitals rows into {versionCode: (user_weighted_rate, peak_distinct_users, proven_phones)}."""
     weighted_sum: dict[str, float] = {}
     weight_total: dict[str, float] = {}
     peak_users: dict[str, int] = {}
-    peak_affected: dict[str, float] = {}
+    proven: dict[str, int] = {}
     for row in rows:
         dims = row.get("dimensions") or []
         vc = None
@@ -411,9 +421,9 @@ def _parse_vitals_rows(rows: Iterable[Mapping[str, Any]], rate_metric: str) -> d
         weighted_sum[vc_str] = weighted_sum.get(vc_str, 0.0) + metrics[rate_metric] * users
         weight_total[vc_str] = weight_total.get(vc_str, 0.0) + users
         peak_users[vc_str] = max(peak_users.get(vc_str, 0), users)
-        peak_affected[vc_str] = max(peak_affected.get(vc_str, 0.0), metrics[rate_metric] * users)
+        proven[vc_str] = max(proven.get(vc_str, 0), _fewest_phones(metrics[rate_metric], users))
     return {
-        vc: (weighted_sum[vc] / weight_total[vc], peak_users[vc], peak_affected[vc])
+        vc: (weighted_sum[vc] / weight_total[vc], peak_users[vc], proven[vc])
         for vc in weight_total
         if weight_total[vc] > 0
     }
@@ -445,8 +455,8 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
     latest_day = None
 
     # DAILY (trailing 7 days up to each metric set's freshness)
-    crash_daily: dict[str, tuple[float, int, float]] = {}
-    anr_daily: dict[str, tuple[float, int, float]] = {}
+    crash_daily: dict[str, tuple[float, int, int]] = {}
+    anr_daily: dict[str, tuple[float, int, int]] = {}
     crash_daily_end = _freshness_end(crash_meta, "DAILY")
     if crash_daily_end:
         end_d = date(int(crash_daily_end["year"]), int(crash_daily_end["month"]), int(crash_daily_end["day"]))
@@ -489,13 +499,13 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
         anr_daily = _parse_vitals_rows(rows, "userPerceivedAnrRate")
 
     for vc in set(crash_daily) | set(anr_daily):
-        c_rate, c_users, c_phones = crash_daily.get(vc, (None, 0, 0.0))
-        a_rate, a_users, a_phones = anr_daily.get(vc, (None, 0, 0.0))
+        c_rate, c_users, c_phones = crash_daily.get(vc, (None, 0, 0))
+        a_rate, a_users, a_phones = anr_daily.get(vc, (None, 0, 0))
         daily_stats[vc] = VitalsMetrics(c_rate, a_rate, max(c_users, a_users), "DAILY", c_phones, a_phones)
 
     # HOURLY (trailing 24 hours up to freshness — catches bad rollouts within hours)
-    crash_hourly: dict[str, tuple[float, int, float]] = {}
-    anr_hourly: dict[str, tuple[float, int, float]] = {}
+    crash_hourly: dict[str, tuple[float, int, int]] = {}
+    anr_hourly: dict[str, tuple[float, int, int]] = {}
     crash_hourly_end = _freshness_end(crash_meta, "HOURLY")
     if crash_hourly_end:
         tz = crash_hourly_end.get("timeZone") or {"id": "UTC"}
@@ -575,8 +585,8 @@ def fetch_play_vitals_stats(client: PlayVitalsClient) -> tuple[dict[str, VitalsM
         anr_hourly = _parse_vitals_rows(rows, "userPerceivedAnrRate")
 
     for vc in set(crash_hourly) | set(anr_hourly):
-        c_rate, c_users, c_phones = crash_hourly.get(vc, (None, 0, 0.0))
-        a_rate, a_users, a_phones = anr_hourly.get(vc, (None, 0, 0.0))
+        c_rate, c_users, c_phones = crash_hourly.get(vc, (None, 0, 0))
+        a_rate, a_users, a_phones = anr_hourly.get(vc, (None, 0, 0))
         hourly_stats[vc] = VitalsMetrics(c_rate, a_rate, max(c_users, a_users), "HOURLY", c_phones, a_phones)
 
     complete = crash_daily_end and anr_daily_end and crash_hourly_end and anr_hourly_end
@@ -774,34 +784,60 @@ def judge_incidents(name: str, build: str, phones: Mapping[str, int], env: Mappi
         f"{len(phones)} one-phone issues, all decided" if phones else "no crash or ANR"))
 
 
-def _judge_play_phones(
-    build: str, issues: list[VitalsErrorIssue], windows: list[VitalsMetrics], rates: CheckResult,
-    issue_error: str, dated: bool, env: Mapping[str, str],
+def _check_play_phones(
+    client: PlayVitalsClient, build: str, *, stage: str, baseline_build: str | None, env: Mapping[str, str]
 ) -> CheckResult:
-    """Rule for builds after ONE_PHONE_HALT_LAST_BUILD. One phone cannot breach a rate, but it needs a decision."""
-    phones, one_phone, one_per_window = {}, True, True
-    for kind, metric in (("CRASH", "crash_phones"), ("APPLICATION_NOT_RESPONDING", "anr_phones")):
-        listed = {i.issue_id: max(1, i.distinct_users) for i in issues if i.issue_type == kind}
-        in_rates = max((getattr(w, metric) for w in windows), default=0)
-        if in_rates and not listed:
-            listed = {f"play-unlisted-{kind.lower()}": 1}
-        one_per_window = one_per_window and in_rates < 1.5
-        one_phone = one_phone and sum(listed.values()) <= 1
+    """Play rule for builds after ONE_PHONE_HALT_LAST_BUILD."""
+    today = datetime.now(timezone.utc).date()
+    daily, hourly, latest_day, problems = {}, {}, None, []
+    try:
+        issues = client.search_error_issues(build, today - timedelta(days=ISSUE_HISTORY_DAYS), today + timedelta(days=1))
+    except Exception as exc:
+        issues = getattr(exc, "issues", [])
+        problems.append(f"Play errorIssues unreadable ({type(exc).__name__})")
+    try:
+        daily, hourly, latest_day = fetch_play_vitals_stats(client)
+    except Exception as exc:
+        problems.append(f"Play Vitals read error ({exc})")
+    else:
+        if latest_day is None:
+            problems.append("Play Vitals read error (no freshness date)")
+
+    windows = [stats[build] for stats in (daily, hourly) if build in stats]
+    users = max((w.distinct_users for w in windows), default=0)
+    _, base = _pick_vitals_baseline(daily, build, baseline_build)
+    phones, breaches = {}, []
+    for kind, name, floor, multiple in (
+        ("CRASH", "crash", CRASH_RATE_FLOOR, CRASH_RATE_MULTIPLE),
+        ("APPLICATION_NOT_RESPONDING", "anr", ANR_RATE_FLOOR, ANR_RATE_MULTIPLE),
+    ):
+        listed = {i.issue_id: i.distinct_users for i in issues if i.issue_type == kind}
+        proven = max((getattr(w, f"{name}_phones") for w in windows), default=0)
+        known = sum(max(1, count) for count in listed.values())
         phones.update(listed)
-    phones.update({i.issue_id: i.distinct_users for i in issues if i.issue_type != "NON_FATAL" and i.issue_id not in phones})
+        if proven > known:
+            # Play can count a crash before it lists the issue. A higher count needs a new decision.
+            phones[f"play-unlisted-{name}-{proven - known}"] = 1
+        limit = max(((getattr(base, f"{name}_rate") or 0) if base else 0) * multiple, floor)
+        breaches += [
+            f"{name} {100 * getattr(w, f'{name}_rate'):.1f}% of {w.distinct_users} users ({w.granularity})" for w in windows
+            if max(proven, known) >= 2 and (getattr(w, f"{name}_rate") or 0) > limit
+            and (stage == "admit" or w.distinct_users >= VITALS_MIN_USERS)
+        ]
     verdict = judge_incidents("play_vitals", build, phones, env)
-    action, details = rates.action, {**rates.details, **verdict.details, "issues_checked": len(issues)}
-    if phones and one_phone and one_per_window and action == "halt":
-        action = "proceed"
-    # Firebase may stand in for a thin Play sample once every issue is decided.
-    details["quiet"] = dated and one_per_window and verdict.action == "proceed"
-    if phones and details["quiet"] and "thin_only" in details:
-        details["thin_only"] = True
-    if issue_error:
-        details["thin_only"] = False
-        action = max("hold", action, key=ACTION_ORDER.__getitem__)
-    worst = max(verdict.action, action, key=ACTION_ORDER.__getitem__)
-    return CheckResult("play_vitals", worst, ". ".join(filter(None, (issue_error, verdict.reason, rates.reason))), details)
+    details = {**verdict.details, "distinct_users": users, "issues_checked": len(issues)}
+    if verdict.action == "halt" or breaches:
+        breach = [f"Play Vitals BREACH: {', '.join(breaches)}"] if breaches else []
+        return CheckResult("play_vitals", "halt", ". ".join([verdict.reason, *breach, *problems]), details)
+    if problems:
+        return CheckResult("play_vitals", "hold", ". ".join([*problems, verdict.reason]), details)
+    if stage == "hop" and users < VITALS_MIN_USERS:
+        # Firebase can stand in for the missing users once every issue is decided.
+        return CheckResult(
+            "play_vitals", "hold", f"{verdict.reason}. Play Vitals thin sample ({users} users < {VITALS_MIN_USERS})",
+            {**details, "thin_only": True, "quiet": verdict.action == "proceed"},
+        )
+    return CheckResult("play_vitals", verdict.action, f"{verdict.reason} (Play Vitals: {users} users)", details)
 
 
 def check_play_vitals(
@@ -827,14 +863,14 @@ def check_play_vitals(
     except Exception as exc:
         return CheckResult("play_vitals", "hold", f"Play authentication failed ({type(exc).__name__})")
 
+    if int(build) > ONE_PHONE_HALT_LAST_BUILD:
+        return _check_play_phones(client, build, stage=stage, baseline_build=baseline_build, env=env)
+
     # Rate sets may lag a release. Query through today even if yesterday is
     # the latest DAILY bucket. A broken feed must not hide the other feed's halt.
     today = datetime.now(timezone.utc).date()
-    one_phone_rule = int(build) > ONE_PHONE_HALT_LAST_BUILD
-    history = ISSUE_HISTORY_DAYS if one_phone_rule else 6
-    daily_stats, hourly_stats, latest_day = {}, {}, None
     try:
-        issues = client.search_error_issues(build, today - timedelta(days=history), today + timedelta(days=1))
+        issues = client.search_error_issues(build, today - timedelta(days=6), today + timedelta(days=1))
         native = [i for i in issues if i.native_crash]
     except Exception as exc:
         issues = getattr(exc, "issues", [])
@@ -856,9 +892,6 @@ def check_play_vitals(
     except Exception as exc:
         quiet = False
         rates = CheckResult("play_vitals", "hold", f"Play Vitals read error ({exc})")
-    if one_phone_rule:
-        windows = [stats[build] for stats in (daily_stats, hourly_stats) if build in stats]
-        return _judge_play_phones(build, issues, windows, rates, issue_error, latest_day is not None, env)
     if native:
         hit = native[0]
         return CheckResult(
@@ -1584,7 +1617,9 @@ def evaluate_build(
     if undecided and worst == "hold":
         decided_build, _, ids = (env.get(HOLD_DECISION_ENV) or "").replace(" ", "").partition(":")
         decided = {i for i in ids.split(",") if i} if decided_build == build_str else set()
-        summary += f" | paused until a person sets {HOLD_DECISION_ENV}={build_str}:{','.join(sorted(decided | undecided))}"
+        summary += f" | paused until a person sets {HOLD_DECISION_ENV} to {build_str}:{','.join(sorted(decided | undecided))}"
+    # An error body can hold line breaks, and the rollout alarm reads one log line.
+    summary = " ".join(summary.split())
     unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
     android_block = platform_norm == "android" and any(
         c.name != "capture_health" and c.action != "proceed" for c in checks

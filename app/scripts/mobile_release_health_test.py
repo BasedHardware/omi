@@ -633,7 +633,7 @@ class AndroidOnePhoneTests(unittest.TestCase):
         self.assertEqual(verdict.action, "hold", verdict.summary)
         self.assertFalse(verdict.overridden)
         self.assertTrue(train.hop_held(verdict, 1000) if verdict.stage == "hop" else True)
-        self.assertTrue(verdict.summary.endswith(f"ANDROID_HOLD_DECISION=1950:{','.join(issues)}"), verdict.summary)
+        self.assertTrue(verdict.summary.endswith(f"ANDROID_HOLD_DECISION to 1950:{','.join(issues)}"), verdict.summary)
 
     def test_one_phone_pauses_at_any_size_and_age(self):
         for stage in ("admit", "hop"):
@@ -666,6 +666,12 @@ class AndroidOnePhoneTests(unittest.TestCase):
         life = [self.seen("aaa"), self.seen("bbb")]
         self.assert_paused(self.evaluate(life=life, installs=400), "aaa", "bbb")
         self.assertTrue(self.evaluate(life=life, installs=100, decision="1950:aaa,bbb").should_halt)
+        self.assertTrue(self.evaluate(life=life, installs=19, decision="1950:aaa,bbb").should_halt)
+        play = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1950", "userPerceivedCrashRate", .05, 100)],
+                                    issues=[self.play(str(n)) for n in range(5)])
+        self.assertTrue(self.evaluate(client=play).should_halt)
+        play.daily_crash_rows.append(_vitals_row("1877", "userPerceivedCrashRate", .03, 400))
+        self.assertEqual(self.evaluate(client=play).action, "hold")
         worse = [self.seen(str(n)) for n in range(5)]
         self.assertTrue(self.evaluate(life=worse, installs=300).should_halt)
         usual = [self.seen(str(n), build="1877") for n in range(90)]
@@ -756,12 +762,54 @@ class AndroidOnePhoneTests(unittest.TestCase):
         self.assert_paused(self.evaluate(client=repeats), "p1")
 
     def test_play_rate_without_a_listed_issue_pauses(self):
-        for metric, issue in (("Crash", "play-unlisted-crash"), ("Anr", "play-unlisted-application_not_responding")):
+        for metric, issue in (("Crash", "play-unlisted-crash-1"), ("Anr", "play-unlisted-anr-1")):
             for row in ((.05, 20), (.0025, 400)):
                 client = self.vitals(hourly=[row], metric=metric)
                 self.assert_paused(self.evaluate(client=client), issue)
                 self.assertEqual(self.evaluate(client=client, decision=f"1950:{issue}").action, "proceed")
         self.assertTrue(self.evaluate(client=self.vitals(hourly=[(.1, 40)])).should_halt)
+        # More phones than the list explains need their own decision, and a higher count needs a new one.
+        three = self.vitals([(.0075, 400)], issues=[self.play()])
+        self.assert_paused(self.evaluate(client=three, decision="1950:p1,play-unlisted-crash-1"),
+                           "p1", "play-unlisted-crash-1", "play-unlisted-crash-2")
+        past = self.vitals(hourly=[(.1, 40), (0, 400)], issues=[self.play()])
+        self.assert_paused(self.evaluate(client=past), "p1", "play-unlisted-crash-3")
+        with patch.object(three, "search_error_issues", side_effect=RuntimeError("503")):
+            self.assertEqual(self.evaluate(client=three, decision="1950:play-unlisted-crash-3").action, "hold")
+
+    def test_play_rounding_never_turns_one_phone_into_two(self):
+        # Play rounds users to tens below 100 and to hundreds above, and rates to four decimals.
+        shown = lambda real: int(real / 10 + .5) * 10 if real < 100 else int(real / 100 + .5) * 100
+        for real in range(5, 1000):
+            self.assertEqual(health._fewest_phones(round(1 / real, 4), shown(real)), 1, real)
+            if real >= 15:
+                self.assertGreaterEqual(health._fewest_phones(round(2 / real, 4), shown(real)), 1 + (real % 100 < 50 or real < 100))
+        self.assertEqual(health._fewest_phones(0, 400), 0)
+        for stage in ("admit", "hop"):
+            client = self.vitals([(.0455, 20)], [(.2, 10)], issues=[self.play()])
+            self.assert_paused(self.evaluate(client=client, stage=stage), "p1")
+            self.assertEqual(self.evaluate(client=client, stage=stage, decision="1950:p1").action, "proceed")
+
+    def test_decision_ends_a_pause_on_a_small_bad_hour(self):
+        client = self.vitals([(.0025, 400)], [(.1, 10)], issues=[self.play()])
+        self.assert_paused(self.evaluate(client=client), "p1")
+        self.assertEqual(self.evaluate(client=client, decision="1950:p1").action, "proceed")
+
+    def test_pause_marker_stays_on_the_health_line(self):
+        error = health.ReleaseHealthError('Play Vitals HTTP 400 on /anrRateMetricSet:query: {\n  "error": {\n')
+        verdict = self.evaluate(client=FakePlayVitalsClient(error=error), life=[self.seen()])
+        self.assert_paused(verdict, "aaa")
+        self.assertNotIn("\n", verdict.summary)
+
+    def test_play_issue_without_a_cause_can_be_decided(self):
+        client = health.PlayVitalsClient("unused")
+        rows = [dict(name="apps/x/p1", type="CRASH", errorReportCount="1", distinctUsers="1"),
+                dict(name="apps/x/p2", type="NON_FATAL", errorReportCount="1", distinctUsers="9")]
+        with patch.object(client, "_request", return_value={"errorIssues": rows}), patch.object(
+            health, "fetch_play_vitals_stats", return_value=({}, {"1950": health.VitalsMetrics(0, 0, 400, "HOURLY")}, date.today())
+        ):
+            self.assert_paused(self.evaluate(client=client), "p1")
+            self.assertEqual(self.evaluate(client=client, decision="1950:p1").action, "proceed")
 
     def test_failed_issue_search_keeps_what_it_read(self):
         def row(issue, users, cause="Java", kind="APPLICATION_NOT_RESPONDING"):
@@ -799,6 +847,10 @@ class AndroidOnePhoneTests(unittest.TestCase):
         for text in ("firebase_sessions.com_friend_ios_ANDROID_REALTIME`", "firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`",
                      "INTERVAL 28 DAY) AND application.build_version IN ('1950', '1877')", "COUNT(DISTINCT install) AS phones",
                      "LEAST(MIN(seen), TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR))",
+                     "IF(error_type='ANR', 'anr', 'fatal'), IFNULL(NULLIF(issue_id, ''), 'unknown'), installation_uuid,",
+                     "STARTS_WITH(t.signal_name, 'SIG')) ) OR (NOT IFNULL((device.model",
+                     "AND (is_fatal OR error_type IN ('FATAL', 'ANR'))))",
+                     "AND application.build_version IN ('1950', '1877') AND NOT IFNULL((device.model",
                      # BigQuery groups by an output name before a column, so the output must not be called `issue`.
                      "SELECT build, kind, issue AS one_issue,"):
             self.assertIn(text, queries[1])
