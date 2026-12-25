@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "இந்த மொழிபெயர்ப்பு அதன் திருத்த வரம்பை எட்டியுள்ளது. உங்கள் மாற்றம் சேமிக்கப்படவில்லை.",
     "failedToSaveCheckConnection": "சேமிக்க முடியவில்லை. உங்கள் இணைப்பை சரிபார்க்கவும்.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
