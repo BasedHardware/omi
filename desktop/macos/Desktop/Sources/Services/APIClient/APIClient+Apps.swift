@@ -452,6 +452,9 @@ extension APIClient {
 
   // MARK: - Conversation Reprocessing
 
+  /// Reprocessing may take minutes; match the phone's bounded restore timeout.
+  private static let reprocessTimeout: TimeInterval = 180
+
   /// Reprocess a conversation with a specific app.
   ///
   /// The route returns the updated conversation (backend
@@ -466,7 +469,7 @@ extension APIClient {
       appId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? appId
     return try await post(
       "v1/conversations/\(conversationId)/reprocess?app_id=\(encoded)",
-      body: EmptyBody())
+      body: EmptyBody(), requestTimeout: Self.reprocessTimeout)
   }
 
   /// Reprocess a conversation through the default pipeline (no specific app).
@@ -474,16 +477,15 @@ extension APIClient {
   /// and structured payload.
   func reprocessConversation(conversationId: String) async throws -> ServerConversation {
     return try await post(
-      "v1/conversations/\(conversationId)/reprocess", body: EmptyBody())
+      "v1/conversations/\(conversationId)/reprocess", body: EmptyBody(), requestTimeout: Self.reprocessTimeout)
   }
 
   /// Same explicit restore intent as mobile. The server carries `user_kept`
   /// from the stored discarded state through reprocessing and persists it;
   /// this endpoint does not accept a client `user_kept` body/query field.
   func restoreConversation(conversationId: String) async throws -> ServerConversation {
-    // Reprocessing may take minutes; match the phone's bounded restore timeout.
     let restored: ServerConversation = try await post(
-      "v1/conversations/\(conversationId)/reprocess", body: EmptyBody(), requestTimeout: 180)
+      "v1/conversations/\(conversationId)/reprocess", body: EmptyBody(), requestTimeout: Self.reprocessTimeout)
     invalidateConversationsCountCache()
     return restored
   }

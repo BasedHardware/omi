@@ -1396,6 +1396,9 @@ struct ConversationDetailView: View {
       AppState.current?.replaceConversation(updated)
     } catch {
       logError("Failed to reprocess conversation", error: error)
+      guard isCurrentDetailRequest(requestGeneration) else { return }
+      OmiToastCenter.shared.notice(
+        "Couldn't redo the summary. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 
