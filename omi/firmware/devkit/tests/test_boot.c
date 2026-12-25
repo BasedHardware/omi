@@ -157,6 +157,17 @@ int main(void)
     /* No card: everything else starts, and nothing serves storage. */
     assert(boot(CARD) && advertising && mic_running && chimed && !storage_running);
 
+    /* Any other part that fails before Bluetooth: a phone still finds the device,
+     * and the watchdog, already running, restarts it. */
+    const enum step before_bluetooth[] = {LED, BATTERY, CHARGE, BUTTON, SPEAKER, HAPTIC, USB};
+    for (size_t i = 0; i < ARRAY_SIZE(before_bluetooth); i++) {
+        assert(!boot(before_bluetooth[i]) && advertising && wdt_running && !mic_running);
+    }
+
+    /* A part that fails after Bluetooth started leaves it running until the restart. */
+    assert(!boot(CODEC) && advertising && wdt_running);
+    assert(!boot(MIC) && advertising && wdt_running);
+
     puts("devkit boot tests passed");
     return 0;
 }

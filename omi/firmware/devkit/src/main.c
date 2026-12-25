@@ -130,6 +130,18 @@ void set_led_state()
     }
 }
 
+/*
+ * A required part failed before Bluetooth. Start Bluetooth anyway, so a phone can
+ * find the device and update it, then let main() return. The watchdog stays unfed
+ * and restarts the board: the repeating boot lights still say that something is
+ * wrong, and a part that failed only once gets another try.
+ */
+static int start_bluetooth_for_update(int err)
+{
+    (void) transport_start();
+    return err;
+}
+
 int main(void)
 {
     int err;
@@ -155,36 +167,36 @@ int main(void)
     } else {
         LOG_ERR("QSPI flash device not ready");
     }
-    LOG_PRINTK("\n");
-    LOG_INF("Initializing LEDs...\n");
-
-    err = led_start();
-    if (err) {
-        LOG_ERR("Failed to initialize LEDs (err %d)", err);
-        return err;
-    }
-
-    // Run the boot LED sequence
-    boot_led_sequence();
-
     // Initialize watchdog early to catch any freezes during boot
     err = watchdog_init();
     if (err) {
         LOG_WRN("Watchdog init failed (err %d), continuing without watchdog", err);
     }
 
+    LOG_PRINTK("\n");
+    LOG_INF("Initializing LEDs...\n");
+
+    err = led_start();
+    if (err) {
+        LOG_ERR("Failed to initialize LEDs (err %d)", err);
+        return start_bluetooth_for_update(err);
+    }
+
+    // Run the boot LED sequence
+    boot_led_sequence();
+
     // Enable battery
 #ifdef CONFIG_OMI_ENABLE_BATTERY
     err = battery_init();
     if (err) {
         LOG_ERR("Battery init failed (err %d)", err);
-        return err;
+        return start_bluetooth_for_update(err);
     }
 
     err = battery_charge_start();
     if (err) {
         LOG_ERR("Battery failed to start (err %d)", err);
-        return err;
+        return start_bluetooth_for_update(err);
     }
     LOG_INF("Battery initialized");
 #endif
@@ -194,7 +206,7 @@ int main(void)
     err = button_init();
     if (err) {
         LOG_ERR("Failed to initialize Button (err %d)", err);
-        return err;
+        return start_bluetooth_for_update(err);
     }
     LOG_INF("Button initialized");
     activate_button_work();
@@ -205,7 +217,7 @@ int main(void)
     err = accel_start();
     if (err) {
         LOG_ERR("Accelerometer failed to activated (err %d)", err);
-        return err;
+        return start_bluetooth_for_update(err);
     }
     LOG_INF("Accelerometer initialized");
 #endif
@@ -215,7 +227,7 @@ int main(void)
     err = speaker_init();
     if (err) {
         LOG_ERR("Speaker failed to start");
-        return err;
+        return start_bluetooth_for_update(err);
     }
     LOG_INF("Speaker initialized");
 #endif
@@ -251,7 +263,7 @@ int main(void)
     err = init_haptic_pin();
     if (err) {
         LOG_ERR("Failed to initialize haptic pin (err %d)", err);
-        return err;
+        return start_bluetooth_for_update(err);
     }
     LOG_INF("Haptic pin initialized");
 #endif
@@ -264,7 +276,7 @@ int main(void)
     err = init_usb();
     if (err) {
         LOG_ERR("Failed to initialize power supply (err %d)", err);
-        return err;
+        return start_bluetooth_for_update(err);
     }
 #endif
 
