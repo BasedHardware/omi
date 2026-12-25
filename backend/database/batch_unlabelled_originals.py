@@ -17,6 +17,7 @@ from prometheus_client import Counter
 
 from config.refactor_modes import default_on
 from database import batch_pipeline_privacy_queries as queries, legal_holds
+from database._client import get_data_plane_firestore_client
 from database.batch_kept_files import KEPT_FIELD, change_links, file_of, link
 from database.batch_shared_units import SharedUnits
 from database.sync_content_documents import sync_content_document
@@ -60,7 +61,7 @@ class UnlabelledOriginals:
         if not isinstance(content_id, str) or not content_id:
             return None
         ledger = sync_content_document(self._client, self._uid, content_id).get().to_dict() or {}
-        result = ledger.get('result')
+        result = ledger.get('result') or {}
         if ledger.get('status') != 'completed' or not is_valid_completed_sync_content_result(result):
             return None
         named = {*(result.get('new_memories') or ()), *(result.get('updated_memories') or ())}
@@ -149,7 +150,6 @@ class UnlabelledOriginals:
 
 def retry_kept(uid: str, *, firestore_client: Any = None) -> None:
     """Look again at every file this person's deleted recordings still link to, and erase what is proven now."""
-    from database.batch_pipeline_privacy import get_data_plane_firestore_client
     from database.batch_pipeline_purge import NAMESPACES
     from database.conversation_batch_purge_jobs import GATE_KIND
     from utils.batch_pipeline.retention import delete_batch_object

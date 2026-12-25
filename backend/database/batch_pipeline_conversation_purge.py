@@ -435,14 +435,14 @@ def purge_conversations(
                                 or (table == 'intakes' and segments.intersection(data.get('segment_ids') or []))
                             ):
                                 matches.append((snapshot, data))
-                        originals: dict[str, list[str]] = {}
+                        unlabelled_originals: dict[str, list[str]] = {}
                         for snapshot, data in matches if table == 'intakes' else ():
                             _ensure_budget(progress)
                             if outlives(shared, data, segments):
                                 unlabelled.staying_with(data)
                             else:
-                                originals[snapshot.id] = unlabelled.going_with(data)
-                        erase = erase_dependent(namespace, table, shared, segments, originals)
+                                unlabelled_originals[snapshot.id] = unlabelled.going_with(data)
+                        erase = erase_dependent(namespace, table, shared, segments, unlabelled_originals)
                         erased += count_firestore(_in_units(progress, matches, erase, clock, settle))
                         mark(position)
                     mark(at({'ns': ns_index, 'phase': phase, 'table': table_index + 1, 'after': None}))

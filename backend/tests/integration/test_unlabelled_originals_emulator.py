@@ -12,6 +12,7 @@ import pytest
 
 from database import batch_unlabelled_originals as originals, conversations
 from database.batch_kept_files import KEPT_FIELD, STATE_FIELD
+from database.sync_content_documents import sync_content_document
 from tests.integration.test_conversation_batch_purge_emulator import plane, route  # noqa: F401
 from tests.integration.test_deleted_recording_text_emulator import (  # noqa: F401
     AT,
@@ -42,6 +43,8 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def archive(world, monkeypatch):  # noqa: F811
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'private')
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     client = local_storage.create_storage_client()
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     return client.bucket('private')
@@ -65,7 +68,7 @@ def _upload(plane, blob, fed, segment='unit', arrived=None, **result):
         }
     )
     done = {'failed_segments': 0, 'total_segments': 1, 'errors': [], 'new_memories': fed, 'updated_memories': []}
-    plane.client.document(f'users/{plane.uid}/sync_content_ledger/{content_id}').set(
+    sync_content_document(plane.client, plane.uid, content_id).set(
         {'status': 'completed', 'result': {**done, **result}}
     )
 
@@ -186,8 +189,7 @@ def test_a_kept_original_goes_with_a_later_deletion_once_it_is_proven(
     delete('card')
     _finish(world, monkeypatch)
     assert blob.exists() and _settled(world) == 'files_kept'
-    ledger = world.client.document(f'users/{world.uid}/sync_content_ledger/content-unit')
-    ledger.update({'result.failed_segments': 0})
+    sync_content_document(world.client, world.uid, 'content-unit').update({'result.failed_segments': 0})
     delete('unrelated')
     _finish(world, monkeypatch, OTHER)
     assert not blob.exists() and _noted(world) == []
