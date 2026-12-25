@@ -1,0 +1,3 @@
+{
+  "change": "Fixed parts of a recording going missing after a long connection drop; Omi now keeps up to six minutes and tells you if any audio could not be saved"
+}

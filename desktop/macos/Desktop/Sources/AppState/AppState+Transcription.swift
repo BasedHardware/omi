@@ -878,12 +878,12 @@ extension AppState {
     finalizationReason: TranscriptionFinalizationReason = .userStop,
     handoffUnsentPCM: ((Data) -> Void)? = nil
   ) -> Task<Void, Never>? {
-    // WS-1: PCM the cloud socket never sent goes to a restarting caller, or is logged.
+    // WS-1: PCM the cloud socket never sent goes to a restarting caller, or the person is told.
     let settleUnsent: (Data) -> Void = { unsent in
       if let handoffUnsentPCM {
         handoffUnsentPCM(unsent)
       } else if !unsent.isEmpty {
-        log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
+        TranscriptionService.reportLostAudio(bytes: unsent.count)
       }
     }
     if finalizationReason == .userStop || finalizationReason == .recordingDisabled

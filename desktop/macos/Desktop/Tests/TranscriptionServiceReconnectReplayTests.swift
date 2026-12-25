@@ -95,13 +95,13 @@ import XCTest
       let service = try makeService(log)
       service.shouldReconnect = true
       service.isConnected = false
-      let chunkCount = 1300  // 130 s > 120 s cap
+      let chunkCount = 3700  // 370 s > 360 s cap
       for i in 0..<chunkCount { service.sendAudio(chunk(i)) }
 
       service.handleWebSocketOpen()
 
       let keptChunks = TranscriptionService.maxPendingAudioBytes / 3200
-      XCTAssertEqual(keptChunks, 1200)
+      XCTAssertEqual(keptChunks, 3600)
       XCTAssertEqual(log.bytes.count, TranscriptionService.maxPendingAudioBytes)
       XCTAssertEqual(
         log.bytes, chunks((chunkCount - keptChunks)..<chunkCount),
@@ -296,6 +296,102 @@ import XCTest
       XCTAssertEqual(
         log.bytes, chunks(0..<4),
         "late-failed live frame is sent first on the new socket, ahead of deferred and new live audio")
+    }
+
+    // MARK: - Paced conversation replay
+
+    private func makeConversationService(_ log: FrameLog) throws -> TranscriptionService {
+      let service = try TranscriptionService(language: "en", mode: .conversation)
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.shouldReconnect = true
+      services.append(service)
+      return service
+    }
+
+    /// Opens the socket and settles the sends made so far.
+    @MainActor private func open(_ service: TranscriptionService) {
+      service.handleWebSocketOpen()
+      service.sendCompletionQueueForTesting.sync {}
+    }
+
+    @MainActor
+    func testConversationReplayIsPacedAndLiveAudioQueuesBehindIt() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      for i in 0..<600 { service.sendAudio(chunk(i)) }  // 60 s offline
+
+      open(service)
+      XCTAssertEqual(log.bytes, chunks(0..<50), "5 s go at once")
+
+      var next = 600
+      var ticks = 0
+      repeat {
+        for _ in 0..<7 {  // 0.7 s of live audio for each tick
+          service.sendAudio(chunk(next))
+          next += 1
+        }
+        service.sendCompletionQueueForTesting.sync {}
+        ticks += 1
+      } while service.replayNextFrame(generation: 1) && ticks < 1000
+
+      XCTAssertEqual(log.bytes, chunks(0..<next), "held and live audio leave in one ordered line")
+      XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
+      service.sendAudio(chunk(next))
+      XCTAssertEqual(log.bytes, chunks(0..<(next + 1)), "caught up: live audio goes straight out")
+    }
+
+    @MainActor
+    func testReplayPrefixIsSplitAndLosesOnlyItsOldestSecondsAtTheCap() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      service.enqueueReplayPrefix(chunks(0..<3600))  // exactly the cap
+      for i in 3600..<3620 { service.sendAudio(chunk(i)) }
+
+      open(service)
+      service.stop()
+      service.sendCompletionQueueForTesting.sync {}
+
+      XCTAssertEqual(log.bytes, chunks(20..<3620), "only the oldest seconds fall out, never the whole prefix")
+      XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
+    }
+
+    @MainActor
+    func testDropMidReplayKeepsTheRestInOrderForTheNextSocket() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      for i in 0..<200 { service.sendAudio(chunk(i)) }
+
+      service.audioFrameSinkForTesting = acceptFirst(3, log)
+      open(service)
+      XCTAssertFalse(service.isConnected)
+      XCTAssertFalse(service.replayNextFrame(generation: 1), "a replay ends with its socket")
+      service.sendAudio(chunk(200))
+      service.audioFrameSinkForTesting = acceptAll(log)
+      open(service)
+      service.stop()
+
+      XCTAssertEqual(log.bytes, chunks(0..<201))
+    }
+
+    @MainActor
+    func testStopMidReplaySendsTheRest() throws {
+      let log = FrameLog()
+      let service = try makeConversationService(log)
+      for i in 0..<200 { service.sendAudio(chunk(i)) }
+      open(service)
+
+      XCTAssertEqual(service.stop(), Data())
+      XCTAssertEqual(log.bytes, chunks(0..<200))
+    }
+
+    func testLostAudioIsDescribedInPlainWords() {
+      XCTAssertNil(TranscriptionService.lostAudioNotice(bytes: 31_999))
+      XCTAssertEqual(
+        TranscriptionService.lostAudioNotice(bytes: 42 * 32_000),
+        "About 42 sec of audio was not saved while Omi was offline.")
+      XCTAssertEqual(
+        TranscriptionService.lostAudioNotice(bytes: 125 * 32_000),
+        "About 2 min 5 sec of audio was not saved while Omi was offline.")
     }
 
     func testAudioIsNotHeldWhenServiceWillNotReconnect() throws {
