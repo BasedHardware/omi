@@ -155,40 +155,6 @@ export function TaskHub() {
     setIsSelectMode(!isSelectMode);
   }, [isSelectMode]);
 
-  // Bulk actions
-  const handleBulkComplete = useCallback(async () => {
-    await bulkComplete(Array.from(selectedIds));
-    clearSelection();
-  }, [selectedIds, bulkComplete, clearSelection]);
-
-  const handleBulkDelete = useCallback(async () => {
-    await bulkDelete(Array.from(selectedIds));
-    clearSelection();
-  }, [selectedIds, bulkDelete, clearSelection]);
-
-  const handleBulkSnooze = useCallback(
-    async (days: number) => {
-      await bulkSnooze(Array.from(selectedIds), days);
-      clearSelection();
-    },
-    [selectedIds, bulkSnooze, clearSelection],
-  );
-
-  // Handle copy to clipboard
-  const handleCopy = useCallback(async () => {
-    const selectedItems = items.filter((i) => selectedIds.has(i.id));
-    await copyTasksToClipboard(selectedItems);
-  }, [items, selectedIds]);
-
-  // Handle export
-  const handleExport = useCallback(
-    (format: 'csv' | 'json' | 'markdown') => {
-      const selectedItems = items.filter((i) => selectedIds.has(i.id));
-      downloadTasks(selectedItems, format);
-    },
-    [items, selectedIds],
-  );
-
   // Handle show no due date items
   const handleShowNoDueDateItems = useCallback(() => {
     setSearchQuery('');
@@ -306,14 +272,6 @@ export function TaskHub() {
     };
   }, [sortedFlatList, searchQuery]);
 
-  // Shortcuts act only on selected tasks the search still shows. A task selected before
-  // the search hid it stays selected, but d, Enter, t and n cannot reach it unseen.
-  const visibleSelectedIds = useMemo(() => {
-    if (!searchQuery) return selectedIds;
-    const visibleIds = new Set(filteredItems.map((item) => item.id));
-    return new Set(Array.from(selectedIds).filter((id) => visibleIds.has(id)));
-  }, [selectedIds, filteredItems, searchQuery]);
-
   // Filter tasks based on view mode and selected date
   const filteredView = useMemo(() => {
     if (!selectedDate) return null;
@@ -334,6 +292,53 @@ export function TaskHub() {
       }),
     };
   }, [filteredItems, selectedDate]);
+
+  // Shortcuts and the toolbar act only on selected tasks the search and the picked day
+  // still show. A task selected before it was hidden stays selected, but no bulk action
+  // can reach it unseen.
+  const visibleSelectedIds = useMemo(() => {
+    const visibleItems =
+      viewMode === 'hub' && filteredView
+        ? [...filteredView.pending, ...filteredView.completed]
+        : filteredItems;
+    return new Set(
+      visibleItems.filter((item) => selectedIds.has(item.id)).map((item) => item.id),
+    );
+  }, [selectedIds, filteredItems, filteredView, viewMode]);
+
+  // Bulk actions
+  const handleBulkComplete = useCallback(async () => {
+    await bulkComplete(Array.from(visibleSelectedIds));
+    clearSelection();
+  }, [visibleSelectedIds, bulkComplete, clearSelection]);
+
+  const handleBulkDelete = useCallback(async () => {
+    await bulkDelete(Array.from(visibleSelectedIds));
+    clearSelection();
+  }, [visibleSelectedIds, bulkDelete, clearSelection]);
+
+  const handleBulkSnooze = useCallback(
+    async (days: number) => {
+      await bulkSnooze(Array.from(visibleSelectedIds), days);
+      clearSelection();
+    },
+    [visibleSelectedIds, bulkSnooze, clearSelection],
+  );
+
+  // Handle copy to clipboard
+  const handleCopy = useCallback(async () => {
+    const selectedItems = items.filter((i) => visibleSelectedIds.has(i.id));
+    await copyTasksToClipboard(selectedItems);
+  }, [items, visibleSelectedIds]);
+
+  // Handle export
+  const handleExport = useCallback(
+    (format: 'csv' | 'json' | 'markdown') => {
+      const selectedItems = items.filter((i) => visibleSelectedIds.has(i.id));
+      downloadTasks(selectedItems, format);
+    },
+    [items, visibleSelectedIds],
+  );
 
   // The pending rows the view actually shows: the search narrows them, and in the hub
   // a picked day narrows them further. Select All and its toggle state both use this
@@ -513,8 +518,8 @@ export function TaskHub() {
             {isSelectMode && (
               <BulkActionBar
                 inline
-                selectedCount={selectedIds.size}
-                selectedItems={items.filter((i) => selectedIds.has(i.id))}
+                selectedCount={visibleSelectedIds.size}
+                selectedItems={items.filter((i) => visibleSelectedIds.has(i.id))}
                 onComplete={handleBulkComplete}
                 onDelete={handleBulkDelete}
                 onSnooze={handleBulkSnooze}
