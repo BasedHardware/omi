@@ -13,14 +13,6 @@ cannot supply an estimate. Positive device stamps retain previous behavior
 when that reference is unavailable. This cannot detect a phone that is wrong
 but still inside the clock domain; it is not a trusted network-time check.
 
-Firmware up to 3.0.26 dates audio when it records it, so it gets the phone's time
-on every link. Newer firmware dates audio recorded before the first write of a
-boot only when it is read, from the latest write, so a second write would move it. While such a pendant holds
-unread audio, the app leaves its clock alone if that clock is ahead of the phone,
-cannot be read, or was set by this phone since the pendant started. The clock is
-set again on the first link after the audio is on a phone. Until then new audio
-keeps the pendant's clock, right or wrong.
-
 LittleFS uses the fully decoded file's frame duration and one clock-run token
 per file. Ring keeps the existing unread-duration estimate and advances it by
 decoded frames in ring order. Invalid values never become calendar anchors;

@@ -708,7 +708,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             connectedDevice: connected,
             listening: connected != null && deviceStreaming && !devicePaused,
             paused: connected != null && deviceStreaming && devicePaused,
-            pausePending: devicePaused && context.select<CaptureProvider?, bool>((c) => c?.pausePending ?? false),
           ),
           const SizedBox(height: OmiSpacing.xl),
           _liveSections(

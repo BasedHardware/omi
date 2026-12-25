@@ -1712,16 +1712,9 @@ void main() {
         isA<PersistDeviceMuteStage>().having((s) => s.muted, 'muted', isFalse));
   });
 
-  test('device resume from muted idle opens no capture without a device and is inert while a call holds', () {
+  test('device resume from muted idle is inert without a device or while a call holds', () {
     final idle = CaptureCoordinatorState.idle();
-    final away = transitionCapture(idle, const DeviceResumeRequested(), environment(idle, muted: true));
-    expect(away.state.phase, CapturePhase.idle);
-    expect(away.effects, [
-      isA<RunStage>().having(
-          (e) => e.stage, 'stage', isA<UndeliveredPauseStage>().having((stage) => stage.paused, 'paused', isFalse)),
-      isA<PolicyWrite>().having((e) => e.muted, 'muted', isFalse),
-    ]);
-    expect(transitionCapture(idle, const DeviceResumeRequested(), environment(idle)).effects, isEmpty);
+    expect(transitionCapture(idle, const DeviceResumeRequested(), environment(idle, muted: true)).effects, isEmpty);
 
     final duringCall = idle.copyWith(
       callActive: true,

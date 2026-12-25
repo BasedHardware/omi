@@ -11,7 +11,6 @@ import 'package:omi/utils/wal_file_manager.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
-import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
@@ -69,7 +68,6 @@ class _ScriptedTransport extends DeviceTransport {
 
   @override
   Future<void> writeCharacteristic(String serviceUuid, String characteristicUuid, List<int> data) async {
-    if (characteristicUuid == timeSyncWriteCharacteristicUuid) return;
     writes.add(List<int>.from(data));
     onWrite?.call(data);
     switch (data[0]) {

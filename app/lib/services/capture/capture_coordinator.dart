@@ -1009,12 +1009,6 @@ class PersistDeviceMuteStage extends CaptureStage {
   final bool muted;
 }
 
-/// Remember a pause the pendant cannot hear now, or drop it for a Resume.
-class UndeliveredPauseStage extends CaptureStage {
-  const UndeliveredPauseStage(this.paused);
-  final bool paused;
-}
-
 /// Post-mute tail of `pauseDeviceRecording`.
 class PauseDeviceTailStage extends CaptureStage {
   const PauseDeviceTailStage();
@@ -2527,7 +2521,6 @@ CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment
   if (state.pendantSuspension?.reason == SuspendReason.reconnect) {
     return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, true)), [
       if (env.silencePaused) const RunStage(SilencePauseMarkerStage(false)),
-      if (!state.pendantSuspension!.wasPaused) const RunStage(UndeliveredPauseStage(true)),
       if (!state.callActive) const PolicyWrite(true, unlessCallActive: true),
     ]);
   }
@@ -2584,10 +2577,8 @@ CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment
 
 CaptureTransition _reduceResume(CaptureCoordinatorState state, CaptureEnvironment env) {
   if (state.pendantSuspension?.reason == SuspendReason.reconnect) {
-    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)), [
-      const RunStage(UndeliveredPauseStage(false)),
-      if (!state.callActive) const PolicyWrite(false, unlessCallActive: true),
-    ]);
+    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)),
+        [if (!state.callActive) const PolicyWrite(false, unlessCallActive: true)]);
   }
   if (env.silencePaused) return _reduceSilenceResume(state, env);
   return switch (state.phase) {
@@ -2620,9 +2611,6 @@ CaptureTransition _reduceResume(CaptureCoordinatorState state, CaptureEnvironmen
       ),
     _ when env.policyMuted && state.connectedDevice != null && !state.phoneOwns && !state.callActive =>
       CaptureTransition(state, const [RunStage(PersistDeviceMuteStage(false)), PolicyWrite(false)]),
-    // The pendant is away: it hears nothing now, and must not hear the pause later.
-    _ when env.policyMuted && state.connectedDevice == null && !state.phoneOwns && !state.callActive =>
-      CaptureTransition(state, const [RunStage(UndeliveredPauseStage(false)), PolicyWrite(false)]),
     _ => CaptureTransition(state, const []),
   };
 }
@@ -2679,7 +2667,7 @@ CaptureTransition _reduceOfflineMuteToggle(CaptureCoordinatorState state, Captur
       return _reduceResume(state, env);
     }
     if (state.callActive) return CaptureTransition(state, const []);
-    return CaptureTransition(state, const [RunStage(UndeliveredPauseStage(false)), PolicyWrite(false)]);
+    return CaptureTransition(state, const [PolicyWrite(false)]);
   }
   return _reduceDevicePause(state, env);
 }
@@ -2763,11 +2751,8 @@ CaptureTransition _reduceDeviceStart(
       // Physical start still flushes/rebinds the WAL and reinstalls ingress.
       // Only the logical recording identity survives; no gap recovery is claimed.
       effects
-        // A pause is settled with the pendant: it may be waiting for it still, or
-        // hold a newer Resume from another phone.
-        ..addAll(entry.wasPaused
-            ? const [PolicyWrite(true, unlessCallActive: true), RunStage(ResolveDeviceMuteStage())]
-            : const [RunStage(PersistDeviceMuteStage(false)), PolicyWrite(false, unlessCallActive: true)])
+        ..add(RunStage(PersistDeviceMuteStage(entry.wasPaused)))
+        ..add(PolicyWrite(entry.wasPaused, unlessCallActive: true))
         ..add(const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false, deferForCall: true)))
         ..add(const RunStage(ReconnectObservationStage('reconnect_resumed')));
       return CaptureTransition(

@@ -58,13 +58,6 @@ sources into one transcription socket.
 - An Omi call (connecting, ringing, active) pauses a streaming pendant without
   touching the policy or its conversation; the pendant resumes when the call
   ends. A pendant the user paused stays paused.
-- A pause made while the pendant is away blocks capture on the phone at once, but
-  the pendant may still record: the app says it is waiting for the device, not
-  Paused, until the pendant confirms. A refusal is retried on the same link and
-  on the next. Resume drops it. So does another phone: a pendant whose stored
-  audio was released past what this phone ever held was used by somebody else
-  since, and its own state is followed. The waiting pause names its owner by a
-  digest, stays through sign-out and is never sent for another account.
 - A phone pause mutes, releases the microphone and keeps the socket and the
   recording id; resume unmutes and restarts only the microphone, so the
   conversation continues.

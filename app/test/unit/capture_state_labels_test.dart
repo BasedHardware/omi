@@ -20,12 +20,6 @@ void main() {
       expect(liveCaptureDisplayState(paused: true), CaptureDisplayState.paused);
     });
 
-    test('a pause the pendant has not confirmed never reads Paused', () {
-      final state = liveCaptureDisplayState(paused: true, pausePending: true);
-      expect(captureStateLabel(l10n, state), 'Waiting for device…');
-      expect(captureCardCopy(l10n, state).detail, 'Still recording');
-    });
-
     test('a server-side failure outranks buffering and reconnecting', () {
       expect(
         liveCaptureDisplayState(

@@ -97,9 +97,7 @@ CaptureTransition _reduceDevicePause(CaptureCoordinatorState state, CaptureEnvir
   }
   if (state.phase == CapturePhase.idle && !state.callActive) {
     return CaptureTransition(state, [
-      state.connectedDevice != null
-          ? const RunStage(PersistDeviceMuteStage(true))
-          : const RunStage(UndeliveredPauseStage(true)),
+      if (state.connectedDevice != null) const RunStage(PersistDeviceMuteStage(true)),
       const PolicyWrite(true),
       const RunStage(PauseDeviceTailStage()),
     ]);

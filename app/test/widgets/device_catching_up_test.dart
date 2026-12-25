@@ -69,8 +69,6 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get isPaused => false;
   @override
-  bool get pausePending => false;
-  @override
   bool get havingRecordingDevice => false;
   @override
   BtDevice? get recordingDevice => null;

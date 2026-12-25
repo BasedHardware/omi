@@ -61,14 +61,6 @@ class _LocalCapture extends CaptureProvider {
     notifyListeners();
   }
 
-  bool _pending = false;
-  @override
-  bool get pausePending => _pending;
-  set pausePending(bool value) {
-    _pending = value;
-    notifyListeners();
-  }
-
   final DateTime start;
   final DateTime? windowStart;
   final String recordingId;
@@ -248,19 +240,6 @@ void main() {
 
         if (canPause) {
           if (local) await writeSurfaceRender(tester, '005-mobile-ios-paused');
-          expectPaused();
-
-          // The pendant has not confirmed it, so it may still record.
-          capture.pausePending = true;
-          await tester.pump();
-          expect(tester.widget<Text>(find.byKey(_row)).data, 'Waiting for device…');
-          expect(tester.widget<ConversationDetailChip>(find.byKey(_liveChip)).label, 'Waiting for device…');
-          expect(find.text('Paused'), findsNothing);
-          expect(find.byIcon(Icons.pause_rounded), findsNothing);
-          expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget, reason: 'Resume stays in reach');
-          if (local) await writeSurfaceRender(tester, '006-mobile-ios-pause-pending');
-          capture.pausePending = false;
-          await tester.pump();
           expectPaused();
           await tester.pump(const Duration(seconds: 9));
           expectPaused();

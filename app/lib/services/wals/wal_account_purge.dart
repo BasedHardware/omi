@@ -66,7 +66,6 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         await HeldReplayQueue.purge(uid);
         await _purgeCoverageWaits(uid);
       }
-      await StorageSpoolFile.purge(deleted);
       if (!_isCurrent(generation)) {
         if (!_walReady.isCompleted) _walReady.complete();
         return false;
@@ -153,7 +152,6 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     }
     await HeldReplayQueue.purge(uid);
     await _purgeCoverageWaits(uid);
-    await StorageSpoolFile.purge({uid});
     if (_isCurrent(generation)) _evictCold();
     DebugLogManager.logEvent('wal_orphan_purge', {
       'phase': 'account_deleted',

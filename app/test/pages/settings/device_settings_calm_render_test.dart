@@ -122,19 +122,12 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   double get bleReceiveRateKbps => 0;
   @override
   double get wsSendRateKbps => 0;
-  _Capture({this.pausePending = false});
-
-  /// The reader paused the pendant, which has not confirmed it.
   @override
-  final bool pausePending;
+  String? get liveCaptureSource => null;
   @override
-  String? get liveCaptureSource => pausePending ? 'omi' : null;
+  bool get isPaused => false;
   @override
-  bool get isPaused => pausePending;
-  @override
-  bool get isCallActive => false;
-  @override
-  bool get havingRecordingDevice => pausePending;
+  bool get havingRecordingDevice => false;
   @override
   List<TranscriptSegment> get segments => const [];
   @override
@@ -235,8 +228,7 @@ void main() {
     });
   }
 
-  Future<_Device> pumpDevice(WidgetTester tester,
-      {int batteryLevel = 72, bool firstChargePending = false, bool pausePending = false}) async {
+  Future<_Device> pumpDevice(WidgetTester tester, {int batteryLevel = 72, bool firstChargePending = false}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -249,7 +241,7 @@ void main() {
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
     final device = _Device(batteryLevel, firstChargePending: firstChargePending);
-    final capture = _Capture(pausePending: pausePending);
+    final capture = _Capture();
     final sync = _Sync([_stalledUpload()]);
     final conversations = ConversationProvider(isSignedIn: () => false);
     final home = HomeProvider();
@@ -325,17 +317,6 @@ void main() {
       expect(find.text('Try Again'), findsNothing);
     } finally {
       semantics.dispose();
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
-
-  testWidgets('Device Settings does not say Paused before the device confirms it', (tester) async {
-    try {
-      await pumpDevice(tester, pausePending: true);
-      expect(tester.widget<Text>(find.byKey(const Key('device_status_label'))).data, 'Still recording · Connected');
-      expect(find.textContaining('Paused'), findsNothing);
-      await writeFrame(tester, '005-mobile-ios-device-pause-pending');
-    } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });

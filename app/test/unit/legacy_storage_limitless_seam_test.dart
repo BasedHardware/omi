@@ -117,23 +117,6 @@ class _FakeStorageDevice implements DeviceConnection {
 
   final Iterable<List<int>> script;
   bool deleteConfirmed = true;
-
-  /// What LIST answers. These files are never deleted by the pendant itself, as
-  /// the one it is recording to is not.
-  List<StorageFileInfo> files = [];
-
-  void holds(Iterable<Wal> wals) => files = [
-        for (final wal in wals)
-          StorageFileInfo(index: wal.fileNum, timestamp: wal.timerStart, sizeBytes: wal.storageTotalBytes)
-      ];
-
-  @override
-  Future<List<StorageFileInfo>> listStorageFiles() async => files;
-
-  @override
-  Future<StorageStatus?> getStorageFileStats() async =>
-      StorageStatus(totalUsedBytes: 0, fileCount: files.length, freeBytes: 0, statusFlags: 0);
-
   final writes = <List<int>>[];
   final deletes = <int>[];
   void Function(List<int>)? onBytes;
@@ -163,16 +146,6 @@ class _FakeStorageDevice implements DeviceConnection {
   @override
   Future<bool> deleteStorageFile(int fileIndex) async {
     deletes.add(fileIndex);
-    if (deleteConfirmed) {
-      files = [
-        for (final file in files)
-          if (file.index != fileIndex)
-            StorageFileInfo(
-                index: file.index > fileIndex ? file.index - 1 : file.index,
-                timestamp: file.timestamp,
-                sizeBytes: file.sizeBytes)
-      ];
-    }
     return deleteConfirmed;
   }
 
@@ -256,14 +229,14 @@ class _FakeLimitless implements LimitlessDeviceConnection {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-List<int> _dataPacket(List<int> frameSizes, {int sample = 0xAB, int start = 1700000000}) {
+List<int> _dataPacket(List<int> frameSizes, {int sample = 0xAB}) {
   final audio = <int>[];
   for (final s in frameSizes) {
     audio.add(s);
     audio.addAll(List<int>.filled(s, sample));
   }
   audio.addAll(List<int>.filled(440 - audio.length, 0));
-  final ts = ByteData(4)..setUint32(0, start, Endian.big);
+  final ts = ByteData(4)..setUint32(0, 1700000000, Endian.big);
   return [...ts.buffer.asUint8List(), ...audio];
 }
 
@@ -308,7 +281,6 @@ void main() {
 
   StorageSyncImpl storageSyncWith(_FakeLocalSync local, _FakeStorageDevice card, Wal wal,
       {Timer Function(Duration, void Function())? transferTimer, DateTime Function()? clock}) {
-    card.holds([wal]);
     final sync = StorageSyncImpl(_Listener(), transferTimer: transferTimer, clock: clock)
       ..testDevice = BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40)
       ..testConnection = card
@@ -318,7 +290,6 @@ void main() {
   }
 
   WalSyncs walSyncsWith(_FakeLocalSync local, _FakeStorageDevice card, List<Wal> wals) {
-    card.holds(wals);
     final syncs = WalSyncs(_Listener())
       ..setDevice(
         BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40),
@@ -333,7 +304,8 @@ void main() {
 
   for (final chatter in [
     <int>[0], // ACK
-    <int>[0x65, 0x53, 0xf1, 0, ...List.filled(440, 0)], // Padding without an audio frame
+    <int>[1, 2, 3, 4], // Timestamp without DATA
+    <int>[1, 2, 3, 4, ...List.filled(440, 0)], // Padding without an audio frame
   ]) {
     test('StorageSync: ${chatter.length}-byte non-audio cannot cancel the 60s first-DATA deadline', () async {
       final card = _SubscribedStorageDevice(script: [chatter]);
@@ -347,7 +319,6 @@ void main() {
         return timer;
       })
         ..testWals = [head, later];
-      card.holds([head, later]);
       final failure = expectLater(sync.syncAll(), throwsException);
       await card.firstPacketHandled.future;
       expect(timers, hasLength(1));
@@ -385,7 +356,7 @@ void main() {
   for (final raw in [1704067200, phoneSeconds + 86400, phoneSeconds + 86401, 1967677260, 0x7fffffff, 0, -1]) {
     test('LittleFS clock $raw preserves file index and waits for durable bytes before DELETE', () async {
       final card = _FakeStorageDevice(script: [
-        _dataPacket([40], start: raw),
+        _dataPacket([40]),
         [100]
       ]);
       final local = _FakeLocalSync();
@@ -449,7 +420,6 @@ void main() {
     addTearDown(card.controller.close);
     await expectLater(sync.syncWal(wal: wal), throwsStateError);
     expect(local.added, isEmpty);
-    expect(card.writes, isEmpty, reason: 'the pendant deletes what it has sent, so it is not even read');
     expect(card.deletes, isEmpty);
     expect(wal.status, WalStatus.miss);
   });
@@ -505,7 +475,7 @@ void main() {
     expect(timers, hasLength(3));
     expect(timers[1].isActive, isFalse);
     card.controller.add([0]);
-    card.controller.add([0x65, 0x53, 0xf1, 0, ...List.filled(440, 0)]);
+    card.controller.add([1, 2, 3, 4, ...List.filled(440, 0)]);
     await Future<void>.delayed(Duration.zero);
     expect(timers, hasLength(3));
     timers[1].fire(); // A cancelled old deadline cannot stop new data.
@@ -623,24 +593,6 @@ void main() {
     await sync.stop();
   });
 
-  test('StorageSync: a packet cut short ends the read instead of leaving a gap', () async {
-    final card = _SubscribedStorageDevice(script: [
-      _dataPacket([40]),
-      [0x65, 0x53, 0xf1, 0],
-      _dataPacket([40]),
-      [100]
-    ]);
-    final local = _FakeLocalSync();
-    final wal = storageWal(totalBytes: 3 * 440);
-    final sync = storageSyncWith(local, card, wal);
-    await expectLater(sync.syncWal(wal: wal), throwsException);
-    expect(card.stops, 1);
-    expect(card.deletes, isEmpty);
-    expect(local.added.single.totalFrames, 1);
-    await card.controller.close();
-    await sync.stop();
-  });
-
   test('FlashPage: pending cleanup retains the recording and reports unsupported deletion', () async {
     final pending = Wal(
         timerStart: 123,
@@ -682,7 +634,6 @@ void main() {
       ..fileNum = 1
       ..timerStart = 1700000600;
     final sync = storageSyncWith(local, card, transferred)..testWals = [transferred, pending];
-    card.holds([transferred, pending]);
 
     await expectLater(sync.syncAll(), throwsException);
 
@@ -715,19 +666,13 @@ void main() {
   final framesPerChunk = sdcardChunkSizeSecs * BleAudioCodec.opus.getFramesPerSecond();
   final packetsPerFirstChunk = (framesPerChunk + framesPerPacket - 1) ~/ framesPerPacket;
 
-  // All of these belong to the recording that starts at 1704067200.
-  List<int> packetAt(int index) =>
-      _dataPacket(List.filled(framesPerPacket, frameBytes), sample: index & 0xff, start: 1704067200);
+  List<int> packetAt(int index) => _dataPacket(List.filled(framesPerPacket, frameBytes), sample: index & 0xff);
 
   Iterable<List<int>> packets(int start, int end) sync* {
     for (var i = start; i < end; i++) {
       yield packetAt(i);
     }
-    yield [100];
   }
-
-  Future<List<FileSystemEntity>> spools() async =>
-      (await tempDir.list(recursive: true).toList()).where((entry) => entry.path.contains('.spool')).toList();
 
   Future<void> expectFullBufferBytes(List<Wal> chunks, int packetCount) async {
     final referenceFrames = [
@@ -753,12 +698,12 @@ void main() {
     final card = _FakeStorageDevice(script: [packetAt(0)]);
     addTearDown(card.controller.close);
     final local = _FakeLocalSync()..spoolLimit = 0;
-    final wal = storageWal(timerStart: 1704067200);
+    final wal = storageWal();
     await expectLater(storageSyncWith(local, card, wal).syncWal(wal: wal), throwsStateError);
     expect(card.writes, isEmpty);
     expect(card.deletes, isEmpty);
     expect(local.spoolReservation, 0);
-    expect(await spools(), isEmpty);
+    expect(await File('${tempDir.path}/littlefs_download.spool').exists(), isFalse);
   });
 
   test('StorageSync spool refuses an excess packet before writing any of its bytes', () async {
@@ -774,7 +719,7 @@ void main() {
   for (final minutes in [2, 5]) {
     test('StorageSync: ${minutes}min backlog stays within one chunk plus one packet', () async {
       final packetCount = (minutes * framesPerChunk) ~/ framesPerPacket + 1;
-      final card = _FakeStorageDevice(script: packets(0, packetsPerFirstChunk).where((packet) => packet.length > 1));
+      final card = _FakeStorageDevice(script: packets(0, packetsPerFirstChunk));
       final gate = Completer<void>();
       final entered = Completer<void>();
       final local = _FakeLocalSync()
@@ -790,7 +735,7 @@ void main() {
         card.onBytes!(packet);
       }
       expect(card.deletes, isEmpty, reason: 'the entire backlog arrived while registration was stalled');
-      final spool = (await spools()).singleWhere((entry) => entry.path.endsWith('.spool')) as File;
+      final spool = File('${tempDir.path}/littlefs_download.spool');
       expect(
         await spool.length(),
         inInclusiveRange(packetCount * 442, local.spoolReservation),
@@ -801,7 +746,7 @@ void main() {
 
       expect(card.deletes, [wal.fileNum]);
       expect(local.spoolReservation, 0);
-      expect(await spools(), isEmpty);
+      expect(await spool.exists(), isFalse);
       expect(local.added.map((chunk) => chunk.totalFrames).take(minutes), List.filled(minutes, framesPerChunk));
       expect(sync.testPeakRetainedFrameBytes,
           inInclusiveRange(framesPerChunk * frameBytes, framesPerChunk * frameBytes + 444));
@@ -823,10 +768,6 @@ void main() {
     expect(first.deletes, isEmpty);
     final resumePacket = packetsPerFirstChunk - 1;
     expect(wal.storageOffset, resumePacket * 440);
-    // What arrived after it is still here, but this restart is without it.
-    for (final left in await spools()) {
-      await left.delete();
-    }
 
     // Both the listing object and the sync instance are recreated after restart.
     final listedAgain = storageWal(totalBytes: wal.storageTotalBytes, fileNum: 0, timerStart: wal.timerStart);
@@ -867,9 +808,6 @@ void main() {
       expect(local.added, hasLength(registeredCount));
       expect(await File('${cursor.path}.pending').exists(), isTrue);
       await blockedCheckpoint.delete();
-      for (final left in await spools()) {
-        await left.delete();
-      }
       if (await backup.exists()) await backup.rename(cursor.path);
 
       final restored = _FakeLocalSync()..added.addAll(local.added.map((chunk) => Wal.fromJson(chunk.toJson())));
@@ -1019,6 +957,7 @@ void main() {
     expect(wal.status, WalStatus.synced);
     expect(wal.isSyncing, isFalse);
     expect(card.deletes, [1]);
+    expect(later.fileNum, 1, reason: 'the firmware re-indexes the files above a deleted one');
 
     // File 1 now holds the later recording, so clearing synced files must not delete it.
     expect(syncs.storage.owns(wal), isFalse);

@@ -58,9 +58,6 @@ class _FakeSdCard implements DeviceConnection {
   bool get cleared => writes.any((write) => write[1] == 1);
 
   @override
-  Future<List<int>> getStorageList() async => [_packets * 80, 0];
-
-  @override
   Future<StreamSubscription?> getBleStorageBytesListener({
     required void Function(List<int>) onStorageBytesReceived,
   }) async {

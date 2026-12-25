@@ -749,8 +749,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
             if (paused) {
-              return Text(LiveConversationPauseButton.pendingIn(context) ? l10n.waitingForDevice : l10n.paused,
-                  key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+              return Text(l10n.paused, key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
             }
             Widget line(BuildContext context, String duration) {
               final conversation = widget.conversation;

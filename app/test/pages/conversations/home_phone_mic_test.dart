@@ -154,8 +154,6 @@ class _FakeCapture extends ChangeNotifier implements CaptureProvider {
   @override
   bool isPaused = false;
   @override
-  bool get pausePending => false;
-  @override
   bool isCallActive = false;
   @override
   bool pendantCaptureVerified = false;

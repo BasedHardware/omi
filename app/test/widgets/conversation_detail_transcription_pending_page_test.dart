@@ -192,8 +192,6 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get isPaused => false;
   @override
-  bool get pausePending => false;
-  @override
   String? get activeRecordingId => null;
   @override
   bool get pendantCaptureVerified => true;

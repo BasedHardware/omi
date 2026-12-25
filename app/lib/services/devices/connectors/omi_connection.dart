@@ -75,10 +75,7 @@ class OmiDeviceConnection extends DeviceConnection {
   int get ringCustodyEpoch => _custodyEpoch;
 
   @override
-  Future<void> get ringCustodyReady {
-    // Taken now, so a caller waits for this link and never for the next one.
-    return Future.wait([_probeFuture ?? Future.value(), _clockFuture ?? Future.value()]);
-  }
+  Future<void> get ringCustodyReady => _probeFuture ?? Future.value();
 
   @override
   bool get ringLivePersistEnabled => _livePersistEnabled;
@@ -101,12 +98,8 @@ class OmiDeviceConnection extends DeviceConnection {
     super.transport, {
     PendantRingCustody? custody,
     Duration enableAckTimeout = _defaultEnableAckTimeout,
-    Duration clockRetryDelay = const Duration(seconds: 1),
-    DateTime Function() phoneClock = DateTime.now,
   })  : _custody = custody ?? PendantRingCustody.shared,
-        _enableAckTimeout = enableAckTimeout,
-        _clockRetryDelay = clockRetryDelay,
-        _phoneClock = phoneClock {
+        _enableAckTimeout = enableAckTimeout {
     final t = transport;
     if (t is NativeBleTransport) {
       t.beforeAudioResubscribe = (_) => _audioResubscribeGate();
@@ -118,16 +111,6 @@ class OmiDeviceConnection extends DeviceConnection {
   /// over an in-memory transport; the default matches real hardware.
   static const Duration _defaultEnableAckTimeout = Duration(seconds: 5);
   final Duration _enableAckTimeout;
-
-  static const int _clockAttempts = 3;
-  final Duration _clockRetryDelay;
-  final DateTime Function() _phoneClock;
-
-  /// Setting the pendant clock on this link, retries included.
-  Future<void>? _clockFuture;
-
-  /// connect() sends the time itself, once it knows the firmware version.
-  bool _connecting = false;
 
   /// Tries of one opt-in. Without the grant the pendant keeps no copy of live
   /// audio; until somebody subscribes it stores all of it. So asking again
@@ -166,10 +149,6 @@ class OmiDeviceConnection extends DeviceConnection {
     _optInUnsettled = false;
     _probeFuture = null;
     _enableFuture = null;
-    // The system can restore the link without connect(), and the pendant may
-    // have restarted meanwhile. The probe goes first: it notes whether the
-    // clock was valid before the phone set it.
-    _clockFuture = _connecting ? null : _setClockAfterProbe();
     final ready = _physicalReady;
     final epoch = _custodyEpoch;
     final token = _custodyToken;
@@ -485,83 +464,16 @@ class OmiDeviceConnection extends DeviceConnection {
 
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
-    _connecting = true;
-    try {
-      await super.connect(onConnectionStateChanged: onConnectionStateChanged);
-    } finally {
-      _connecting = false;
-    }
+    await super.connect(onConnectionStateChanged: onConnectionStateChanged);
     await retryRingCustodyProbe();
 
-    final token = _custodyToken;
-    if (await performSyncTime() || token == null) return;
-    _clockFuture = _retryClock(token);
-  }
-
-  Future<void> _setClockAfterProbe() async {
-    final token = _custodyToken;
-    try {
-      await _probeRingCustody();
-    } catch (_) {
-      // The clock does not depend on the probe's answer.
-    }
-    if (token == null || !identical(token, _custodyToken)) return;
-    if (!await performSyncTime()) await _retryClock(token);
-  }
-
-  /// Until the time lands, stored audio carries no date or a stale one.
-  Future<void> _retryClock(Object token) async {
-    for (var attempt = 2; attempt <= _clockAttempts; attempt++) {
-      await Future<void>.delayed(_clockRetryDelay);
-      if (!identical(token, _custodyToken) || await performSyncTime()) return;
-    }
-  }
-
-  static const int _clockToleranceSeconds = 5;
-  static String _clockStartKey(String deviceId) => 'pendantClockStart:$deviceId';
-
-  /// When this boot of the pendant began, by the pendant's own clock [now].
-  Future<int?> _bootStart(int now) async {
-    final value = await transport.readCharacteristic(diagnosticsServiceUuid, diagnosticsCharacteristicUuid);
-    return value.length < 9 ? null : now - ByteData.sublistView(Uint8List.fromList(value)).getUint32(5, Endian.little);
-  }
-
-  Future<int> _readPendantClock() async {
-    final value = await transport.readCharacteristic(timeSyncServiceUuid, timeSyncReadCharacteristicUuid);
-    return ByteData.sublistView(Uint8List.fromList(value)).getUint32(0, Endian.little);
-  }
-
-  /// Whether writing [phone] could give stored audio another date. Until the
-  /// first write of a boot that audio has no date and needs one; after it, a
-  /// phone whose own clock is wrong would move it. Then the pendant keeps its
-  /// clock, right or wrong, until that audio is on a phone.
-  Future<bool> _clockWriteWouldMoveAudio(int phone) async {
-    if (!RingProtocol.clockWriteMovesStoredAudio(device.firmwareRevision) || _lastRingInfo?.unreadPackets == 0) {
-      return false;
-    }
-    try {
-      final pendant = await _readPendantClock();
-      if (pendant == 0 || (pendant - phone).abs() <= _clockToleranceSeconds) return false;
-      // A clock carried over from before a restart is always behind.
-      if (pendant > phone) return true;
-      final started = SharedPreferencesUtil().getInt(_clockStartKey(device.id));
-      final start = await _bootStart(pendant);
-      // Both sides count whole seconds of the same pendant clock.
-      return start == null || (start - started).abs() <= 2;
-    } catch (e) {
-      Logger.debug('OmiDeviceConnection: could not read the pendant clock: $e');
-      return true;
-    }
+    await performSyncTime();
   }
 
   Future<bool> performSyncTime() async {
-    final epochSeconds = _phoneClock().millisecondsSinceEpoch ~/ 1000;
-    if (await _clockWriteWouldMoveAudio(epochSeconds)) {
-      DebugLogManager.logEvent('pendant_clock_kept', {'unread': _lastRingInfo?.unreadPackets});
-      return true;
-    }
     _timeSyncedThisConnection = true;
     try {
+      final epochSeconds = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
       final byteData = ByteData(4)..setUint32(0, epochSeconds, Endian.little);
 
       await transport.writeCharacteristic(
@@ -570,10 +482,6 @@ class OmiDeviceConnection extends DeviceConnection {
         byteData.buffer.asUint8List(),
       );
       Logger.debug('OmiDeviceConnection: Time synced to device: $epochSeconds');
-      if (RingProtocol.clockWriteMovesStoredAudio(device.firmwareRevision)) {
-        final start = await _bootStart(epochSeconds).catchError((Object _) => null);
-        if (start != null) await SharedPreferencesUtil().saveInt(_clockStartKey(device.id), start);
-      }
       return true;
     } catch (e) {
       Logger.debug('OmiDeviceConnection: Error syncing time: $e');
@@ -852,8 +760,7 @@ class OmiDeviceConnection extends DeviceConnection {
 
       subscription = stream.listen((value) {
         // The ack is one status byte (0 = success); multi-byte data notifies are not the result.
-        // Nor is 100: the end of the file just read, sent only after the pendant has deleted it.
-        if (completer.isCompleted || value.length != 1 || value[0] == 100) return;
+        if (completer.isCompleted || value.length != 1) return;
         timeout?.cancel();
         final result = value[0];
         Logger.debug('OmiDeviceConnection: deleteStorageFile result=$result');
@@ -1615,13 +1522,6 @@ class OmiDeviceConnection extends DeviceConnection {
     if (observedMuted != muted) {
       throw StateError('Device did not confirm capture mute');
     }
-  }
-
-  /// Whether another phone released recordings since this one last could. Its
-  /// choices on this pendant are then newer than anything this phone still holds back.
-  Future<bool> readByAnotherPhone() async {
-    await _probeRingCustody();
-    return _custody.readElsewhere(device.id, _custodyEpoch);
   }
 
   @visibleForTesting

@@ -32,19 +32,11 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 
 LittleFS multi-file sync uses a temporary packet spool while its durable WAL writer runs. It
 reserves the maximum remaining spool bytes through the same disk-admission gate before requesting
-BLE data, enforces that limit per packet, and releases the reservation after cleanup. This firmware
-deletes a file by itself once it has sent all of it, so the spool can be the only copy: one left by a
-killed app or a full disk stays, named for its account, and is saved before the next read. Account
-deletion removes it. Spool bytes confer no custody or permission to delete the pendant copy.
-File numbers shift after every delete, so a DELETE follows a fresh LIST and names a saved file by its
-start and size; a file that is missing or not unique there is left alone. An owner-scoped pending cursor records the expected chunk
+BLE data, enforces that limit per packet, and releases the reservation after cleanup. WAL service
+startup removes leftover spool audio after a killed transfer. Spool bytes confer no custody or
+permission to delete the pendant copy. An owner-scoped pending cursor records the expected chunk
 before index registration. After a restart, the cursor can advance only when the durable index
 and the matching file digest prove the chunk was registered.
-
-SD cards before 3.0.16 report how much they sent, not how much a phone saved, so that position is ignored.
-A read continues only from this account's own checkpoint: committed after each saved chunk, never past a
-packet that did not arrive whole, and checked by the digest of its last packet. Without one it starts at 0.
-Before CLEAR the card size is read again; a card that grew is kept.
 
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
