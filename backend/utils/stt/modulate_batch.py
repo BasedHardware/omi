@@ -19,6 +19,7 @@ from config.prerecorded_vendor import vendor_fail_fast_enabled
 from config.stt_provider_policy import modulate_language_hint
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import FallbackReason
+from utils.stt.connect_timing import ConnectTimer
 from utils.stt.modulate_terms import modulate_config
 from utils.stt.stream_close import MODULATE_BUDGET_MARKERS
 from utils.stt.vendor_guard import (
@@ -157,6 +158,7 @@ async def modulate_batch_async(
             files={'upload_file': (filename, BytesIO(audio_bytes), content_type)},
             data=data,
             timeout=MODULATE_TIMEOUT,
+            extensions={'trace': ConnectTimer('modulate').awaited},
         )
     except Exception as error:
         record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)

@@ -45,6 +45,7 @@ from utils.observability.fallback import record_fallback
 from utils.other.endpoints import timeit
 from utils.stt.prerecorded_deadline import budget_timeout, verification_stt_deadline as verification_stt_deadline
 from utils.stt.prerecorded_deadline import verification_deadline as _verification_deadline
+from utils.stt.connect_timing import ConnectTimer
 from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
@@ -721,7 +722,8 @@ def modulate_prerecorded_from_bytes(
             before_post('modulate', burn_seconds)
             posted = True
             record_vendor_payload('modulate', 'stt', len(audio_bytes))
-            response = client.post(url, headers=headers, files=files, data=data)
+            trace = {'trace': ConnectTimer('modulate').sync}
+            response = client.post(url, headers=headers, files=files, data=data, extensions=trace)
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
