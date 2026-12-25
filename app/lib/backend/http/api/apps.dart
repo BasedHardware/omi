@@ -245,8 +245,9 @@ Future<List<String>> getEnabledAppsServer() async {
 /// whole point of the call — it names the URL to fix — so it is returned
 /// rather than collapsed into a bool.
 Future<(bool, String)> reEnableAppServer(String appId) async {
+  final http.Response response;
   try {
-    var response = await makeMultipartApiCall(
+    response = await makeMultipartApiCall(
       url: '${Env.apiBaseUrl}v1/apps/$appId',
       files: [],
       fileFieldName: 'file',
@@ -255,6 +256,11 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
       },
       method: 'PATCH',
     );
+  } catch (_) {
+    // The shared transport already reports unexpected failures before rethrowing.
+    return (false, '');
+  }
+  try {
     if (response.statusCode == 200) {
       return (true, '');
     }
@@ -265,7 +271,7 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
     }
     return (false, '');
   } catch (e, stackTrace) {
-    Logger.debug('An error occurred reEnableAppServer: $e');
+    Logger.debug('An error occurred reEnableAppServer: ${e.runtimeType}');
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
     return (false, '');
   }
@@ -536,9 +542,41 @@ Future<List<AppCapability>> getAppCapabilitiesServer() async {
   }
 }
 
-Future changeAppVisibilityServer(String appId, bool makePublic) async {
+/// The owner's personas that Omi builds from their data, or null when they did not load.
+Future<List<wire.GeneratedPersonaSources>?> getPersonaSources() async {
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/apps/persona-sources',
+    headers: {},
+    body: '',
+    method: 'GET',
+  );
+  if (response == null || response.statusCode != 200) return null;
+  try {
+    return (jsonDecode(response.body) as List<dynamic>)
+        .map((item) => wire.GeneratedPersonaSources.fromJson(item as Map<String, dynamic>))
+        .toList();
+  } catch (e, stackTrace) {
+    Logger.debug(e.toString());
+    PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
+    return null;
+  }
+}
+
+Future<bool> setPersonaSources(String appId, String privateSources) async {
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/apps/$appId/persona-sources',
+    headers: {'Content-Type': 'application/json'},
+    body: jsonEncode(wire.GeneratedPersonaSourcesUpdate(privateSources: privateSources).toJson()),
+    method: 'PUT',
+  );
+  return response?.statusCode == 200;
+}
+
+/// [privateSources] is the owner's answer when this makes a persona public.
+Future changeAppVisibilityServer(String appId, bool makePublic, {String? privateSources}) async {
+  final sources = privateSources == null ? '' : '&private_sources=$privateSources';
   var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/apps/$appId/change-visibility?private=${!makePublic}',
+    url: '${Env.apiBaseUrl}v1/apps/$appId/change-visibility?private=${!makePublic}$sources',
     headers: {},
     body: '',
     method: 'PATCH',

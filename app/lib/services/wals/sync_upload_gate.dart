@@ -11,15 +11,18 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+import 'package:omi/services/experiments/parked_recording_recheck.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/wals/checked_wal_file.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/mutex.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:uuid/uuid.dart';
@@ -53,6 +56,9 @@ typedef UploadTelemetryEmitter = void Function(String eventName, Map<String, dyn
 typedef UploadAttemptIdFactory = String Function();
 typedef UploadClock = DateTime Function();
 
+/// A stored file and the recording a permission check would name.
+typedef ParkedRecordingFile = ({String path, String conversationId, String recordingSessionId, bool askable});
+
 /// Raised before dispatch when this recording has an active custody wait.
 class SyncRecordingWaitException extends SyncUploadHttpException {
   const SyncRecordingWaitException() : super(503, 'Recording custody is pending', reasonCode: recordCapturePending);
@@ -82,10 +88,12 @@ class SyncUploadGate {
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
     Future<bool> Function(String, String, bool Function()) privacyCheck = checkSyncPrivacy,
+    Future<SyncPrivacyAnswer> Function(String, String, bool Function()) parkCheck = askUnexplainedPark,
     bool Function()? dispatchHeld,
   })  : _limiter = limiter,
         _dispatchHeld = dispatchHeld,
         _privacyCheck = privacyCheck,
+        _parkCheck = parkCheck,
         _uploader = uploader,
         _abortableUploader = abortableUploader,
         _fairUseStatusLoader = fairUseStatusLoader,
@@ -93,7 +101,12 @@ class SyncUploadGate {
         _attemptIdFactory = attemptIdFactory ?? _defaultAttemptId,
         _clock = clock ?? DateTime.now,
         _clientTelemetry = clientTelemetry,
-        _recordingWaits = recordingWaits ?? RecordingWaitDeferrals(clock ?? DateTime.now);
+        _recordingWaits = recordingWaits ?? RecordingWaitDeferrals(clock ?? DateTime.now) {
+    _recordingWaits.onExpired503 = (files, {required parked}) => _emitTelemetry(
+          RecordingUploadTelemetry.heldEvent,
+          RecordingUploadTelemetry.heldPayload(fileCount: files, parked: parked, reason: 'temporary_503'),
+        );
+  }
 
   static final SyncUploadGate instance = SyncUploadGate(
     limiter: SyncRateLimiter.instance,
@@ -106,6 +119,7 @@ class SyncUploadGate {
   );
 
   static const int _statusRetryCooldownSeconds = 60;
+  static const int _capableRefusalCooldownSeconds = 15 * 60;
 
   final SyncRateLimiter _limiter;
   final SyncFilesUploader _uploader;
@@ -117,6 +131,7 @@ class SyncUploadGate {
   final ClientTelemetry? _clientTelemetry;
   final RecordingWaitDeferrals _recordingWaits;
   final Future<bool> Function(String, String, bool Function()) _privacyCheck;
+  final Future<SyncPrivacyAnswer> Function(String, String, bool Function()) _parkCheck;
 
   static void confirmAccountSync(String owner, bool enabled) {
     if (owner.isEmpty || owner != SharedPreferencesUtil().uid) return;
@@ -125,8 +140,25 @@ class SyncUploadGate {
     }
   }
 
+  /// What each file of an accepted upload sent, by name; null unless every one has proof. The upload already
+  /// succeeded, so a worker failure costs the proof (the phone keeps its copy), never the receipt.
+  static Future<Map<String, String>?> _sentDigests(List<File> files) async {
+    try {
+      final digests = await sentWalDigests(files);
+      final sent = {
+        for (final (i, file) in files.indexed)
+          if (digests[i] != null) file.uri.pathSegments.last: digests[i].toString(),
+      };
+      return sent.length == files.length ? sent : null;
+    } catch (error) {
+      Logger.debug('Upload digest unavailable: $error');
+      return null;
+    }
+  }
+
   /// Bind the exception to the sealed files and their original target. Only the
-  /// conversation and session IDs are sent during a metadata check.
+  /// conversation and session IDs are sent during a metadata check. Empty, never an
+  /// error, when a file cannot be read or hashed.
   static Future<Map<String, String>> _fingerprints(
       List<File> files, String owner, String? conversation, String? session) async {
     if (owner.isEmpty ||
@@ -141,12 +173,13 @@ class SyncUploadGate {
       for (final file in files) {
         final key = RecordingWaitDeferrals.key(filePath: file.path);
         if (key == null || result.containsKey(key)) return const {};
-        final digest = file is SentWalFile ? file.digest : await sha256.bind(file.openRead()).first;
+        final digest = await walFileDigest(file);
         if (digest == null) return const {};
         result[key] =
             sha256.convert(utf8.encode(jsonEncode([owner, key, conversation, session, digest.toString()]))).toString();
       }
-    } on FileSystemException {
+    } catch (error) {
+      Logger.debug('Upload fingerprint unavailable: $error');
       return const {};
     }
     return result;
@@ -158,14 +191,108 @@ class SyncUploadGate {
   final Mutex _uploadMutex = Mutex();
   Future<bool>? _reconciliation;
 
+  /// The server failed a job for a file it had held for the monthly allowance. The hold may only
+  /// have expired, and the answer does not say, so the file is tried again once a day.
+  bool failedHold(String? filePath) => _recordingWaits.failedHold(RecordingWaitDeferrals.key(filePath: filePath));
+  Future<void> deferFailedHold(String? filePath) =>
+      _recordingWaits.deferFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
+  Future<void> settleFailedHold(String? filePath) =>
+      _recordingWaits.settleFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  bool isDailyProbe(String? filePath) => _recordingWaits.isDailyProbe(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+  }
+
+  /// Bumped when a recording wait ended early (see [RecordingWaitDeferrals.releases]).
+  int get recordingWaitReleases => _recordingWaits.releases;
+
+  /// When this wait can end by itself; null when it does not hold or only an event ends it.
+  int? recordingWaitEndsAt({String? recordingGroup, String? filePath}) =>
+      _recordingWaits.waitEndsAt(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
+
+  /// Ask the server about recordings an earlier build parked without a reason. Sends two IDs per recording,
+  /// never audio. An allowed recording joins the daily retry; the normal upload still runs every check.
+  /// [candidates] is only read when a check may be sent now, and must be ordered by urgency.
+  Future<void> recheckParkedRecordings(Iterable<ParkedRecordingFile> Function() candidates,
+      {required bool Function() current}) async {
+    final allowance = ParkedRecordingRecheck.enabled ? _recordingWaits.parkCheckAllowance : 0;
+    if (allowance <= 0) return;
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    final session = prefs.accountSession;
+    final revision = _recordingWaits.accountRevision;
+    bool valid() =>
+        current() &&
+        session == prefs.accountSession &&
+        owner == prefs.uid &&
+        _recordingWaits.canResume(owner, revision) &&
+        ParkedRecordingRecheck.enabled &&
+        AccountCutoverRuntime.instance.allowsOfflineQueueUpload &&
+        _dispatchHeld?.call() != true;
+    if (!valid()) return;
+    final byRecording = <(String, String), List<ParkedRecordingFile>>{};
+    for (final file in candidates()) {
+      (byRecording[(file.conversationId, file.recordingSessionId)] ??= []).add(file);
+    }
+    final recordings = <(String, String), Set<String>>{};
+    for (final MapEntry(key: recording, value: files) in byRecording.entries) {
+      if (recordings.length >= allowance) break;
+      // The question says no reason is stored, so one file with a known refusal rules out the whole recording.
+      if (files.any((file) => _recordingWaits.isExplainedPark(RecordingWaitDeferrals.key(filePath: file.path)))) {
+        continue;
+      }
+      final keys = {
+        for (final file in files)
+          if (file.askable)
+            if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
+      };
+      if (keys.any(_recordingWaits.isUnexplainedPark)) recordings[recording] = keys;
+    }
+    if (!await _recordingWaits.reserveParkChecks(recordings.length) || recordings.isEmpty) return;
+    var failed = false;
+    try {
+      for (final MapEntry(key: (conversation, recording), value: keys) in recordings.entries) {
+        if (!valid()) return;
+        await _uploadMutex.acquire();
+        try {
+          if (!valid()) return;
+          var answer = SyncPrivacyAnswer.none;
+          try {
+            answer = await _parkCheck(conversation, recording, valid);
+          } catch (_) {
+            // No answer: the file stays parked and is asked about later.
+          }
+          if (!valid()) return;
+          if (answer == SyncPrivacyAnswer.none) {
+            failed = true;
+            return;
+          }
+          final allowed = answer == SyncPrivacyAnswer.allowed;
+          final answered = _recordingWaits.answerParkCheck(keys, allowed: allowed);
+          if (answered > 0) {
+            _emitTelemetry(
+              RecordingUploadTelemetry.heldEvent,
+              RecordingUploadTelemetry.heldPayload(fileCount: answered, parked: !allowed, reason: 'recheck'),
+            );
+          }
+        } finally {
+          _uploadMutex.release();
+        }
+      }
+    } finally {
+      // Another account's ledger is loaded after a switch. Its own checks start from its own row.
+      if (session == prefs.accountSession && owner == prefs.uid) {
+        await _recordingWaits.finishParkChecks(failed: failed);
+      }
+    }
   }
 
   static String _defaultAttemptId() => const Uuid().v4();
@@ -198,6 +325,9 @@ class SyncUploadGate {
           durationSeconds: properties['duration_seconds'] as double,
           result: properties['result'] as String,
         );
+        return;
+      case RecordingUploadTelemetry.heldEvent:
+        analytics.track(eventName, properties: properties);
         return;
       case RecordingUploadTelemetry.failedEvent:
         // [RecordingUploadTelemetry.failedPayload] is the closed schema, optional `server_code` included.
@@ -291,6 +421,7 @@ class SyncUploadGate {
           kind: switch (reason) {
             RateLimitReason.backendBusy || RateLimitReason.dispatchHold => SyncRateLimitKind.backendCapacity,
             RateLimitReason.edgeThrottle => SyncRateLimitKind.edgeThrottle,
+            RateLimitReason.planRefused => SyncRateLimitKind.planRefused,
             _ => SyncRateLimitKind.fairUse,
           },
           retryAfterSeconds: _limiter.activeRetryAfterSeconds,
@@ -398,6 +529,11 @@ class SyncUploadGate {
         }
         SyncJobPoller.instance.validateOwner(result);
         if (sameSession() && !(resuming && result.keptOnDevice)) await _recordingWaits.clear(attemptWaitKeys);
+        if (sameSession() && result.completed != null) {
+          for (final key in fileKeys) {
+            await _recordingWaits.settleFailedHold(key);
+          }
+        }
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {
           // A status GET can establish a new account cooldown during this POST.
           if (!_limiter.isLimited) _limiter.clear();
@@ -427,6 +563,13 @@ class SyncUploadGate {
           httpStatus: queued ? 202 : 200,
           jobId: result.jobId,
         );
+        // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
+        if (result.jobId?.startsWith('bp_wh_') == true) {
+          final sent = await _sentDigests(outgoing);
+          if (sent != null) {
+            return UploadFilesResult.queued(result.jobId!, pollAfterMs: result.pollAfterMs, sentDigests: sent);
+          }
+        }
         return result;
       } on SyncRateLimitedException catch (error) {
         if (error.statusCode == 503 && owner == SharedPreferencesUtil().uid) {
@@ -434,6 +577,13 @@ class SyncUploadGate {
         }
         if (error.reasonCode == 'dispatch_hold') {
           _limiter.markDispatchHoldLimited(retryAfterSeconds: error.retryAfterSeconds);
+        } else if (error.kind == SyncRateLimitKind.planRefused && PhoneFirst.capable) {
+          // Sent before this phone was known to transcribe by itself. The next try offers to keep
+          // the recording here, so it must not wait out the plan's day.
+          _limiter.markLimited(
+            retryAfterSeconds: _capableRefusalCooldownSeconds,
+            reason: RateLimitReason.edgeThrottle,
+          );
         } else {
           _limiter.markLimited(
             retryAfterSeconds: error.retryAfterSeconds,
@@ -495,10 +645,13 @@ class SyncUploadGate {
               if (error.accountSyncDisabled && sameSession() && revision == _recordingWaits.accountRevision) {
                 _recordingWaits.confirmAccountSync(owner, false);
               }
-              final proofs = error.accountSyncDisabled
-                  ? checked ?? await _fingerprints(outgoing, owner, conversationId, recordingSessionId)
-                  : null;
-              await _recordingWaits.parkRefusal(owner, fileKeys, fingerprints: proofs);
+              // Store the park before hashing. A hash that fails costs the later retry, never the park.
+              final parked = await _recordingWaits.parkRefusal(owner, fileKeys,
+                  fingerprints: error.accountSyncDisabled ? checked ?? const {} : null);
+              if (error.accountSyncDisabled && checked == null && parked.isNotEmpty) {
+                final proofs = await _fingerprints(outgoing, owner, conversationId, recordingSessionId);
+                await _recordingWaits.attachProof(owner, parked, proofs);
+              }
             }
           }
         }
@@ -566,6 +719,16 @@ class SyncUploadGate {
     required DateTime startedAt,
     required String telemetrySource,
   }) {
+    if (error is SyncUploadHttpException && error.reasonCode == 'retain_local_audio' && !error.allowDailyRetry) {
+      _emitTelemetry(
+        RecordingUploadTelemetry.heldEvent,
+        RecordingUploadTelemetry.heldPayload(
+          fileCount: fileCount,
+          parked: true,
+          reason: RecordingUploadTelemetry.parkReason(error.serverCode),
+        ),
+      );
+    }
     _emitTelemetry(
       RecordingUploadTelemetry.failedEvent,
       RecordingUploadTelemetry.failedPayload(
@@ -636,6 +799,21 @@ class RecordingUploadTelemetry {
   static const String startedEvent = 'Recording Upload Started';
   static const String completedEvent = 'Recording Upload Completed';
   static const String failedEvent = 'Recording Upload Failed';
+
+  /// Files that just left the ordinary backoff: parked, or moved to the daily retry.
+  static const String heldEvent = 'Recording Upload Held';
+
+  static Map<String, dynamic> heldPayload({required int fileCount, required bool parked, required String reason}) => {
+        'file_count': fileCount,
+        'hold': parked ? 'parked' : 'daily_retry',
+        'reason': reason,
+      };
+
+  static String parkReason(String? serverCode) => switch (serverCode) {
+        'record_capture_privacy_blocked' || 'sync_batch_privacy_blocked' => 'privacy',
+        'record_capture_byok_conflict' => 'own_key',
+        _ => 'other',
+      };
 
   static Future<int> totalBytes(List<File> files) async {
     var bytes = 0;

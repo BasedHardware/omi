@@ -12,7 +12,9 @@ positive listed_at, oldest age is the sentinel -1. Age 0 is an empty
 population, or a dated hold listed at the snapshot clock.
 """
 
+from collections import deque
 import logging
+from threading import Lock
 import time
 from typing import TypeGuard
 
@@ -32,7 +34,11 @@ logger = logging.getLogger(__name__)
 CAPTURE_KINDS = ('lost', 'byte_mismatch', 'frame_mismatch', 'ack_without_authority')
 CHOICE_OUTCOMES = ('ok', 'stale_period_409', 'no_capability', 'intent_only')
 RECOVERY_RESULTS = ('attempt', 'completed')
-ERASURE_OUTCOMES = ('failure', 'post_delete_publication')
+ERASURE_OUTCOMES = ('failure', 'post_delete_publication', 'deferred')
+_DEFERRED_WINDOW = 15 * 60
+_DEFERRED_LIMIT = 10
+_deferred_times: deque[float] = deque(maxlen=_DEFERRED_LIMIT)
+_deferred_lock = Lock()
 PUBLICATION_RETRY_OUTCOMES = ('retried_ok', 'exhausted', 'staged_unverified', 'source_orphaned')
 PUBLICATION_RETRY_CAUSES = ('throttle', 'timeout', 'connection', 'other')
 STAGING_RETRY_OUTCOMES = (
@@ -49,6 +55,16 @@ STAGING_RETRY = Counter(
 )
 DEFERRED_SECONDS = Counter('omi_held_content_deferred_seconds', 'Held seconds handed to encrypted staging journals')
 PCM_CUSTODY_SECONDS = Gauge('omi_held_content_pcm_custody_seconds', 'Process-local pending held PCM seconds')
+IDLE_HEARTBEATS = Counter('omi_listen_idle_heartbeats', 'Negotiated text keepalives received by Listen')
+LIVE_SLOT_SECONDS = Histogram(
+    'omi_held_content_live_slot_seconds',
+    'Audio duration per consumed slot at live writer group retirement or standalone receipt',
+    ['heartbeat'],
+    buckets=(0.005, 0.01, 0.02, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 45, 60),
+)
+HEARTBEAT_MODES = ('other', 'legacy', 'control', 'text')
+for _mode in HEARTBEAT_MODES:
+    LIVE_SLOT_SECONDS.labels(_mode)
 LIVE_STORAGE_QUOTA_REFUSALS = Counter(
     'omi_held_content_live_storage_quota_refusals',
     'Live sessions that hit the monthly held-audio storage quota at least once',
@@ -166,7 +182,11 @@ for _fleet_gauge in (OLDEST_AGE, BACKLOG, PAID_OLDEST_AGE, PAID_OBSERVED_AT):
 for _result in OWNER_RESULTS:
     OWNERS.labels(result=_result)
 
-ERASURE = Counter('omi_held_content_erasure', 'Held erasure failures and post-delete publication', ['outcome'])
+ERASURE = Counter(
+    'omi_held_content_erasure',
+    'Held erasure failures, deferred cleanup attempts and post-delete publication',
+    ['outcome'],
+)
 PUBLICATION_RETRY = Counter(
     'omi_held_content_publication_retry',
     'Live cap publication attempts that retried a transient failure, as a Firestore '
@@ -235,6 +255,17 @@ def record_capture(kind: str) -> None:
         _inc(CAPTURE, kind=kind)
 
 
+def record_idle_heartbeat() -> None:
+    _inc(IDLE_HEARTBEATS)
+
+
+def record_live_slot(seconds: float, mode: str) -> None:
+    try:
+        LIVE_SLOT_SECONDS.labels(mode if mode in HEARTBEAT_MODES else 'other').observe(seconds)
+    except Exception:
+        logger.warning('event=held_content_metric outcome=dropped')
+
+
 def record_live_storage_quota_refusal() -> None:
     _inc(LIVE_STORAGE_QUOTA_REFUSALS)
 
@@ -296,6 +327,18 @@ def record_pacing(outcome: str, seconds: float, deferred_age: float = 0) -> None
 def record_erasure(outcome: str) -> None:
     if outcome in ERASURE_OUTCOMES:
         _inc(ERASURE, outcome=outcome)
+
+
+def record_deferred_erasure() -> None:
+    """Log once per group of ten deferrals in fifteen minutes on a worker."""
+    record_erasure('deferred')
+    with _deferred_lock:
+        now = time.monotonic()
+        _deferred_times.append(now)
+        if len(_deferred_times) < _DEFERRED_LIMIT or now - _deferred_times[0] > _DEFERRED_WINDOW:
+            return
+        _deferred_times.clear()
+    logger.error('event=cap_hold_erasure outcome=deferred_threshold attempts=10 window_seconds=900')
 
 
 def record_publication_retry(outcome: str, cause: str = 'other') -> None:

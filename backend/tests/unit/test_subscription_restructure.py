@@ -48,6 +48,9 @@ def _circular_import_fakes():
     announcements.compare_versions = _compare_versions
     client = ModuleType("database._client")
     client.get_customer_firestore_client = MagicMock()
+    client.get_data_plane_firestore_client = MagicMock()
+    client.get_firestore_client = MagicMock()
+    client.run_transactional = MagicMock()
     return {
         "database._client": client,
         "database.users": SimpleNamespace(),

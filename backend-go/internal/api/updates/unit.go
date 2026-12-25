@@ -42,6 +42,8 @@ func (u unit) routes() []apix.Route {
 	desktop := public(apix.DomainDesktopUpdates, apix.SurfaceDesktopUpdate, apix.EffectPureRead)
 	live := desktop
 	live.Effect = apix.EffectReadWithCache
+	appcast := live
+	appcast.Headers = []string{userAgentHeader}
 	firmware := public(apix.DomainFirmware, apix.SurfaceFirstPartyApp, apix.EffectReadWithCache)
 	latest := firmware
 	latest.OptionalFirebaseAudience = true
@@ -55,7 +57,7 @@ func (u unit) routes() []apix.Route {
 		get("/v2/firmware/latest", latest, apix.Typed(decodeFirmware(firmwareLatest), u.firmware, encodeFirmware)),
 		get("/v2/firmware/stable", firmware, apix.Typed(decodeFirmware(firmwareStable), u.firmware, encodeFirmware)),
 		get("/v2/firmware/version", firmware, apix.Typed(decodeFirmware(firmwareVersion), u.firmware, encodeFirmware)),
-		get("/v2/desktop/appcast.xml", live, apix.Typed(decodeAppcast, u.appcast, encodePage)),
+		get("/v2/desktop/appcast.xml", appcast, apix.Typed(decodeAppcast, u.appcast, encodePage)),
 		get("/v2/desktop/download/latest", live, apix.Typed(decodeDownloadLatest, u.download, encodePage)),
 		get("/v2/desktop/download/beta", live, apix.Typed(decodeDownloadBeta, u.download, encodePage)),
 		get("/v2/desktop/update-feed/windows", live, apix.Typed(decodeWindows, u.windowsFeed, encodeFeed)),

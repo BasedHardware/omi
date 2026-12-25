@@ -57,7 +57,6 @@ backend/
   pusher/                 # Subservice: real-time data distribution hub (separate Docker)
   llm_gateway/            # Subservice: internal Omi-managed LLM auto-lane gateway
   diarizer/              # Subservice: speaker audio analysis (separate Docker, GPU/CUDA)
-  nllb_translation/      # Subservice: self-hosted NLLB translation (separate Docker, GPU/CUDA)
   modal/                 # Serverless GPU services (deployed on Modal) + Cloud Run Jobs
   tests/unit/            # 50+ unit tests (no external service deps)
   tests/integration/     # Integration tests (need Redis, Firebase, API keys)
@@ -80,7 +79,6 @@ backend (main.py)
   ├── ──────► vad (modal/; prod: zero)
   ├── ──────► parakeet (parakeet/)
   ├── ──────► modulate / soniox (managed API)
-  ├── ──────► nllb-translation (nllb_translation/)
   ├── ──────► workerd GET /internal/batch/session-backfill/{content} (owner HMAC, committed journal or hold receipt)
   ├── ──────► workerd POST /internal/batch/session-paid-release (owner HMAC; after a paid plan is stored)
   └── ──────► llm-gateway (llm_gateway/main.py)
@@ -128,7 +126,6 @@ STT policy: `config/stt_provider_policy.py`. Windowed live rollout: `docs/operat
 - **Deepgram** — Retired 2026-08-27. Absent from `config/stt_provider_policy.py`, no `DEEPGRAM_*` env in serving manifests, self-hosted chart deleted ([fleet retirement](runbooks/audio-fleet.md#self-hosted-deepgram-retirement)). Do not route or add keys.
 - **parakeet** (`parakeet/`) — Shared GPU STT; prod fleet-off selects Modulate then Soniox live and Modulate prerecorded/PTT/proxy. Clients use `/v1/stt/transcribe`. Batch workers run Parakeet and VAD in-process; diarizers stay. [Retirement/LID](operational/streaming-gpu-retirement.md).
 - **modulate / soniox** — Managed STT. Pre-recorded refusal failover and rollback: [transcription](transcription.md).
-- **nllb-translation** (`nllb_translation/`) — GPU translation service, retired in prod (dev only). Called by backend when `HOSTED_TRANSLATION_API_URL` is set and NLLB is selected.
 - **pushd speaker learning** hands opcode 105 to backend-sync through the dedicated `speaker-learning` Cloud Tasks queue. The route, task creation, and serving gate default to dark. [Speaker learning contract](listen_pusher_pipeline/speakers.md#pushd-speaker-learning)
 - **backend-sync** (`main.py`, same image as backend) — Cloud Run `/v2/sync-local-files` admission: batches ≤6 hours old enter `sync-jobs`; older/untrusted batches enter `sync-backfill` → **backend-sync-backfill**. Fresh keeps its bounded inline fallback; backfill never falls into fresh/inline capacity. Backfill defaults to one in-flight job per UID, four processed speech hours per UID/day, 555 processed speech hours globally/day, a 30-day lookback, and thirty concurrent dispatches (30/second cap). Live fair-use reads only `realtime + sync_fresh`; `sync_backfill` is separately metered. A 45-day Firestore content ledger protects transcription and usage side effects across job expiry and re-upload. Audio playback merges (`/v1/sync/audio/*`) follow the same pattern via queue `audio-merge` building 30-day MP3 artifacts under `playback/` (`AUDIO_MERGE_DISPATCH_MODE`) — per-part files plus one dense per-conversation `conversation.mp3` whose spans manifest + audio_files fingerprint are stamped on the conversation doc (`conversation_audio`); a fingerprint mismatch after late chunks re-enqueues the build. In production, account deletion requires `ACCOUNT_DELETION_DISPATCH_MODE=cloud_tasks` and complete Cloud Tasks bindings to enqueue opaque job IDs to queue `account-deletion`; startup rejects inline or incomplete configuration, reconciliation only re-dispatches tasks so the OIDC handler is the sole wipe executor, and the post-deploy queue-drain window accepts the former sync OIDC audience only for legacy UID payloads. Only `?grace=true` requests with the kill switch on and a positive window persist a pending-deletion marker and complete immediate billing/session revocation before API success; requests without opt-in dispatch an immediate wipe. The reconciler dispatches grace wipes after `wipe_due_at`. See `docs/runbooks/account-deletion-grace-period.md`.
 - **backend-sync app integration adapter** (`routers/pushd_app_integrations.py`) — Default-off, dedicated OIDC endpoint for Go pushd. It revalidates deletion and app eligibility before acceptance, then Python owns webhook processing and fenced notification/message effects.

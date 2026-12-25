@@ -81,6 +81,9 @@ func migrateWorkerd(ctx context.Context, store *queue.Store, databaseURL string,
 		return errors.New("could not migrate PostgreSQL queue")
 	}
 	if err := migrateSession(ctx, databaseURL); err != nil {
+		if errors.Is(err, errPrivacyMigrationLock) {
+			return errPrivacyMigrationLock
+		}
 		return errors.New("could not migrate PostgreSQL session log")
 	}
 	return nil
@@ -146,10 +149,11 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not start queue workers")
 	}
-	registry.MustRegister(newStrandedCollector(workers), newCustomerWaitCollector(store))
+	customerWait := newCustomerWaitCollector(store)
+	registry.MustRegister(newStrandedCollector(workers), customerWait)
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
-		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
+		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog, customerWait)
 	}, func(mux *http.ServeMux) {
 		if status := maintenance.finalizationStatusHandler(cfg); status != nil {
 			mux.Handle("POST "+finalizationStatusPath, status)
@@ -168,9 +172,16 @@ func workerParent(signal context.Context) (context.Context, context.CancelFunc) 
 	return context.WithCancel(context.WithoutCancel(signal))
 }
 
-func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {
+func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime, customerWait *customerWaitCollector) {
 	var group sync.WaitGroup
 	group.Go(func() { maintenance.run(ctx, logger) })
+	group.Go(func() {
+		runMaintenance(ctx, time.Minute, func() {
+			if err := customerWait.refresh(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("queue metrics pass failed", "operation", "customer_wait")
+			}
+		})
+	})
 	session.run(ctx, logger)
 	group.Wait()
 }

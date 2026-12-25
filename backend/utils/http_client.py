@@ -21,8 +21,6 @@ from urllib.parse import urlparse
 
 import httpx
 
-from config.backend_sync_workers import worker_budget
-
 logger = logging.getLogger(__name__)
 
 
@@ -291,6 +289,11 @@ class WebhookCircuitBreaker:
             return False
         return False  # open
 
+    def release_unused_probe(self) -> None:
+        """A local policy check canceled delivery before the endpoint was contacted."""
+        if self._state == 'half_open' and self._half_open_in_flight:
+            self._half_open_in_flight -= 1
+
     def record_success(self):
         self._failures = 0
         self._state = 'closed'
@@ -404,7 +407,6 @@ def _get_semaphore(name: str, limit: int) -> asyncio.Semaphore:
     Entries from short-lived asyncio.run() loops are pruned when the cache
     grows beyond _SEMAPHORE_CACHE_MAX to prevent unbounded growth.
     """
-    limit = worker_budget(limit)
     try:
         loop = asyncio.get_running_loop()
         key = (id(loop), name)
@@ -541,8 +543,8 @@ def _get_client(name: str, factory: Callable[[], httpx.AsyncClient]) -> httpx.As
 
 def _connection_limits(*, max_connections: int, max_keepalive_connections: int) -> httpx.Limits:
     return httpx.Limits(
-        max_connections=worker_budget(max_connections),
-        max_keepalive_connections=worker_budget(max_keepalive_connections),
+        max_connections=max_connections,
+        max_keepalive_connections=max_keepalive_connections,
     )
 
 

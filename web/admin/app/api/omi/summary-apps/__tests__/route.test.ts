@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DELETE, POST } from "../route";
+import { getDb } from "@/lib/firebase/admin";
+import { DELETE, PATCH, POST } from "../route";
 
 vi.mock("@/lib/auth", async () => {
   const { testIdentity } = await import(
@@ -68,5 +69,53 @@ describe.each([
       error: "App ID is required",
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/omi/summary-apps", () => {
+  const update = vi.fn();
+
+  function patch(app: object, body: object) {
+    update.mockReset();
+    vi.mocked(getDb).mockReturnValue({
+      collection: () => ({
+        doc: () => ({ get: async () => ({ data: () => app }), update }),
+      }),
+    } as any);
+    return PATCH(
+      new NextRequest("https://admin.test/api/omi/summary-apps", {
+        method: "PATCH",
+        body: JSON.stringify({ appId: "my-app", ...body }),
+      })
+    );
+  }
+
+  it.each([
+    { capabilities: ["persona"] },
+    { persona_prompt: "Be Ada." },
+    { private_sources: "public_only" },
+  ])("omits the persona description from the update %j", async (app) => {
+    const response = await patch(app, { name: "Ada", description: "old" });
+
+    expect(response.status).toBe(409);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("still edits a persona when its description is unchanged", async () => {
+    const app = { private_sources: "public_only", description: "old" };
+    const response = await patch(app, { name: "Ada", description: "old" });
+
+    expect(response.status).toBe(200);
+    expect(update).toHaveBeenCalledExactlyOnceWith({ name: "Ada" });
+  });
+
+  it("still edits a summary app", async () => {
+    const response = await patch(
+      { capabilities: ["memories"] },
+      { description: "new" }
+    );
+
+    expect(response.status).toBe(200);
+    expect(update).toHaveBeenCalledExactlyOnceWith({ description: "new" });
   });
 });

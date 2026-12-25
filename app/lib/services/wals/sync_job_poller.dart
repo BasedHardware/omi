@@ -261,5 +261,6 @@ extension SyncRateLimitCooldown on SyncRateLimitKind {
         SyncRateLimitKind.fairUse => RateLimitReason.fairUse,
         SyncRateLimitKind.backendCapacity => RateLimitReason.backendBusy,
         SyncRateLimitKind.edgeThrottle => RateLimitReason.edgeThrottle,
+        SyncRateLimitKind.planRefused => RateLimitReason.planRefused,
       };
 }

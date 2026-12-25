@@ -80,12 +80,16 @@ def _regenerate(users_router, day):
         seen['ids'] = [c.id for c in conversations]
         return {'id': 'fresh', 'date': date_str, 'headline': 'h', 'overview': 'o'}
 
+    def read(rows):
+        assert [row['id'] for row in rows] == [c.id for c in day]  # A quietly repaired card is not in any recap.
+        return day
+
     with patch.object(users_router, 'enforce_chat_quota'), patch.object(
         users_router, 'daily_summaries_db'
     ) as summaries_db, patch.object(users_router, 'notification_db') as notif_db, patch.object(
         users_router, 'conversations_db'
     ) as convs_db, patch.object(
-        users_router, 'deserialize_conversations', return_value=day
+        users_router, 'deserialize_conversations', side_effect=read
     ), patch.object(
         users_router, 'generate_comprehensive_daily_summary', side_effect=generate
     ), patch.object(
@@ -97,7 +101,7 @@ def _regenerate(users_router, day):
     ):
         summaries_db.get_daily_summary.return_value = {'id': 's1', 'date': '2026-09-01'}
         notif_db.get_user_time_zone.return_value = 'UTC'
-        convs_db.get_conversations.return_value = [{'id': c.id} for c in day]
+        convs_db.get_conversations.return_value = [{'id': c.id} for c in day] + [{'id': 'q', 'v3_quiet_repair': True}]
         users_router.regenerate_daily_summary('s1', uid='u1', x_app_platform='ios')
     return seen['ids']
 

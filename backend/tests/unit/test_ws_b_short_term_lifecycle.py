@@ -6,6 +6,7 @@ import importlib
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from google.api_core.exceptions import NotFound
@@ -120,6 +121,9 @@ class _Snapshot:
 
 
 class _Document:
+    def collection(self, name):
+        return _Collection(self.db, f'{self.path}/{name}')
+
     def __init__(self, db, path):
         self.db = db
         self.path = path
@@ -142,6 +146,9 @@ class _Document:
 
 
 class _Collection:
+    def document(self, key):
+        return _Document(self.db, f'{self.path}/{key}')
+
     def __init__(self, db, path, filters=None, order_fields=None, limit_count=None):
         self.db = db
         self.path = path
@@ -248,6 +255,9 @@ class _Transaction:
 
 
 class _Db:
+    def get_all(self, refs, **kwargs):
+        return [SimpleNamespace(id=ref.path.rsplit('/', 1)[-1], exists=ref.path in self.docs) for ref in refs]
+
     def __init__(self, uid):
         self.docs = {
             f"users/{uid}/memory_state/apply_control": MemoryControlState(

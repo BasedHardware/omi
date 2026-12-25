@@ -22,6 +22,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$BACKEND_DIR"
 
+# Inventory uses the same loopback-only proof list without executing any command.
+if [[ "${1:-}" == --inventory ]]; then
+  FIRESTORE_EMULATOR_HOST=127.0.0.1:1
+fi
 if [[ -z "${FIRESTORE_EMULATOR_HOST:-}" ]]; then
   echo "FIRESTORE_EMULATOR_HOST is required; run this under 'firebase emulators:exec'" >&2
   exit 2
@@ -49,35 +53,51 @@ failures=()
 # proof_weight, so every shard computes the same deal and each proof runs on
 # exactly one shard. An unlisted proof weighs 5s; re-measure from the
 # "Proof timing:" lines when a shard's wall drifts.
+# Shards share one runner, so proofs that assert elapsed time belong to no
+# shard: EMULATOR_PROOF_SHARD=timing runs those, alone before the shards start.
 EMULATOR_PROOF_SHARD="${EMULATOR_PROOF_SHARD:-}"
 shard_index=1
 shard_count=1
-if [[ -n "$EMULATOR_PROOF_SHARD" ]]; then
+if [[ "$EMULATOR_PROOF_SHARD" == timing ]]; then
+  shard_index=timing
+elif [[ -n "$EMULATOR_PROOF_SHARD" ]]; then
   if [[ ! "$EMULATOR_PROOF_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
      (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
-    echo "EMULATOR_PROOF_SHARD must be K/N with 1 <= K <= N, got '$EMULATOR_PROOF_SHARD'" >&2
+    echo "EMULATOR_PROOF_SHARD must be timing or K/N with 1 <= K <= N, got '$EMULATOR_PROOF_SHARD'" >&2
     exit 2
   fi
   shard_index="${BASH_REMATCH[1]}"
   shard_count="${BASH_REMATCH[2]}"
 fi
 
-# Measured on merge-group run 50213151646 (2026-12-18); everything else <15s.
+# These assert elapsed time (a 5 s delete, one arm no slower than another, a
+# delivery deadline). All three failed beside other proofs on a loaded host.
+is_timing_proof() {
+  case "$1" in
+    "conversation purge"* | "batch push wakes"* | "v3 user End"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Rounded means from merge-group runs 51514120554, 51434746705 and
+# 51438802755. The three timing proofs run separately before the LPT deals.
 proof_weight() {
   case "$1" in
-    "privacy cache replay"*) echo 379 ;;
-    "v3 locked-closure allowance"*) echo 145 ;;
-    "conversation purge"*) echo 118 ;;
-    "batch push wakes"*) echo 104 ;;
-    "v3 locked-closure save stopped"*) echo 50 ;;
-    "job-store conformance"*) echo 49 ;;
-    "v3 outline_keep_stored"*) echo 48 ;;
-    "batch projection follow-up"*) echo 36 ;;
-    "lifecycle properties"*) echo 34 ;;
-    "record replay"*) echo 32 ;;
-    "v3 user End"*) echo 24 ;;
-    "v3 multipart transcripts"*) echo 19 ;;
-    "summary task recovery"*) echo 15 ;;
+    "privacy cache replay"*) echo 252 ;;
+    "v3 locked-closure allowance"*) echo 251 ;;
+    "v3 locked-closure save stopped"*) echo 108 ;;
+    "batch projection follow-up"*) echo 72 ;;
+    "v3 outline_keep_stored"*) echo 71 ;;
+    "job-store conformance"*) echo 61 ;;
+    "lifecycle properties"*) echo 59 ;;
+    "record replay"*) echo 42 ;;
+    "v3 multipart transcripts"*) echo 40 ;;
+    "summary task recovery"*) echo 34 ;;
+    "LLM gateway idempotency"*) echo 19 ;;
+    "v3 builder pass"*) echo 18 ;;
+    "pull batch parity"*) echo 17 ;;
+    "v3 Finish"*) echo 17 ;;
+    "conversation merge twice"*) echo 16 ;;
     *) echo 5 ;;
   esac
 }
@@ -112,11 +132,22 @@ run_proof() {
   shift
   local ordinal=$proof_ordinal
   proof_ordinal=$(( proof_ordinal + 1 ))
-  if [[ "$phase" == plan ]]; then
-    planned_weights[ordinal]="$(proof_weight "$label")"
+  if [[ "$phase" == inventory ]]; then
+    printf '%s\t%s\n' "$label" "$*"
     return 0
   fi
-  if (( proof_shard[ordinal] != shard_index )); then
+  if [[ -n "${EMULATOR_PROOF_SELECTION:-}" && ",$EMULATOR_PROOF_SELECTION," != *",$ordinal,"* ]]; then
+    return 0
+  fi
+  if [[ "$phase" == plan ]]; then
+    if [[ -n "$EMULATOR_PROOF_SHARD" ]] && is_timing_proof "$label"; then
+      proof_shard[ordinal]=timing
+    else
+      planned_weights[ordinal]="$(proof_weight "$label")"
+    fi
+    return 0
+  fi
+  if [[ "${proof_shard[ordinal]}" != "$shard_index" ]]; then
     return 0
   fi
   echo "::group::${label}"
@@ -141,6 +172,8 @@ run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)"
 run_proof "PL-158 quiet discovery and admission speech clock" \
   env GOOGLE_CLOUD_PROJECT=demo-pl158-quiet-clock GCLOUD_PROJECT=demo-pl158-quiet-clock FIREBASE_PROJECT_ID=demo-pl158-quiet-clock \
   "$PYTHON" -m scripts.quiet_speech_clock_emulator_test
+run_proof "conversation merge twice (own audio copied forward, then erased)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_merge_own_audio_firestore.py
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
@@ -190,9 +223,11 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
+    tests/integration/test_owner_data_registry_emulator.py \
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_session_audio_purge_emulator.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
@@ -245,6 +280,9 @@ run_proof "batch projection follow-up (silent ready, rollback and mixed completi
 run_proof "batch intake: a declared unsupported language keeps its vendor route (experiment off against on)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_declared_unsupported_language_route_firestore.py
+
+run_proof "Go handback hold repair (one transcription with or without a Go receipt, cancellation kept)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_go_handback_release_hold_firestore.py
 
 run_proof "held-partial cursor concurrency (advance and wrap fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_held_partial_cursor_emulator.py
@@ -384,6 +422,12 @@ run_proof "record dead-letter and retry conformance (PL-487/482)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
 
 }
+
+if [[ "${1:-}" == --inventory ]]; then
+  phase=inventory
+  all_proofs
+  exit 0
+fi
 
 phase=plan
 all_proofs

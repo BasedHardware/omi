@@ -86,6 +86,8 @@ class _RecordingListItemState extends State<RecordingListItem> {
     switch (outcome) {
       case LocalUploadOutcome.fairUseLimited:
         OmiFeedback.error(context, context.l10n.fairUseBudgetExhausted);
+      case LocalUploadOutcome.planRefused:
+        OmiFeedback.error(context, context.l10n.phoneKeptAudioUnsupported);
       case LocalUploadOutcome.backendBusy:
         AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure);
         OmiFeedback.error(context, context.l10n.msgUploadFileFailed);

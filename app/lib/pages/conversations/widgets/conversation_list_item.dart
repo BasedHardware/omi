@@ -399,7 +399,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
         provider.enterSelectionMode();
         provider.toggleConversationSelection(conversation.id);
       case ConversationRowAction.delete:
-        if (!await confirmConversationDelete(context) || !context.mounted) return;
+        if (!await confirmConversationDelete(context, conversation) || !context.mounted) return;
         PlatformManager.instance.analytics.conversationSwipedToDelete(conversation);
         await deleteConversationsWithUndo(context, [conversation]);
     }
@@ -499,7 +499,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                             ConversationActionAction.delete,
                             ConversationActionSurface.rowSwipe,
                           );
-                          return confirmConversationDelete(context, anchor: anchor);
+                          return confirmConversationDelete(context, widget.conversation, anchor: anchor);
                         },
                         onDeleted: () {
                           final conversation = widget.conversation;

@@ -32,7 +32,10 @@ type ConversationWriter interface {
 
 // ObjectStore stages and deletes audio for intake.
 type ObjectStore interface {
+	// Stage creates the chunk's copy, or returns the one already there.
 	Stage(context.Context, queue.Admitting, IdempotencyKey, []byte) (ObjectRef, error)
+	// Restage replaces the copy that an ended attempt left. It returns a copy that is not that one.
+	Restage(ctx context.Context, a queue.Admitting, key IdempotencyKey, ended ObjectRef, audio []byte) (ObjectRef, error)
 	Open(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) ([]byte, error)
 	Delete(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) error
 }

@@ -219,7 +219,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
         assert max_seconds == 3600
         unit = audio_unit(100, bytes(2 * RATE))
         for offset in range(0, 7200, int(max_seconds)):
-            yield replace(unit, capture_at=100 + offset)
+            yield replace(unit, capture_at=100 + offset, recovery_id='receipt-file' if offset else None)
 
     funding = byok
     cached = False
@@ -301,6 +301,9 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
     assert len(posts) == 2 and posts[0][0] == posts[1][0]
     assert len(posts[0][0]['chunk_keys']) == 2
     assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]
+    trusted, recovered = [metadata['meta'] for _, metadata in posts]
+    assert not trusted['untrusted_capture'] and 'recovery_id' not in trusted
+    assert recovered['untrusted_capture'] and 'recovery_id' not in recovered
     assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
 
 
@@ -312,7 +315,7 @@ def admit_one_unit(monkeypatch, *, close_before_send, stall=0.0, check_stall=0.0
     admitted = [True]
     now = [1_800_000_000.0]
 
-    def cohort(uid):
+    def cohort(uid, **_):
         now[0] += check_stall  # a slow cohort check cannot extend the deadline taken before it
         return admitted[0]
 
@@ -801,30 +804,52 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
     assert attempts.call_count == 3
 
 
-def test_external_ramp_uses_one_point_read_for_members_and_no_step0_budget(monkeypatch):
+def test_percent_decides_only_the_first_move_and_the_pause_stops_the_pin_read(monkeypatch):
     from config import go_batch
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
     percent = [10]
+    opened = [True]
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: percent[0])
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: opened[0])
     monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: {'inside': 1, 'outside': 10}[uid])
-    point_read = MagicMock(return_value=EnginePin('go', 4))
+    pins = {'inside': EnginePin('go', 4), 'outside': EnginePin('go', 6), OWNER: EnginePin('go', 9)}
+    point_read = MagicMock(side_effect=lambda uid, store: pins[uid])
     reserve = MagicMock()
     monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
     monkeypatch.setattr(go_session_intake, '_reserve_step0_attempt', reserve)
 
+    # Outside the bucket, an owner already in Go custody still routes to Go.
+    assert asyncio.run(go_session_intake.admission_pin('outside')) == EnginePin('go', 6)
+    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin('go', 4)
+    # Zero percent is today's production value: it parks and refuses nobody.
+    percent[0] = 0
+    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin('go', 4)
+    assert asyncio.run(go_session_intake.admission_pin('outside')) == EnginePin('go', 6)
+    reserve.assert_not_called()
+    # A paused intake reads nothing and routes through the Python owner fence.
+    opened[0] = False
+    point_read.reset_mock()
+    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin()
     assert asyncio.run(go_session_intake.admission_pin('outside')) == EnginePin()
     point_read.assert_not_called()
-    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin('go', 4)
-    point_read.assert_called_once_with('inside', None)
-    reserve.assert_not_called()
-
-    percent[0] = 0
-    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin()
-    point_read.assert_called_once()
-    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
+    # The protected Step 0 owner is independent of the external pause.
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 9)
     reserve.assert_called_once_with(OWNER)
+
+
+def test_failed_pin_read_outside_the_bucket_falls_to_the_python_fence_but_inside_it_raises(monkeypatch):
+    from config import go_batch
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: 10)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
+    monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: {'inside': 1, 'outside': 10}[uid])
+    monkeypatch.setattr(go_session_intake, 'owner_pin', MagicMock(side_effect=RuntimeError('firestore')))
+    assert asyncio.run(go_session_intake.admission_pin('outside')) == EnginePin()
+    with pytest.raises(RuntimeError):
+        asyncio.run(go_session_intake.admission_pin('inside'))
 
 
 @pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])
@@ -867,16 +892,15 @@ def test_sync_result_waits_for_python_handback(marker, engine):
     assert entry is not None and entry['segment_id'] == item.segment_id
 
 
-@pytest.mark.parametrize('step0,engine', [(True, 'go'), (True, 'to_python'), (False, 'go')])
-def test_handback_never_parks_step0_or_treats_missing_control_as_zero(monkeypatch, step0, engine):
+@pytest.mark.parametrize('step0,engine', [(True, 'go'), (True, 'to_python'), (False, 'go'), (False, 'to_go')])
+def test_serving_never_parks_an_owner(monkeypatch, step0, engine):
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: step0)
-    monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: step0)
-    park, finish = MagicMock(), MagicMock()
-    monkeypatch.setattr(go_session_intake, 'park_external_go_owner', park)
+    assert not hasattr(go_session_intake, 'park_external_go_owner')
+    finish = MagicMock()
     monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    monkeypatch.setattr(go_session_intake, 'settle_parked_go_owner', finish)
     with pytest.raises(go_session.GoAdmissionUnavailable):
         asyncio.run(go_session_intake.resume_external_handback(OWNER, None, EnginePin(engine, 4)))
-    park.assert_not_called()
     finish.assert_not_called()
 
 
@@ -891,6 +915,8 @@ def test_handback_never_parks_step0_or_treats_missing_control_as_zero(monkeypatc
         (403, 'byok_disabled', go_session.GoAdmissionRefused, 'byok_disabled'),
         (422, 'vendor_spans', go_session.GoAdmissionRefused, 'vendor_spans'),
         (503, 'store', go_session.GoAdmissionUnavailable, 'store'),
+        (503, 'privacy_pending', go_session.AdmissionPrivacyPending, 'privacy_pending'),
+        (410, 'privacy_pending', go_session.GoAdmissionUnavailable, 'privacy_pending'),
         (200, 'untrusted-detail', go_session.GoAdmissionUnavailable, 'receipt_mismatch'),
     ],
 )
@@ -932,6 +958,34 @@ def test_session_privacy_fence_is_not_an_intake_outage(monkeypatch):
     with pytest.raises(go_session_intake.BatchPrivacyBlocked, match='recording_privacy_changed'):
         admit_one_unit(monkeypatch, close_before_send=False)
     assert (batch_rollout.go_intake_error('gone')._value.get(), batch_rollout.go_intake_ok._value.get()) == before
+
+
+@pytest.mark.parametrize('tag,branch', [('privacy_pending', 'go_privacy_pending'), ('future_tag', None)])
+def test_session_privacy_wait_is_a_retryable_answer(monkeypatch, tag, branch):
+    """The real transport: a pending cleanup answers a retryable 503. An edge that does not know a 503 tag also retries."""
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *args: 'synthetic-oidc')
+    marked = MagicMock()
+    monkeypatch.setattr(go_session_intake.designed_refusal, 'mark_designed_refusal', marked)
+    counters = (batch_rollout.go_intake_error('http'), batch_rollout.go_intake_ok)
+    before = [c._value.get() for c in counters]
+    respond = MagicMock(side_effect=lambda request: httpx.Response(503, headers={'X-Omi-Session-Rejection': tag}))
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        if branch is None:
+            with pytest.raises(go_session.GoAdmissionUnavailable) as caught:
+                admit_one_unit(monkeypatch, close_before_send=False, real_transport=True)
+            # accept_upload turns this into its retryable 503, never the final privacy answer.
+            assert type(caught.value) is go_session.GoAdmissionUnavailable
+        else:
+            response, _ = admit_one_unit(monkeypatch, close_before_send=False, real_transport=True)
+            assert response.status_code == 503 and response.headers['Retry-After'] == '30'
+            assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
+            assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('sync_batch_unavailable', branch)
+            marked.assert_called_once_with(branch)
+    respond.assert_called_once()
+    assert [c._value.get() for c in counters] == [before[0] + int(branch is None), before[1]]
 
 
 @pytest.mark.parametrize('tag', ['deleted', 'privacy', 'untrusted-detail', None])
@@ -1001,10 +1055,11 @@ def test_session_422_detail_keeps_retry_response(monkeypatch, caplog, tag, detai
     assert json.loads(bytes(response.body))['code'] == 'sync_batch_unavailable'
 
 
-def test_lost_apid_response_replays_before_python_decode(monkeypatch):
+@pytest.mark.parametrize('deleted', [False, True])
+def test_lost_apid_response_replays_before_python_decode(monkeypatch, deleted):
     monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'on')
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _, **__: True)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
     content = 'a' * 64
     receipt = {
@@ -1019,6 +1074,8 @@ def test_lost_apid_response_replays_before_python_decode(monkeypatch):
     def lookup(method, path, uid, body):
         assert (method, path, uid) == ('POST', '/internal/batch/session-receipt', OWNER)
         assert json.loads(body) == {'epoch': 2, 'content_id': content}
+        if deleted:
+            raise go_session.AdmissionPrivacyBlocked('deleted')
         return {'version': 1, **json.loads(body), 'receipt': receipt}
 
     monkeypatch.setattr(go_session, '_call', lookup)
@@ -1046,7 +1103,32 @@ def test_lost_apid_response_replays_before_python_decode(monkeypatch):
             content_id=content,
         )
     )
+    if deleted:
+        assert response.status_code == 409
+        assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'
+        return
     assert response.status_code == 202 and json.loads(response.body) == receipt
     monkeypatch.setattr(go_session, '_call', lambda *_: None)
     with pytest.raises(go_session.GoAdmissionUnavailable):
         go_session.committed_receipt(OWNER, 2, content)
+
+
+def test_deleted_go_receipts_stop_both_replay_paths(monkeypatch):
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+    handle = 'bp_go_' + 'f' * 64
+
+    def respond(request):
+        if request.method == 'GET':
+            assert request.headers['X-Omi-Session-Replay'] == '1'
+        return httpx.Response(409)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        with pytest.raises(go_session.AdmissionPrivacyBlocked):
+            go_session.committed_receipt(OWNER, 2, 'a' * 64)
+        previous = {'job_id': handle, 'status': 'go_session_receipt'}
+        response = asyncio.run(go_session_intake.prior_go_response(OWNER, previous, None))
+        assert response.status_code == 409
+        assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'

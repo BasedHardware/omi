@@ -10,6 +10,8 @@ import stripe
 
 from config import prepaid_year
 from database import redis_db
+from database.checkout_intents import AccountChanged
+from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
 from utils import local_currency, subscription_schedule_discounts
 from utils.trial_reminder import checkout_trial_terms
 import logging
@@ -224,6 +226,7 @@ def create_subscription_checkout_session(
     local_currency_code: Optional[str] = None,
     coupon_id: Optional[str] = None,
     superwall_metadata: Optional[Mapping[str, str]] = None,
+    checkout_platform: Optional[str] = None,
 ):
     """Create a Stripe Checkout session for a subscription.
 
@@ -265,6 +268,10 @@ def create_subscription_checkout_session(
             if promotion_attribution and key in promotion_attribution
         }
         metadata = {**attribution, **(superwall_metadata or {}), 'uid': uid, 'sub_type': 'unlimited'}
+
+        metadata.pop('omi_checkout_platform', None)
+        if checkout_platform in ('ios', 'android', 'web', 'macos', 'windows', 'linux'):
+            metadata['omi_checkout_platform'] = checkout_platform
 
         # session creation parameters
         session_params: Dict[str, Any] = {
@@ -328,19 +335,19 @@ def create_subscription_checkout_session(
             session_params['customer_update'] = {'name': 'auto', 'address': 'auto'}
 
         if idempotency_key:
-            session_params['idempotency_key'] = idempotency_key
-
-        checkout_session = stripe.checkout.Session.create(**session_params)
-        return checkout_session
+            return stripe.checkout.Session.create(idempotency_key=idempotency_key, **session_params)
+        return guarded_checkout(uid, session_params)
+    except (AlreadySubscribed, AccountChanged):
+        raise
     except stripe.error.InvalidRequestError:  # type: ignore[reportAttributeAccessIssue,reportUnknownMemberType]  # stripe.error exposed dynamically at runtime
         raise
     except ValueError as e:
         if str(e) == 'local_currency_unavailable':
             raise
-        logger.error(f"Error creating checkout session: {e}")
+        logger.error("Error creating checkout session: %s", type(e).__name__)
         return None
     except Exception as e:
-        logger.error(f"Error creating checkout session: {e}")
+        logger.error("Error creating checkout session: %s", type(e).__name__)
         return None
 
 
@@ -650,6 +657,15 @@ def find_billable_subscription_ids(uid: str) -> list[str]:
         for subscription in subscriptions.auto_paging_iter()
         if subscription.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES
     ]
+
+
+def find_bought_app_ids(uid: str) -> set[str]:
+    """Every marketplace app this account ever subscribed to, including ended subscriptions and removed apps."""
+    if not stripe.api_key:
+        return set()
+    subscriptions = stripe.Subscription.search(query=f"metadata['uid']:'{_search_escape(uid)}'", limit=100)
+    app_ids = ((subscription.get('metadata') or {}).get('app_id') for subscription in subscriptions.auto_paging_iter())
+    return {app_id for app_id in app_ids if app_id}
 
 
 # incomplete/paused never billed and may reject cancel_at_period_end, so they are not cancel targets.

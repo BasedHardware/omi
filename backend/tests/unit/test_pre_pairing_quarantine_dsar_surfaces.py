@@ -251,7 +251,7 @@ def test_memories_action_items_and_dsar_export_exclude_quarantined_and_suppresse
     monkeypatch.setattr(
         data_export.conversations_db,
         'iter_all_conversations',
-        lambda uid, include_discarded=True, include_recordings=True: iter(
+        lambda uid, include_discarded=True, include_recordings=True, on_read=None: iter(
             [
                 {
                     'id': 'bss_pre',
@@ -274,6 +274,8 @@ def test_memories_action_items_and_dsar_export_exclude_quarantined_and_suppresse
         lambda uid, coll: iter([{'id': f'{coll}-q', QUARANTINE_FIELD: True}, {'id': f'{coll}-ok'}]),
     )
     monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', lambda uid, p, c: iter(()))
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+    monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
     monkeypatch.setattr(
         MemoryService, 'iter_portability_export_memories', lambda self, uid, include_archive=True: iter(())
     )

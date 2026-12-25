@@ -15,7 +15,7 @@ private final class StubBackendURLProtocol: URLProtocol {
     let created = url.path == "/v1/conversations/from-segments"
     let body =
       created
-      ? #"{"id":"stop-conversation","status":"processing","discarded":false}"#
+      ? #"{"id":"\#(UUID().uuidString)","status":"processing","discarded":false}"#
       : #"{"detail":"not found"}"#
     guard
       let response = HTTPURLResponse(
@@ -177,10 +177,23 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
       teardown = state.stopTranscription()
     }
 
+    let reloaded = expectation(forNotification: .conversationsPageDidLoad, object: nil)
     let result = await state.finishConversation(finalizationReason: .finishAndContinue)
     guard case .error = result else { return XCTFail("a stop mid-rotation aborts the rotation, got \(result)") }
     let stop = try XCTUnwrap(teardown)
     await stop.value
+
+    // Teardown returns before the stop reload and the independent rotation
+    // upload. Keep the stub and the test database alive for both.
+    let uploaded = expectation(description: "rotation upload committed")
+    let pool = try await TranscriptionStorage.shared.ensureInitialized()
+    let observation = ValueObservation.tracking { @Sendable db in
+      try TranscriptionSessionRecord.fetchOne(db, key: finishedId)?.status == .completed
+    }.removeDuplicates().start(
+      in: pool, onError: { XCTFail("rotation observation failed: \($0)") },
+      onChange: { if $0 { uploaded.fulfill() } })
+    defer { observation.cancel() }
+    await fulfillment(of: [reloaded, uploaded], timeout: 30)
 
     XCTAssertFalse(state.isTranscribing)
     XCTAssertTrue(state.pendingSegmentsBeforeSession.isEmpty)
@@ -327,17 +340,158 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     let word = segment("tail", text: "old words")
     for (owner, attempt) in [(testUserId, "other"), ("another-account", "first")] {
       try await storage.finishSession(
-        id: id, reason: .systemSleep, localStopTail: .init(owner: owner, attempt: attempt, segments: [word]))
+        id: id, reason: .systemSleep, stopTail: .init(owner: owner, attempt: attempt, segments: [word]))
     }
     let untouched = try await storage.getSession(id: id)
     XCTAssertEqual(untouched?.status, .recording)
     try await storage.finishSession(id: id, reason: .userStop)
     try await storage.finishSession(
-      id: id, reason: .systemSleep, localStopTail: .init(owner: testUserId, attempt: "first", segments: [word]))
+      id: id, reason: .systemSleep, stopTail: .init(owner: testUserId, attempt: "first", segments: [word]))
     let rows = try await storage.getSegments(sessionId: id)
     let finished = try await storage.getSession(id: id)
     XCTAssertTrue(rows.isEmpty)
     XCTAssertEqual(finished?.finalizationReason, .userStop)
+  }
+
+  func testSleepAdoptsDelayedCloudRowWithoutRebindingItAfterWake() async throws {
+    let state = AppState()
+    state.servicesCoordinator.removeLifecycleObservers()
+    state.notificationHealthTimer?.invalidate()
+    state.sttSession.activeMode = .cloud
+    state.isTranscribing = true
+    state.captureAttempt = CaptureAttemptOutcomeState(mode: "always", intent: .auto)
+    let generation = state.recordingGeneration
+    let storage = TranscriptionStorage.shared
+    let old = try await storage.startSession(
+      source: "desktop", clientConversationId: "old", finalizationStrategy: .cloudReconcile,
+      captureAttemptId: state.captureAttempt?.attemptId)
+    state.currentClientConversationId = "old"
+    state.bindActiveSessionToBackendConversation("old")
+    let (gate, release) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    let creating = Task<Int64?, Never> {
+      for await _ in gate {}
+      XCTAssertFalse(state.bindCreatedSession(old, recordingGeneration: generation))
+      return old
+    }
+    state.sessionCreationTask = creating
+    state.handleBackendSegments([
+      .init(
+        id: "early", text: "before sleep", speaker: "SPEAKER_00", speaker_id: 0,
+        is_user: true, person_id: nil, start: 0, end: 1,
+        translations: [.init(lang: "fr", text: "avant")])
+    ])
+    let write = await state.stopCaptureForSleep()
+    XCTAssertFalse(state.isTranscribing)
+    XCTAssertNotEqual(state.recordingGeneration, generation)
+    XCTAssertNil(state.sessionCreationTask)
+    XCTAssertTrue(state.pendingSegmentsBeforeSession.isEmpty)
+
+    let next = try await sleepRecording(state)
+    let nextAttempt = state.captureAttempt?.attemptId
+    state.handleBackendSegments([segment("wake", text: "after wake")])
+    release.finish()
+    _ = await creating.value
+    await write?.value
+    await state.flushTranscriptPersistence()
+    let saved = try await storage.getSegments(sessionId: old)
+    XCTAssertEqual(saved.map(\.text), ["before sleep"])
+    XCTAssertTrue(saved.first?.translationsJson?.contains("avant") == true)
+    let queued = try await storage.getSession(id: old)
+    XCTAssertEqual(queued?.status, .pendingUpload)
+    XCTAssertEqual(queued?.finalizationReason, .systemSleep)
+    XCTAssertEqual(queued?.finalizationStrategy, .cloudReconcile)
+    XCTAssertEqual(queued?.backendId, "old")
+    XCTAssertNil(queued?.finalizationStartedAt)
+    let after = try await storage.getSegments(sessionId: next)
+    XCTAssertEqual(after.map(\.text), ["after wake"])
+    XCTAssertEqual(state.currentSessionId, next)
+    XCTAssertEqual(state.captureAttempt?.attemptId, nextAttempt)
+    XCTAssertEqual(state.speakerSegments.map(\.text), ["after wake"])
+  }
+
+  func testSleepCloudStopWaitsForItsOwnWritesBeforeQueuingReconciliation() async throws {
+    let state = AppState()
+    state.servicesCoordinator.removeLifecycleObservers()
+    state.notificationHealthTimer?.invalidate()
+    state.sttSession.activeMode = .cloud
+    state.isTranscribing = true
+    state.captureAttempt = CaptureAttemptOutcomeState(mode: "always", intent: .auto)
+    let storage = TranscriptionStorage.shared
+    let id = try await storage.startSession(
+      source: "desktop", finalizationStrategy: .cloudReconcile, captureAttemptId: state.captureAttempt?.attemptId)
+    state.currentSessionId = id
+    let (gate, release) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    state.transcriptPersistenceTail = Task { for await _ in gate {} }
+    state.handleBackendSegments([segment("last", text: "last words")])
+    let write = await state.stopCaptureForSleep()
+    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
+      activeSessionId: nil, createdOnOrAfter: Date().addingTimeInterval(-60), now: Date().addingTimeInterval(601))
+    let waiting = try await storage.getSession(id: id)
+    XCTAssertEqual(waiting?.status, .recording)
+    XCTAssertNil(state.currentSessionId)
+    let next = try await sleepRecording(state)
+    release.finish()
+    await write?.value
+    await state.flushTranscriptPersistence()
+    let queued = try await storage.getSession(id: id)
+    let words = try await storage.getSegments(sessionId: id)
+    XCTAssertEqual(words.map(\.text), ["last words"])
+    XCTAssertEqual(queued?.status, .pendingUpload)
+    XCTAssertEqual(queued?.finalizationReason, .systemSleep)
+    XCTAssertEqual(state.currentSessionId, next)
+    XCTAssertTrue(state.isTranscribing)
+  }
+
+  func testSleepCannotWriteCloudWordsToDifferentConversationOrAttempt() async throws {
+    let storage = TranscriptionStorage.shared
+    let id = try await storage.startSession(
+      source: "desktop", clientConversationId: "first", finalizationStrategy: .cloudReconcile,
+      captureAttemptId: "attempt")
+    let word = segment("a", text: "old words")
+    for (owner, attempt, client, backend) in [
+      ("other", "attempt", "first", "first"),
+      (testUserId, "new", "first", "first"),
+      (testUserId, "attempt", "second", "second"),
+      (testUserId, "attempt", "first", "another"),
+    ] {
+      try await storage.finishSession(
+        id: id, reason: .systemSleep,
+        stopTail: .init(
+          owner: owner, attempt: attempt, segments: [word],
+          source: .cloud(clientId: client, backendId: backend)))
+    }
+    try await storage.finishSession(
+      id: id, reason: .systemSleep, stopTail: .init(owner: testUserId, attempt: "attempt", segments: [word]))
+    let row = try await storage.getSession(id: id)
+    let words = try await storage.getSegments(sessionId: id)
+    XCTAssertEqual(row?.status, .recording)
+    XCTAssertNil(row?.backendId)
+    XCTAssertTrue(words.isEmpty)
+  }
+
+  func testSleepUpdatesBufferedCloudSegmentWithoutLosingItsTranslation() async throws {
+    let storage = TranscriptionStorage.shared
+    let id = try await storage.startSession(
+      source: "desktop", clientConversationId: "first", finalizationStrategy: .cloudReconcile,
+      captureAttemptId: "attempt")
+    let translations = #"[{"lang":"fr","text":"avant"}]"#
+    _ = try await storage.upsertSegment(
+      sessionId: id, backendSegmentId: "same", speaker: 0, text: "partial", startTime: 0, endTime: 1,
+      speakerLabel: "original", translationsJson: translations)
+    let update = TranscriptionService.BackendSegment(
+      id: "same", text: "final", speaker: nil, speaker_id: 0, is_user: true, person_id: nil, start: 0, end: 2,
+      translations: nil)
+    try await storage.finishSession(
+      id: id, reason: .systemSleep,
+      stopTail: .init(
+        owner: testUserId, attempt: "attempt", segments: [update],
+        source: .cloud(clientId: "first", backendId: "first")))
+    let saved = try await storage.getSegments(sessionId: id)
+    XCTAssertEqual(saved.map(\.text), ["final"])
+    XCTAssertEqual(saved.first?.speakerLabel, "original")
+    XCTAssertEqual(saved.first?.translationsJson, translations)
   }
 
   func testSleepLeavesCloudConversationForReconciliation() async throws {
@@ -347,10 +501,12 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     state.sttSession.activeMode = .cloud
     state.isTranscribing = true
     let storage = TranscriptionStorage.shared
-    let id = try await storage.startSession(source: "desktop", finalizationStrategy: .cloudReconcile)
+    state.captureAttempt = CaptureAttemptOutcomeState(mode: "always", intent: .auto)
+    let id = try await storage.startSession(
+      source: "desktop", finalizationStrategy: .cloudReconcile, captureAttemptId: state.captureAttempt?.attemptId)
     state.currentSessionId = id
-    let localWork = await state.stopCaptureForSleep()
-    XCTAssertNil(localWork)
+    let write = await state.stopCaptureForSleep()
+    await write?.value
     let queued = try await storage.getSession(id: id)
     XCTAssertEqual(queued?.status, .pendingUpload)
     XCTAssertEqual(queued?.finalizationStrategy, .cloudReconcile)
@@ -410,7 +566,7 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     let releasePartial = holdSleepDecoder(state)
     defer { releasePartial.finish() }
     let second = await state.stopCaptureForSleep()
-    XCTAssertTrue(AppState.pendingLocalStops.isSuperset(of: [firstID, secondID]))
+    XCTAssertTrue(AppState.pendingCaptureStops.isSuperset(of: [firstID, secondID]))
     try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
       activeSessionId: nil, createdOnOrAfter: launch, now: Date().addingTimeInterval(601))
     let emptyBefore = try await storage.getSession(id: empty)
@@ -419,13 +575,13 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(partialBefore?.status, .recording)
     releaseEmpty.finish()
     await first?.value
-    XCTAssertFalse(AppState.pendingLocalStops.contains(firstID))
-    XCTAssertTrue(AppState.pendingLocalStops.contains(secondID))
+    XCTAssertFalse(AppState.pendingCaptureStops.contains(firstID))
+    XCTAssertTrue(AppState.pendingCaptureStops.contains(secondID))
     try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
       activeSessionId: nil, createdOnOrAfter: launch, now: Date().addingTimeInterval(602))
     releasePartial.finish()
     await second?.value
-    XCTAssertFalse(AppState.pendingLocalStops.contains(secondID))
+    XCTAssertFalse(AppState.pendingCaptureStops.contains(secondID))
     let emptyRows = try await storage.getSegments(sessionId: empty)
     let partialRows = try await storage.getSegments(sessionId: partial)
     XCTAssertEqual(emptyRows.map(\.text), ["last words"])

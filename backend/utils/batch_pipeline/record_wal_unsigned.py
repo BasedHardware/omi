@@ -8,10 +8,16 @@ import re
 import struct
 from time import time
 
-from config.record_wal_packet_diff import selected_unsigned_owner
+from config.record_wal_packet_diff import (
+    selected_old_original_owner,
+    selected_python_record_owner,
+    selected_unsigned_owner,
+)
+from database.batch_engine_pin import EnginePin
 from utils import encryption
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
+from utils.batch_pipeline.record_wal_sample import pack_address, slice_address
 from utils.capture.shared_receipts import MAX_BYTES, ROOT
 from utils.other.raw_audio import wal_packets
 from utils.sync.capture_end import units_landed
@@ -23,10 +29,27 @@ class Candidate:
     epoch: int
     cutoff: float
     receipt: dict | None
+    original_only: bool = False
+    moved_pin: EnginePin | None = None
+
+    def matches_moved_owner(self, uid: str, pin: EnginePin) -> bool:
+        return (
+            self.original_only
+            and self.moved_pin == pin
+            and pin.admits_go
+            and pin.epoch > 0
+            and pin.epoch == self.epoch
+            and selected_python_record_owner(uid)
+        )
+
+    def selected(self, uid: str) -> bool:
+        if self.moved_pin is not None:
+            return self.matches_moved_owner(uid, self.moved_pin)
+        return selected_old_original_owner(uid) if self.original_only else selected_unsigned_owner(uid)
 
     def permits(self, row, epoch, files):
         # The routing shortcut can report epoch zero. The live snapshot must always
-        # have an explicit positive Python epoch and both snapshots must agree.
+        # have an explicit positive epoch and both snapshots must agree.
         start = row.get('started_at')
         return (
             epoch > 0
@@ -62,7 +85,13 @@ def unambiguous(pairs):
 
 
 def candidate(uid, request, pin, record_end):
-    if not request or not uid or not selected_unsigned_owner(uid) or pin.engine != 'python':
+    if not request or not uid:
+        return None
+    moved_pin = pin if pin.engine != 'python' else None
+    if moved_pin is not None and not (pin.admits_go and pin.epoch > 0 and selected_python_record_owner(uid)):
+        return None
+    original_only = not selected_unsigned_owner(uid)
+    if original_only and (not selected_old_original_owner(uid) or request.scope['path'] != '/v2/sync-local-files'):
         return None
     cutoff = time() - 6 * 3600
     if not record_end or not 0 < record_end < cutoff:
@@ -87,7 +116,7 @@ def candidate(uid, request, pin, record_end):
         and all(len(request.headers.getlist(k)) == 1 for k in ('X-App-Platform', 'X-Device-Id-Hash'))
         and all(len(request.query_params.getlist(k)) == 1 for k in ('conversation_id', 'recording_session_id'))
     )
-    return Candidate(pin.epoch, cutoff, receipt) if valid else None
+    return Candidate(pin.epoch, cutoff, receipt, original_only=original_only, moved_pin=moved_pin) if valid else None
 
 
 class RetainedProof:
@@ -103,10 +132,10 @@ class RetainedProof:
 
     @staticmethod
     def disjoint(slices, versions):
-        lengths = {(obj.name, obj.generation): sum(p.ticks for p in run) // 3 for obj, _, run in versions}
+        lengths = {pack_address(obj): sum(p.ticks for p in run) // 3 for obj, _, run in versions}
         ends = {}
         for span in sorted(slices, key=lambda s: s['first']):
-            key = span['path'], span['generation']
+            key = slice_address(span)
             if ends.get(key, 0) > span['first']:
                 return False
             ends[key] = span['first'] + span['count']

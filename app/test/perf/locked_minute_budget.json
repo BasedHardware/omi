@@ -62,6 +62,21 @@
       "measured": 0,
       "comment": "WalSqliteStore.rowKey calls on the UI isolate (one jsonEncode each). Must stay 0 while locked: per-row keys were 35% of the main thread in M7."
     },
+    "ledger_slice_builds": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Full passes over the ledger to rebuild its hot slices (walSliceBuildsForTesting). Must stay 0: an edit reclassifies its own row. One pass per flush, upload and tail seal was 4% of locked CPU on 2026-12-22."
+    },
+    "drain_full_scans": {
+      "budget": 4,
+      "measured": 3,
+      "comment": "Upload drain scans of the whole ledger, one per upload pass (a parked burst). A pass that runs out of work scans again only once a wait has ended. 341 scans for 340 refused recordings was 11% of locked CPU on 2026-12-22."
+    },
+    "recording_wait_key_hashes": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "SHA-256 recording-wait keys hashed (RecordingWaitDeferrals.keyHashesForTesting). Must stay 0 with no refusal: two per WAL per scan was 4% of locked CPU on 2026-12-22."
+    },
     "preference_writes": {
       "budget": 305,
       "measured": 277,
@@ -220,6 +235,21 @@
         "measured": 0,
         "comment": "As counters.row_key_json_encodes."
       },
+      "ledger_slice_builds": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.ledger_slice_builds."
+      },
+      "drain_full_scans": {
+        "budget": 4,
+        "measured": 3,
+        "comment": "As counters.drain_full_scans."
+      },
+      "recording_wait_key_hashes": {
+        "budget": 0,
+        "measured": 0,
+        "comment": "As counters.recording_wait_key_hashes."
+      },
       "preference_writes": {
         "budget": 305,
         "measured": 277,
@@ -274,9 +304,9 @@
         "max_growth": 60
       },
       "batch_usage_scans": {
-        "budget": 1,
-        "measured": 1,
-        "comment": "Known debt pinned at main 0e997488 (#28889 merged); target 0. The ceiling only goes down: lower it when the work goes away. Remaining work: the at-budget refusal rescan (_refreshIfRefused -> _retainedBatchAudioUsage, M7's path) runs once on a worker isolate; keep usage in the index instead. Zero: no Documents enumeration by the batch buffer (_retainedBatchAudioUsage, any isolate) while locked. M7 parked late on 2026-12-16 through over-budget rescans (_refreshIfRefused -> _retainedBatchAudioUsage -> Directory.listSync)."
+        "budget": 0,
+        "measured": 0,
+        "comment": "Zero: no Documents enumeration by the batch buffer (_retainedBatchAudioUsage, any isolate) while locked. At budget the index's own usage answers; a scan could only lower unpublished files left by an earlier run. M7 parked late on 2026-12-16 through over-budget rescans (_refreshIfRefused -> _retainedBatchAudioUsage -> Directory.listSync)."
       },
       "batch_sync_fs_calls": {
         "budget": 2,
