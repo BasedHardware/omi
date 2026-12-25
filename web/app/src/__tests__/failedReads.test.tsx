@@ -99,6 +99,14 @@ const answers: [string, unknown][] = [
     { id: 'c-1', structured: { title: 'Made-up talk', overview: '' }, apps_results: [] },
   ],
   [
+    '/v1/conversations/c-2',
+    { id: 'c-2', structured: { title: 'Second talk', overview: '' }, apps_results: [] },
+  ],
+  [
+    '/v1/goals',
+    { id: 'g-1', title: 'Walk every day', target_value: 1, current_value: 0 },
+  ],
+  [
     '/v1/fair-use/case',
     { case_ref: 'FU-abc123', stage: 'none', message: '', created_at: '', updated_at: '' },
   ],
@@ -280,8 +288,62 @@ it('shows no privacy switch it could not read, so a tap cannot send a choice', a
   expect(screen.queryByText('Training Data')).toBeNull();
 
   failing = [];
-  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
-  expect(await screen.findByText('Store Recordings')).toBeVisible();
+  // Each retry reads its own setting.
+  requests = [];
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[1]);
   expect(await screen.findByText('Training Data')).toBeVisible();
+  expect(requests).toEqual(['GET /v1/users/training-data-opt-in']);
+  expect(screen.getByText('Store Recordings couldn’t load. Try again.')).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Store Recordings')).toBeVisible();
   expect(requests.filter((request) => !request.startsWith('GET'))).toEqual([]);
+});
+
+it('shows a goal set after the list could not be read, beside the retry', async () => {
+  failing = ['/v1/goals/all'];
+  render(<HomePage />);
+  await screen.findByText('Goals couldn’t load. Try again.');
+  fireEvent.click(screen.getByRole('button', { name: 'Set a goal' }));
+  fireEvent.change(await screen.findByPlaceholderText('Read 12 books this year'), {
+    target: { value: 'Walk every day' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Set goal' }));
+  expect(await screen.findByText('Walk every day')).toBeVisible();
+  expect(screen.getByText('Goals couldn’t load. Try again.')).toBeVisible();
+});
+
+// The panel fades its rows in, which jsdom never finishes: only their presence is checked.
+it('keeps the conversations it has while it reads the failed ones again', async () => {
+  const both = ['c-1', 'c-2'];
+  failing = ['/v1/conversations/c-2'];
+  render(
+    <ConversationPreviewPanel
+      conversationIds={both}
+      isOpen
+      onClose={() => {}}
+      onOpenFull={() => {}}
+    />,
+  );
+  await screen.findByText('Some conversations couldn’t load. Try again.');
+  expect(screen.getByText('Made-up talk')).toBeInTheDocument();
+
+  failing = [];
+  requests = [];
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(screen.getByText('Made-up talk')).toBeInTheDocument();
+  expect(await screen.findByText('Second talk')).toBeInTheDocument();
+  expect(screen.getByText('Made-up talk')).toBeInTheDocument();
+  expect(requests).toHaveLength(1);
+  expect(screen.queryByText(/couldn’t load/)).toBeNull();
+});
+
+it('does not call a case missing while it is read again', async () => {
+  failing = ['/v1/fair-use/case'];
+  render(<CaseStatusPage />);
+  await screen.findByText('This case couldn’t load. Try again.');
+  failing = [];
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(screen.queryByText('Case Not Found')).toBeNull();
+  expect(await screen.findByText('FU-abc123')).toBeVisible();
 });

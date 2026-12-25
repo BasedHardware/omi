@@ -283,6 +283,9 @@ export function HomePage() {
                     </button>
                   </header>
 
+                  {goalsLoadFailed && !(goalsLoading && goals.length === 0) && (
+                    <LoadError what="Goals" onRetry={refreshGoals} className="mt-4" />
+                  )}
                   {goalsLoading && goals.length === 0 ? (
                     <div className="mt-4 space-y-3">
                       {[0, 1].map((key) => (
@@ -292,19 +295,19 @@ export function HomePage() {
                         />
                       ))}
                     </div>
-                  ) : goalsLoadFailed ? (
-                    <LoadError what="Goals" onRetry={refreshGoals} className="mt-4" />
                   ) : goals.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setComposerOpen(true)}
-                      className="mt-4 w-full rounded-card border border-dashed border-stroke bg-bg-raised/40 px-6 py-8 text-center transition-colors hover:bg-bg-raised/70"
-                    >
-                      <Target className="mx-auto h-6 w-6 text-text-quaternary" />
-                      <p className="mt-2 text-sm text-text-quaternary">
-                        Set a goal and Omi will track progress against it.
-                      </p>
-                    </button>
+                    goalsLoadFailed ? null : (
+                      <button
+                        type="button"
+                        onClick={() => setComposerOpen(true)}
+                        className="mt-4 w-full rounded-card border border-dashed border-stroke bg-bg-raised/40 px-6 py-8 text-center transition-colors hover:bg-bg-raised/70"
+                      >
+                        <Target className="mx-auto h-6 w-6 text-text-quaternary" />
+                        <p className="mt-2 text-sm text-text-quaternary">
+                          Set a goal and Omi will track progress against it.
+                        </p>
+                      </button>
+                    )
                   ) : (
                     <ul className="mt-4 grid gap-3">
                       {goals.map((goal) => (

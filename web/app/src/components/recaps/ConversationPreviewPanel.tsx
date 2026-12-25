@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Clock, Calendar, MessageSquare, ExternalLink } from 'lucide-react';
 import { LoadError } from '@/components/ui/LoadError';
@@ -51,46 +51,58 @@ export function ConversationPreviewPanel({
   onClose,
   onOpenFull,
 }: ConversationPreviewPanelProps) {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [found, setFound] = useState<Record<string, Conversation>>({});
+  const [failedIds, setFailedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  // Another item was opened, or the panel closed: an older answer is not for it.
+  const openedRef = useRef(0);
+  const conversations = conversationIds.flatMap((id) => found[id] ?? []);
+
+  const read = async (ids: string[]) => {
+    const opened = openedRef.current;
+    const results = await Promise.allSettled(ids.map((id) => getConversation(id)));
+    if (opened !== openedRef.current) return;
+    setFound((current) => {
+      const next = { ...current };
+      results.forEach((r, i) => {
+        if (r.status === 'fulfilled') next[ids[i]] = r.value;
+      });
+      return next;
+    });
+    setFailedIds(
+      ids.filter((_, i) => {
+        const r = results[i];
+        return (
+          r.status === 'rejected' &&
+          !(r.reason instanceof ApiHttpError && r.reason.status === 404)
+        );
+      }),
+    );
+  };
 
   // Fetch all conversations when panel opens
   useEffect(() => {
+    setFound({});
+    setFailedIds([]);
+    setRetrying(false);
     if (!isOpen || conversationIds.length === 0) return;
-    let current = true;
-
-    const fetchAllConversations = async () => {
-      setLoading(true);
-      const results = await Promise.allSettled(
-        conversationIds.map((id) => getConversation(id)),
-      );
-      if (!current) return;
-      setConversations(results.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])));
-      setLoadFailed(
-        results.some(
-          (r) =>
-            r.status === 'rejected' &&
-            !(r.reason instanceof ApiHttpError && r.reason.status === 404),
-        ),
-      );
-      setLoading(false);
-    };
-
-    fetchAllConversations();
-    // Another item was opened, or the panel closed: this answer is not for it.
+    const opened = openedRef.current;
+    setLoading(true);
+    void read(conversationIds).then(() => {
+      if (opened === openedRef.current) setLoading(false);
+    });
     return () => {
-      current = false;
+      openedRef.current += 1;
     };
-  }, [conversationIds, isOpen, attempt]);
+  }, [conversationIds, isOpen]);
 
-  // Reset when panel closes
-  useEffect(() => {
-    if (!isOpen) {
-      setConversations([]);
-    }
-  }, [isOpen]);
+  const retry = async () => {
+    const opened = openedRef.current;
+    setRetrying(true);
+    await read(failedIds);
+    if (opened === openedRef.current) setRetrying(false);
+  };
 
   return (
     <AnimatePresence>
@@ -127,10 +139,11 @@ export function ConversationPreviewPanel({
 
             {/* Conversation List */}
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
-              {loadFailed && !loading && (
+              {failedIds.length > 0 && !loading && (
                 <LoadError
                   what="Some conversations"
-                  onRetry={() => setAttempt((n) => n + 1)}
+                  onRetry={() => void retry()}
+                  retrying={retrying}
                 />
               )}
               {loading ? (
@@ -206,7 +219,7 @@ export function ConversationPreviewPanel({
                     </motion.button>
                   );
                 })
-              ) : loadFailed ? null : (
+              ) : failedIds.length > 0 ? null : (
                 <div className="flex h-32 items-center justify-center">
                   <p className="text-sm text-text-tertiary">No conversations found</p>
                 </div>

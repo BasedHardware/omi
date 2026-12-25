@@ -44,6 +44,7 @@ export default function CaseStatusPage() {
       return;
     }
     let active = true;
+    setLoaded(false);
     setFailed(false);
     getCaseStatus(ref)
       .then((nextStatus) => {

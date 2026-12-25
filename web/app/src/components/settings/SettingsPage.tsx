@@ -558,49 +558,103 @@ function ProfileSection({
 // Privacy Section
 // ============================================================================
 
-function PrivacySection({
-  recordingPermission,
-  trainingDataOptIn,
-  onRetry,
-  onRecordingChange,
-  onTrainingDataChange,
-}: {
+interface PrivacySetting {
   /** null: not known, so there is no switch to show or tap. */
-  recordingPermission: boolean | null;
-  trainingDataOptIn: boolean | null;
-  onRetry: () => void;
-  onRecordingChange: (enabled: boolean) => void;
-  onTrainingDataChange: (enabled: boolean) => void;
+  value: boolean | null;
+  reading: boolean;
+  saving: boolean;
+  /** Read the value unless it is known. Says whether it is known afterwards. */
+  read: () => Promise<boolean>;
+  save: (value: boolean) => Promise<void>;
+}
+
+/** One switch: what the server last said, or what the person chose since. */
+function usePrivacySetting(
+  get: () => Promise<boolean | undefined>,
+  set: (value: boolean) => Promise<void>,
+): PrivacySetting {
+  const [state, setState] = useState<
+    Pick<PrivacySetting, 'value' | 'reading' | 'saving'>
+  >({ value: null, reading: false, saving: false });
+  const latest = useRef(state);
+  const change = (next: Partial<typeof state>) => {
+    latest.current = { ...latest.current, ...next };
+    setState(latest.current);
+  };
+  return {
+    ...state,
+    read: async () => {
+      if (latest.current.value !== null) return true;
+      change({ reading: true });
+      const value = await get().catch(() => undefined);
+      // Another read may have answered first, and the person may have switched it since.
+      if (latest.current.value === null) change({ value: value ?? null });
+      change({ reading: false });
+      return latest.current.value !== null;
+    },
+    save: async (value) => {
+      const previous = latest.current.value;
+      if (previous === null || latest.current.saving) return;
+      change({ value, saving: true });
+      try {
+        await set(value);
+      } catch {
+        change({ value: previous });
+      }
+      change({ saving: false });
+    },
+  };
+}
+
+const readRecording = async () => (await getRecordingPermission()).enabled;
+const readTraining = async () => (await getTrainingDataOptIn()).opted_in;
+
+function PrivacySection({
+  recording,
+  training,
+}: {
+  recording: PrivacySetting;
+  training: PrivacySetting;
 }) {
   return (
     <div className="space-y-6">
       <Card>
-        {recordingPermission === null ? (
-          <LoadError what="Store Recordings" onRetry={onRetry} className="mb-4" />
+        {recording.value === null ? (
+          <LoadError
+            what="Store Recordings"
+            onRetry={recording.read}
+            retrying={recording.reading}
+            className="mb-4"
+          />
         ) : (
           <SettingRow
             label="Store Recordings"
             description="Allow storing audio recordings for improved accuracy"
           >
             <Toggle
-              enabled={recordingPermission}
-              onChange={onRecordingChange}
+              enabled={recording.value}
+              onChange={recording.save}
+              disabled={recording.saving}
               label="Store Recordings"
             />
           </SettingRow>
         )}
 
-        {trainingDataOptIn === null ? (
-          <LoadError what="Training Data" onRetry={onRetry} />
+        {training.value === null ? (
+          <LoadError
+            what="Training Data"
+            onRetry={training.read}
+            retrying={training.reading}
+          />
         ) : (
           <SettingRow
             label="Training Data"
             description="Help improve Omi by contributing anonymous usage data"
           >
             <Toggle
-              enabled={trainingDataOptIn}
-              onChange={onTrainingDataChange}
-              disabled={trainingDataOptIn}
+              enabled={training.value}
+              onChange={(optIn) => optIn && void training.save(true)}
+              disabled={training.value || training.saving}
               label="Training Data"
             />
           </SettingRow>
@@ -1785,11 +1839,12 @@ export function SettingsPage() {
   // null until the settings are known: the save sends the whole object, so a
   // default must not be written over the user's delivery time.
   const [dailySummary, setDailySummary] = useState<DailySummarySettings | null>(null);
-  const [recordingPermission, setRecordingPermissionState] = useState<boolean | null>(
-    null,
+  const recording = usePrivacySetting(readRecording, (value) =>
+    setRecordingPermission(value),
   );
-  const [trainingDataOptIn, setTrainingDataOptInState] = useState<boolean | null>(null);
-  const [privacyAttempt, setPrivacyAttempt] = useState(0);
+  const training = usePrivacySetting(readTraining, (value) =>
+    setTrainingDataOptIn(value),
+  );
   const [allUsage, setAllUsage] = useState<AllUsageData | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const subscriptionRead = useRef(0);
@@ -1816,14 +1871,9 @@ export function SettingsPage() {
       try {
         switch (section) {
           case 'privacy':
-            const [recording, training] = await Promise.all([
-              getRecordingPermission().catch(() => null),
-              getTrainingDataOptIn().catch(() => null),
-            ]);
-            setRecordingPermissionState(recording?.enabled ?? null);
-            setTrainingDataOptInState(training?.opted_in ?? null);
+            const known = await Promise.all([recording.read(), training.read()]);
             // Not loaded: read again on the next visit.
-            if (!recording || !training) return;
+            if (known.includes(false)) return;
             break;
           case 'account': {
             const read = ++subscriptionRead.current;
@@ -1860,7 +1910,7 @@ export function SettingsPage() {
     };
 
     loadSectionData();
-  }, [activeSection, privacyAttempt]);
+  }, [activeSection]);
 
   // Handlers
   const handleLanguageChange = async (newLanguage: string) => {
@@ -1914,27 +1964,6 @@ export function SettingsPage() {
       await updateDailySummarySettings({ ...dailySummary, hour });
     } catch {
       setDailySummary(oldSettings);
-    }
-  };
-
-  const handleRecordingPermissionChange = async (enabled: boolean) => {
-    const oldValue = recordingPermission;
-    setRecordingPermissionState(enabled);
-    try {
-      await setRecordingPermission(enabled);
-    } catch {
-      setRecordingPermissionState(oldValue);
-    }
-  };
-
-  const handleTrainingDataChange = async (optIn: boolean) => {
-    if (!optIn) return;
-    const oldValue = trainingDataOptIn;
-    setTrainingDataOptInState(optIn);
-    try {
-      await setTrainingDataOptIn(optIn);
-    } catch {
-      setTrainingDataOptInState(oldValue);
     }
   };
 
@@ -2002,15 +2031,7 @@ export function SettingsPage() {
 
     switch (activeSection) {
       case 'privacy':
-        return (
-          <PrivacySection
-            recordingPermission={recordingPermission}
-            trainingDataOptIn={trainingDataOptIn}
-            onRetry={() => setPrivacyAttempt((n) => n + 1)}
-            onRecordingChange={handleRecordingPermissionChange}
-            onTrainingDataChange={handleTrainingDataChange}
-          />
-        );
+        return <PrivacySection recording={recording} training={training} />;
       case 'account':
         return (
           <div className="space-y-10">
