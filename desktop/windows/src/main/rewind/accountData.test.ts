@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   imagePaths: [] as string[],
   heldPaths: [] as string[],
   /** Runs before each file operation; may throw. */
-  onFile: (_op: 'write' | 'rename', _path: string): unknown => undefined,
+  onFile: (_op: 'write' | 'rename' | 'mkdir' | 'record', _path: string): unknown => undefined,
   wipeUserData: vi.fn(async () => {}),
   holdRewindRows: vi.fn<(file: string, ownerDir: string, accountsPrefix: string) => void>(),
   restoreRewindRows:
@@ -20,7 +20,8 @@ const h = vi.hoisted(() => ({
   deleteRewindRows: vi.fn(),
   isHeldFileDamaged: vi.fn<(file: string) => boolean>(),
   removeRewindFrame: vi.fn<(root: string, path: string) => Promise<void>>(),
-  settings: { retentionDays: 14, captureEnabled: true }
+  settings: { retentionDays: 14, captureEnabled: true },
+  announceRewindSettings: vi.fn()
 }))
 vi.mock('electron', () => ({ app: { getPath: () => h.userData } }))
 vi.mock('../ipc/db', () => ({
@@ -33,6 +34,14 @@ vi.mock('../ipc/db', () => ({
   isHeldFileDamaged: h.isHeldFileDamaged,
   heldRewindImagePaths: () => h.heldPaths
 }))
+vi.mock('fs', async (original) => {
+  const real = await original<typeof import('fs')>()
+  const writeFileSync: typeof real.writeFileSync = (path, ...rest) => {
+    if (String(path).includes('rewind-erase')) h.onFile('record', String(path))
+    return real.writeFileSync(path, ...rest)
+  }
+  return { ...real, writeFileSync }
+})
 vi.mock('fs/promises', async (original) => {
   const real = await original<typeof import('fs/promises')>()
   return {
@@ -44,12 +53,17 @@ vi.mock('fs/promises', async (original) => {
     rename: async (from: string, to: string) => {
       await h.onFile('rename', from)
       return real.rename(from, to)
+    },
+    mkdir: async (path: string, options: { recursive: true }) => {
+      await h.onFile('mkdir', path)
+      return real.mkdir(path, options)
     }
   }
 })
 vi.mock('./captureService', () => ({
   getRewindSettings: () => h.settings,
-  updateRewindSettings: (next: typeof h.settings) => (h.settings = next)
+  updateRewindSettings: (next: typeof h.settings) => (h.settings = next),
+  announceRewindSettings: h.announceRewindSettings
 }))
 vi.mock('./frameFile', async (original) => {
   const real = await original<typeof import('./frameFile')>()
@@ -188,10 +202,70 @@ describe('sign-out', () => {
     expect(erasePending()).toBe(false)
   })
 
-  it('erases later what a full disk or a quit left behind', async () => {
+  it.each([
+    ['at all', ['record', 'mkdir', 'write']],
+    ['after the first step', ['mkdir']],
+    ['but a small record', ['write']]
+  ])('deletes at once when a full disk takes nothing %s', async (_name, full) => {
+    const files = [await frame('a'), await oldLayoutFrame(1)]
+    const other = await frame('b')
+    h.imagePaths = files
+    h.onFile = (op) => full.includes(op) && fail('ENOSPC')
+    h.wipeUserData.mockImplementationOnce(async () => {
+      if (full.includes('record')) expect(files.map(existsSync)).toEqual([false, false])
+    })
+    await clearAccountData('a', 'sign-out')
+    await emptyRewindTrash()
+    expect([...files, other].map(existsSync)).toEqual([false, false, true])
+    expect(await trash()).toEqual([])
+    expect(erasePending()).toBe(false)
+    expect(await finishErase('a')).toBe(false)
+  })
+
+  it('makes room before the wipe when only the record cannot be written', async () => {
+    const mine = await frame('a')
+    h.imagePaths = [mine]
+    h.onFile = (op) => op === 'record' && fail('ENOSPC')
+    h.wipeUserData.mockImplementationOnce(async () => expect(await trash()).toEqual([]))
+    await clearAccountData('a', 'sign-out')
+    expect(existsSync(mine)).toBe(false)
+  })
+
+  it('remembers an erase that could be neither finished nor written down', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const mine = await frame('a')
+      h.imagePaths = [mine]
+      h.onFile = (op) => op === 'record' && fail('EACCES')
+      h.wipeUserData.mockRejectedValueOnce(new Error('disk full'))
+      await expect(clearAccountData('a', 'sign-out')).rejects.toThrow()
+      expect(erasePending()).toBe(false)
+      expect(h.deleteRewindRows).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.waitFor(() => expect(h.deleteRewindRows).toHaveBeenCalledTimes(1))
+      expect(await finishErase('a')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stays pending while a damaged held file cannot be removed', async () => {
+    await frame('a')
+    const damaged = await put(join(rewindAccountDir('a'), 'held-unreadable-1.db'))
+    h.onFile = (op, path) =>
+      op === 'rename' && [rewindAccountDir('a'), damaged].includes(path) && fail('EPERM')
+    await clearAccountData('a', 'sign-out')
+    expect(erasePending()).toBe(true)
+    h.onFile = () => undefined
+    await finishErase('a')
+    await emptyRewindTrash()
+    expect([existsSync(damaged), erasePending()]).toEqual([false, false])
+  })
+
+  it('erases later what an interrupted step left behind', async () => {
     const files = [await frame('a'), await oldLayoutFrame(1)]
     h.imagePaths = files
-    h.onFile = (op, path) => op === 'write' && path.includes('files.json') && fail('ENOSPC')
+    h.onFile = (op, path) => op === 'write' && path.includes('files.json') && fail('EIO')
     await clearAccountData('a', 'sign-out')
     expect(erasePending()).toBe(true)
     h.onFile = () => undefined
@@ -374,6 +448,8 @@ describe('another account signs in after a session ended', () => {
     h.isHeldFileDamaged.mockReturnValue(true)
     await restoreAccountData('a')
     expect(h.settings.retentionDays).toBe(30)
+    expect(h.announceRewindSettings).toHaveBeenCalledTimes(1)
+    expect(h.restoreRewindRows).not.toHaveBeenCalled()
     h.settings = { ...h.settings, retentionDays: 90 } // changed by the owner later
     await restoreAccountData('a')
     expect(h.settings.retentionDays).toBe(90)
@@ -382,14 +458,21 @@ describe('another account signs in after a session ended', () => {
     expect(existsSync(old)).toBe(true)
   })
 
-  it("notes the owner's setting again when they leave before their rows are back", async () => {
+  it("notes the owner's setting again only after they had it back", async () => {
+    const note = (): unknown =>
+      JSON.parse(readFileSync(join(rewindAccountDir('a'), 'held-retention.json'), 'utf-8'))
     h.imagePaths = [await frame('a')]
     await clearAccountData('a', 'switch')
-    h.settings = { ...h.settings, retentionDays: 60 }
+    h.settings = { ...h.settings, retentionDays: 60 } // the next account's choice
     h.imagePaths = []
     await clearAccountData('a', 'switch')
-    const note = readFileSync(join(rewindAccountDir('a'), 'held-retention.json'), 'utf-8')
-    expect(JSON.parse(note)).toEqual({ retentionDays: 60 })
+    expect(note()).toEqual({ retentionDays: 14 })
+
+    h.restoreRewindRows.mockImplementationOnce(() => fail('SQLITE_BUSY'))
+    await expect(restoreAccountData('a')).rejects.toThrow()
+    h.settings = { ...h.settings, retentionDays: 60 } // the owner's own choice
+    await clearAccountData('a', 'switch')
+    expect(note()).toEqual({ retentionDays: 60 })
     expect(h.holdRewindRows).toHaveBeenCalledTimes(1)
   })
 

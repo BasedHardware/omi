@@ -1,4 +1,4 @@
-import { powerMonitor, nativeImage } from 'electron'
+import { BrowserWindow, powerMonitor, nativeImage } from 'electron'
 import { writeFileSync } from 'fs'
 import { basename } from 'path'
 import { getForegroundExePath, getForegroundWindowTitle } from '../usage/nativeForeground'
@@ -224,6 +224,13 @@ export function updateRewindSettings(next: RewindSettings): void {
   settings = persistRewindSettings(next)
   // Re-derive the effective cadence (base × battery) from the new base interval.
   setBaseCaptureInterval(settings.intervalMs)
+}
+
+/** Tell every window, so the capture host re-paces at once and no window saves old values. */
+export function announceRewindSettings(): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    w.webContents.send('rewind:settings', getRewindSettings())
+  }
 }
 
 export function getRewindSettings(): RewindSettings {

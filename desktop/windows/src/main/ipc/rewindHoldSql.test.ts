@@ -167,6 +167,10 @@ describe('holding Rewind rows', () => {
     expect((frames() as { ts: number }[]).map((f) => f.ts)).toEqual([1000])
   })
 
+  it('finds no files in a held file that a quit left empty', () => {
+    expect(heldImagePathsOn(new DatabaseSync(':memory:'))).toEqual([])
+  })
+
   it('takes only a report of damage for damage', () => {
     const fail = (code: string) => (): never => {
       throw Object.assign(new Error(code), { code })

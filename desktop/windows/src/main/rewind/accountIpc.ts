@@ -25,9 +25,17 @@ async function openAccount(uid: string): Promise<void> {
   }
   if (superseded()) return
   setRewindAccount(uid)
-  void restoreAccountData(uid).catch((e) =>
+  void restore(uid)
+}
+
+async function restore(uid: string): Promise<void> {
+  const epoch = getRewindAccountEpoch()
+  try {
+    await restoreAccountData(uid)
+  } catch (e) {
     console.warn('[rewind] could not restore history:', reason(e))
-  )
+    setTimeout(() => epoch === getRewindAccountEpoch() && void restore(uid), RETRY_MS)
+  }
 }
 
 /** `mainContents` is the main window, the only one that may change the account. */

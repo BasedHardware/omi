@@ -21,6 +21,7 @@ import { mergeRewindSearchResults, type VectorHit } from '../rewind/vectorSearch
 import {
   getRewindSettings,
   updateRewindSettings,
+  announceRewindSettings,
   ingestRewindFrame
 } from '../rewind/captureService'
 import { getCaptureDirective } from '../rewind/captureDirective'
@@ -137,13 +138,8 @@ export function registerRewindHandlers(): void {
   ipcMain.handle('rewind:getSettings', async () => getRewindSettings())
   ipcMain.handle('rewind:setSettings', async (_e, next: RewindSettings) => {
     updateRewindSettings(next)
-    const current = getRewindSettings()
-    // Notify the renderer capture host so it can start/stop the stream and
-    // re-pace immediately, without waiting for a re-mount or a poll.
-    for (const w of BrowserWindow.getAllWindows()) {
-      w.webContents.send('rewind:settings', current)
-    }
-    return current
+    announceRewindSettings()
+    return getRewindSettings()
   })
   // Current runtime capture directive (pause + effective cadence). The capture
   // host fetches this on mount, then reacts to pushes on 'rewind:capture-directive'.

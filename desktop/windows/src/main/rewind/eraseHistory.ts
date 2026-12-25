@@ -1,8 +1,9 @@
 // Erasing Rewind history when a person signs out.
 //
 // What has to go is written down first (rewind-erase.json) and crossed off only when it is
-// done, so an erase that a locked file, a full disk or a quit interrupts is finished later:
-// at the next launch, and before the account can use Rewind again.
+// done, so an erase that a locked file or a quit interrupts is finished later: in a minute,
+// at the next launch, and before the account can use Rewind again. When it cannot be written
+// down (a full disk), the files are deleted right away instead.
 //
 // The files are moved out of reach first and deleted in the background: a long history is
 // tens of thousands of files. Nothing here deletes images outside <userData>/rewind.
@@ -12,7 +13,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { allRewindImagePaths, deleteRewindRows } from '../ipc/db'
 import { removeRewindFrame } from './frameFile'
-import { HELD_DB, heldImagePaths, isRealDir, reason } from './heldFile'
+import { hasHeld, heldImagePaths, isRealDir, reason } from './heldFile'
 import { ACCOUNT_DIR_RE, accountDirName, isSharedFrame, realSubdirs, rewindRoot } from './paths'
 
 interface Erase {
@@ -32,7 +33,11 @@ const RETRY_LATER_MS = 60_000
 
 const recordPath = (): string => join(app.getPath('userData'), 'rewind-erase.json')
 
+/** What the file should say, while it could not be written. */
+let unsaved: Erase | null = null
+
 function readRecord(): Erase | null {
+  if (unsaved) return unsaved
   if (!existsSync(recordPath())) return null
   const text = readFileSync(recordPath(), 'utf-8')
   const strings = (v: unknown): string[] =>
@@ -49,13 +54,18 @@ function readRecord(): Erase | null {
   }
 }
 
+const isDone = (e: Erase): boolean => !e.rows && e.dirs.length === 0 && e.files.length === 0
+
 function saveRecord(erase: Erase): void {
-  if (!erase.rows && erase.dirs.length === 0 && erase.files.length === 0) {
+  unsaved = erase
+  if (isDone(erase)) {
     rmSync(recordPath(), { force: true, ...RETRY })
-    return
+  } else {
+    const tmp = `${recordPath()}.tmp`
+    writeFileSync(tmp, JSON.stringify(erase), { encoding: 'utf-8', flush: true })
+    renameSync(tmp, recordPath())
   }
-  writeFileSync(`${recordPath()}.tmp`, JSON.stringify(erase), 'utf-8')
-  renameSync(`${recordPath()}.tmp`, recordPath())
+  unsaved = null
 }
 
 let running: Promise<unknown> = Promise.resolve()
@@ -65,12 +75,14 @@ function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
   return run
 }
 
-/** Log a failure that the record or the next pass takes care of. */
-function tolerate(fn: () => void): void {
+/** Log a failure that the record or the next pass takes care of. False when it failed. */
+function tolerate(fn: () => void): boolean {
   try {
     fn()
+    return true
   } catch (e) {
     console.warn('[rewind] erase step failed:', reason(e))
+    return false
   }
 }
 
@@ -110,24 +122,41 @@ export function finishErase(
 
 /** Returns what is still left to erase. */
 async function settle(erase: Erase, wipe: () => Promise<void> | void): Promise<Erase> {
-  const left: Erase = { rows: false, dirs: [...new Set(erase.dirs)], files: erase.files }
+  const left: Erase = { ...erase, dirs: [...new Set(erase.dirs)] }
+  let recorded = true
   try {
     for (const name of left.dirs) {
       const paths = heldImagePaths(join(rewindRoot(), name))
       left.files.push(...paths.filter((p) => isSharedFrame(rewindRoot(), p)))
     }
     left.files = [...new Set(left.files)]
-    tolerate(() => saveRecord({ ...left, rows: erase.rows }))
+    recorded = tolerate(() => saveRecord({ ...left }))
     left.dirs = await moveToTrash(left.dirs, left.files)
     left.files = []
   } catch (e) {
     console.warn('[rewind] could not erase every file yet:', reason(e))
+    if (!recorded || reason(e) === 'ENOSPC') Object.assign(left, await deleteNow(left))
   }
-  if (erase.rows) await wipe()
-  saveRecord(left)
-  if (left.dirs.length + left.files.length > 0) retryLater()
-  void emptyRewindTrash()
+  if (!recorded) await emptyRewindTrash() // makes room for the wipe
+  try {
+    if (left.rows) await wipe()
+    left.rows = false
+  } finally {
+    if (!isDone(left)) retryLater()
+    void emptyRewindTrash()
+    saveRecord(left)
+  }
   return left
+}
+
+/** Delete without moving or listing anything first. Returns what is still there. */
+async function deleteNow({ dirs, files }: Erase): Promise<Pick<Erase, 'dirs' | 'files'>> {
+  const failed = await removeListed(files)
+  const path = (name: string): string => join(rewindRoot(), name)
+  for (const name of dirs) {
+    await rm(path(name), { recursive: true, force: true, ...RETRY }).catch(() => undefined)
+  }
+  return { dirs: dirs.filter((name) => existsSync(path(name))), files: failed }
 }
 
 function retryLater(): void {
@@ -138,7 +167,7 @@ function retryLater(): void {
 
 let filling: string | null = null
 
-/** Returns the dirs that still hold rows, because held.db could not be moved. */
+/** Returns the dirs that still hold rows, because a held file could not be moved. */
 async function moveToTrash(dirs: string[], files: string[]): Promise<string[]> {
   const root = rewindRoot()
   const present = dirs.filter((name) => existsSync(join(root, name)))
@@ -152,7 +181,7 @@ async function moveToTrash(dirs: string[], files: string[]): Promise<string[]> {
       stuck.push(...(await moveAside(join(root, name), join(trash, name))))
     }
     await writeTrashList(trash, [...files, ...stuck])
-    return present.filter((name) => existsSync(join(root, name, HELD_DB)))
+    return present.filter((name) => hasHeld(join(root, name)))
   } finally {
     filling = null
   }
@@ -210,7 +239,7 @@ async function emptyTrashOnce(): Promise<void> {
         if (entry === TRASH_LIST) continue
         await rm(join(trash, entry), { recursive: true, force: true, ...RETRY })
       }
-      const failed = await removeListed(trash)
+      const failed = await removeListed(await readTrashList(trash))
       if (failed.length > 0) await writeTrashList(trash, failed)
       else await rm(trash, { recursive: true, force: true, ...RETRY })
     } catch (e) {
@@ -220,8 +249,7 @@ async function emptyTrashOnce(): Promise<void> {
 }
 
 /** Returns the files that are still there and can be tried again. */
-async function removeListed(trash: string): Promise<string[]> {
-  const files = await readTrashList(trash)
+async function removeListed(files: string[]): Promise<string[]> {
   const failed: string[] = []
   for (let i = 0; i < files.length; i += 50) {
     await Promise.all(

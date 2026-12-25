@@ -13,7 +13,7 @@ import {
   restoreRewindRows,
   wipeUserData
 } from '../ipc/db'
-import { getRewindSettings, updateRewindSettings } from './captureService'
+import { announceRewindSettings, getRewindSettings, updateRewindSettings } from './captureService'
 import { eraseHistory, finishErase } from './eraseHistory'
 import { removeRewindFrame } from './frameFile'
 import { HELD_DB, hasHeld, reason, unreadableFiles, usableHeldFile } from './heldFile'
@@ -62,8 +62,11 @@ function hold(uid: string): void {
   const hasRows = allRewindImagePaths().length > 0
   if (!hasRows && !existsSync(dir)) return
   mkdirSync(dir, { recursive: true })
-  const { retentionDays } = getRewindSettings()
-  writeFileSync(join(dir, HELD_RETENTION), JSON.stringify({ retentionDays }), 'utf-8')
+  // A setting that was not given back yet is still theirs: the current one is not.
+  if (heldRetentionDays(dir) === null) {
+    const { retentionDays } = getRewindSettings()
+    writeFileSync(join(dir, HELD_RETENTION), JSON.stringify({ retentionDays }), 'utf-8')
+  }
   if (!hasRows) return
   usableHeldFile(dir)
   holdRewindRows(join(dir, HELD_DB), dir + sep, rewindAccountsPrefix())
@@ -76,6 +79,7 @@ export async function restoreAccountData(uid: string): Promise<void> {
   const days = heldRetentionDays(dir)
   if (days !== null) {
     updateRewindSettings({ ...getRewindSettings(), retentionDays: days })
+    announceRewindSettings()
     rmSync(join(dir, HELD_RETENTION), { force: true, ...RETRY })
   }
   const file = usableHeldFile(dir)

@@ -145,8 +145,9 @@ export function isDamageReported(check: () => unknown): boolean {
   }
 }
 
-/** The files named by the rows in a held file. */
+/** The files named by the rows in a held file. None when a quit left it without tables. */
 export function heldImagePathsOn(held: HoldDb): string[] {
+  if (columns(held, 'main', 'rewind_frames').length === 0) return []
   const rows = held.prepare('SELECT image_path FROM rewind_frames').all() as {
     image_path: string
   }[]

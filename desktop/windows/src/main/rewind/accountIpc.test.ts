@@ -58,6 +58,17 @@ describe('opening an account', () => {
     expect(getRewindAccount()).toBe('a')
   })
 
+  it('tries a failed restore again, for as long as the account stays', async () => {
+    h.restoreAccountData.mockRejectedValue(new Error('in use'))
+    await setAccount('a')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(h.restoreAccountData).toHaveBeenCalledTimes(2)
+    await setAccount(null)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(h.restoreAccountData).toHaveBeenCalledTimes(2)
+    h.restoreAccountData.mockResolvedValue(undefined)
+  })
+
   it('gives way to a newer change', async () => {
     let done!: () => void
     h.finishErase.mockReturnValueOnce(new Promise((r) => (done = () => r(false))))
