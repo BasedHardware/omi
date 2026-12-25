@@ -59,7 +59,8 @@ func purgePart(ctx context.Context, tx pgx.Tx, work *slice, uid, content string,
 		return err
 	}
 	var owned bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND chunk_key=$2)
+	// A chunk whose audio was erased does not name a copy staged since.
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND chunk_key=$2 AND object_uri IS NOT NULL)
 		OR EXISTS (SELECT FROM session_external_parts WHERE uid=$1 AND chunk_key=$2 AND (content_id,epoch)<>($3,$4))`,
 		uid, chunk, content, epoch).Scan(&owned)
 	if err != nil {

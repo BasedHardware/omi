@@ -182,7 +182,7 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 	), withheld AS (`+saveWithheldSQL+`)
 	UPDATE session_chunks c SET
 			state=CASE WHEN $2 OR authorized_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
-			lease_until=NULL,paid=(authorized_at IS NOT NULL),result=NULL,
+			lease_until=NULL,paid=(paid OR authorized_at IS NOT NULL),result=NULL,
 			settled_at=CASE WHEN $2 OR authorized_at IS NOT NULL THEN statement_timestamp() END,
 			staging_purge_at=CASE WHEN $2 AND object_uri IS NOT NULL THEN
 				CASE WHEN authorized_at IS NOT NULL THEN

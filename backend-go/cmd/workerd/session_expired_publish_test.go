@@ -16,6 +16,7 @@ func (f *recordFixture) holdAndExpire(wire sessionAdmissionWire) {
 	t := f.t
 	t.Helper()
 	f.store.SecondTranscriber = true
+	readDeletions(t, f.store, f.db)
 	if err := f.queue.HoldCondition(t.Context(), f.uid, queue.Entitlement, 1); err != nil {
 		t.Fatal(err)
 	}

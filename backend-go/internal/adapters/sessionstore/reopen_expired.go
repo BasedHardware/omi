@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -25,10 +26,11 @@ const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AN
 
 // erasedWaiting is a chunk that had never been sent when its owner turned cloud sync off, so the
 // server erased its audio without a transcript. Only that cleanup, or the one of an account on E2EE,
-// clears object_uri. A deletion also marks the session or fences the recording, so it never matches.
-// New uploads are refused until the owner allows them again.
+// clears object_uri. New uploads are refused until the owner allows them again. A chunk on its way to
+// another transcriber starts its attempts over, so only its marks tell that it was sent.
 const erasedWaiting = `(c.state='failed' AND c.settled_at IS NOT NULL AND c.authorized_at IS NULL AND NOT c.paid AND c.attempts=0
 	AND c.result IS NULL AND c.object_uri IS NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
+	AND NOT COALESCE(c.metadata ?| ARRAY['gpu_handover','vendor_resend','vendor_job'],false)
 	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
 
 // startsAgain is a chunk that a new upload of the same audio starts again as new.
@@ -41,6 +43,44 @@ const serverHeldKeys = "ARRAY['journal_generation','journal_content','hold_conte
 // still take a GPU failure's copy, so both stay.
 const replaceCopySQL = `SELECT COALESCE(` + expiredHold + ` AND to_timestamp(c.object_generation/1000000.0)<statement_timestamp()-interval '1 day',false)
 	FROM session_chunks c WHERE c.uid=$1 AND c.chunk_key=$2`
+
+// endedBindingSQL lists every conversation an ended chunk belonged to. A session closed as empty forgets
+// its own, and then only its chunks still name the recording they were matched to.
+const endedBindingSQL = `SELECT n.ids,c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),
+	EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id=ANY(n.ids))
+	FROM session_chunks c JOIN sessions s USING(uid,session_id) CROSS JOIN LATERAL (
+		SELECT array_agg(DISTINCT id) AS ids FROM (
+			SELECT unnest(ARRAY[s.session_id,s.conversation_id,s.target_conversation_id]) AS id
+			UNION ALL SELECT unnest(ARRAY[d.metadata->>'conversation_id',d.metadata->>'device_target'])
+				FROM session_chunks d WHERE d.uid=c.uid AND d.session_id=c.session_id) names WHERE id<>'') n
+	WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + startsAgain
+
+// checkEnded refuses audio whose conversation was deleted after the chunk ended. The deletion always marks
+// the card, but these tables only while the audio was there to erase. Audio that was partly cut stays closed too.
+func (s *Store) checkEnded(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var binding docstore.DeletionBinding
+	var fenced bool
+	err := s.pool.QueryRow(ctx, endedBindingSQL, a.Tenant(), key).Scan(&binding.IDs, &binding.Start, &binding.End, &binding.Untrusted, &fenced)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // a GPU failure, which keeps its marks
+	}
+	if err != nil {
+		return err
+	}
+	if fenced {
+		return session.ErrDeleted
+	}
+	if s.ReadDeletion == nil {
+		return session.ErrPrivacyPending
+	}
+	gone, err := s.ReadDeletion(ctx, a, []docstore.DeletionBinding{binding})
+	if gone || UnsettledDeletion(err) {
+		return session.ErrDeleted
+	}
+	return err
+}
 
 // Replaced records an expired chunk's new copy before its upload is admitted. The
 // row then names the audio in the bucket even if that admission fails, so a

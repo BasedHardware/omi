@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -20,16 +23,48 @@ func (f *resendFixture) notice(n sessionprivacy.Notice) {
 	}
 }
 
-// eraseWaiting ends waiting audio as cloud sync off did before accepted audio was still transcribed,
-// and lets the cleanup erase it.
+// eraseWaiting ends waiting audio as cloud sync off did before accepted audio was still transcribed.
 func (f *resendFixture) eraseWaiting() {
 	f.t.Helper()
 	f.notice(sessionprivacy.Notice{Refused: true, PurgeStaging: true})
-	if f.one("SELECT count(*) FROM session_chunks WHERE state='failed' AND staging_purge_at IS NOT NULL") == 0 {
-		f.t.Fatal("nothing to erase")
+	if f.cleanUp(); len(f.objects.staged) != 0 || f.one("SELECT count(*) FROM session_chunks WHERE state='failed' AND object_uri IS NULL") == 0 {
+		f.t.Fatalf("%d copies left", len(f.objects.staged))
 	}
-	f.exec("UPDATE session_chunks SET staging_purge_at=NULL,object_uri=NULL,object_generation=NULL WHERE staging_purge_at IS NOT NULL")
-	f.objects.staged = map[session.IdempotencyKey]int64{}
+}
+
+// cleanUp runs the real cleanup until it is idle.
+func (f *resendFixture) cleanUp() {
+	f.t.Helper()
+	f.exec("UPDATE session_privacy_purges SET retry_at=now()")
+	for worked := true; worked; {
+		var err error
+		if worked, err = f.privacy.Purge(f.t.Context(), sessionprivacy.Eraser{Begin: noHold, Remove: func(_ context.Context, _, key string) error {
+			delete(f.objects.staged, session.IdempotencyKey(key))
+			return nil
+		}}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// staysClosed uploads the clip again with minutes left. It must change nothing.
+func (f *resendFixture) staysClosed(handle string) {
+	f.t.Helper()
+	const state = "SELECT state||' '||route||' '||COALESCE(object_generation,0)||' '||attempts||' '||paid FROM session_chunks"
+	read := func() (row string) {
+		if err := f.pool.QueryRow(f.t.Context(), state).Scan(&row); err != nil {
+			f.t.Fatal(err)
+		}
+		return row
+	}
+	before, staged, reserved := read(), len(f.objects.staged), f.reserved()
+	receipt := f.mustSend(600, clipAt(handoverKeyStart))
+	if after := read(); receipt.Inserted || after != before || len(f.objects.staged) != staged || f.objects.replaced != 0 || f.reserved() != reserved {
+		f.t.Fatalf("resend: %+v, %q became %q, %d copies, reserved %v", receipt, before, after, len(f.objects.staged), f.reserved())
+	}
+	if _, withheld := f.status(handle); withheld || f.transcribe() != 0 {
+		f.t.Fatalf("withheld %t", withheld)
+	}
 }
 
 func (f *resendFixture) cloudSyncOn() { f.t.Helper(); f.notice(sessionprivacy.Notice{}) }
@@ -109,53 +144,242 @@ func TestAudioErasedByCloudSyncOffIsHeldWhenSentAgainWithoutMinutes(t *testing.T
 	}
 }
 
+// Cloud sync off now only refuses new uploads. A hold that ran out meanwhile starts again from the copy it kept.
+func TestHoldThatRanOutWhileCloudSyncWasOffStartsAgain(t *testing.T) {
+	f := newResendFixture(t)
+	f.mustSend(0, clipAt(handoverKeyStart))
+	f.notice(sessionprivacy.Notice{PurgeStaging: true})
+	f.cleanUp()
+	f.expireHolds()
+	if f.cleanUp(); len(f.objects.staged) != 1 {
+		t.Fatal("audio the server had accepted was erased")
+	}
+	f.cloudSyncOn()
+	if !f.mustSend(600, clipAt(handoverKeyStart)).Inserted || f.transcribe() != 1 {
+		t.Fatal("not transcribed")
+	}
+}
+
 func TestErasedAudioStaysClosed(t *testing.T) {
-	grace := sessionprivacy.Notice{Refused: true}
-	for name, tc := range map[string]struct {
-		change  func(*resendFixture)
-		refused bool // the upload itself is refused
-	}{
-		"its conversation was deleted": {change: func(f *resendFixture) { f.exec("UPDATE sessions SET deleted_at=now()") }},
-		"a deletion of it is queued": {change: func(f *resendFixture) {
+	set := func(columns string) func(*resendFixture) {
+		return func(f *resendFixture) { f.exec("UPDATE session_chunks SET " + columns) }
+	}
+	for name, change := range map[string]func(*resendFixture){
+		"its conversation was deleted": func(f *resendFixture) { f.exec("UPDATE sessions SET deleted_at=now()") },
+		"a deletion of it is queued": func(f *resendFixture) {
 			f.exec("INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions")
-		}},
-		"the account waits for deletion": {refused: true, change: func(f *resendFixture) { f.notice(grace) }},
-		"the account is being deleted": {refused: true, change: func(f *resendFixture) {
-			f.notice(sessionprivacy.Notice{Refused: true, Deleting: true})
-		}},
-		"it had been sent": {change: func(f *resendFixture) {
-			f.exec("UPDATE session_chunks SET reservation='1',reserved_at=now(),authorized_at=now(),paid=true")
-		}},
-		"it had been tried": {change: func(f *resendFixture) { f.exec("UPDATE session_chunks SET attempts=3") }},
-		"it has a result":   {change: func(f *resendFixture) { f.exec(`UPDATE session_chunks SET result='{"words":[]}'`) }},
-		"a cleanup is due":  {change: func(f *resendFixture) { f.exec("UPDATE session_chunks SET staging_purge_at=now()+interval '1 hour'") }},
-		"it is journal audio": {change: func(f *resendFixture) {
-			f.exec(`UPDATE session_chunks SET metadata=metadata||'{"journal_content":"x"}'`)
-		}},
-		"a conversation already has it": {change: func(f *resendFixture) {
-			f.exec(`UPDATE session_chunks SET metadata=metadata||'{"already_recorded":9}'`)
-		}},
-		"the server still names a copy": {change: func(f *resendFixture) {
-			f.exec("UPDATE session_chunks SET object_uri='gs://test/copy',object_generation=1,allowance_deadline=now()+interval '1 day'")
-		}},
+		},
+		"it had been authorized":        set("reservation='1',reserved_at=now(),authorized_at=now()"),
+		"it had been paid for":          set("paid=true"),
+		"it had been tried":             set("attempts=3"),
+		"a transcriber still has a job": set(`metadata=metadata||'{"vendor_job":"x"}'`),
+		"it has a result":               set(`result='{"words":[]}'`),
+		"it has not been settled":       set("route='modulate',settled_at=NULL"),
+		"a cleanup is due":              set("staging_purge_at=now()+interval '1 hour'"),
+		"a cleanup would be due":        set("staging_purge_if_refused_at=now()+interval '1 hour'"),
+		"it is journal audio":           set(`metadata=metadata||'{"journal_content":"x"}'`),
+		"a conversation already has it": set(`metadata=metadata||'{"already_recorded":9}'`),
+		"the server still names a copy": set("object_uri='gs://test/copy',object_generation=1,allowance_deadline=now()+interval '1 day'"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newResendFixture(t)
 			handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 			f.eraseWaiting()
 			f.cloudSyncOn()
-			tc.change(f)
-			receipt, err := f.send(600, clipAt(handoverKeyStart))
-			if tc.refused != errors.Is(err, queue.ErrErased) || !tc.refused && err != nil || receipt.Inserted || f.reserved() != 0 {
-				t.Fatalf("resend: %+v %v, reserved %v", receipt, err, f.reserved())
-			}
-			if tc.refused {
-				return
-			}
-			f.want(session.Failed, session.GPU)
-			if _, withheld := f.status(handle); withheld || f.transcribe() != 0 || len(f.objects.staged) != 0 {
-				t.Fatalf("withheld %t, staged %d", withheld, len(f.objects.staged))
+			change(f)
+			f.staysClosed(handle)
+		})
+	}
+}
+
+func TestErasedAudioIsRefusedWhileTheAccountIs(t *testing.T) {
+	for name, notice := range map[string]sessionprivacy.Notice{
+		"the account waits for deletion": {Refused: true},
+		"the account is being deleted":   {Refused: true, Deleting: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResendFixture(t)
+			f.mustSend(0, clipAt(handoverKeyStart))
+			f.eraseWaiting()
+			f.cloudSyncOn()
+			f.notice(notice)
+			if _, err := f.send(600, clipAt(handoverKeyStart)); !errors.Is(err, queue.ErrErased) || len(f.objects.staged) != 0 {
+				t.Fatalf("resend: %v, %d copies", err, len(f.objects.staged))
 			}
 		})
+	}
+}
+
+type failingVendor struct{ err error }
+
+func (v failingVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
+	return speech.Transcript{}, v.err
+}
+
+// Audio that was sent once waits like new while it is on its way to the next transcriber.
+func TestErasedAudioThatHadBeenSentStaysClosed(t *testing.T) {
+	toVendor := func(f *resendFixture) {
+		f.exec(`UPDATE session_chunks SET route='modulate',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'`)
+	}
+	for name, sent := range map[string]func(*resendFixture){
+		"the GPU failed": func(f *resendFixture) { f.failGPU(new(6.0)) },
+		"a vendor failed": func(f *resendFixture) {
+			toVendor(f)
+			f.fail(session.Modulate, failingVendor{errors.New("lost")})
+		},
+		"a vendor answered and the reply was dropped": func(f *resendFixture) {
+			toVendor(f)
+			read, reads := f.gpu.store.ReadDeletion, 0
+			f.gpu.store.ReadDeletion = func(ctx context.Context, a docstore.Live, ids []docstore.DeletionBinding) (bool, error) {
+				if reads++; reads > 1 {
+					return false, context.DeadlineExceeded
+				}
+				return read(ctx, a, ids)
+			}
+			leases, err := f.gpu.claimVendor(f.t.Context(), session.Modulate)
+			if err != nil || len(leases) != 1 {
+				f.t.Fatalf("claim: %v %v", leases, err)
+			}
+			ctx, cancel := context.WithTimeout(f.t.Context(), time.Second)
+			defer cancel()
+			if err = f.gpu.executeVendor(ctx, ctx, ctx, leases[0], &countingVendor{words: heardWords()}); err != nil {
+				f.t.Fatal(err)
+			}
+			f.gpu.store.ReadDeletion = read
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResendFixture(t)
+			handle := f.mustSend(600, clipAt(handoverKeyStart)).Handle
+			sent(f)
+			if f.one("SELECT count(*) FROM session_chunks WHERE state='pending' AND attempts=0 AND authorized_at IS NULL") != 1 {
+				t.Fatal("does not wait to be sent again")
+			}
+			f.eraseWaiting()
+			f.cloudSyncOn()
+			f.staysClosed(handle)
+		})
+	}
+}
+
+// A deletion after the audio ended may leave its mark only on the card.
+func TestEndedAudioOfADeletedConversationStaysClosed(t *testing.T) {
+	doc := func(f *resendFixture, path string, fields map[string]any) {
+		if _, err := f.db.Raw.Doc("users/owner/"+path).Set(f.t.Context(), fields); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	bind := func(f *resendFixture) { f.exec("UPDATE sessions SET conversation_id='shown'") }
+	matched := func(f *resendFixture) {
+		f.mustSend(0, clipAt(handoverKeyStart+11)) // the match is kept on another chunk of the session
+		f.exec(`UPDATE session_chunks SET metadata=metadata||'{"device_target":"recording"}' WHERE capture_start_s>100`)
+	}
+	cut := func(from, to int64) map[string]any {
+		return map[string]any{"deleted_spans": []any{map[string]any{"start": time.Unix(from, 0), "end": time.Unix(to, 0)}}}
+	}
+	for ending, end := range map[string]func(*resendFixture){
+		"erased":   func(f *resendFixture) { f.eraseWaiting(); f.cloudSyncOn() },
+		"hold out": func(f *resendFixture) { f.expireHolds() },
+	} {
+		for name, tc := range map[string]struct {
+			mark  func(*resendFixture)
+			again bool
+		}{
+			"nothing was deleted": {again: true, mark: func(f *resendFixture) {
+				bind(f)
+				doc(f, "conversations/shown", cut(50, 100))
+			}},
+			"it was merged into one that is there": {again: true, mark: func(f *resendFixture) {
+				bind(f)
+				doc(f, "conversations/shown", map[string]any{"deleted": true, "sync_merged_into": "survivor"})
+				doc(f, "conversations/survivor", map[string]any{"deleted": false})
+			}},
+			"the session itself": {mark: func(f *resendFixture) { f.tombstoneSession() }},
+			"its conversation": {mark: func(f *resendFixture) {
+				bind(f)
+				doc(f, "deleted_conversations/shown", map[string]any{"deleted": true})
+			}},
+			"the one it was aimed at": {mark: func(f *resendFixture) {
+				f.exec("UPDATE sessions SET target_conversation_id='aim'")
+				doc(f, "conversations/aim", map[string]any{"deleted": true})
+			}},
+			"the one it named": {mark: func(f *resendFixture) {
+				f.exec(`UPDATE session_chunks SET metadata=metadata||'{"conversation_id":"named"}'`)
+				doc(f, "deleted_conversations/named", map[string]any{"deleted": true})
+			}},
+			"the one it was merged into": {mark: func(f *resendFixture) {
+				bind(f)
+				doc(f, "conversations/shown", map[string]any{"deleted": true, "sync_merged_into": "survivor"})
+				doc(f, "deleted_conversations/survivor", map[string]any{"deleted": true})
+			}},
+			"the recording it was matched to": {mark: func(f *resendFixture) {
+				matched(f)
+				doc(f, "deleted_conversations/recording", map[string]any{"deleted": true})
+			}},
+			"the recording it was matched to, not marked yet": {mark: func(f *resendFixture) {
+				matched(f)
+				f.exec("INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','recording')")
+			}},
+			"a part of it": {mark: func(f *resendFixture) { bind(f); doc(f, "conversations/shown", cut(104, 106)) }},
+		} {
+			t.Run(ending+"/"+name, func(t *testing.T) {
+				f := newResendFixture(t)
+				handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
+				tc.mark(f)
+				end(f)
+				if tc.again {
+					if _, withheld := f.status(handle); !withheld || !f.mustSend(600, clipAt(handoverKeyStart)).Inserted {
+						t.Fatalf("closed: withheld %t", withheld)
+					}
+					return
+				}
+				staged, reserved := len(f.objects.staged), f.reserved()
+				if receipt := f.mustSend(600, clipAt(handoverKeyStart)); receipt.Inserted || len(f.objects.staged) != staged || f.objects.replaced != 0 || f.reserved() != reserved {
+					t.Fatalf("resend: %+v, %d copies, reserved %v", receipt, len(f.objects.staged), f.reserved())
+				}
+				if _, withheld := f.status(handle); withheld || f.transcribe() != 0 {
+					t.Fatalf("withheld %t", withheld)
+				}
+				f.want(session.Failed, session.GPU)
+			})
+		}
+	}
+}
+
+func (f *resendFixture) tombstoneSession() {
+	f.t.Helper()
+	var id string
+	if err := f.pool.QueryRow(f.t.Context(), "SELECT session_id FROM sessions").Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.db.Raw.Doc("users/owner/deleted_conversations/"+id).Set(f.t.Context(), map[string]any{"deleted": true}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// While the marks cannot be read, the phone is asked to send again later.
+func TestErasedAudioWaitsUntilDeletionsCanBeRead(t *testing.T) {
+	f := newResendFixture(t)
+	f.mustSend(0, clipAt(handoverKeyStart))
+	f.eraseWaiting()
+	f.cloudSyncOn()
+	read := f.gpu.store.ReadDeletion
+	for name, broken := range map[string]func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error){
+		"unread": func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+			return false, context.DeadlineExceeded
+		},
+		"no reader": nil,
+	} {
+		f.gpu.store.ReadDeletion = broken
+		if _, err := f.send(600, clipAt(handoverKeyStart)); err == nil || errors.Is(err, session.ErrDeleted) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if f.want(session.Failed, session.GPU); len(f.objects.staged) != 0 || f.reserved() != 0 {
+			t.Fatalf("%s: %d copies, reserved %v", name, len(f.objects.staged), f.reserved())
+		}
+	}
+	f.gpu.store.ReadDeletion = read
+	if !f.mustSend(600, clipAt(handoverKeyStart)).Inserted {
+		t.Fatal("closed")
 	}
 }

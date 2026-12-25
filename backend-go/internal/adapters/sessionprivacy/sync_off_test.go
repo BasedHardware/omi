@@ -163,6 +163,29 @@ func TestCloudSyncOffRefusesNewUploadsUntilItIsOn(t *testing.T) {
 	}
 }
 
+// A phone can send erased audio again in an upload that never finishes. The erased chunk does not name that
+// copy, so the cleanup of the upload has to take it.
+func TestErasedChunkDoesNotKeepTheCopyOfAnUnfinishedUpload(t *testing.T) {
+	for name, tc := range map[string]struct {
+		object any
+		want   []string
+	}{"erased": {nil, []string{"part", "unpublished"}}, "still there": {"gs://fixture/part", []string{"unpublished"}}} {
+		t.Run(name, func(t *testing.T) {
+			s := openAcceptedAudio(t)
+			if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,settled_at)
+				VALUES ('owner','part','s',6,7,'failed','gpu',$1::text,CASE WHEN $1::text IS NOT NULL THEN 1 END,now())`, tc.object); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Apply(t.Context(), syncOff()); err != nil {
+				t.Fatal(err)
+			}
+			if removed, _ := s.audioLeft(t); !slices.Equal(removed, tc.want) {
+				t.Fatalf("removed %v, want %v", removed, tc.want)
+			}
+		})
+	}
+}
+
 // A deletion wins over the accepted audio at once, whether it follows the switch or arrives with it.
 func TestDeletionAfterCloudSyncOffErasesEverything(t *testing.T) {
 	for name, erase := range map[string]func(Store) error{

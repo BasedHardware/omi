@@ -115,6 +115,9 @@ func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.I
 		return false, false, err
 	}
 	if _, err = s.checkedReopenable(ctx, a, key); err == nil {
+		err = s.checkEnded(ctx, a, key)
+	}
+	if err == nil {
 		err = s.pool.QueryRow(ctx, replaceCopySQL, a.Tenant(), key).Scan(&replace)
 	}
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, session.ErrDeleted) {
