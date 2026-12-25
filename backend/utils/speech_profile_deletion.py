@@ -1,3 +1,6 @@
+"""What a deleted voice sample or a deleted conversation takes out of the people taught from it."""
+
+from collections.abc import Iterable
 from typing import Optional
 
 
@@ -25,3 +28,20 @@ def teaching_segment_ids_for_deleted_sample(person: Optional[dict], conversation
     if source.get('conversation_id') != conversation_id:
         return []
     return [str(segment_id) for segment_id in source.get('segment_ids') or [] if segment_id]
+
+
+def delete_voice_samples_taught_from(uid: str, conversation_ids: Iterable[str]) -> None:
+    """Forget every person's sample cut from these conversations: its audio, its words and its voiceprint.
+
+    A sample is the deleted speech itself, and the app plays it. Samples from other conversations stay.
+    """
+    from database.users import get_people, invalidate_person_speech_profile
+    from utils.other.storage import delete_speech_profile_blob
+
+    people = get_people(uid, include_dismissed=True)
+    for conversation_id in dict.fromkeys(conversation_ids):
+        for person in people:
+            segment_ids = teaching_segment_ids_for_deleted_sample(person, conversation_id)
+            if segment_ids:
+                for path in invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids):
+                    delete_speech_profile_blob(path)

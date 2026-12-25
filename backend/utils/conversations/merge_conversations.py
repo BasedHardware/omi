@@ -55,6 +55,7 @@ from utils.conversations.projection_payload import omit_null_processing_state
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
+from utils.speech_profile_deletion import delete_voice_samples_taught_from
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
 from utils.other.storage import (
     compute_audio_files_fingerprint,
@@ -1110,6 +1111,12 @@ def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str])
         conversations_db.delete_conversation(uid, conversation_id)
 
 
+def _taught_from(conversation_id: str, row: Dict) -> List[str]:
+    """This conversation and those merged into it: a voice sample names the one it was cut from."""
+    merge = ((row.get('external_data') or {}).get('merge_metadata')) or {}
+    return [conversation_id, *(row.get('sync_merged_from') or []), *(merge.get('source_conversation_ids') or [])]
+
+
 def delete_conversation_with_sync_sources(
     uid: str,
     conversation_id: str,
@@ -1141,6 +1148,8 @@ def delete_conversation_with_sync_sources(
                 purge_sync_sources=False,
                 merged_into=merged_into,
             )
+    if not merged_into:  # a merge keeps the words, so it keeps the voices taught from them
+        delete_voice_samples_taught_from(uid, _taught_from(conversation_id, row))
     _delete_document(uid, conversation_id, merged_into)
     record_survivor_deleted(uid, conversation_id, row)
 

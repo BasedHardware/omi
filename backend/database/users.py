@@ -1442,6 +1442,8 @@ def _replace_speech_profile_transaction(
     user_doc = (user_ref.get(transaction=transaction).to_dict() or {}) if user_ref is not None else {}
     if user_ref is not None and not user_doc.get('save_other_voice_profiles', True):
         return None
+    if source and user_ref.collection('deleted_conversations').document(source[1]).get(transaction=transaction).exists:
+        return None  # Deleted while its sample was being cut.
     if enrollment_privacy_version is not None and (
         not source
         or not auto_enroll_db.authorize_audio(
