@@ -413,7 +413,9 @@ export function TaskHub() {
 
   // Keyboard shortcuts
   useTaskKeyboardShortcuts({
-    enabled: !loading && items.length > 0,
+    // Hub marks neither focus nor selection outside Select mode, so a key there would act
+    // on a task the user cannot see is selected.
+    enabled: !loading && items.length > 0 && (viewMode === 'list' || isSelectMode),
     selectedIds: visibleSelectedIds,
     focusedIndex,
     totalItems:

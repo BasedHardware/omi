@@ -55,6 +55,8 @@ vi.mock('@/hooks/useActionItems', () => ({
   }),
 }));
 
+vi.mock('@/components/tasks/TaskRightPanel', () => ({ TaskRightPanel: () => null }));
+
 vi.mock('@/components/chat/ChatContext', () => ({
   useChat: () => ({ setContext: mocks.setContext }),
 }));
@@ -133,6 +135,18 @@ describe('TaskHub list view shortcuts under a search', () => {
 
     expect(mocks.bulkComplete).toHaveBeenCalledTimes(1);
     expect(mocks.bulkComplete).toHaveBeenCalledWith(['task-email']);
+  });
+
+  it('ignores shortcuts in Hub, where no selection is shown', async () => {
+    vi.stubGlobal('innerWidth', 1400);
+    const user = userEvent.setup();
+    render(<TaskHub />);
+
+    await user.keyboard('{ArrowDown}');
+    await user.keyboard(' ');
+    await user.keyboard('d');
+
+    expect(mocks.bulkDelete).not.toHaveBeenCalled();
   });
 
   it('deletes only the selected tasks the search shows from the toolbar', async () => {
