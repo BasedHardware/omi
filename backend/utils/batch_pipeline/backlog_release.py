@@ -5,13 +5,22 @@ import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from threading import Lock
 from typing import TypeGuard, cast
 
+from cachetools import TTLCache, cached
 from google.api_core.exceptions import Aborted
 from prometheus_client import Counter, Gauge
 
+from config import historical_tier
 from config.batch_pipeline import Priority, provider_backlog_release_closed
 from config.batch_pipeline_backlog_release import MIN_REACH_SECONDS, pause_on_fresh, valid_owner_keys
+from config.plan_catalog import PAID_PLAN_TYPES
+from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
+from database._client import get_data_plane_firestore_client
+from models.users import Subscription
+from utils.marketplace_reviewers import is_marketplace_reviewer
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -31,6 +40,34 @@ WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observe
 BLOCK = 16
 TOKEN_KEYS = tuple(f'prepaid-{index:02d}' for index in range(16))
 TOKENS_PER_DOCUMENT_MIN = 60  # One release a minute does not contend, so a small rate keeps one exact count.
+PLAN_TTL_SECONDS = 300  # One users/{uid} read per owner per process in this window; a downgrade holds after it.
+
+
+@cached(TTLCache(maxsize=10_000, ttl=PLAN_TTL_SECONDS), lock=Lock())
+def paid_owner(owner_id: str) -> bool:
+    """Only a paid plan releases; free, trial, unknown or a failed lookup stays held."""
+    try:
+        if not owner_id or owner_id == 'omi-release-probe' or is_marketplace_reviewer(owner_id):
+            return False
+        # CPU intake's upload_entitlement imports account deletion and Cloud Tasks. The GPU
+        # committer only needs the stored subscription and its promotional floor, never provisioning.
+        user = get_data_plane_firestore_client().collection('users').document(owner_id)
+        fields = user.get(field_paths=['subscription', PROMO_FIELD]).to_dict() or {}
+        stored = fields.get('subscription', {})
+        if stored.get('status') == 'trialing':
+            return False
+        if stored.get('plan') == 'free':
+            stored = {**stored, 'plan': 'basic'}
+        subscription = Subscription.model_validate(stored)
+        now = datetime.now(timezone.utc)
+        if subscription.trial_end and subscription.trial_end > now.timestamp():
+            return False
+        effective = effective_promo_subscription_payload(subscription.model_dump(), fields.get(PROMO_FIELD), now=now)
+        # A cancellation retains paid access through the end of the purchased period.
+        return effective['plan'] in PAID_PLAN_TYPES and (effective.get('current_period_end') or 0) >= now.timestamp()
+    except Exception as error:
+        logger.warning('event=batch_merge outcome=backlog_plan_unavailable exception_type=%s', type(error).__name__)
+        return False
 
 
 def _number(value: object) -> TypeGuard[float]:
@@ -165,6 +202,8 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
         reason = gate.refusal(job, now())
         if reason:
             return None, reason
+    if not paid_owner(job.get('owner_id', '')):
+        return None, 'unpaid'
     return gate, None
 
 
@@ -230,6 +269,27 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
         },
     )
     return None
+
+
+def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> None:
+    """Stamp speech the closed gate held, which gets a transcript and no model work.
+
+    Held means queued before the owner's release first started; a later upload is a new recording. A
+    recording with a trusted capture time is stamped only once the historical age rule covers it, so a
+    recent one keeps its summary. An untrusted clock requires an explicit non-fresh admission stamp.
+    """
+    if gate is not None:
+        owner.setdefault('backlog_release_started_at', now)
+    elif job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
+        return
+    if job.get('enqueued_at', 0) >= owner.get('backlog_release_started_at', 0):
+        return
+    if job.get('capture_time_trust') == 'untrusted':
+        if job.get('fresh_capture') is not False:
+            return
+    elif not historical_tier.applies(job.get('capture_at'), None, now):
+        return
+    entry['backlog_release'] = True
 
 
 def projection_refusal(tx, owner: dict, depth: int, *, owner_key: str, owner_id: str) -> str | None:
