@@ -246,6 +246,7 @@ from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
 from utils.conversations.v3 import first_open as v3_first_open, unopened as v3_unopened
 from utils.conversations.v3 import service as v3_service
+from utils.conversations.v3 import sync_repeats as v3_sync_repeats
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
@@ -1741,7 +1742,7 @@ def get_conversations(
             check_finish_deadline()
             projected = historical_projection.project(
                 transcribing_hold.project(
-                    home_step.project(row, show_held=show_held),
+                    home_step.project(v3_sync_repeats.as_served(row), show_held=show_held),
                     home_list=True,
                     admission=admissions.get(row.get('id')),
                 )
@@ -2074,7 +2075,9 @@ def get_conversation_by_id(
         conversation['live_summary'] = preview
     admission = transcribing_hold.read_admissions(uid, [conversation]).get(conversation.get('id'))
     return present_generated_note_sections(
-        historical_projection.project(transcribing_hold.project(conversation, admission=admission))
+        historical_projection.project(
+            transcribing_hold.project(v3_sync_repeats.as_served(conversation), admission=admission)
+        )
     )
 
 
