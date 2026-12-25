@@ -16,8 +16,6 @@ from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Upload
 from pydantic import BaseModel, Field
 
 from config.reliability_experiments import AUDIO_RESEND_FLAG_KEY, enabled
-from utils.batch_pipeline import resent_audio
-from utils.batch_pipeline.go_session_audio import transient
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.multipart import MB, MultipartLimits, MultipartMaxPartSizeRoute, max_part_size, multipart_limits
 from utils.other import endpoints as auth
@@ -30,6 +28,15 @@ router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 MAX_FILES = 20
 MAX_BODY = 24 * MB  # Five minutes of raw 16 kHz sound and what its first and last file add around it.
 MAX_PAGE = 99
+
+
+def _pipeline():
+    # Loads on first use: routers.sync imports this module, and its import-isolated test harnesses stub the storage and
+    # Firestore packages the save pulls in (as in ``owner_cancel_endpoint``).
+    from utils.batch_pipeline import resent_audio
+
+    return resent_audio
+
 
 _owner = auth.with_rate_limit(auth.get_current_user_uid, 'sync:audio_resend')
 
@@ -66,7 +73,7 @@ async def admitted(uid: str = Depends(_owner)) -> str:
 async def list_audio_resend_windows(
     page: Annotated[int, Query(ge=0, le=MAX_PAGE)] = 0, uid: str = Depends(admitted)
 ) -> AudioResendWindows:
-    windows, following = await run_blocking(db_executor, resent_audio.wanted, uid, page)
+    windows, following = await run_blocking(db_executor, lambda: _pipeline().wanted(uid, page))
     return AudioResendWindows(windows=windows, next_page=following)
 
 
@@ -74,7 +81,7 @@ async def list_audio_resend_windows(
 async def report_audio_resend_held(
     page: Annotated[int, Path(ge=0, le=MAX_PAGE)], held: AudioResendHeld, uid: str = Depends(admitted)
 ) -> None:
-    await run_blocking(db_executor, resent_audio.report, uid, page, held.windows, held.seconds)
+    await run_blocking(db_executor, lambda: _pipeline().report(uid, page, held.windows, held.seconds))
 
 
 def _receive(uid: str, window_id: str, files: list[UploadFile]) -> str:
@@ -86,7 +93,7 @@ def _receive(uid: str, window_id: str, files: list[UploadFile]) -> str:
         for path, file in zip(paths, files):
             with open(path, 'wb') as out:
                 shutil.copyfileobj(file.file, out)
-        return resent_audio.receive(uid, window_id, paths)
+        return _pipeline().receive(uid, window_id, paths)
 
 
 def _valid_name(name: str) -> bool:
@@ -109,7 +116,7 @@ async def receive_audio_resend(
     except HTTPException:
         raise
     except Exception as error:
-        if not transient(error):
+        if not _pipeline().go_session_audio.transient(error):
             raise
         logger.warning('event=audio_resend result=error exception_type=%s', type(error).__name__)
         raise HTTPException(status_code=503, detail='Retry later', headers={'Retry-After': '300'}) from None
