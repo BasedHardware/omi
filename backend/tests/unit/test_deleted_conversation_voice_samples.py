@@ -558,7 +558,7 @@ def test_what_a_marker_does_not_say_is_not_said_about_what_was_joined_to_it(taug
     merge_conversations.delete_conversation_with_sync_sources(
         UID, SOURCE, conversation_row={**taught.store.rows[taught.conversation_path], 'sync_merged_from': ['joined']}
     )
-    assert joined.call_args_list == [call(UID, 'joined', voice_samples_too=said)]
+    assert joined.call_args_list == [call(UID, 'joined', merged_into=None, voice_samples_too=said)]
 
 
 def test_a_file_that_only_storage_holds_does_not_stop_the_delete(taught, bucket, delete_row):
