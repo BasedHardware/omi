@@ -379,7 +379,7 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
     snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
-    rows = {
+    rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
     }

@@ -21,7 +21,7 @@ is kept.
 | When | What is linked |
 | --- | --- |
 | The whole upload is finished: every unit is placed, and the phone's result is saved | Every conversation it fed that still exists, or the deleted ones if none does |
-| A purge is about to remove the intake row of an unfinished upload | Every conversation it fed, and the purged ones its units belong to |
+| A purge is about to remove the intake row of an upload that is not linked yet. Also the purge of a new data protection level, which keeps the conversations | Every conversation it fed, and the purged ones its units belong to |
 | A purge takes only some units of an upload | Nothing yet. The row keeps who used the files, deleted conversations too (`originals_also_used_by`), for the finish of the rest |
 | The upload belongs to a recording the server already holds, whether the file is new or stored earlier | That recording's conversation |
 | Every unit is placed, but the finish is refused because a merge removed a conversation the upload fed | Every conversation it fed, or the merged one in its place. The refusal stands |
@@ -37,6 +37,9 @@ is kept.
 - **Not known exactly:** the file loses its links, also the one the phone named, so nothing erases it. It is counted. This
   is the case when a purge removes an upload while another of its units is not placed or its rows are gone, and when a
   purge stopped after it erased where a unit's speech went. The file of an upload without speech keeps the link it has.
+- **Lost links stay lost:** another upload of the same file knows only its own conversations, so it adds none.
+- **Finished before this change:** the row of such an upload does not say `originals_linked`, so the first purge that
+  meets it still asks where its units went. The label alone could name only the conversation the phone had asked for.
 - **Owed once:** a step that repeats does not add another owed erasure. A file that gets its label while the last owed
   look runs is looked at again.
 
@@ -72,14 +75,17 @@ If no other conversation is left on the label, the uploads that list the file de
 
 | The upload | Effect |
 | --- | --- |
-| Finished, or its row is gone | The original is erased |
-| Every unit is placed, but it did not finish | The conversations its units went to count as linked |
+| Finished with its files linked (`originals_linked`), or its row is gone | The original is erased |
+| Every unit is placed, but it did not finish. Or it finished before this change | The conversations its units went to count as linked |
 | Has a unit that is not placed, also one that is held | The original stays as it is (`awaited`). Its finish or its purge links it and owes the erasure |
 | Cannot be read | The original stays as it is and the purge fails, to be repeated |
 
 - **A deleted conversation that was merged:** a person can tap a source on an old screen after its merge became final.
   Its original then goes to the merged conversation and is not erased.
-- An original whose own links cannot be read also stays and fails the purge, after everything else is erased.
+- An original whose own list of links cannot be read also stays. If its `conversation_id` is the deleted conversation,
+  the purge fails after everything else is erased. If it only says `multiple`, the original is counted (`unreadable`)
+  and the purge goes on, because otherwise no conversation of the account could be deleted.
+- **A cancelled upload:** what waited for its end is owed again (`owe_waiting`).
 - Conversations joined to the deleted one earlier (`sync_merged_from`) are erased with it, in the same purge. A failure
   fails the request or leaves the purge owed.
 - Every erasure and relabel in Cloud Storage requires the version and label that were listed. If the label changed

@@ -7,6 +7,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock, call
 
 import pytest
 from google.api_core.exceptions import Forbidden, NotFound, ServiceUnavailable
@@ -544,6 +545,20 @@ def test_a_held_delete_hides_the_voices_of_everything_joined_into_the_conversati
         assert_forgotten(taught, path)
         assert len(taught.store.rows[path]['held_voice_samples']) == 1
     assert taught.store.rows[kept] == before and bucket.asked == []
+
+
+@pytest.mark.parametrize('said', [True, False, None])
+def test_what_a_marker_does_not_say_is_not_said_about_what_was_joined_to_it(taught, delete_row, monkeypatch, said):
+    """The marker of a source that a merge took over does not say. Its donors must not say more."""
+    marker = {} if said is None else {'erases_voice_samples': said}
+    taught.store.rows['users', UID, 'deleted_conversations', SOURCE] = {'conversation_id': SOURCE, **marker}
+    joined = MagicMock()
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'record_deletion', joined)
+    monkeypatch.setattr(merge_conversations, '_delete_conversation_and_related_data', MagicMock())
+    merge_conversations.delete_conversation_with_sync_sources(
+        UID, SOURCE, conversation_row={**taught.store.rows[taught.conversation_path], 'sync_merged_from': ['joined']}
+    )
+    assert joined.call_args_list == [call(UID, 'joined', voice_samples_too=said)]
 
 
 def test_a_file_that_only_storage_holds_does_not_stop_the_delete(taught, bucket, delete_row):

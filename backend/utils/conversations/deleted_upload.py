@@ -26,7 +26,7 @@ def remove_deleted_upload(uid: str, conversation_id: str) -> None:
     row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['external_data']) or {}
     session_id = (row.get('external_data') or {}).get('from_segments_client_session_id')
     markers = [marker_id for marker_id in (conversation_id, session_id) if marker_id]
-    voice_samples_too = conversation_tombstones.erases_voice_samples(uid, *markers)
+    voice_samples_too = conversation_tombstones.erases_voice_samples(uid, *markers) is True
     if voice_samples_too:
         # The voices first: without the row, or with its marker, a retry never comes back here.
         delete_voice_samples_taught_from(uid, [conversation_id], retain=held)
