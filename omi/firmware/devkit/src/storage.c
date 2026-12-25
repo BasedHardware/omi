@@ -78,7 +78,7 @@ static struct bt_gatt_attr storage_service_attr[] = {
 
 };
 
-struct bt_gatt_service storage_service = BT_GATT_SERVICE(storage_service_attr);
+static struct bt_gatt_service storage_service = BT_GATT_SERVICE(storage_service_attr);
 
 bool storage_is_on = false;
 
@@ -356,6 +356,14 @@ void storage_write(void)
             }
         }
         k_yield();
+    }
+}
+
+void storage_register_service(void)
+{
+    // The app reads a missing storage service as "no offline storage" and says so.
+    if (sd_card_ready()) {
+        bt_gatt_service_register(&storage_service);
     }
 }
 

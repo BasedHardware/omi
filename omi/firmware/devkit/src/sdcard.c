@@ -36,6 +36,7 @@ uint32_t file_num_array[2];
 static const char *disk_mount_pt = "/SD:/";
 
 bool sd_enabled = false;
+static bool sd_ready = false; // the card mounted and the audio file is usable
 
 int mount_sd_card(void)
 {
@@ -51,7 +52,6 @@ int mount_sd_card(void)
         LOG_ERR("Error setting up SD Pin");
         return -1;
     }
-    sd_enabled = true;
 
     // initialize the sd card
     const char *disk_pdrv = "SD";
@@ -132,6 +132,8 @@ int mount_sd_card(void)
 
     LOG_INF("result of check: %d", res);
 
+    sd_ready = true;
+    sd_enabled = true;
     return 0;
 }
 
@@ -229,8 +231,8 @@ int initialize_audio_file(uint8_t num)
     if (header == NULL) {
         return -1;
     }
-    k_free(header);
     create_file(header);
+    k_free(header);
     return 0;
 }
 
@@ -274,8 +276,9 @@ int get_file_contents(struct fs_dir_t *zdp, struct fs_dirent *entry)
         if (entry->name[0] == 0) {
             break;
         }
-        file_num_array[count] = entry->size;
-        LOG_INF("file numarray %d %d ", count, file_num_array[count]);
+        if (count < ARRAY_SIZE(file_num_array)) {
+            file_num_array[count] = entry->size;
+        }
         LOG_INF("file name is %s ", entry->name);
         count++;
     }
@@ -434,10 +437,15 @@ void sd_on()
     if (device_is_ready(spi_dev)) {
         pm_device_action_run(spi_dev, PM_DEVICE_ACTION_RESUME);
     }
-    sd_enabled = true;
+    sd_enabled = sd_ready;
 }
 
 bool is_sd_on()
 {
     return sd_enabled;
+}
+
+bool sd_card_ready(void)
+{
+    return sd_ready;
 }

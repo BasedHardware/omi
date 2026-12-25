@@ -103,4 +103,9 @@ void sd_on();
 void sd_off();
 
 bool is_sd_on();
+
+/**
+ * @brief Whether mount_sd_card() succeeded this boot. Without it there is no offline storage.
+ */
+bool sd_card_ready(void);
 #endif

@@ -65,7 +65,7 @@ Boot briefly blinks red, green, blue, then white.
 
 ## Testing device storage over BLE
 
-Standalone recordings land on the microSD card as `audio/a01.txt`, `audio/a02.txt`, and so on. The app imports them automatically when it reconnects. To read or clear them yourself, use the storage service:
+Standalone recordings land on the microSD card as `audio/a01.txt`, `audio/a02.txt`, and so on. The app imports them automatically when it reconnects. Without a usable card the DevKit still connects and streams live, but it keeps nothing while the phone is away: the storage service is absent, and Offline Sync in the app says it is unavailable. To read or clear them yourself, use the storage service:
 
 | Characteristic | UUID | Use |
 |----------------|------|-----|

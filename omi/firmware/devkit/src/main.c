@@ -227,18 +227,20 @@ int main(void)
 
     err = mount_sd_card();
     if (err) {
-        LOG_ERR("Failed to mount SD card (err %d)", err);
-        return err;
-    }
-    k_msleep(500);
+        // No card means no offline storage; live streaming and updates still work.
+        LOG_ERR("Failed to mount SD card (err %d), continuing without offline storage", err);
+    } else {
+        k_msleep(500);
 
-    LOG_PRINTK("\n");
-    LOG_INF("Initializing storage...\n");
+        LOG_PRINTK("\n");
+        LOG_INF("Initializing storage...\n");
 
-    err = storage_init();
-    if (err) {
-        LOG_ERR("Failed to initialize storage (err %d)", err);
+        err = storage_init();
+        if (err) {
+            LOG_ERR("Failed to initialize storage (err %d)", err);
+        }
     }
+    watchdog_feed(); // probing a missing card takes seconds of the boot budget
 #endif
 
     // Enable haptic

@@ -765,7 +765,6 @@ void pusher(void)
         }
     }
 }
-extern struct bt_gatt_service storage_service;
 //
 // Public functions
 //
@@ -808,7 +807,7 @@ int bt_on()
 {
     int err = bt_enable(NULL);
     bt_le_adv_start(BT_LE_ADV_CONN, bt_ad, ARRAY_SIZE(bt_ad), bt_sd, ARRAY_SIZE(bt_sd));
-    bt_gatt_service_register(&storage_service);
+    storage_register_service();
     sd_on();
     mic_on();
     k_sem_give(&pusher_wake_sem);
@@ -843,7 +842,7 @@ int transport_start()
 
     // Start advertising
     memset(storage_temp_data, 0, OPUS_PADDED_LENGTH * 4);
-    bt_gatt_service_register(&storage_service);
+    storage_register_service();
     bt_gatt_service_register(&audio_service);
     bt_gatt_service_register(&dfu_service);
     err = bt_le_adv_start(BT_LE_ADV_CONN, bt_ad, ARRAY_SIZE(bt_ad), bt_sd, ARRAY_SIZE(bt_sd));

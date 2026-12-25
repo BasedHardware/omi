@@ -49,3 +49,4 @@ test:
 	python3 -m unittest discover -s ../tools/cv1 -p test_startup_replay.py
 	python3 ../tools/cv1/test_jig_gestures.py
 	python3 ../scripts/ci/test_dev_ota.py
+	$(MAKE) -C ../devkit/tests BUILD_DIR=$(BUILD_DIR)/devkit test
