@@ -825,7 +825,7 @@ import threading  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from google.api_core.exceptions import FailedPrecondition  # noqa: E402
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition  # noqa: E402
 
 _BASE = json.loads((Path(__file__).parent / 'fixtures' / 'play_guards_base_functions.json').read_text())
 
@@ -1138,6 +1138,15 @@ class CasFirestore:
                     store.barrier.wait(timeout=3)
                 return SimpleNamespace(exists=exists, to_dict=lambda: data, update_time=version)
 
+            def create(self, fields):
+                if self.key in store.docs:
+                    raise AlreadyExists('exists')
+                store.docs[self.key] = dict(fields)
+
+            def set(self, fields, merge):
+                assert merge
+                self.update(fields)
+
             def update(self, fields, option=None):
                 with store.lock:
                     if option is not None and option != store.versions.get(self.key, 0):
@@ -1160,6 +1169,16 @@ def test_two_concurrent_stamps_keep_the_first_written_value():
     client.barrier = None
     assert play_db.mark_once('k', 'stripe_conflict_at', 300, firestore_client=client) is False
     assert docs['k']['stripe_conflict_at'] in (100, 200)
+
+
+def test_two_accounts_claiming_an_ownerless_purchase_leave_one_owner():
+    docs = {'k': {'state': 'A'}}  # stored by a notification before any account claimed the token
+    client = CasFirestore(docs, barrier=threading.Barrier(2))
+    with ThreadPoolExecutor(2) as pool:
+        owners = list(
+            pool.map(lambda uid: play_db.bind_purchase('k', uid, {'by': uid}, firestore_client=client), ['a', 'b'])
+        )
+    assert owners[0] == owners[1] == docs['k']['uid'] == docs['k']['by']
 
 
 @pytest.fixture
