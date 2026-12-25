@@ -142,7 +142,10 @@ func (w RecordWriter) recordRequest(row session.Session, binding RecordBinding, 
 	}
 	if len(media.Words) == 0 {
 		unit.TerminalEmptyOutcome = "no_recoverable_speech"
-		return build(RecordSilenceIncoming(binding, unit, row.Protection)), nil
+		request := build(RecordSilenceIncoming(binding, unit, row.Protection))
+		// One provider's empty answer doesn't prove silence. Words already shown stay.
+		request.Plan.Span.PreserveExisting = true
+		return request, nil
 	}
 	incoming, err := rules.BuildAssignmentIncoming(rules.AssignmentBuildInput{
 		Media: media, RecordOrigin: true, AuthoritativeLabels: true, VendorTurns: true, UUIDv5URL: urlUUID,

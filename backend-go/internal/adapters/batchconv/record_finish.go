@@ -117,6 +117,10 @@ func (req RecordRequest) targetWrite(plan *rules.AssignmentPlan, stored rules.As
 		return rules.AssignmentWrite{}, nil
 	}
 	planned := write.Fields
+	words := planned["has_content"] == true
+	if req.Plan.Span.TerminalEmptyOutcome != "" && words {
+		planned["record_transcription_empty"] = stored["record_transcription_empty"]
+	}
 	if req.completion == nil {
 		return write, nil
 	}
@@ -126,6 +130,7 @@ func (req RecordRequest) targetWrite(plan *rules.AssignmentPlan, stored rules.As
 	if req.completion.revision == 0 {
 		return write, nil
 	}
+	req.completion.silent = req.completion.silent && !words
 	window := func(id string) (session.FinishWindow, error) {
 		row, err := reader.document("conversations/" + id)
 		return finishWindow(row), err

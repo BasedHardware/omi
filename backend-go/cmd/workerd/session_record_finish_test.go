@@ -16,7 +16,9 @@ func TestSealedRecordingPublishesFinish(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string
 		silent, stop, window, plain bool
+		shown                       bool // Live words are on the card before the results land.
 	}{
+		{name: "empty answer keeps shown words", silent: true, shown: true},
 		{name: "silent stop", silent: true, stop: true}, {name: "spoken stop", stop: true},
 		{name: "silent request", silent: true}, {name: "spoken request"}, {name: "plain request", plain: true}, {name: "silent window", silent: true, window: true},
 	} {
@@ -43,6 +45,9 @@ func TestSealedRecordingPublishesFinish(t *testing.T) {
 				fields["v3_finish_no_pointer_recording"] = true
 			}
 			stored := f.recording()
+			if tc.silent && !tc.shown {
+				stored["transcript_segments"] = []any{}
+			}
 			maps.Copy(stored, fields)
 			if _, err := conversations.Doc("recording").Set(ctx, stored); err != nil {
 				t.Fatal(err)
@@ -77,11 +82,14 @@ func TestSealedRecordingPublishesFinish(t *testing.T) {
 			if tc.stop && (row["v3_native_manual_ready_revision"] != int64(1) || row["v3_native_manual_ready_proof"] == nil) {
 				t.Fatal("missing stop proof")
 			}
-			if (row["v3_manual_finish_empty"] == true) != (tc.silent && !tc.stop) {
+			if (row["v3_manual_finish_empty"] == true) != (tc.silent && !tc.stop && !tc.shown) {
 				t.Fatal("wrong empty marker")
 			}
-			if tc.silent && row["has_content"] != false {
-				t.Fatal("silent Finish kept provisional words")
+			if row["has_content"] != (!tc.silent || tc.shown) || (row["record_transcription_empty"] != nil) != (tc.silent && !tc.shown) {
+				t.Fatalf("content %v, empty receipt %v", row["has_content"], row["record_transcription_empty"])
+			}
+			if words, _ := row["transcript_segments"].([]any); tc.shown && len(words) != 1 {
+				t.Fatal("an empty answer erased words already shown")
 			}
 		})
 	}
