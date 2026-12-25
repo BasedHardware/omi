@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/components/omi_nav_buttons.dart';
@@ -129,6 +131,25 @@ class OmiSheetRoute<T> extends ModalBottomSheetRoute<T> {
 
   @override
   Color get backgroundColor => surface();
+
+  /// Makes a swipe down respect a [PopScope] in the sheet, as a scrim tap and Back already do.
+  ///
+  /// The framework answers a closing swipe with `Navigator.pop`, which skips [PopScope]: a sheet
+  /// could be swiped away in the middle of a charge, or with unsaved text. A swipe is told apart
+  /// from the sheet closing itself by the animation, which the swipe already started backwards.
+  @override
+  bool didPop(T? result) {
+    final swiped = switch (controller?.status) {
+      AnimationStatus.reverse || AnimationStatus.dismissed => true,
+      _ => false,
+    };
+    if (!swiped || popDisposition != RoutePopDisposition.doNotPop) return super.didPop(result);
+    controller!.forward();
+    scheduleMicrotask(() {
+      if (isActive) onPopInvokedWithResult(false, result);
+    });
+    return false;
+  }
 }
 
 /// The inside of an Omi sheet: optional title row with a trailing close X, the content, and the

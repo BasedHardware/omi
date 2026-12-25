@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -296,6 +298,38 @@ void main() {
       await tester.tap(find.byKey(const Key('yearly_switch_done_button')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('yearly_switch_plans_row')), findsNothing);
+    });
+
+    testWidgets('a swipe down cannot hide the sheet while the card is being charged', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final charge = Completer<Map<String, dynamic>?>();
+      await _pump(
+        tester,
+        YearlySwitchPlansRow(
+          load: backend.load,
+          apply: ({
+            required String priceId,
+            required int prorationDate,
+            required int expectedAmountDue,
+            required bool firstYearOffer,
+          }) =>
+              charge.future,
+        ),
+      );
+      final l10n = _l10n(tester);
+      await tester.tap(find.byKey(const Key('yearly_switch_plans_row')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('yearly_switch_confirm')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.fling(find.text('US\$244.92'), const Offset(0, 500), 2000);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      charge.complete({'error': true, 'status_code': 402});
+      await tester.pumpAndSettle();
+
+      expect(find.text(l10n.yearlySwitchDeclined).hitTestable(), findsOneWidget);
     });
 
     testWidgets('a declined card keeps the reader on monthly and lets them try again', (tester) async {
