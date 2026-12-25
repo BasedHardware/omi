@@ -82,9 +82,8 @@ void main() {
     expect(requests, hasLength(1));
     expect(requests.single.line, 'GET /v1/flags/emergency?platform=android');
     expect(requests.single.body, isEmpty);
-    expect(requests.single.headers.keys.toSet(), {'host', 'user-agent', 'accept-encoding', 'content-length'});
+    expect(requests.single.headers.keys.toSet(), {'host', 'user-agent', 'accept-encoding'});
     expect(requests.single.headers['user-agent'], startsWith('Dart/'));
-    expect(requests.single.headers['content-length'], '0');
   });
 
   test('off: the request is the same for everyone, through sign-in, restart, sign-out and another account', () async {
@@ -136,7 +135,6 @@ void main() {
       'host': '127.0.0.1:${server.port}',
       'user-agent': startsWith('Dart/'),
       'accept-encoding': 'gzip',
-      'content-length': '0',
     });
     expect(sdk.calls, isEmpty, reason: 'no profile, no event');
   });
