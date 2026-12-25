@@ -362,10 +362,12 @@ class FirestoreFolders:
             .where(filter=FieldFilter('folder_id', '==', folder_id))
             .where(filter=FieldFilter('discarded', '==', False))
         )
-        result = (
-            query.count().get(transaction=self.transaction) if self.transaction is not None else query.count().get()
-        )
-        return int(result[0][0].value or 0)
+        # Most rows have no `deleted` field, so an equality on False would miss them:
+        # count the rows marked deleted and subtract.
+        options = {'transaction': self.transaction} if self.transaction is not None else {}
+        total = query.count().get(**options)
+        deleted = query.where(filter=FieldFilter('deleted', '==', True)).count().get(**options)
+        return max(0, int(total[0][0].value or 0) - int(deleted[0][0].value or 0))
 
     def refresh_conversation_count(
         self, folder_id: str, *, expected_revision: int | None = None, mutation_id: str | None = None

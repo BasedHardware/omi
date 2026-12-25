@@ -281,3 +281,19 @@ def test_update_folder_db_ignores_null_non_nullable_fields_and_allows_null_descr
     assert folders_store['f1']['icon'] == '💼'
     assert folders_store['f1']['order'] == 2
     assert folders_store['f1']['description'] is None
+
+
+def test_folder_count_skips_deleted_rows_and_keeps_rows_without_the_field():
+    conversations = {
+        'unmarked': {'folder_id': 'work', 'discarded': False},
+        'false': {'folder_id': 'work', 'discarded': False, 'deleted': False},
+        'deleted': {'folder_id': 'work', 'discarded': False, 'deleted': True},
+        'discarded': {'folder_id': 'work', 'discarded': True},
+        'both': {'folder_id': 'work', 'discarded': True, 'deleted': True},
+    }
+    folders_store = {'work': {'conversation_count': 0}}
+
+    with patch.object(folders, 'get_firestore_client', return_value=_FakeDb(conversations, folders_store)):
+        folders.update_folder_conversation_count('u1', 'work')
+
+    assert folders_store['work']['conversation_count'] == 2
