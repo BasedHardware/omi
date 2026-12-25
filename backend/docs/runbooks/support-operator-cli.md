@@ -82,6 +82,9 @@ flags them as `missing_audit`, and `hold place` on them backfills the fields.
 - A held cascade delete does not cancel the conversation's action-item
   reminders until its erasure runs after release; the conversation itself is
   hidden at once.
+- Chat attachments a user cleared while held (the `users/{uid}/files` rows with
+  their text, and the provider copies) are kept. Their erasure is still owed
+  after release; they go with the account.
 
 ### Kill switch
 
