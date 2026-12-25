@@ -461,3 +461,5 @@ tests/unit/test_batch_go_engine.py::test_two_hour_capture_uses_bounded_posts_wit
 tests/unit/test_producer_proof_contract_probe.py::test_probe_static_scan_passes_on_current_tree
 # Parses every backend source file to prove each subcollection is declared for the data export (~20s CPU).
 tests/unit/test_data_export_registry.py::test_every_subcollection_in_the_backend_is_declared
+# Loads the 446 conversations of evals/notes_quality and scores right and empty answers in every language (~2.8s CPU).
+tests/unit/test_public_libri_speaker_gate.py::test_ci_receipt_holds_the_public_libri_floors_and_carries_numbers_only
