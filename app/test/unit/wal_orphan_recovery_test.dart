@@ -4947,6 +4947,8 @@ void main() {
     sync1.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers1[2].fire();
     await pumpEventQueue(times: 50);
+    // A pending timer can finish its drain after the clock jumps and see an idle session.
+    await sync1.stop();
     expect(scans, 0);
 
     // Process 2 starts 30m later while streaming: keeps the persisted anchor (no reset).
@@ -4968,6 +4970,7 @@ void main() {
     sync2.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers2[2].fire();
     await pumpEventQueue(times: 50);
+    await sync2.stop();
     expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
 
     // Process 3 starts 2h after Process 1's anchor while streaming: census is now due.
