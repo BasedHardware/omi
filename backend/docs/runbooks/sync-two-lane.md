@@ -17,6 +17,8 @@ Every service that runs `main:app` serves both upload paths, so each one carries
 
 Backfill speech is written under the `sync_backfill` accounting source. Live hard restrictions read only `realtime` and `sync_fresh`. Existing lookback, BYOK, global capacity, and fair-use guards remain. No per-UID `backfill_paced` response is emitted by v2 admission. Mobile retains the WAL on a non-202 response and polls an accepted job normally; no client change is needed.
 
+The age limit waits for a file that only the server's own refusals kept on the phone (`backend/utils/sync/waiting_uploads.py`). From 45 days after capture, each refusal that tells the phone to keep the file (reasons in `KEEPS`) is recorded in Redis: hashes of owner and file name with the capture time, at most 32,768 files per owner, kept 45 days after the last such refusal and erased with the account. A recorded file passes the age check until day 90; every later check still applies. A file without a record is refused with 422 `backfill_lookback_exceeded` as before, unless the owner has recorded files that still wait or Redis cannot be read: then the answer is 503 `record_capture_pending`, which holds only that recording, because after a 422 the phone also gives up every waiting file that is as old or older. A lost record (for example a flushed store) means the final 422 for that file. So does a rollback once recorded files are past the ordinary limit, from January 1, 2027 on. Logs: `event=waiting_upload_past_limit verdict=admit|keep|refuse`.
+
 ## Per-UID backfill dispatch
 
 ### Newest-first rollout
