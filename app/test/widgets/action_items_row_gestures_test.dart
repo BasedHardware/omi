@@ -35,8 +35,7 @@ Future<ActionItemsResponse?> _items({
 void main() {
   setUp(() {
     PlatformManager.initializeForLocalHarness();
-    // Indent/sort persistence is not injectable; point it at a dead loopback port (the test
-    // binding's HTTP client answers every request locally anyway).
+    // Nothing here may leave the machine: any other request goes to a dead loopback port.
     Env.overrideApiBaseUrl('http://127.0.0.1:9/');
   });
   tearDown(Env.clearApiBaseUrlOverrideForTesting);
@@ -54,6 +53,7 @@ void main() {
         if (completed != null) completions.add(completed);
         return ActionItemWithMetadata(id: id, description: id, completed: completed ?? false);
       },
+      batchUpdateRequest: (_) async => true,
     );
     addTearDown(provider.dispose);
     await tester.pumpWidget(await buildTypedActionItemsScreen(provider));
