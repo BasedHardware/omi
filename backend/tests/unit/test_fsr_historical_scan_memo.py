@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.firestore_v1 import transactional
 
 from database import memories, memory_source_index
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
