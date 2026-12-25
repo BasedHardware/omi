@@ -10,7 +10,8 @@ When a phone reconnected before the server had closed its old connection, the ne
   sound that came before it. The phone gets no custody receipt until its sound is stored.
 - **A connection that never closes** is asked to let go. It watches until it has heard nothing for 5 s. If packets still
   come it answers `in_use` and the new connection is refused. Otherwise it answers `closing`, stores its sound and
-  releases normally.
+  releases normally. A packet that arrives after the last silence check and before the socket closes is neither stored
+  nor confirmed. Android's background socket never lets go: it answers `in_use` at once.
 - **A holder that is stuck or whose process died** answers nothing. The new connection is refused after 10 s and the
   holder keeps its full 300 s lease: there is no way to tell it from one that is still storing sound.
 - **No packet is stored twice.** The app gives a packet to its one current socket. Android's background socket does not

@@ -329,6 +329,11 @@ class LiveConversationController:
             )
 
         needed = listen_producer_wait.SILENT_SECONDS
+        if not listen_producer_wait.sends_each_packet_once(self.host.request.websocket.headers.get('user-agent')):
+            # It can't vouch for its last packet, so letting go would only cut both connections.
+            if await answer('in_use'):
+                record_answer('in_use')
+            return False
         # The phone may have left this connection a moment ago: watch it for the rest of the time first.
         if (left := needed - self.host.receiver.silence()) > 0 and await self.host.wait(left):
             return False

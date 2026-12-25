@@ -106,10 +106,11 @@ def returning(db, clock, token='new', phone=None, version='1.0.612+1789'):
     return controller
 
 
-def holder(db, clock, token='old', left_at=0.0):
+def holder(db, clock, token='old', left_at=0.0, agent='Dart/3.12 (dart:io)'):
     """The old connection. Its phone sent the last packet at ``left_at``, or still sends if that is None."""
     controller = controller_for(db, token)
     controller.clock = lambda: clock.time
+    controller.host.request.websocket = Phone(agent).websocket
     controller.host.receiver.silence = lambda: 0.0 if left_at is None else clock.now - left_at
 
     async def wait(seconds):
@@ -192,6 +193,27 @@ async def test_a_holder_that_still_receives_sound_keeps_the_recording(batch, clo
     clock.now = 30.0
     clock.at(31, lambda: release(batch, clock))
     assert await returning(batch, clock, 'third')._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('left_at', [0.0, 9.9])
+async def test_androids_background_socket_never_lets_go(batch, clock, left_at):
+    """Closing it would cut both connections, and it keeps no copy of what arrives as it closes."""
+    assert claim(batch, 'old') == 'claimed'
+    lease = batch.rows[ROW][PRODUCER]['lease_expires_at']
+    old = holder(batch, clock, left_at=left_at, agent='okhttp/4.12.0')
+
+    async def checks():
+        assert await look(old, batch)
+        assert clock.now == 11  # answered without watching for silence first
+
+    clock.at(11, checks)
+    before = ended('in_use')
+    await refused(returning(batch, clock), batch)
+    state = batch.rows[ROW][PRODUCER]
+    assert ended('in_use') == before + 1 and state['handover']['answer'] == 'in_use'
+    assert old.host.state.active and old.host.state.close_code is None
+    assert state['token'] == 'old' and state['phase'] == 'active' and state['lease_expires_at'] == lease
 
 
 @pytest.mark.asyncio
