@@ -247,10 +247,14 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
     }));
   }
 
+  bool _isSignedIn(TaskIntegrationApp app) => switch (context.read<TaskIntegrationProvider>().statusOf(app)) {
+        ConnectionStatus.connected || ConnectionStatus.chooseList => true,
+        _ => false,
+      };
+
   /// The settings page of [app] once it is signed in, or null when there is nothing to set.
   Widget? _settingsPage(TaskIntegrationApp app) {
-    final status = context.read<TaskIntegrationProvider>().statusOf(app);
-    if (status != ConnectionStatus.connected && status != ConnectionStatus.chooseList) return null;
+    if (!_isSignedIn(app)) return null;
     return switch (app) {
       TaskIntegrationApp.asana => const AsanaSettingsPage(),
       TaskIntegrationApp.clickup => const ClickUpSettingsPage(),
@@ -266,7 +270,7 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
       _showComingSoonDialog(app);
       return;
     }
-    if (!_isAppConnected(app)) {
+    if (!_isSignedIn(app)) {
       if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
       if (!mounted || _selectingPending) return;
     }
