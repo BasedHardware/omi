@@ -25,6 +25,7 @@ from utils.fair_use import (
     FAIR_USE_3DAY_SPEECH_MS,
     FAIR_USE_WEEKLY_SPEECH_MS,
 )
+from utils.fair_use_disclosure import disclosed_events
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +146,7 @@ def get_flagged_users(
 def get_user_fair_use_detail(uid: str, admin_id: str = Depends(_verify_admin_key)):
     """Get detailed fair-use state and events for a specific user."""
     state = fair_use_db.get_fair_use_state(uid)
-    events = fair_use_db.get_fair_use_events(uid, limit=50)
+    events = disclosed_events(uid, fair_use_db.get_fair_use_events(uid, limit=50))
     speech = get_rolling_speech_ms(uid)
 
     return {
@@ -209,12 +210,9 @@ def lookup_case(case_ref: str, admin_id: str = Depends(_verify_admin_key)):
     """Look up a fair-use event by case reference (for support team)."""
     # Search across all users' events for this case_ref
     for doc in find_fair_use_case_snapshots(case_ref):
-        data = doc.to_dict()
-        path_parts = doc.reference.path.split('/')
-        if len(path_parts) >= 2:
-            data['uid'] = path_parts[1]
-        data['event_id'] = doc.id
-        return data
+        uid = doc.reference.path.split('/')[1]
+        [data] = disclosed_events(uid, [doc.to_dict()])
+        return {**data, 'uid': uid, 'event_id': doc.id}
     raise HTTPException(status_code=404, detail=f'Case {case_ref} not found')
 
 
