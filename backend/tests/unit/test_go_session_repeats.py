@@ -439,6 +439,24 @@ def test_retry_waits_when_its_receipt_needs_audio_this_decode_did_not_make(edge)
     assert wire['captures'] == [] and wire['covered_keys'] == sorted([key('other cut'), key('purged')])
 
 
+def test_receipt_that_arrives_while_the_upload_is_cut_makes_the_phone_retry(edge, monkeypatch):
+    """The phone retried while its first attempt was still running, and that attempt committed in between."""
+    b, c = samples(3, 2), audio_unit(NOW - 400, samples(1, 5))
+    whole = edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    edge.units.extend([audio_unit(NOW - 598, b), c])
+
+    def listed(uid, request):
+        reply = edge.held.listed(uid, request)
+        edge.held.admitted((whole, NOW - 600, NOW - 595, True), (key_of(c), NOW - 400, NOW - 399, False))
+        return reply
+
+    monkeypatch.setattr(go_session, 'repeats', listed)
+    assert edge.admit().status_code == 503 and not edge.workerd.posts
+    assert edge.admit().status_code == 202
+    [wire] = edge.workerd.posts
+    assert wire['covered_keys'] == [whole] and wire['captures'] == [NOW - 400]
+
+
 def test_retry_does_not_send_a_purged_piece_again(held):
     """B was only covered and its recording is deleted. The phone still sends B and C, each as its own unit."""
     b, c = audio_unit(NOW - 900, samples(3, 2)), audio_unit(NOW - 500, samples(3, 3))

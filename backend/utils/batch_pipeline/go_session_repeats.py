@@ -91,11 +91,14 @@ class Repeats:
         self._artifacts = artifacts  # callable returning the staging ArtifactStore, built on first use
         self.conversations = conversations  # callable(uid, conversation_id) -> row or None
         self.covered = set()
-        self.unfinished = False  # A piece on the receipt still needs its audio, and this decode has not made it.
+        # A piece on the receipt still needs its audio and this decode has not made it, or the receipt came too late to
+        # cut by. The phone keeps the file, and its next attempt reads the receipt first.
+        self.unfinished = False
         self.trimmed_seconds = 0.0
         self.comparing = compare  # Off stops new trimming only.
         self._asked = False
         self._whole = False
+        self._late = False  # Another attempt committed the receipt while this one was already cutting its units.
         self._receipt: dict[str, dict] = {}  # The upload's own pieces by key, once an attempt has committed.
         self._prior = {}
         self._live = {}
@@ -104,7 +107,9 @@ class Repeats:
         try:
             for unit in iterator:
                 yield from self.trim(unit)
-            self.unfinished = any(not self._receipt[key]['complete'] for key in self.covered & self._receipt.keys())
+            self.unfinished = self._late or any(
+                not self._receipt[key]['complete'] for key in self.covered & self._receipt.keys()
+            )
         finally:
             close = getattr(iterator, 'close', None)
             if close is not None:
@@ -143,6 +148,7 @@ class Repeats:
             return held
         if not first or not receipt['committed']:
             self._whole = True  # Only an upload sent whole is staged in parts before it commits.
+            self._late = receipt['committed']
             return []
         self._receipt = {piece['key']: piece for piece in receipt['chunks']}
         self.covered = set(self._receipt)
