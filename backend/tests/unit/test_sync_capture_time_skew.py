@@ -237,6 +237,7 @@ def client(monkeypatch, tmp_path):
     # Recovery admission overrides this with the real owner/content lookup.
     monkeypatch.setattr(router, 'retained_source_offsets', lambda *a, **k: {})
     monkeypatch.setattr(router, 'recovery_source_conversation', lambda *a, **k: None)
+    monkeypatch.setattr(router.pre_connection_gate.sync_capture_clock, 'account_created_at', lambda uid: 0.0)
     monkeypatch.setattr(router, 'create_sync_job', Mock())
     monkeypatch.setattr(router, 'claim_sync_content', lambda *_a: {'outcome': 'held', 'result': {}})
     monkeypatch.setattr(router, 'mark_job_completed', Mock())
