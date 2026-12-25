@@ -200,7 +200,8 @@ func changeConversations(row map[string]any) []string {
 }
 
 // memoryConversations lists the conversations that a rewritten memory, or the two memories
-// of a merge, came from. The memory outlives one of them, so only losing all hides the row.
+// of a merge, came from. The row does not say which one its words are from, so only losing
+// all of them hides it.
 func memoryConversations(row map[string]any) []string {
 	memories, merged := row["before"].([]any)
 	if !merged {
@@ -208,8 +209,13 @@ func memoryConversations(row map[string]any) []string {
 	}
 	var ids []string
 	for _, memory := range memories {
-		for _, evidence := range list(asObject(memory)["evidence"]) {
-			if id := text(asObject(evidence)["conversation_id"]); id != "" {
+		for _, value := range list(asObject(memory)["evidence"]) {
+			evidence := asObject(value)
+			id := text(evidence["conversation_id"])
+			if id == "" && evidence["source_type"] == "conversation" {
+				id = text(evidence["source_id"]) // A memory saved by a merge keeps only this one.
+			}
+			if id != "" {
 				ids = append(ids, id)
 			}
 		}

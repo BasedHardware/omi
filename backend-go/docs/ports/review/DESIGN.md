@@ -51,7 +51,7 @@ The released app offers no next page below an empty one. When every row of a pag
 Go reads `deleted_conversations` in the snapshot that reads the journal: one read per distinct conversation per page, only for rows that would be shown. A failed marker read fails the request.
 
 - One deleted conversation hides a change that names it in `change.refs`, `edits`, `transcript_overlay` or `memory_hygiene.edit.evidence`, because the row can quote any of them.
-- A rewritten or merged memory (`before`) names the conversations the memory came from. Only losing all of them hides the change.
+- A rewritten or merged memory (`before`) names the conversations the memory came from. The row does not say which one its words are from, so only losing all of them hides the change. A rewrite of a rewritten memory names only the previous memory and stays.
 - Undo goes with the row. After a hidden `merge_conversations` the hidden duplicate stays hidden, and after a hidden `vocabulary` change the term stays active.
 - The Go merge leaves a marker on each conversation it merges away, which counts as deleted. A Python merge marks only recordings the source had itself absorbed earlier.
 - Python never had this check on the journal, and its review queue (`backend/utils/review.py`, `_task_item` and `_sources`) still lists task suggestions without one.

@@ -235,6 +235,12 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		}
 		return map[string]any{"content": "Fixture", "evidence": evidence}
 	}
+	// saved is the evidence of a memory that a merge wrote: the conversation id moved to source_id.
+	saved := func(source, id string) map[string]any {
+		return map[string]any{"content": "Fixture", "evidence": []any{
+			map[string]any{"source_type": source, "source_id": id, "conversation_id": nil},
+		}}
+	}
 	codec := crypt.New(journalTestSecret())
 	seal := func(fields map[string]any) map[string]any {
 		for name, value := range fields {
@@ -269,6 +275,9 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		{"cleanup-live", cleanup("conversations/live#s1", "memories/deleted")},
 		{"rewrite-deleted", map[string]any{"before": memory("only-memory")}},
 		{"rewrite-mixed", map[string]any{"before": memory("deleted", "live")}},
+		{"rewrite-merged-deleted", map[string]any{"before": saved("conversation", "deleted")}},
+		{"rewrite-merged-live", map[string]any{"before": saved("conversation", "live")}},
+		{"rewrite-other-source", map[string]any{"before": saved("memory", "deleted")}},
 		{"rewrite-no-source", map[string]any{"before": memory(nil)}},
 		{"merge-deleted", map[string]any{"before": []any{memory("deleted"), memory("merged")}}},
 		{"merge-sealed-deleted", seal(map[string]any{"before": []any{memory("deleted"), memory("merged")}})},
@@ -287,7 +296,7 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	page, err := b.page(t, "", int64(len(rows)+1+4))
 	assertJournalPage(t, page, err, []string{
 		"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "cleanup-live",
-		"rewrite-mixed", "rewrite-no-source", "merge-mixed", "no-source",
+		"rewrite-mixed", "rewrite-merged-live", "rewrite-other-source", "rewrite-no-source", "merge-mixed", "no-source",
 	}, "")
 }
 
