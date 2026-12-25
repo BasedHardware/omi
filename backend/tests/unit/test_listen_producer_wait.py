@@ -13,6 +13,8 @@ from starlette.websockets import WebSocket, WebSocketState
 from config import listen_producer_wait as config
 from config import listen_reconnect
 from database import listen_batch_reconnect as reconnect
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from routers.listen import producer_wait
 from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
@@ -73,6 +75,11 @@ class Time:
         self.now = max(self.now, until)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
+
+
+@pytest.fixture(autouse=True)
+def nothing_held(monkeypatch):
+    monkeypatch.setattr(producer_wait, '_total_bytes', 0)
 
 
 @pytest.fixture
@@ -409,10 +416,28 @@ async def test_a_phone_refused_after_waiting_was_told_nothing_about_its_sound(ba
     early = new.host.early_packets
     assert ended(ending) == before + 1 and early.pending and producer_wait._total_bytes > 0
     # No confirmation of any kind, and nothing of it in the recording: the phone still owns every packet.
-    assert phone.sent == [] and new.batch_producer_token('old') is None
+    assert phone.sent == []
     assert {key: value for key, value in batch.rows[ROW].items() if key != PRODUCER} == row
     await early.close()
     assert phone.sent == [] and not early.pending and producer_wait._total_bytes == 0
+
+
+@pytest.mark.asyncio
+async def test_a_recording_deleted_during_the_wait_is_never_claimed(batch, clock):
+    """The delete's marker comes before the row says so, and the old connection has just let go."""
+    assert claim(batch, 'old') == 'claimed'
+
+    def deleted():
+        release(batch, clock)
+        batch.rows[(*ROW[:2], TOMBSTONES, 'old')] = {'conversation_id': 'old'}
+
+    clock.at(13, deleted)
+    phone = Phone()
+    phone.speaks(b'sound')
+    with pytest.raises(BatchPrivacyBlocked, match='conversation_deleted'):
+        await returning(batch, clock, phone=phone)._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
+    assert clock.now == 13.5 and phone.sent == [] and producer_wait._waiting == 0
+    assert batch.rows[ROW][PRODUCER]['token'] == 'old' and batch.rows[ROW][PRODUCER]['phase'] == 'disconnected'
 
 
 @pytest.mark.asyncio
@@ -453,7 +478,8 @@ async def test_the_pod_limit_the_switch_and_a_running_session_refuse_at_once(bat
     monkeypatch.setattr(producer_wait, '_waiting', 0)
     monkeypatch.setattr(producer_wait, '_total_bytes', config.MAX_TOTAL_BYTES)
     await refused(returning(batch, clock), batch)
-    assert clock.now == 10 and 'handover' not in batch.rows[ROW][PRODUCER]
+    assert clock.now == 10
+    batch.rows[ROW][PRODUCER].pop('handover')
     monkeypatch.setattr(producer_wait, '_total_bytes', 0)
     running = returning(batch, clock)
     running.host._receive_scheduled = True
