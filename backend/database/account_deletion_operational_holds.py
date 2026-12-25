@@ -232,14 +232,13 @@ def _erase_page_in_pool(
     may_continue: Callable[[], None],
 ) -> int:
     """Run one page on the pool. Any way out of here leaves no delete running or able to start."""
-    # Counted by the workers themselves: a submit that raises can still have queued its work.
+    # Workers count themselves, because a submit that raises can still have queued its work. One that starts after
+    # the end deletes nothing.
     state, running, ended = threading.Condition(), 0, False
 
     def erase_unless_ended(versions: list[Any]) -> int:
         nonlocal running
         with state:
-            if ended:
-                return 0
             running += 1
         try:
             return erase(versions, lambda: not ended)
