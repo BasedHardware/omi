@@ -65,7 +65,7 @@ from models.memory_operations import (
     MemoryOperationType,
 )
 from models.memory_promotion import MemoryGraphAssertion, PromotionGraphPlan, build_memory_graph_assertion
-from models.memory_review import build_memory_review_conflict
+from models.memory_review import build_memory_review_conflict, is_review_target
 from models.memory_source_replacement import ConversationSourceReplacementReceipt
 from models.product_memory import (
     RESTRICTED_SENSITIVITY_LABELS,
@@ -2341,7 +2341,7 @@ def _apply_long_term_patch_firestore_transaction(
             mutation_target = review_resolution.mutation_target_memory_id
             if (
                 existing_item is None
-                or not mutation_target
+                or not is_review_target(review_item or {}, mutation_target)
                 or operation.target_memory_id != mutation_target
                 or existing_item.memory_id != mutation_target
                 or operation.logical_payload.decision != DurablePatchDecision.update.value

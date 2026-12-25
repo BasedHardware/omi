@@ -128,6 +128,9 @@ func (m *mutation) resolve(c command) (doc, error) {
 	if row["status"] != "pending" && row["status"] != "pending_review" {
 		return doc{"status": "already_resolved", "item": row, "commit": nil, "correction": nil}, nil
 	}
+	if correction, ok := c.Fields["correction"].(doc); ok && !validCorrection(row, correction) {
+		return nil, userdatawrite.Refusal(400, "Invalid review correction")
+	}
 	action := decision(c, row)
 	if row["authority"] == "canonical_memory" {
 		d, readErr := m.get(items, id)
@@ -162,16 +165,6 @@ func (m *mutation) resolveSource(action, id string, d, fields doc) error {
 	d["promotion"] = p
 	if action == "correct" {
 		correction := object(fields["correction"])
-		if target := str(correction["target_fact_id"]); target != "" && target != id {
-			other, err := m.load(target)
-			if err != nil {
-				return err
-			}
-			if other["status"] != "active" {
-				return missing()
-			}
-			id, d = target, other
-		}
 		args := object(d["arguments"])
 		maps.Copy(args, object(correction["arg_changes"]))
 		d["arguments"] = args
