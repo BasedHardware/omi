@@ -19,7 +19,7 @@ from config.policy import BatchUnitPolicy
 from diarizer.batch_pipeline_models import stt_language
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import intake_support
-from utils.batch_pipeline import intake
+from utils.batch_pipeline import intake, intake_language
 from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.audio import audio_unit, read_context
 from utils.stt import batch_language
@@ -116,7 +116,7 @@ async def upload(
 
     if pcm is None:
         # The placeholder audio stands for speech; a test about the speech check passes its own.
-        monkeypatch.setattr(intake, '_leading_speech', lambda wav: wav[44:])
+        monkeypatch.setattr(intake_language, 'leading_speech', lambda wav: wav[44:])
     monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode(mode))
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store if store is not None else MemoryStore())

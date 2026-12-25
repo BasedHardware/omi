@@ -14,7 +14,8 @@ import pytest
 
 from tests.unit.test_batch_language_eligibility import admitted, upload
 from utils import funded_processing, stt_cap_dispatch
-from utils.batch_pipeline import intake
+from utils.batch_pipeline import intake_language
+from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
 from utils.stt.batch_language import LanguageDecision
 
@@ -101,8 +102,8 @@ async def test_without_a_language_of_their_own_the_whole_unit_is_probed_but_not_
 @pytest.mark.asyncio
 async def test_a_failed_speech_check_falls_back_to_the_whole_unit(monkeypatch):
     fallback = Mock()
-    monkeypatch.setattr(intake, 'record_fallback', fallback)
-    monkeypatch.setattr(intake, '_leading_speech', Mock(side_effect=RuntimeError('synthetic VAD failure')))
+    monkeypatch.setattr(intake_language, 'record_fallback', fallback)
+    monkeypatch.setattr(intake_language, 'leading_speech', Mock(side_effect=RuntimeError('synthetic VAD failure')))
     probe = await multi_upload(monkeypatch, quiet(35) + speech(8))
     assert probe.staged_context['stt_language'] == 'ja'
     assert fallback.call_args.kwargs['reason'] == 'vad_failed'
@@ -113,5 +114,5 @@ def test_the_scan_stops_once_it_has_thirty_seconds_of_speech(monkeypatch):
 
     scan = Mock(side_effect=lambda pcm: [{'start': 0.0, 'end': 20.0}])
     monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', scan)
-    assert len(intake._leading_speech(intake.audio_unit(0, quiet(300)).wav)) == 30 * 2 * RATE
+    assert len(intake_language.leading_speech(audio_unit(0, quiet(300)).wav)) == 30 * 2 * RATE
     assert scan.call_count == 2

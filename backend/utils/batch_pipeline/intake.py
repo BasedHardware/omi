@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse
 
 from config import mobile_late_upload
 from config.account_cloud_sync import account_cloud_sync_setting
-from config.batch_language_recovery import inherited_language
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
 from config.batch_pipeline import python_intake_refused
 from config.batch_pipeline_language import (
@@ -63,7 +62,7 @@ from database.sync_ledger import (
     is_valid_partial_sync_content_result,
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
-from utils.batch_pipeline.audio import AudioUnit, audio_unit, with_context
+from utils.batch_pipeline.audio import AudioUnit, with_context
 from utils.batch_pipeline import frame_outcomes, wal_overlap
 from utils.batch_pipeline.capture_decode import (
     AUDIO_DECODE_FAILED_DETAIL,
@@ -94,6 +93,7 @@ from utils.batch_pipeline.intake_support import (
     upload_capture_trust,
     upload_decoder,
 )
+from utils.batch_pipeline.intake_language import SAMPLE_SCAN_SECONDS, classify_unsampled_unit, pack_speech_windows
 from utils.batch_pipeline.intake_silence import (
     MAX_VAD_SCAN_SECONDS,
     inspect_intake_audio,
@@ -145,7 +145,6 @@ HELD_REASON_CODE = 'batch_unit_held'
 ALLOWANCE_HELD_REASON_CODE = 'allowance_held'
 
 
-SAMPLE_SCAN_SECONDS = 600  # a sampled upload is held and classified whole up to this much audio; larger stays legacy
 INTAKE_PROBE_SECONDS = 1.0
 
 
@@ -161,38 +160,7 @@ def _speech_windows(wav: bytes) -> list[bytes] | None:
         if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
             raise ValueError('speech sample requires 16kHz mono PCM16')
         pcm = source.readframes(SAMPLE_SCAN_SECONDS * 16000)
-    return _pack_speech_windows(pcm, offline_pcm_speech_segments(pcm))
-
-
-def _speech_pcm(pcm, spans) -> bytes:
-    return b''.join(pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in spans)
-
-
-def _pack_speech_windows(pcm, spans):
-    speech = _speech_pcm(pcm, spans)
-    if not speech:
-        return None
-    step = 30 * 32000
-    return [
-        audio_unit(0, speech[start : start + step]).wav
-        for start in [0, *(min(start, len(speech) - step) for start in range(step, len(speech), step))]
-    ]
-
-
-def _leading_speech(wav: bytes) -> bytes:
-    """The first 30 s of strict-VAD speech, read a minute at a time and only as far as SAMPLE_SCAN_SECONDS."""
-    from utils.stt.local_vad import offline_pcm_speech_segments
-
-    speech = b''
-    with wave.open(io.BytesIO(wav), 'rb') as source:
-        if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
-            raise ValueError('speech sample requires 16kHz mono PCM16')
-        for _ in range(0, SAMPLE_SCAN_SECONDS, 60):
-            pcm = source.readframes(60 * 16000)
-            if not pcm or len(speech) >= 30 * 32000:
-                break
-            speech += _speech_pcm(pcm, offline_pcm_speech_segments(pcm))
-    return speech[: 30 * 32000]
+    return pack_speech_windows(pcm, offline_pcm_speech_segments(pcm))
 
 
 def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
@@ -1485,8 +1453,8 @@ async def accept_upload(
                     language_decision = decisions[index]
                 else:
                     phase = 'language_probe'
-                    language_decision = await _classify_unsampled_unit(
-                        memo, store, item, input_language, unit.wav, target, user
+                    language_decision = await classify_unsampled_unit(
+                        _classify_unit, memo, store, item, input_language, unit.wav, target, user
                     )
                 proof = _frozen_language_proof(input_language, language_decision)
                 await _route_guarded_unit(
@@ -1978,41 +1946,6 @@ async def _upload_failure_response(
     return _decode_failure_response(refused)
 
 
-async def _classify_unsampled_unit(memo, store, item, input_language, wav, target, user):
-    """A unit's LID decision from its speech, like a sampled upload's: a quiet start alone reads as ja or nb.
-
-    With too little speech to name a language the person's own one is used. Without one the whole unit is
-    probed, and that answer never decides the rest of the conversation.
-    """
-    from utils.stt.batch_language import SPEECH_FLOOR_SECONDS, LanguageDecision, would_probe
-
-    if would_probe(input_language):
-        if (reused := await memo.reusable()) is not None:
-            return reused
-        try:
-            speech = await run_blocking(sync_executor, _leading_speech, wav)
-        except Exception:
-            record_fallback(
-                component='sync_dispatch',
-                from_mode='strict_vad',
-                to_mode='whole_unit_probe',
-                reason='vad_failed',
-                outcome='degraded',
-            )
-        else:
-            if len(speech) >= SPEECH_FLOOR_SECONDS * 32000:
-                wav = audio_unit(0, speech).wav
-            else:
-                memo = ConversationLanguageMemo(store, item.owner_id, None, input_language)  # remembers nothing
-                own = language_inheritance_enabled() and inherited_language(
-                    target.get('language'), user.get('language')
-                )
-                if own and language_class(own) == 'supported' and item.duration_seconds <= SAMPLE_SCAN_SECONDS:
-                    return LanguageDecision(own, 1.0, 'declared')
-    decision, _ = await _classify_unit(memo, store, item, input_language, wav)
-    return decision
-
-
 async def _classify_unit(memo, store, item, input_language, wav):
     """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
 
@@ -2059,7 +1992,7 @@ async def _sample_language_units(
             if inspected is None:
                 return _sampled_refusal(target, user, evidence)
             pcm, duration, spans = inspected
-            speech = await run_blocking(sync_executor, _pack_speech_windows, pcm, spans)
+            speech = await run_blocking(sync_executor, pack_speech_windows, pcm, spans)
             if not spans:
                 silent[len(queue)] = duration
         else:
