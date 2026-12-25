@@ -80,7 +80,7 @@ def _users_of(client: Any, namespace: str, upload: dict) -> set[str] | None:
         result_document(client, namespace, unit).get().to_dict() or {} for unit in upload.get('segment_ids') or ()
     ]
     states = {result.get('projection_state') for result in results}
-    if states - {'ready'} and not (upload.get('expires_at') or 'completed' in states):
+    if 'erased' in states or (states - {'ready'} and not (upload.get('expires_at') or 'completed' in states)):
         return None
     return set(upload.get(INTAKE_ORIGINALS_USED_BY) or ()).union(*map(placed_in, results))
 
@@ -88,7 +88,8 @@ def _users_of(client: Any, namespace: str, upload: dict) -> set[str] | None:
 def upload_users(path: str, seen: dict | None = None) -> set[str] | None:
     """The conversations that hold speech of the uploads that list this stored file, unless its label names them.
 
-    None: one of these uploads has speech left to place, so nobody can name them all yet.
+    None: one of these uploads has speech left to place, or a unit that a purge erased before it could say where the
+    speech had gone, so nobody can name them all.
     ``seen`` keeps what one purge has read of an upload, because an upload lists many files.
     """
     client = get_data_plane_firestore_client()
@@ -452,6 +453,8 @@ def purge_batch_owner(
         segments = set()
         units: dict[str, tuple[str | None, set[str]]] = {}
         for table in (
+            # First, while their units can still say where the speech of the files went: a stopped purge repeats.
+            *(('intakes',) if reason == 'data_protection' and conversation_id is None else ()),
             'jobs',
             'results',
             'artifacts',

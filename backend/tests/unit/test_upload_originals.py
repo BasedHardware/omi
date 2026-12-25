@@ -26,6 +26,7 @@ from utils.other.local_storage import LocalBlob
 
 NAMESPACE = 'batch_pipeline_prod'
 NONE = ('unknown', None)  # What an original says before anybody knows its conversation.
+LOST = ('multiple', '[]')  # And once nobody can say who needs it. Nothing erases it or links it again.
 
 
 def part(conversation_id=None, **fields):
@@ -313,7 +314,8 @@ def test_a_purge_that_cannot_tell_every_conversation_leaves_the_file_and_counts_
     elif other != 'has no rows':
         phone.place(unit_1=part())
     phone.purge('job', 'deleted')
-    assert phone.label(path) == NONE and phone.world.run_later() == [] and met() == {'unnamed': 1}
+    assert phone.label(path) == (NONE if other == 'and this one are silent' else LOST)
+    assert phone.world.run_later() == [] and met() == {'unnamed': 1}
 
 
 @pytest.mark.parametrize('sign', ['its rows expire', 'a unit is completed'])
@@ -339,16 +341,17 @@ def test_a_purge_leaves_the_files_of_a_linked_upload(phone, monkeypatch):
     assert phone.label(path) == ('conversation', '["conversation"]')
 
 
-def test_a_file_that_lost_its_links_gets_none_back_from_another_upload(phone, met):
-    (path,) = phone.upload('job', 1000, conversation_id='deleted')
+@pytest.mark.parametrize('named', [None, 'deleted'])
+def test_a_file_that_lost_its_links_gets_none_back_from_another_upload(phone, met, named):
+    (path,) = phone.upload('job', 1000, conversation_id=named)
     phone.rows[marker('deleted')] = BY_OWNER
     phone.place(unit_0=part('deleted'))
     phone.purge('job', 'deleted')  # Nobody can say where the speech of unit 1 went.
-    assert phone.label(path) == ('multiple', '[]') and met() == {'unnamed': 1}
+    assert phone.label(path) == LOST and met() == {'unnamed': 1}
     assert phone.upload('again', 1000) == [path]
     phone.finish('again', 'conversation')
     phone.delete('conversation')
-    assert phone.label(path) == ('multiple', '[]')
+    assert phone.label(path) == LOST
 
 
 @pytest.fixture
@@ -370,7 +373,7 @@ def test_a_file_waits_for_the_rest_of_its_upload_before_a_deletion_takes_it(phon
     assert phone.label(unfinished) is None
 
 
-@pytest.mark.parametrize('waits_for, left', [('named', ('next', '["next"]')), ('somewhere', ('multiple', '[]'))])
+@pytest.mark.parametrize('waits_for, left', [('named', ('next', '["next"]')), ('somewhere', LOST)])
 def test_a_purge_of_a_waiting_upload_keeps_the_file_for_who_else_needs_it(phone, unfinished, waits_for, left):
     phone.delete('named')
     phone.rows[f'{NAMESPACE}_jobs', 'unit-1'] = {'conversation_id': waits_for}
@@ -453,9 +456,23 @@ def test_a_unit_whose_purge_stopped_halfway_leaves_nobody_to_erase_the_file(phon
     phone.rows[f'{NAMESPACE}_results', 'unit-0'] = {'projection_state': 'erased'}
     phone.place(unit_1=part('conversation'))
     phone.finish('job', 'conversation')
-    assert phone.label(path) == (('multiple', '[]') if named else NONE)
+    assert phone.label(path) == LOST
     phone.delete('conversation')
-    assert phone.label(path) is not None
+    assert phone.label(path) == LOST
+
+
+@pytest.mark.parametrize('again', [True, False])
+def test_a_unit_whose_purge_stopped_halfway_keeps_the_file_of_a_finished_upload(phone, met, again):
+    """A server from before uploads were linked finished it, so the file names only who the phone named."""
+    (path,) = phone.upload('job', 1000, conversation_id='named')
+    phone.rows[f'{NAMESPACE}_intakes', 'job']['expires_at'] = 'later'
+    phone.rows[f'{NAMESPACE}_results', 'unit-0'] = {'projection_state': 'erased'}  # It had gone on in another one.
+    phone.place(unit_1=part('named'))
+    if again:
+        phone.purge('job', 'named')
+    phone.delete('named')
+    assert phone.label(path) == (LOST if again else ('named', None))
+    assert met() == ({'unnamed': 2} if again else {'awaited': 1})
 
 
 def test_a_step_that_repeats_owes_one_more_look_and_not_many(phone):

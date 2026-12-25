@@ -10,6 +10,7 @@ import json
 from types import SimpleNamespace
 
 from google.api_core.exceptions import ServiceUnavailable
+from google.cloud import firestore
 import pytest
 
 from database import _client, batch_pipeline_conversation_purge as conversation_purge, batch_pipeline_purge
@@ -268,13 +269,7 @@ def test_a_new_protection_level_links_the_file_before_it_removes_the_upload(lane
         placed = {'projection_state': 'ready', 'projection': {'conversation_id': 'second'}}
         lane.projector.store.ref('results', batch.ids[1]).set(placed)
     lane.user.collection('conversations').document('second').set({'id': 'second'})
-    batch_pipeline_purge.purge_batch_owner(
-        lane.uid,
-        reason='data_protection',
-        firestore_client=lane.client,
-        namespaces=(lane.store.namespace,),
-        delete_uri=lambda *_: None,
-    )
+    purge(lane, reason='data_protection')
     assert not lane.projector.store.ref('intakes', batch.binding.job_id).get().exists
     named = batch.items[0].conversation_id
     # Nobody can say where a waiting part would have gone, so nothing erases the file.
@@ -283,12 +278,79 @@ def test_a_new_protection_level_links_the_file_before_it_removes_the_upload(lane
     assert phone.label(path) == (('multiple', '[]') if waiting else ('second', '["second"]'))
 
 
+def purge(lane, **scope):  # noqa: F811
+    client, spaces = lane.client, (lane.store.namespace,)
+    batch_pipeline_purge.purge_batch_owner(
+        lane.uid, **scope, firestore_client=client, namespaces=spaces, delete_uri=lambda *_: None
+    )
+
+
+@pytest.fixture
+def stops(monkeypatch):
+    """Runs a purge that stops when it comes to ``table``."""
+    read = batch_pipeline_purge.queries.owner_documents
+
+    def run(table, *args, **scope):
+        def fail(client, namespace, name, key, **page):
+            if name == table:
+                raise ServiceUnavailable('synthetic')
+            return read(client, namespace, name, key, **page)
+
+        with monkeypatch.context() as once:
+            once.setattr(batch_pipeline_purge.queries, 'owner_documents', fail)
+            with pytest.raises(ServiceUnavailable):
+                purge(*args, **scope)
+
+    return run
+
+
+@pytest.fixture
+def finished(lane, phone):  # noqa: F811
+    """A server from before uploads were linked finished it. The file names one of its two conversations."""
+    batch = lane.seed(('a', 'b'), capture_at=1180.0)  # Each part belongs to its own conversation.
+    named = batch.items[0].conversation_id
+    path = phone.upload(batch, named)
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    owner = {'segment_id': batch.ids[1], 'owner_key': privacy_owner_key(lane.uid), 'projection_state': 'ready'}
+    lane.projector.store.ref('results', batch.ids[1]).set({**owner, 'projection': {'conversation_id': 'second'}})
+    lane.projector.store.ref('intakes', batch.binding.job_id).update({'expires_at': datetime.now(timezone.utc)})
+    lane.user.collection('conversations').document('second').set({'id': 'second'})
+    return SimpleNamespace(batch=batch, named=named, path=path)
+
+
+@pytest.mark.parametrize('table', ['jobs', 'results', 'artifacts', 'projections', 'shadow_jobs'])
+@pytest.mark.parametrize('repeats', [True, False])
+def test_a_new_protection_level_that_stops_halfway_keeps_who_needs_the_file(
+    lane, phone, stops, finished, table, repeats  # noqa: F811
+):
+    stops(table, lane, reason='data_protection')
+    if repeats:
+        purge(lane, reason='data_protection')
+    phone.delete(finished.named)
+    assert phone.label(finished.path) == ('second', '["second"]')
+    phone.delete('second')
+    assert phone.label(finished.path) is None
+
+
+def test_a_purge_of_one_conversation_that_stops_halfway_keeps_the_file(lane, phone, stops, finished):  # noqa: F811
+    """The first part went on in the second conversation, and the purge erased that before it reached the upload."""
+    first, last = (lane.projector.store.ref('results', unit) for unit in finished.batch.ids)
+    went_on = [{'conversation_id': finished.named}, {'conversation_id': 'second'}]
+    first.update({'projection': {'conversation_id': finished.named, 'size_rollover_outputs': went_on}})
+    first.update({'projection_parts': firestore.DELETE_FIELD})
+    last.update({'projection': {'conversation_id': finished.named}})
+    phone.tombstone(finished.named)
+    stops('projections', lane, conversation_id=finished.named)
+    purge(lane, conversation_id=finished.named)
+    phone.delete(finished.named)
+    assert phone.label(finished.path) is not None
+
+
 def test_the_end_of_an_account_links_nothing(lane, phone):  # noqa: F811
     batch = lane.seed()
     path = phone.upload(batch)
-    batch_pipeline_purge.purge_batch_owner(
-        lane.uid, firestore_client=lane.client, namespaces=(lane.store.namespace,), delete_uri=lambda *_: None
-    )
+    purge(lane)
     assert phone.label(path) == NONE
 
 

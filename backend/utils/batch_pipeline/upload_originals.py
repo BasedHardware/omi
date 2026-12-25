@@ -143,8 +143,9 @@ def link_before_purge(
         for segment_id in intake.get('segment_ids') or ()
     ]
     finished = intake.get('expires_at') or any(state == 'completed' for state, _ in uses)
-    if not finished and any(state != 'ready' and not users for state, users in uses):
-        return link(uid, paths, None)  # Nobody can say where that unit's speech went, or will go.
+    if any(state == 'erased' or (state != 'ready' and not users and not finished) for state, users in uses):
+        # Nobody can say where that unit's speech went, or will go. An erased one is what a purge that stopped left.
+        return link(uid, paths, None)
     used = set(intake.get(batch_pipeline_purge.INTAKE_ORIGINALS_USED_BY) or ())
     link(uid, paths, used.union(*(users for _, users in uses)))
 

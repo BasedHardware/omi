@@ -34,9 +34,12 @@ is kept.
   That erases the file and no memories or tasks.
 - **Conversation merged before the label:** the merged conversation is linked in its place, also where the phone had
   named the source. If the merge becomes final during that write, a second write follows.
-- **Not known exactly:** the file loses its links, also the one the phone named, so nothing erases it. It is counted. This
+- **Not known exactly:** the file loses its links, also the one the phone named. A file without any gets the same
+  label (`multiple`, no ids), so nothing erases it. It is counted. This
   is the case when a purge removes an upload while another of its units is not placed or its rows are gone, and when a
   purge stopped after it erased where a unit's speech went. The file of an upload without speech keeps the link it has.
+- **The purge of a new data protection level** takes the intake rows first, while their units can still say where the
+  speech went. If it stops halfway, the next attempt finds the labels complete.
 - **Lost links stay lost:** another upload of the same file knows only its own conversations, so it adds none.
 - **Finished before this change:** the row of such an upload does not say `originals_linked`, so the first purge that
   meets it still asks where its units went. The label alone could name only the conversation the phone had asked for.
@@ -78,6 +81,7 @@ If no other conversation is left on the label, the uploads that list the file de
 | Finished with its files linked (`originals_linked`), or its row is gone | The original is erased |
 | Every unit is placed, but it did not finish. Or it finished before this change | The conversations its units went to count as linked |
 | Has a unit that is not placed, also one that is held | The original stays as it is (`awaited`). Its finish or its purge links it and owes the erasure |
+| Has a unit that a purge erased, and stopped before it took the unit off the row | The original stays as it is (`awaited`), because nobody can say where that unit's speech had gone |
 | Cannot be read | The original stays as it is and the purge fails, to be repeated |
 
 - **A deleted conversation that was merged:** a person can tap a source on an old screen after its merge became final.

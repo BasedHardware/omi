@@ -155,7 +155,7 @@ def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
             ORIGINALS.labels('unnamed' if readable else 'unreadable').inc()
             continue
         links = set() if conversation_ids is None else {holder(cid) for cid in linked | conversation_ids}
-        if links != linked:
+        if links != linked or conversation_ids is None:  # Without links too, or another upload would add its own.
             with write_gate():
                 _relink(blob, links)
         if links != linked or not links:

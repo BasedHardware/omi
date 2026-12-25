@@ -535,6 +535,7 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
             ('erase', 'r', {'source_ids': ['donor']}),
         ]
         assert row[store.AUDIO_PURGE_DONORS_FIELD] == []
+        assert strict.rows[_tombstone('donor')]['owner_deleted_recording'] is True
     else:
         assert purge_world == [('intakes', 'r'), ('erase', 'r', {})]
     assert _purge_count('custody_invalidated') == before + 1
