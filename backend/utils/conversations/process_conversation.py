@@ -2281,6 +2281,16 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
     }
 
 
+def _merge_brings_tasks(uid: str, conversation: Conversation) -> bool:
+    """Whether a conversation merged into this one has tasks; they move here when it is deleted."""
+    metadata = (getattr(conversation, 'external_data', None) or {}).get('merge_metadata') or {}
+    # The merged conversation comes last: this can run while the rows are moving to it.
+    return any(
+        action_items_db.get_action_items_by_conversation(uid, conversation_id)
+        for conversation_id in (*(metadata.get('source_conversation_ids') or []), conversation.id)
+    )
+
+
 def _write_action_items(
     uid: str,
     conversation: Conversation,
@@ -2301,6 +2311,11 @@ def _write_action_items(
         if finalization_job_id is None:
             return
         action_items_data = []
+
+    if trigger == ProcessingTrigger.MERGE and _merge_brings_tasks(uid, conversation):
+        # The same words were already turned into tasks once. A second extraction words them differently,
+        # so it would copy them and bring back the ones the user deleted.
+        return
 
     if finalization_job_id is not None:
         # A retry must never enter the delete-and-replace path. The transaction
