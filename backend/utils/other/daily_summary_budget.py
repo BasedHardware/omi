@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, TypeVar, cast
 
+import pytz
+
 logger = logging.getLogger(__name__)
 
 # One stable key across hour rollovers. Every rewrite renews the Redis TTL,
@@ -45,6 +47,17 @@ JOB_CURSOR_KEY = 'daily_summary_job_cursor'
 # Fallback bound when the deployed budget is missing or nonpositive. ~360k chars
 # is roughly 90k tokens, comfortably inside the 272k-token model limit.
 DEFAULT_MAX_HISTORY_CHARS = 360_000
+
+# Version of the time zone rules that the job groups local hours with, saved in the checkpoint.
+ZONE_RULES = str(pytz.OLSON_VERSION)  # type: ignore[reportAttributeAccessIssue]  # missing from the stubs
+# A checkpoint without a version was written under 2024a. These zones get another local hour from
+# 2026f at some time up to the end of 2027 (compared file by file). A later change of rules has no
+# such list and looks at every zone.
+ZONES_MOVED_SINCE_2024A = frozenset('''
+    Africa/Casablanca Africa/El_Aaiun America/Asuncion America/Edmonton America/Havana America/Inuvik
+    America/Rainy_River America/Vancouver America/Winnipeg America/Yellowknife Canada/Central
+    Canada/Mountain Canada/Pacific Cuba Europe/Chisinau Europe/Tiraspol
+    '''.split())
 
 _CURSOR_HOUR = 'hour'
 _CURSOR_UID = 'uid'
@@ -253,6 +266,36 @@ def _quarter(at: datetime) -> datetime:
     return at.replace(minute=at.minute // 15 * 15, second=0, microsecond=0)
 
 
+def _partitions(hour: int, zones: List[str], retry_only: bool = False) -> List[RecipientPartition]:
+    return [RecipientPartition(hour, zones[i : i + 30], retry_only=retry_only) for i in range(0, len(zones), 30)]
+
+
+def _hours_moved_by_new_rules(
+    cursor: dict, groups: Dict[int, List[str]], queue: List[DueCohort]
+) -> List[RecipientPartition]:
+    """The local hours, by the new rules, of the last tick that ran under other rules.
+
+    That tick saw these zones in another hour, and the walk below compares it with the next tick by
+    the new rules only, so without this an hour the clocks jumped over is never admitted. It is the
+    last tick's hour and not this tick's: 21:45 can be followed by 23:00, and 22 was then the hour
+    skipped. A zone that moved back repeats an hour already sent; the per-day recap lock and the
+    by-date guard decline it, as they do after a crash replay.
+    """
+    if cursor.get('zone_rules') == ZONE_RULES:
+        return []
+    queued = {(part.hour, zone) for cohort in queue for part in cohort.parts for zone in part.zones}
+    parts = []
+    for hour in sorted(groups):
+        zones = [
+            zone
+            for zone in groups[hour]
+            if ('zone_rules' in cursor or zone in ZONES_MOVED_SINCE_2024A) and (hour, zone) not in queued
+        ]
+        parts.extend(_partitions(hour, zones))
+    logger.info('daily_summary_zone_rules_changed from=%s to=%s', cursor.get('zone_rules'), ZONE_RULES)
+    return parts
+
+
 def admit_cohorts(
     now: datetime, cursor: Optional[dict], grouped_hours: Callable[[datetime], Dict[int, List[str]]]
 ) -> tuple[List[DueCohort], float]:
@@ -293,16 +336,17 @@ def admit_cohorts(
     step = timedelta(minutes=15)
     at = _quarter(previous) + step if previous else legacy_at or now
     prior = grouped_hours(previous) if previous else {}
+    if previous:
+        moved = _hours_moved_by_new_rules(cursor, prior, queue)
+        if moved:
+            queue.append(DueCohort(previous, moved))
     while _quarter(at) <= _quarter(now):
         groups = grouped_hours(at)
         parts = []
         for hour in rotate_to(sorted(groups), cursor_hour(legacy)):
             unchanged = set(prior.get(hour, []))
             zones = [zone for zone in groups[hour] if zone not in unchanged]
-            for offset in range(0, len(zones), 30):
-                parts.append(
-                    RecipientPartition(hour, zones[offset : offset + 30], retry_only=cursor_retry_only(legacy))
-                )
+            parts.extend(_partitions(hour, zones, retry_only=cursor_retry_only(legacy)))
         if parts:
             queue.append(DueCohort(at, parts, legacy, resumed=bool(legacy)))
         prior, legacy = groups, {}
@@ -315,6 +359,7 @@ def schedule_cursor(now: datetime, queue: List[DueCohort]) -> dict:
     return {
         'version': 2,
         'admitted_utc': now.isoformat(),
+        'zone_rules': ZONE_RULES,
         'cohorts': [
             {'cohort_utc': c.at.isoformat(), 'parts': [vars(part) for part in c.parts], 'legacy': c.legacy}
             for c in queue

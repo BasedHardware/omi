@@ -46,7 +46,7 @@ langchain-openai==1.1.14
 langsmith==0.8.5
 openai==2.38.0
 pinecone==7.3.0
-pytz==2024.1
+pytz==2026.6
 stripe==11.3.0
 tiktoken==0.7.0
 typesense==0.21.0

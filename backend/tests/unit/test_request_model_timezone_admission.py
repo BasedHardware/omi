@@ -7,13 +7,14 @@ zones the daily-summary scheduler can actually serve.
 
 Admission is measured against ``pytz`` — the scheduler/reader authority
 (``pytz.all_timezones``, ``pytz.timezone``) — not ``zoneinfo.ZoneInfo``, which
-reads the host tz database. ``requirements.txt`` pins ``pytz==2024.1``, so a zone
-added to the host tz database afterwards (``America/Coyhaique``, tzdata 2025a) is
-accepted by ``ZoneInfo`` and rejected by ``pytz``. Such a zone used to be stored
-and then never selected, so the owner silently never received a recap.
+reads the host tz database. A zone the host knows and the pinned ``pytz`` does not
+used to be stored and then never selected, so the owner silently never received a
+recap. ``America/Omiville`` stands in for such a zone: no release will ever add it.
 
 Failure class: FC-accepted-input-unschedulable-by-downstream-reader.
 """
+
+import zoneinfo
 
 import pytz
 import pytest
@@ -30,15 +31,14 @@ SCHEDULABLE = [
     'Australia/Lord_Howe',  # sub-hour offset: exercises the grouped-by-hour query
 ]
 
-# Rejected by pytz==2024.1. America/Coyhaique is the tzdata 2025a addition that
-# zoneinfo.ZoneInfo accepts on a newer host, which is exactly the silent-miss bug.
+# America/Omiville is made up: a well-formed name the pinned pytz does not know.
 UNSCHEDULABLE = [
     'Not/AZone',
     'InvalidZone',
     '',
     '   ',
     '\t',
-    'America/Coyhaique',
+    'America/Omiville',
     'Factory',
     'localtime',
 ]
@@ -82,7 +82,7 @@ def test_empty_string_and_whitespace_only_are_rejected(model):
 def test_rejection_message_names_the_schedulable_contract(model):
     """The 422 detail has to tell the client the zone is unusable, not just invalid."""
     with pytest.raises(ValidationError) as exc:
-        _build(model, time_zone='America/Coyhaique')
+        _build(model, time_zone='America/Omiville')
     assert 'schedulable IANA timezone' in str(exc.value)
 
     with pytest.raises(ValidationError) as exc:
@@ -90,31 +90,21 @@ def test_rejection_message_names_the_schedulable_contract(model):
     assert 'non-empty IANA timezone' in str(exc.value)
 
 
-def test_coyhaique_is_the_zoneinfo_pytz_divergence_this_guards():
-    """Pin the premise: the host admits it, the pinned scheduler authority does not.
-
-    If a future pytz pin makes this pass on both sides the guard is still correct;
-    the test then documents that the divergence closed rather than silently
-    dropping the case it was written for.
-    """
-    from zoneinfo import ZoneInfo
-
-    assert 'America/Coyhaique' not in pytz.all_timezones
-    with pytest.raises(pytz.UnknownTimeZoneError):
-        pytz.timezone('America/Coyhaique')
-    with pytest.raises(ValidationError):
-        SyncUserTimeZoneRequest(time_zone='America/Coyhaique')
+@pytest.mark.parametrize('model', [SyncUserTimeZoneRequest, SaveFcmTokenRequest])
+def test_zone_only_the_host_knows_is_rejected(model, tmp_path):
+    """The host's zone files are not the authority: ZoneInfo loads this zone, the scheduler cannot."""
+    zone_file = tmp_path / 'America' / 'Omiville'
+    zone_file.parent.mkdir()
+    with pytz.open_resource('America/Winnipeg') as rules:
+        zone_file.write_bytes(rules.read())
+    zoneinfo.reset_tzpath([str(tmp_path)])
     try:
-        ZoneInfo('America/Coyhaique')
-    except Exception:  # host tz database older than tzdata 2025a
-        pytest.skip('host tz database has no America/Coyhaique; divergence not observable here')
-
-
-def test_admission_uses_the_pinned_pytz_version():
-    """The admitted set is the pinned authority's, so the pin is load-bearing."""
-    assert pytz.__version__ == '2024.1'
-    for zone in SCHEDULABLE:
-        assert pytz.timezone(zone) is not None
+        assert zoneinfo.ZoneInfo('America/Omiville').key == 'America/Omiville'
+        with pytest.raises(ValidationError):
+            _build(model, time_zone='America/Omiville')
+    finally:
+        zoneinfo.reset_tzpath()
+        zoneinfo.ZoneInfo.clear_cache()
 
 
 def test_fcm_token_field_is_still_required_and_untouched_by_validation():

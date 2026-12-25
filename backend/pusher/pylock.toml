@@ -740,9 +740,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/63/4e/cc2ba2c0df2589f
 
 [[packages]]
 name = "pytz"
-version = "2024.1"
-sdist = { url = "https://files.pythonhosted.org/packages/90/26/9f1f00a5d021fff16dee3de13d43e5e978f3d58928e129c3a62cf7eb9738/pytz-2024.1.tar.gz", upload-time = 2024-02-02T01:18:41Z, size = 316214, hashes = { sha256 = "2a29735ea9c18baf14b448846bde5a48030ed267578472d8955cd0e7443a9812" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/9c/3d/a121f284241f08268b21359bd425f7d4825cffc5ac5cd0e1b3d82ffd2b10/pytz-2024.1-py2.py3-none-any.whl", upload-time = 2024-02-02T01:18:37Z, size = 505474, hashes = { sha256 = "328171f4e3623139da4983451950b28e95ac706e13f3f2630a879749e7a8b319" } }]
+version = "2026.6"
+sdist = { url = "https://files.pythonhosted.org/packages/f5/b0/168030b0bfcc334cf09fa3313afdb888d892c8a0027324683d1de0ec277e/pytz-2026.6.tar.gz", upload-time = 2026-10-29T09:05:47Z, size = 318520, hashes = { sha256 = "3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/b6/25/564f3fc5b70c1398d706c51f2b1470d0ea0b1b2f96fee67877b6f5bdf3b6/pytz-2026.6-py2.py3-none-any.whl", upload-time = 2026-10-29T09:05:45Z, size = 506321, hashes = { sha256 = "7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3" } }]
 
 [[packages]]
 name = "pyyaml"

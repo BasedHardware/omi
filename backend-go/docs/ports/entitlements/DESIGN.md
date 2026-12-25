@@ -59,7 +59,7 @@ overrides and usage counters. See `database/users.py` (`get_user_valid_subscript
   Ties within a document use lexical order in Go because Python's order varies.
 - R2 uses the catalog default of 30 Basic chat questions. Verify that
   `FREE_CHAT_QUESTIONS_PER_MONTH` is unset or equivalent before routing.
-- Zone names follow pytz 2024.1 case-insensitively. Offset rules come from
+- Zone names follow pytz 2026.6 case-insensitively. Offset rules come from
   the Go runtime's zone database and can differ across tzdata releases.
 
 ## Regression checks
