@@ -10,6 +10,8 @@ const { getDeveloperWebhook, getDeveloperWebhooksStatus, setDeveloperWebhook } =
     setDeveloperWebhook: vi.fn(async (_type: string, _url: string) => {}),
   }));
 
+const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }));
+
 vi.mock('@tschk/moonshine-next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
@@ -27,7 +29,7 @@ vi.mock('@/components/auth/AuthProvider', () => ({
     signOut: vi.fn(),
   }),
 }));
-vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast }) }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getDeveloperApiKeys: vi.fn(async () => []),
@@ -90,6 +92,21 @@ describe('Developers > Audio Bytes webhook', () => {
     expect(setDeveloperWebhook).toHaveBeenCalledWith(
       'audio_bytes',
       'https://hooks.test/audio,30',
+    );
+  });
+
+  it('says so when the webhook could not be saved', async () => {
+    setDeveloperWebhook.mockRejectedValueOnce(new Error('offline'));
+    render(<DevelopersPage />);
+
+    await waitFor(() => expect(interval().value).toBe('30'));
+    await act(async () => {
+      fireEvent.blur(interval());
+    });
+
+    expect(showToast).toHaveBeenCalledWith(
+      'Failed to update webhook. Please try again.',
+      'error',
     );
   });
 });

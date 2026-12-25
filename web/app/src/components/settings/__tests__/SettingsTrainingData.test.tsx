@@ -27,13 +27,15 @@ vi.mock('@/components/auth/AuthProvider', () => ({
     signOut: vi.fn(),
   }),
 }));
-vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast }) }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getRecordingPermission,
   getTrainingDataOptIn,
   setTrainingDataOptIn,
 }));
+
+const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }));
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
 
@@ -79,5 +81,22 @@ describe('Settings > Privacy > Training Data', () => {
     expect(await screen.findAllByText('Could not load this setting')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Store Recordings' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Training Data' })).toBeDisabled();
+  });
+
+  it('says so when the server refuses a setting', async () => {
+    getTrainingDataOptIn.mockResolvedValueOnce({ opted_in: false });
+    setTrainingDataOptIn.mockRejectedValueOnce(new Error('offline'));
+    render(<SettingsPage />);
+    const toggle = await trainingDataToggle();
+
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        'Failed to save setting. Please try again.',
+        'error',
+      ),
+    );
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 });

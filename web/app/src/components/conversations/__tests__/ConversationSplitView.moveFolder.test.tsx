@@ -26,6 +26,7 @@ const harness = vi.hoisted(() => ({
   showToast: vi.fn(),
   setContext: vi.fn(),
   getFolders: vi.fn(),
+  createFolder: vi.fn(),
   getRecapDetail: vi.fn(),
 }));
 
@@ -104,8 +105,18 @@ vi.mock('@/components/conversations/FolderTabs', () => ({
   FOLDER_ALL: 'all',
   FOLDER_STARRED: 'starred',
   FOLDER_ACTIVITY: 'activity',
-  FolderTabs: ({ onSelectFolder }: { onSelectFolder: (id: string) => void }) => (
-    <button onClick={() => onSelectFolder('starred')}>Starred</button>
+  FolderTabs: ({
+    onSelectFolder,
+    onCreateFolder,
+  }: {
+    onSelectFolder: (id: string) => void;
+    onCreateFolder: () => void;
+  }) => (
+    <>
+      <button onClick={() => onSelectFolder('starred')}>Starred</button>
+      <button onClick={() => onSelectFolder('folder-work')}>Folder tab</button>
+      <button onClick={onCreateFolder}>New folder</button>
+    </>
   ),
   FolderTabsSkeleton: () => null,
 }));
@@ -114,13 +125,19 @@ vi.mock('@/components/conversations/DeleteConversationsDialog', () => ({
   DeleteConversationsDialog: () => null,
 }));
 vi.mock('@/components/conversations/FolderDialog', () => ({
-  FolderDialog: () => null,
+  FolderDialog: ({
+    isOpen,
+    onSubmit,
+  }: {
+    isOpen: boolean;
+    onSubmit: (data: { name: string }) => void;
+  }) => isOpen && <button onClick={() => onSubmit({ name: 'New' })}>Save folder</button>,
   DeleteFolderDialog: () => null,
 }));
 vi.mock('@/components/ui/ResizeHandle', () => ({ ResizeHandle: () => null }));
 vi.mock('@/lib/api', () => ({
   getFolders: harness.getFolders,
-  createFolder: vi.fn(),
+  createFolder: harness.createFolder,
   updateFolder: vi.fn(),
   deleteFolder: vi.fn(),
   bulkMoveConversationsToFolder: harness.bulkMoveConversationsToFolder,
@@ -206,6 +223,19 @@ describe('ConversationSplitView move to folder', () => {
     );
     expect(harness.showToast).not.toHaveBeenCalled();
   });
+});
+
+it('tells the user when a folder could not be saved', async () => {
+  harness.createFolder.mockRejectedValueOnce(new Error('offline'));
+  render(<ConversationSplitView />);
+  fireEvent.click(await screen.findByRole('button', { name: 'New folder' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Save folder' }));
+  await waitFor(() =>
+    expect(harness.showToast).toHaveBeenCalledWith(
+      'Failed to save folder. Please try again.',
+      'error',
+    ),
+  );
 });
 
 const row = (id: string) => conversation(id, '2026-08-11T12:00:00Z');

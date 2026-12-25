@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { cn } from '@/lib/utils';
 import { updateConversationTitle } from '@/lib/api';
+import { useToast } from '@/components/ui/Toast';
 
 interface EditableTitleProps {
   conversationId: string;
@@ -24,6 +25,7 @@ export function EditableTitle({
   const [editedTitle, setEditedTitle] = useState(title);
   const [isSaving, setIsSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { showToast } = useToast();
 
   // Update local state when title prop changes
   useEffect(() => {
@@ -57,13 +59,14 @@ export function EditableTitle({
       setIsEditing(false);
     } catch (error) {
       console.error('Failed to update title:', error);
+      showToast('Failed to rename conversation. Please try again.', 'error');
       // Revert on error
       setEditedTitle(title);
       setIsEditing(false);
     } finally {
       setIsSaving(false);
     }
-  }, [conversationId, editedTitle, title, onTitleChange]);
+  }, [conversationId, editedTitle, title, onTitleChange, showToast]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
