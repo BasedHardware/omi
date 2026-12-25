@@ -270,12 +270,16 @@ class _OmiButtonState extends State<OmiButton> {
       fontFamilyFallback: widget.labelStyle?.fontFamilyFallback ?? ambient.fontFamilyFallback,
     );
 
+    // Large text: "Cancel" beside "Save" was cut to "C…". The label wraps instead, at up to twice its
+    // size so that a word still fits half a small phone.
+    final wraps = widget.maxLines == null || (widget.width == null && isLargeText(context));
     Widget label = Text(
       widget.label,
       style: textStyle,
-      maxLines: widget.maxLines,
-      overflow: widget.maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+      maxLines: wraps ? null : widget.maxLines,
+      overflow: wraps ? TextOverflow.visible : TextOverflow.ellipsis,
       textAlign: TextAlign.center,
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2),
     );
     if (widget.leading != null || widget.icon != null) {
       final iconSize = compact ? 16.0 : 18.0;
@@ -303,7 +307,9 @@ class _OmiButtonState extends State<OmiButton> {
     );
 
     // A legacy fixed width owns its own sizing; keep the label from being squeezed by padding.
-    final horizontalPadding = widget.width != null ? OmiSpacing.xs : (compact ? OmiSpacing.md : OmiSpacing.xl);
+    final horizontalPadding = widget.width != null
+        ? OmiSpacing.xs
+        : (compact || (wraps && isLargeText(context)) ? OmiSpacing.md : OmiSpacing.xl);
     Widget button = TextButton(
       onPressed: !enabled ? null : (_loading ? () {} : _handlePressed),
       style: ButtonStyle(
@@ -315,7 +321,13 @@ class _OmiButtonState extends State<OmiButton> {
         // minimum height, so single-line buttons are unchanged.
         padding: WidgetStatePropertyAll(EdgeInsets.symmetric(
           horizontal: horizontalPadding,
-          vertical: widget.maxLines == null ? (compact ? OmiSpacing.xs : OmiSpacing.sm) : 0,
+          vertical: wraps
+              ? (!compact
+                  ? OmiSpacing.sm
+                  : isLargeText(context)
+                      ? OmiSpacing.xxs
+                      : OmiSpacing.xs)
+              : 0,
         )),
         minimumSize: WidgetStatePropertyAll(Size(widget.width ?? visualHeight, visualHeight)),
         fixedSize: widget.width != null ? WidgetStatePropertyAll(Size(widget.width!, visualHeight)) : null,

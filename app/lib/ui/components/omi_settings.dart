@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/components/omi_action_row.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// The on/off control for a setting. Neutral colours (INV-UI-1): on uses the palette accent.
@@ -56,11 +57,10 @@ class OmiSectionHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: Semantics(header: true, child: Text(title, style: OmiType.title3))),
-              if (trailing != null) trailing!,
-            ],
+          OmiActionRow(
+            gap: 0,
+            action: trailing,
+            child: Semantics(header: true, child: Text(title, style: OmiType.title3)),
           ),
           if (subtitle != null) ...[
             const SizedBox(height: 6),
@@ -199,7 +199,8 @@ class OmiSettingsRow extends StatelessWidget {
     }
 
     final showValue = value != null && trailingWidget == null;
-    final stackValue = showValue && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final stackValue = showValue && isLargeText(context);
+    final stackTrailing = OmiActionRow.stacks(context, trailing);
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
@@ -236,6 +237,7 @@ class OmiSettingsRow extends StatelessWidget {
                         const SizedBox(height: OmiSpacing.xxs),
                         Text(value!, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
                       ],
+                      if (stackTrailing) ...[const SizedBox(height: OmiSpacing.xs), trailing!],
                     ],
                   ),
                 ),
@@ -252,7 +254,7 @@ class OmiSettingsRow extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (trailingWidget != null) ...[
+                if (trailingWidget != null && !stackTrailing) ...[
                   const SizedBox(width: OmiSpacing.xs),
                   trailingWidget,
                 ],
