@@ -74,8 +74,8 @@ String? followedServerTitle({
 /// One summary: an app's result, or the first-party one when [appId] is null.
 typedef _SummaryKey = ({String conversationId, String? appId});
 
-/// Text that did not save, and the summary text it was written over.
-typedef _UnsavedSummaryEdit = ({String content, String over});
+/// Text that did not save: the summary it is for, and the summary text it was written over.
+typedef UnsavedSummaryEdit = ({String conversationId, String? appId, String content, String over});
 
 /// The saves under way for one summary, and what the server last confirmed for it.
 class _SummarySaves {
@@ -940,7 +940,7 @@ class ConversationDetailProvider extends ChangeNotifier
 
   /// Summary edits that could not be saved, one per summary, kept so their text is not lost. They
   /// live as long as this provider, which is replaced when the account changes.
-  final Map<_SummaryKey, _UnsavedSummaryEdit> _unsavedSummaryEdits = {};
+  final Map<_SummaryKey, UnsavedSummaryEdit> _unsavedSummaryEdits = {};
 
   /// Summaries with a save under way.
   final Map<_SummaryKey, _SummarySaves> _summarySaves = {};
@@ -948,35 +948,45 @@ class ConversationDetailProvider extends ChangeNotifier
   /// Counts the saves of each summary, so that a late failure knows whether a newer one replaced it.
   final Map<_SummaryKey, int> _summarySaveTurns = {};
 
-  Iterable<MapEntry<_SummaryKey, _UnsavedSummaryEdit>> _unsavedEditsOf(String? conversationId) =>
-      _unsavedSummaryEdits.entries.where((edit) => edit.key.conversationId == conversationId);
+  static _SummaryKey _keyOf(UnsavedSummaryEdit edit) => (conversationId: edit.conversationId, appId: edit.appId);
+
+  Iterable<UnsavedSummaryEdit> _unsavedEditsOf(String conversationId) =>
+      _unsavedSummaryEdits.values.where((edit) => edit.conversationId == conversationId);
 
   bool hasUnsavedSummaryEdit(String conversationId) => _unsavedEditsOf(conversationId).isNotEmpty;
 
+  /// The edit a message about the open conversation is for: the one that failed last.
+  UnsavedSummaryEdit? get lastUnsavedSummaryEdit {
+    final open = conversationOrNull;
+    return open == null ? null : _unsavedEditsOf(open.id).lastOrNull;
+  }
+
   /// Text to put back in the editor when [appId]'s summary is edited again after a failed save. Text
   /// written for a summary that is no longer there comes back in the one that took its place.
-  String? unsavedSummaryEdit(String conversationId, String? appId) {
+  UnsavedSummaryEdit? unsavedSummaryEdit(String conversationId, String? appId) {
     final edits = _unsavedEditsOf(conversationId);
-    final edit = edits.firstWhereOrNull((edit) => edit.key.appId == appId) ??
-        edits.firstWhereOrNull((edit) => _summaryText(edit.key) == null);
-    return edit?.value.content;
+    return edits.firstWhereOrNull((edit) => edit.appId == appId) ??
+        edits.firstWhereOrNull((edit) => _summaryText(_keyOf(edit)) == null);
   }
 
-  /// Lets go of [content] in this conversation, and of no other text.
-  void discardUnsavedSummaryEdit(String conversationId, String content) {
-    _unsavedSummaryEdits.removeWhere((key, edit) => key.conversationId == conversationId && edit.content == content);
+  bool _isKept(UnsavedSummaryEdit edit) => _unsavedSummaryEdits[_keyOf(edit)] == edit;
+
+  /// Lets go of [edit], and of no other text.
+  void discardUnsavedSummaryEdit(UnsavedSummaryEdit edit) {
+    if (_isKept(edit)) _unsavedSummaryEdits.remove(_keyOf(edit));
   }
 
-  /// Whether Try Again can save a kept edit of the open conversation: its summary still reads as it did
-  /// when the edit was written. Otherwise the reader has to choose between the two texts in the editor.
-  bool get canRetryUnsavedSummaryEdit =>
-      _unsavedEditsOf(conversationOrNull?.id).any((edit) => _summaryText(edit.key) == edit.value.over);
+  /// Whether Try Again can save [edit]: it is still the kept text of a summary in the open conversation,
+  /// which reads as it did when the edit was written. Otherwise the reader decides in the editor.
+  bool canRetryUnsavedSummaryEdit(UnsavedSummaryEdit edit) => _isKept(edit) && _summaryText(_keyOf(edit)) == edit.over;
 
-  /// Saves every kept edit of the open conversation again.
-  Future<void> retryUnsavedSummaryEdit() => Future.wait([
-        for (final MapEntry(:key, value: edit) in _unsavedEditsOf(conversationOrNull?.id).toList())
-          _saveEditingSummary(key.appId, edit.over, edit.content),
-      ]);
+  /// Saves [edit] again, and nothing else. Another kept edit of the conversation then gets its own message.
+  Future<void> retryUnsavedSummaryEdit(UnsavedSummaryEdit edit) async {
+    if (!canRetryUnsavedSummaryEdit(edit)) return;
+    await _saveEditingSummary(edit.appId, edit.over, edit.content);
+    if (_isDisposed || _isKept(edit) || conversationOrNull?.id != edit.conversationId) return;
+    announceUnsavedSummaryEdit(edit.conversationId);
+  }
 
   /// Says so when the conversation being opened still has a summary edit that never saved: the save
   /// can fail after the reader has left the page.
@@ -984,7 +994,10 @@ class ConversationDetailProvider extends ChangeNotifier
     if (hasUnsavedSummaryEdit(conversationId)) notifyError('SUMMARY_EDIT_FAILED');
   }
 
-  void _keepSummaryEdit(_SummaryKey key, _UnsavedSummaryEdit edit) {
+  void _keepSummaryEdit(UnsavedSummaryEdit edit) {
+    final key = _keyOf(edit);
+    // Removed first, so that the last entry is the one that failed last.
+    _unsavedSummaryEdits.remove(key);
     _unsavedSummaryEdits[key] = edit;
     if (key.conversationId == conversationOrNull?.id) notifyError('SUMMARY_EDIT_FAILED');
     notifyListeners();
@@ -1018,7 +1031,9 @@ class ConversationDetailProvider extends ChangeNotifier
     // Written over text of the reader's own that failed to save meanwhile: that text's base counts.
     final kept = _unsavedSummaryEdits[key];
     final base = kept != null && kept.content == over ? kept.over : over;
-    if (_summaryText(key) != base) return _keepSummaryEdit(key, (content: trimmed, over: base));
+    if (_summaryText(key) != base) {
+      return _keepSummaryEdit((conversationId: edited.id, appId: appId, content: trimmed, over: base));
+    }
 
     final structured = edited.structured;
     final result = appId == null ? null : _appResult(edited, appId);
@@ -1076,7 +1091,7 @@ class ConversationDetailProvider extends ChangeNotifier
     // when a refresh replaced the conversation or the reader opened another one.
     if (turn != _summarySaveTurns[key]) return notifyListeners();
     if (_summaryText(key) == trimmed) return notifyListeners(); // the server has it after all
-    _keepSummaryEdit(key, (content: trimmed, over: saves.savedText));
+    _keepSummaryEdit((conversationId: edited.id, appId: appId, content: trimmed, over: saves.savedText));
   }
 
   /// The persistence seam keeps optimistic summary state testable without

@@ -42,12 +42,18 @@ ServerConversation _row({required List<TranscriptSegment> lines}) => ServerConve
       appResults: [AppResponse('summary', appId: 'app-1')],
     );
 
-/// No summary edit can be saved.
+/// No summary edit can be saved until [online].
 class _OfflineSaves extends ConversationDetailProvider {
   _OfflineSaves({super.fetchConversation});
 
+  bool online = false;
+  final List<(String, String)> saved = [];
+
   @override
-  Future<bool> persistSummaryEdit(String conversationId, String? appId, String content) async => false;
+  Future<bool> persistSummaryEdit(String conversationId, String? appId, String content) async {
+    if (online) saved.add((conversationId, content));
+    return online;
+  }
 }
 
 void main() {
@@ -62,7 +68,7 @@ void main() {
     reads = 0;
   });
 
-  Future<void> open(WidgetTester tester, ServerConversation row,
+  Future<_OfflineSaves> open(WidgetTester tester, ServerConversation row,
       {Future<void> Function(ConversationDetailProvider)? before}) async {
     final conversations = ConversationProvider(isSignedIn: () => false)
       ..conversations = [row]
@@ -106,6 +112,7 @@ void main() {
     ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    return detail;
   }
 
   testWidgets('opening a conversation whose transcript was carried re-reads it', (tester) async {
@@ -160,6 +167,65 @@ void main() {
       if (message != null) expect(find.text(message), findsOneWidget);
       expect(find.text(changed), message == changed ? findsOneWidget : findsNothing);
       expect(find.text('Try Again'), failed ? findsOneWidget : findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
+
+  for (final change in [
+    'another conversation opens',
+    'a newer rewrite fails',
+    'the summary changes',
+    'the page closes'
+  ]) {
+    testWidgets('Try Again saves only the edit it was offered for: $change', (tester) async {
+      final row = _row(lines: [_line('current')]);
+      final detail = await open(tester, row);
+      Future<void> rewrite(String text) =>
+          detail.saveEditingSummarySelection(ConversationSummarySelection.select(detail.conversation), text);
+      await rewrite('My rewrite');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      // Kept as the thumb that is already on its way down.
+      final tryAgain = tester.widget<SnackBarAction>(find.byType(SnackBarAction)).onPressed;
+
+      switch (change) {
+        case 'another conversation opens':
+          final other = ServerConversation(
+            id: 'conversation-2',
+            createdAt: row.createdAt,
+            structured: Structured('Other', 'Other'),
+            appResults: [AppResponse('other summary', appId: 'app-1')],
+          );
+          detail.setCachedConversation(other);
+          await rewrite('Rewrite of the other');
+        case 'a newer rewrite fails':
+          await rewrite('Newer rewrite');
+        case 'the summary changes':
+          detail.conversation.appResults.single.content = 'Changed summary';
+          detail.setCachedConversation(detail.conversation);
+        case 'the page closes':
+          tester.state<NavigatorState>(find.byType(Navigator).first).pushAndRemoveUntil(
+              MaterialPageRoute<void>(builder: (_) => const Scaffold(body: SizedBox())), (_) => false);
+      }
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      detail.online = true;
+      final offers = find.text('Try Again');
+      expect(offers, change == 'a newer rewrite fails' ? findsOneWidget : findsNothing);
+      expect(find.text(changed), change == 'the summary changes' ? findsOneWidget : findsNothing);
+      if (change != 'the page closes') {
+        tryAgain();
+        await tester.pump();
+        expect(detail.saved, isEmpty);
+      }
+      if (change == 'a newer rewrite fails') {
+        await tester.tap(offers);
+        await tester.pump();
+        expect(detail.saved, [('conversation-1', 'Newer rewrite')]);
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 10));
     });

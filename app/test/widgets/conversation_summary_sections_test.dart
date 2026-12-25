@@ -296,7 +296,7 @@ void main() {
     await openEditor('Ship the beta on Friday');
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(provider.unsavedSummaryEdit('other', null), 'Rewrite of another summary');
+    expect(provider.unsavedSummaryEdit('other', null)?.content, 'Rewrite of another summary');
 
     expect((await openEditor('Ship the beta on Friday')).controller!.text, original);
     await tester.enterText(find.byType(TextField), 'My careful rewrite');
@@ -313,7 +313,7 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     online = true;
-    await provider.retryUnsavedSummaryEdit();
+    await provider.retryUnsavedSummaryEdit(provider.lastUnsavedSummaryEdit!);
     expect(conversation.structured.overview, 'My careful rewrite');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));

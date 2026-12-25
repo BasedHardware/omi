@@ -493,8 +493,8 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
   ConversationSummarySelection? _editingSelection;
   String? _editingOriginalContent;
 
-  /// The kept text of a failed save that this editor opened with.
-  String? _restoredEdit;
+  /// The failed save whose text this editor opened with.
+  UnsavedSummaryEdit? _restoredEdit;
 
   /// The store app the attribution row opens. The built-in template ("The Best Summarizer") is a
   /// local stand-in with no store entry, so its detail page could only fail; it gets no row.
@@ -518,7 +518,7 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     // Text whose save failed comes back into the editor instead of being typed again.
     final unsaved =
         context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(widget.conversation.id, selection.appId);
-    final controller = TextEditingController(text: unsaved ?? currentContent);
+    final controller = TextEditingController(text: unsaved?.content ?? currentContent);
     final focusNode = FocusNode();
     setState(() {
       _controller = controller;
@@ -557,9 +557,9 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
 
   /// Drops the kept text this editor showed, once the reader has decided. Text that failed to save
   /// for another summary, or while this editor was open, was never shown here and stays kept.
-  void _letGoOfRestoredEdit(String? restored) {
+  void _letGoOfRestoredEdit(UnsavedSummaryEdit? restored) {
     if (restored == null) return;
-    context.read<ConversationDetailProvider?>()?.discardUnsavedSummaryEdit(widget.conversation.id, restored);
+    context.read<ConversationDetailProvider?>()?.discardUnsavedSummaryEdit(restored);
   }
 
   void _save() {
@@ -571,7 +571,7 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
       // Unchanged text still needs saving when its own save failed while the editor was open.
       final failed =
           context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(widget.conversation.id, selection.appId);
-      if (newContent != original.trim() || newContent == failed) {
+      if (newContent != original.trim() || newContent == failed?.content) {
         widget.onSaveSummarySelection?.call(selection, newContent);
       }
     }

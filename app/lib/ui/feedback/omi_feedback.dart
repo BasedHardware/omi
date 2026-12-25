@@ -108,16 +108,28 @@ abstract final class OmiFeedback {
     return await controller.closed == SnackBarClosedReason.action;
   }
 
-  /// Reports a failure. Stays 8 s with a close button, or until [onAction] ("Try Again").
-  static void error(BuildContext context, String message, {String? actionLabel, VoidCallback? onAction}) => _show(
-        context,
-        message,
-        kind: OmiFeedbackKind.error,
-        duration: OmiFeedbackTiming.error,
-        actionLabel: actionLabel,
-        onAction: onAction,
-        showClose: true,
-      );
+  /// Reports a failure. Stays 8 s with a close button, or until [onAction] ("Try Again"). The result
+  /// takes this message down early, and does nothing once it is gone or another one replaced it.
+  static VoidCallback error(BuildContext context, String message, {String? actionLabel, VoidCallback? onAction}) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final shown = _show(
+      context,
+      message,
+      kind: OmiFeedbackKind.error,
+      duration: OmiFeedbackTiming.error,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      showClose: true,
+    );
+    var gone = shown == null;
+    shown?.closed.then((_) => gone = true);
+    return () {
+      if (gone || !identical(_latest, shown) || !messenger!.mounted) return;
+      gone = true;
+      // Clears rather than hides: the message can still be queued behind one that is animating out.
+      messenger.clearSnackBars();
+    };
+  }
 
   /// Shows ongoing work until the next feedback replaces it (at most a minute).
   static void progress(BuildContext context, String message) =>
@@ -146,6 +158,8 @@ abstract final class OmiFeedback {
   /// Hides whatever feedback is showing.
   static void hide(BuildContext context) => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
 
+  static ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _latest;
+
   static ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _show(
     BuildContext context,
     String message, {
@@ -159,7 +173,7 @@ abstract final class OmiFeedback {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return null;
     messenger.hideCurrentSnackBar();
-    return messenger.showSnackBar(
+    return _latest = messenger.showSnackBar(
       buildSnackBar(
         context,
         message,
