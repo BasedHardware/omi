@@ -106,10 +106,10 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
-def filter_chat_sources(uid: str, messages: list[dict], *, client) -> set[str]:
+def filter_chat_sources(uid: str, messages: list[dict], *, client, budget=None) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
-    removed = deleted_ids(uid, ids, client=client) if ids else set()
+    removed = deleted_ids(uid, ids, client=client, budget=budget) if ids else set()
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
