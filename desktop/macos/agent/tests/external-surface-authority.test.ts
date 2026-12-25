@@ -33,7 +33,11 @@ import { createKernelHarness, FakeRuntimeAdapter, waitUntil } from "./kernel-fak
 const roots: string[] = [];
 const memorySaveIntentCorpus = JSON.parse(
   readFileSync(new URL("./fixtures/memory-save-intent-corpus.json", import.meta.url), "utf8"),
-) as { authorized: string[]; unauthorized: string[] };
+) as {
+  authorized: string[];
+  unauthorized: string[];
+  authorizedWithContent: { prompt: string; content: string }[];
+};
 
 afterEach(() => {
   while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
@@ -484,6 +488,21 @@ describe("external realtime surface authority", () => {
         recoveredFromDelegation: false,
       });
     }
+  });
+
+  it.each(memorySaveIntentCorpus.authorizedWithContent)("saves '$content' from '$prompt'", ({ prompt, content }) => {
+    expect(routeExternalSurfaceTool({
+      toolName: "create_memory",
+      toolInput: { content },
+      originatingPrompt: `# Current Time\n2026-09-16T17:58:58+07:00 (Asia/Ho_Chi_Minh)\n\n${prompt}`,
+    })).toMatchObject({ action: "execute" });
+  });
+
+  it("rejects ungrounded create_memory content in a language without spaces", () => {
+    expect(hasMemoryContentGroundedInUserRequest(
+      { content: "私はコーヒーが嫌いです" },
+      "私がナッツアレルギーだと覚えておいて",
+    )).toBe(false);
   });
 
   it("authorizes create_memory when the runtime clock preamble precedes the typed command", () => {

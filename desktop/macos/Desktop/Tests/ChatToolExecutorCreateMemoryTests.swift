@@ -209,6 +209,17 @@ final class ChatToolExecutorCreateMemoryTests: XCTestCase {
         ChatToolExecutor.isExplicitMemorySaveIntent(userText: prompt, surfaceKind: "main_chat"),
         "expected unauthorized save intent: \(prompt)")
     }
+    for entry in corpus.authorizedWithContent {
+      XCTAssertTrue(
+        ChatToolExecutor.isExplicitMemorySaveIntent(userText: entry.prompt, surfaceKind: "main_chat"),
+        "expected authorized save intent: \(entry.prompt)")
+      XCTAssertTrue(
+        ChatToolExecutor.isMemoryContentGroundedInUserRequest(content: entry.content, userText: entry.prompt),
+        "expected '\(entry.content)' to be grounded in: \(entry.prompt)")
+    }
+    XCTAssertFalse(
+      ChatToolExecutor.isMemoryContentGroundedInUserRequest(
+        content: "私はコーヒーが嫌いです", userText: "私がナッツアレルギーだと覚えておいて"))
   }
 
   func testExecutorRejectsInferredMemoryWithoutCallingBackend() async {
@@ -445,8 +456,13 @@ final class ChatToolExecutorCreateMemoryTests: XCTestCase {
   }
 
   private struct MemorySaveIntentCorpus: Decodable {
+    struct Entry: Decodable {
+      let prompt: String
+      let content: String
+    }
     let authorized: [String]
     let unauthorized: [String]
+    let authorizedWithContent: [Entry]
   }
 
   private static func loadMemorySaveIntentCorpus() throws -> MemorySaveIntentCorpus {

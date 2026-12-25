@@ -1,0 +1,3 @@
+{
+  "change": "Fixed Omi refusing to remember things when asked in another language, or when the fact itself had words like \"never\" or \"don't\""
+}
