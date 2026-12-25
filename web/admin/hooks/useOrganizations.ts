@@ -20,14 +20,6 @@ export interface StripePayment {
   status: string;
 }
 
-export interface UserSubscription {
-  subscription_id: string;
-  current_period_end: number; // Unix timestamp (epoch seconds)
-  cancel_at_period_end: boolean;
-  plan: string;
-  status: string;
-}
-
 export interface Organization {
   id: string;
   organisation_id: string;
@@ -143,30 +135,6 @@ export const useOrganizations = () => {
     }
   };
 
-  const updateMaxSeats = async (organizationId: string, maxSeats: number) => {
-    try {
-      const response = await fetchWithAuth(`/api/organizations/${organizationId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ max_seats: maxSeats }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to update max seats');
-      }
-
-      setOrganizations((prev) =>
-        prev.map((org) => (org.id === organizationId ? { ...org, max_seats: maxSeats } : org)),
-      );
-
-      return data.organization;
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'An error occurred';
-      throw new Error(errorMessage);
-    }
-  };
-
   const updateOrganization = async (organizationId: string, updateData: UpdateOrganizationData) => {
     try {
       const response = await fetchWithAuth(`/api/organizations/${organizationId}`, {
@@ -191,37 +159,6 @@ export const useOrganizations = () => {
     }
   };
 
-  const resendInvitation = async (email: string, role: 'admin' | 'member' = 'member', organisationId?: string) => {
-    try {
-      await sendOrganizationInvitation({
-        email,
-        role,
-        isResend: true,
-        organisationId,
-      });
-
-      console.log(`Invitation resent to ${email}`);
-      return { success: true, message: 'Invitation sent successfully' };
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to resend invitation';
-      throw new Error(errorMessage);
-    }
-  };
-
-  const getCurrentSeatCount = (organization: Organization): number => {
-    return organization.employees?.length || 0;
-  };
-
-  const canAddEmployee = (organization: Organization): boolean => {
-    const currentSeats = getCurrentSeatCount(organization);
-    const maxSeats = organization.max_seats;
-    return !maxSeats || currentSeats < maxSeats;
-  };
-
-  const isEmployeePending = (employee: Employee): boolean => {
-    return !employee.uid || employee.uid === '';
-  };
-
   useEffect(() => {
     if (token) {
       fetchOrganizations();
@@ -236,11 +173,6 @@ export const useOrganizations = () => {
     fetchOrganizations,
     createOrganization,
     toggleOrganizationStatus,
-    updateMaxSeats,
     updateOrganization,
-    resendInvitation,
-    getCurrentSeatCount,
-    canAddEmployee,
-    isEmployeePending,
   };
 };

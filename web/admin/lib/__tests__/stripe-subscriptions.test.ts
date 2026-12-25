@@ -4,7 +4,6 @@ import {
   AllSubscriptionSourcesFailedError,
   MRR_STATUSES,
   PIPELINE_STATUSES,
-  annualAmount,
   countNonUsdSubscriptions,
   isNonUsdSubscription,
   fetchOmiSubscriptions,
@@ -87,10 +86,6 @@ describe('monthlyAmount', () => {
 
   it('treats a missing unit amount as zero rather than NaN', () => {
     expect(monthlyAmount(sub([{ unit_amount: null }]))).toBe(0);
-  });
-
-  it('annualises through the same normalisation', () => {
-    expect(annualAmount(sub([{ unit_amount: 12000, recurring: { interval: 'year' } }]))).toBeCloseTo(120);
   });
 });
 

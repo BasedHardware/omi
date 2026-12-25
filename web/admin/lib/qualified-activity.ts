@@ -174,36 +174,3 @@ export function freshness(
       through.slice(0, 10) < isoDay(shiftDay(utcDay(now), -2)));
   return { stale, reason: stale ? "Source refresh/window is stale" : null };
 }
-export interface Activity {
-  platform: Platform;
-  at: string;
-}
-export function primaryPlatform(activity: Activity[]): Platform {
-  const rank = PLATFORM_ORDER.map((platform) => {
-    const rows = activity.filter((a) => a.platform === platform);
-    return {
-      platform,
-      days: new Set(rows.map((a) => new Date(a.at).toISOString().slice(0, 10)))
-        .size,
-      latest: Math.max(0, ...rows.map((a) => Date.parse(a.at))),
-    };
-  }).sort(
-    (a, b) =>
-      b.days - a.days ||
-      b.latest - a.latest ||
-      PLATFORM_ORDER.indexOf(a.platform) - PLATFORM_ORDER.indexOf(b.platform)
-  );
-  return rank[0].days ? rank[0].platform : "unknown";
-}
-export function entryPlatform(activity: Activity[]): Platform {
-  return (
-    activity
-      .filter((a) => a.platform !== "unknown")
-      .sort(
-        (a, b) =>
-          Date.parse(a.at) - Date.parse(b.at) ||
-          PLATFORM_ORDER.indexOf(a.platform) -
-            PLATFORM_ORDER.indexOf(b.platform)
-      )[0]?.platform ?? "unknown"
-  );
-}

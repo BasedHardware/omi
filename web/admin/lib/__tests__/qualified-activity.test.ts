@@ -3,11 +3,9 @@ import {
   completeWeek,
   completeWindow,
   DEFINITION_VERSION,
-  entryPlatform,
   EXCLUSIONS_SQL,
   FOREGROUND_SQL,
   freshness,
-  primaryPlatform,
   QUALIFIED_ALLOWLIST,
   QUALIFIED_EVENT_NAMES,
   SAVED_CAPTURE_SQL,
@@ -26,31 +24,6 @@ describe("qualified activity v2", () => {
     expect(
       completeWeek(new Date("2026-10-12T00:00Z")).start.toISOString()
     ).toBe("2026-10-05T00:00:00.000Z");
-  });
-  it("ranks distinct dates then recency then fixed platform order", () => {
-    expect(
-      primaryPlatform([
-        { platform: "ios", at: "2026-10-01T00:00Z" },
-        { platform: "ios", at: "2026-10-01T01:00Z" },
-        { platform: "macos", at: "2026-10-02T00:00Z" },
-      ])
-    ).toBe("macos");
-    expect(
-      primaryPlatform([
-        { platform: "ios", at: "2026-10-01T00:00Z" },
-        { platform: "macos", at: "2026-10-01T00:00Z" },
-      ])
-    ).toBe("macos");
-    expect(primaryPlatform([])).toBe("unknown");
-  });
-  it("keeps entry attribution independent from later outcome activity", () => {
-    expect(
-      entryPlatform([
-        { platform: "android", at: "2026-10-02T00:00Z" },
-        { platform: "web", at: "2026-10-01T00:00Z" },
-      ])
-    ).toBe("web");
-    expect(entryPlatform([])).toBe("unknown");
   });
   it("guards each audited surface and excludes auto-open/onboarding/MCP", () => {
     expect(QUALIFIED_EVENT_NAMES).not.toContain("MCP Active");

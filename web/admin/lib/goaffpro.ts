@@ -50,16 +50,6 @@ export function errorSummary(error: unknown) {
   return "unknown error";
 }
 
-// Normalize exact USD values only. Rounding each line independently can make
-// commissions with a different total look like the approved payout.
-export function usdCents(value: unknown) {
-  if (typeof value !== "number" && typeof value !== "string") return null;
-  const parts = /^(-?\d+)(?:\.(\d{1,2})0*)?$/.exec(String(value));
-  if (!parts) return null;
-  const cents = Number(parts[1] + (parts[2] || "").padEnd(2, "0"));
-  return Number.isSafeInteger(cents) ? cents : null;
-}
-
 // GoAffPro reports commissions and balances with up to 4 decimals. Parse the
 // decimal text exactly into integer micro-dollars (1e-6) without float math.
 // Exponent forms (String(1e-7) === "1e-7"), more than 6 significant decimals,
