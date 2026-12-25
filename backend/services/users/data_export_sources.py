@@ -18,6 +18,7 @@ _BLOCK_LINES = {
     'thinking': ('Thinking', 'text'),
     'captureLink': ('Capture', 'summary'),
     'conversationLink': ('Meeting notes ready', 'summary'),
+    'citation': ('Source', 'title', 'preview'),
 }
 # A person's voice samples with their transcripts. The first three are parallel: only the last sample names its source.
 _VOICE_SAMPLES = (
@@ -65,9 +66,11 @@ def _is_made_from_blocks(message: Row) -> bool:
     text = f"\n{message.get('text')}"
     for part in _parts(message):
         if isinstance(part, Mapping) and (line := _BLOCK_LINES.get(str(part.get('type')))):
-            label, field = line
+            label, *fields = line
+            details = dict.fromkeys(str(part.get(field) or '').strip() for field in fields)
             # The start is enough: a long text is cut.
-            if f'\n{label} - {str(part.get(field)).strip()[:100]}' in text:
+            detail = ' - '.join(filter(None, details))[:100]
+            if detail and f'\n{label} - {detail}' in text:
                 return True
     return False
 

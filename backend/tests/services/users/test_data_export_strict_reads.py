@@ -772,6 +772,11 @@ def test_export_route_keeps_what_the_app_still_shows_without_the_deleted_source(
         {'type': 'thinking', 'text': 'They heard "words said"'},
         {'type': 'agentCompletion', 'title': 'Look it up', 'output': 'Found conversations/removed'},
     ]
+    cited = {'type': 'citation', 'kind': 'conversation', 'sourceId': 'removed'}
+    title, preview = {'title': ' summary of removed '}, {'preview': 'summary of removed, cited'}
+    # An answer can name its source in its own words. That is not a line the app made.
+    live = {**cited, 'sourceId': 'live', 'title': 'Weekly planning', 'preview': 'What to build'}
+    named = 'Found it\nSource - Weekly planning'
     receipt = {'type': 'editReceipt', 'targetId': 'removed', 'summary': 'Renamed it'}
     fake_db.collections['messages'] = [
         {
@@ -785,7 +790,12 @@ def test_export_route_keeps_what_the_app_still_shows_without_the_deleted_source(
             'metadata': ' ' + json.dumps({'content_blocks': [*blocks, receipt], 'origin': 'app'}),
             'chart_data': '{"ref":"conversations/removed#line-1","note":"keep"}',
         },
-        {'id': 'searched', 'text': 'Found it', 'created_at': NOW, 'metadata': json.dumps({'content_blocks': steps})},
+        {
+            'id': 'searched',
+            'text': named,
+            'created_at': NOW,
+            'metadata': json.dumps({'content_blocks': [*steps, live]}),
+        },
         # The Mac app writes the text of an answer that has none, a line for each block.
         *(
             {'id': 'without-text', 'text': line, 'created_at': NOW, 'content_blocks': [block]}
@@ -795,6 +805,9 @@ def test_export_route_keeps_what_the_app_still_shows_without_the_deleted_source(
                 ({**steps[1], 'text': 'They heard it. ' * 20}, 'Thinking - ' + 'They heard it. ' * 10),
                 (blocks[0], f"Meeting notes ready - {blocks[0]['summary']}"),
                 ({**blocks[0], 'type': 'captureLink'}, f"Capture - {blocks[0]['summary']}"),
+                ({**cited, **title, **preview}, 'Source - summary of removed - summary of removed, cited'),
+                ({**cited, **title, 'preview': 'summary of removed'}, 'Source - summary of removed'),
+                ({**cited, **preview}, 'Source - summary of removed, cited'),
             ]
         ),
     ]
@@ -841,12 +854,11 @@ def test_export_route_keeps_what_the_app_still_shows_without_the_deleted_source(
     shown = [{'type': 'toolCall', 'name': 'search'}, {'type': 'thinking'}, steps[2]]
     assert message['content_blocks'] == shown
     assert json.loads(message['chart_data']) == {'note': 'keep'}
-    assert searched['text'] == 'Found it' and json.loads(searched['metadata']) == {'content_blocks': shown}
+    assert searched['text'] == named and json.loads(searched['metadata']) == {'content_blocks': [*shown, live]}
     assert [('text' in row, row['content_blocks']) for row in without_text] == [
         (False, shown[:1]),
         (False, shown[1:2]),
-        (False, []),
-        (False, []),
+        *[(False, [])] * 5,
     ]
     assert 'words said' not in text.replace(steps[2]['output'], '')
     exported = {row['id']: row for row in payload['action_items']}
