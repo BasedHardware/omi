@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { PersonChip, YouChip, AddPersonChip } from './PersonChip';
 import { usePeople } from '@/hooks/usePeople';
 import { assignBulkTranscriptSegments } from '@/lib/api';
+import { anonymousSpeakerName } from '@/lib/speakerLabel';
 import type { TranscriptSegment } from '@/types/conversation';
 import type { Person } from '@/types/user';
 
@@ -251,7 +252,7 @@ export function SpeakerTagSheet({
             <div className="flex items-center justify-between p-4 border-b border-bg-tertiary">
               <div className="flex-1 min-w-0">
                 <h2 className="text-lg font-semibold text-text-primary">
-                  Tag Speaker {(segment.speaker_id ?? 0) + 1}
+                  Tag {anonymousSpeakerName(segment)}
                 </h2>
                 <p className="text-sm text-text-tertiary truncate mt-0.5">
                   &quot;{segment.text.slice(0, 50)}...&quot;
