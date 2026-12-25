@@ -387,6 +387,20 @@ fi
 
 arc_process_start_stamp() {
   local pid="$1"
+  # On Linux the kernel's starttime ticks (field 22 of /proc/<pid>/stat) are
+  # immutable for a process's lifetime. ps lstart is derived from wall-clock
+  # boot time, which can step under the runner's clock sync and falsely make a
+  # live lock holder look like a reused pid.
+  if [ -r "/proc/$pid/stat" ]; then
+    local stat rest
+    local -a fields
+    IFS= read -r stat < "/proc/$pid/stat" || return 1
+    rest="${stat##*) }"
+    IFS=' ' read -r -a fields <<< "$rest"
+    [ "${#fields[@]}" -ge 20 ] || return 1
+    printf 'linux-starttime:%s\n' "${fields[19]}"
+    return 0
+  fi
   ps -o lstart= -p "$pid" 2>/dev/null | awk '{$1 = $1; print}'
 }
 
@@ -411,7 +425,7 @@ arc_lock_dir_mtime() {
 # fallback for one release so an in-flight older process is not misread.
 arc_lock_is_stale() {
   local lock_dir="$1"
-  local owner_file owner_pid owner_start current_start lock_mtime now
+  local owner_file owner_pid="" owner_start="" current_start lock_mtime now
 
   owner_file="$(arc_lock_owner_file "$lock_dir")"
   if [ ! -f "$owner_file" ]; then
@@ -427,13 +441,18 @@ arc_lock_is_stale() {
     return
   fi
 
-  IFS=$'\t' read -r owner_pid owner_start < "$owner_file" || true
+  if ! IFS=$'\t' read -r owner_pid owner_start < "$owner_file" 2>/dev/null; then
+    # The record vanished between the existence check and read: the holder is
+    # releasing, so retry instead of treating the transient as staleness. A
+    # record that is still present but malformed is stale.
+    [ -f "$owner_file" ] || return 1
+  fi
   [[ "$owner_pid" =~ ^[0-9]+$ ]] || return 0
   if ! kill -0 "$owner_pid" 2>/dev/null; then
     return 0
   fi
 
-  # An unavailable ps result is not proof that a live pid was reused.
+  # An unavailable start stamp is not proof that a live pid was reused.
   [ -n "$owner_start" ] || return 1
   current_start="$(arc_process_start_stamp "$owner_pid" || true)"
   [ -n "$current_start" ] && [ "$current_start" != "$owner_start" ]
@@ -455,6 +474,27 @@ arc_recover_stale_lock() (
   rmdir "$lock_dir" 2>/dev/null
 )
 
+# Create a directory atomically. Ubuntu 26.04's uutils mkdir can report success
+# to two concurrent mkdir calls on one path, which would let both lock
+# contenders inside the critical section. Use the mkdir syscall through
+# python3 so creation stays atomic.
+arc_mkdir_atomic() {
+  local dir="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$dir" 2>/dev/null <<'PY'
+import os
+import sys
+
+try:
+    os.mkdir(sys.argv[1])
+except OSError:
+    raise SystemExit(1)
+PY
+    return
+  fi
+  mkdir "$dir" 2>/dev/null
+}
+
 arc_acquire_lock() {
   local lock_dir="$1"
   local timeout_seconds="${2:-600}"
@@ -471,7 +511,7 @@ arc_acquire_lock() {
   mkdir -p "$(dirname "$lock_dir")"
   started="$(date +%s)"
   while :; do
-    if mkdir "$lock_dir" 2>/dev/null; then
+    if arc_mkdir_atomic "$lock_dir"; then
       # Publish atomically: a contender must never read a half-written record.
       # The temp file lives beside the lock directory, not inside it, so a
       # crashed publish cannot leave the directory non-empty and defeat rmdir.
