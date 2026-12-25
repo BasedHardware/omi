@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/chat_sessions.dart';
+import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/chat_session.dart';
 import 'package:omi/backend/schema/message.dart';
@@ -357,5 +358,34 @@ void main() {
     expect(sessionProvider.isLoadingMessages, isFalse);
     expect(sessionProvider.historyProblem?.kind, ApiProblemKind.decode);
     expect(sessionProvider.messages.single.id, 'past', reason: 'a failed refresh keeps the visible transcript');
+  });
+
+  test('a thread that could not be read says so; the main one keeps its saved copy', () async {
+    const unavailable = ChatHistoryUnavailable(ApiProblem(ApiProblemKind.server, statusCode: 503));
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw unavailable;
+    addTearDown(provider.dispose);
+
+    await provider.refreshMessages(dropdownSelected: true);
+    expect(provider.messages, isEmpty);
+    expect(provider.historyProblem?.kind, ApiProblemKind.server);
+
+    SharedPreferencesUtil().cachedMessages = [message('saved')];
+    await provider.refreshMessages();
+    expect(provider.messages.single.id, 'saved');
+    expect(provider.historyProblem, isNull);
+  });
+
+  test('sign-out leaves the opened past chat, so the next account sends to its own thread', () async {
+    final provider = MessageProvider(sessionsApi: FakeSessions());
+    addTearDown(provider.dispose);
+    expect(await provider.openChatSession(session('first-account')), isTrue);
+    provider.clearUserData();
+    expect(provider.chatSessionId, isNull);
+    expect(provider.isFreshChat, isFalse);
+
+    SharedPreferencesUtil().cachedMessages = [message('second-account')];
+    provider.setMessagesFromCache();
+    expect(provider.messages.single.id, 'second-account');
   });
 }
