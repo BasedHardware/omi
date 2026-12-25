@@ -326,6 +326,32 @@ class CreateEventInputTests(unittest.TestCase):
 
 
 class UpdateEventInputTests(unittest.TestCase):
+    def update(self, existing, **changes):
+        """Run update_event against one stored event; returns the result and the patch that was sent."""
+        def api(uid, method, endpoint, params=None, json_data=None):
+            if method == "PATCH":
+                sent.append(json_data)
+            return {"timeZone": "America/New_York"} if endpoint == "/calendars/primary" else existing
+
+        sent = []
+        with patch.object(gcal, "get_valid_access_token", return_value="tok"), \
+             patch.object(gcal, "get_default_calendar", return_value="primary"), \
+             patch.object(gcal, "calendar_api_request", side_effect=api), \
+             patch.object(gcal, "log"):
+            result = asyncio.run(gcal.tool_update_event(request_with({"uid": "u", "event_id": "evt1", **changes})))
+        return result, sent[0] if sent else None
+
+    def test_moving_only_the_start_keeps_the_length(self):
+        timed = {"start": {"dateTime": "2026-01-25T13:00:00-05:00"}, "end": {"dateTime": "2026-01-25T13:45:00-05:00"}}
+        result, sent = self.update(timed, start="2026-01-25T16:00:00-05:00")
+        self.assertIsNone(result.error)
+        self.assertEqual(sent["end"], {"dateTime": "2026-01-25T21:45:00", "timeZone": "UTC"})
+
+        all_day = {"start": {"date": "2026-01-05"}, "end": {"date": "2026-01-08"}}
+        result, sent = self.update(all_day, start="2026-02-10")
+        self.assertIsNone(result.error)
+        self.assertEqual(sent, {"start": {"date": "2026-02-10"}, "end": {"date": "2026-02-13"}})
+
     def test_non_string_optional_end_returns_clean_error(self):
         body = {"uid": "u", "event_id": "evt1", "end": 5}
         with patch.object(gcal, "get_valid_access_token", return_value="tok"), \

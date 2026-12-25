@@ -366,6 +366,18 @@ def format_event_time(event: dict) -> str:
             return f"{start_dt} - {end_dt}"
 
 
+def _event_length(event: dict) -> Optional[timedelta]:
+    """How long a stored event lasts, or None if its times cannot be read."""
+    try:
+        start, end = (
+            datetime.fromisoformat((event[side].get("dateTime") or event[side]["date"]).replace("Z", "+00:00"))
+            for side in ("start", "end")
+        )
+        return end - start
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 # ============================================
 # Chat Tools Manifest
 # ============================================
@@ -877,6 +889,14 @@ async def tool_update_event(request: Request):
                 updates.append(f"End: {end_str}")
             except ValueError as e:
                 return ChatToolResponse(error=f"Invalid end time: {e}")
+
+        if start_dt and not end_str:
+            # Moving only the start keeps the event's length; otherwise it could end before it starts.
+            length = _event_length(existing)
+            if length and "date" in update_data["start"] and "date" in existing["start"]:
+                update_data["end"] = {"date": (start_dt + length).strftime("%Y-%m-%d")}
+            elif length and "dateTime" in update_data["start"] and "dateTime" in existing["start"]:
+                update_data["end"] = {"dateTime": (start_dt + length).isoformat(), "timeZone": "UTC"}
 
         if start_dt and end_dt and end_dt <= start_dt:
             return ChatToolResponse(error="End time must be after start time")
