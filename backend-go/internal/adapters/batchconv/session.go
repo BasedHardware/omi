@@ -3,6 +3,7 @@ package batchconv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -195,7 +196,11 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		return "", nil, nil
 	}
 	if id := row.Metadata.ConversationID; id != "" {
-		return s.namedSessionLive(tx, row, id)
+		live, fields, err := s.namedSessionLive(tx, row, id)
+		if errors.Is(err, errTargetMissing) && s.neverDeletedTarget(row) {
+			return "", nil, nil
+		}
+		return live, fields, err
 	}
 	// Without a target, time overlap alone cannot identify the recording device.
 	if row.Metadata.ClientDeviceID == "" {
@@ -237,6 +242,19 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 	return id, fields, err
 }
 
+var errTargetMissing = fmt.Errorf("named conversation is missing: %w", session.ErrInitializeRefused)
+
+// neverDeletedTarget reports that a missing conversation without a tombstone was not
+// deleted by its owner. The server removes a live conversation that stayed empty and
+// leaves no tombstone. An owner's deletion leaves one for 30 days, and nobody can
+// delete a recording before it was made. The hour lets a slow live row still appear.
+func (s SessionWriter) neverDeletedTarget(row session.Session) bool {
+	kind, _ := row.Kind.Normalize()
+	now := s.Clock.Now()
+	return kind == session.ExternalUpload && !row.LastChunkAt.IsZero() && now.Sub(row.LastChunkAt) >= time.Hour &&
+		now.Sub(partTime(row.CaptureStart)) <= lostMatchAge
+}
+
 func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id string) (string, map[string]any, error) {
 	const path = "initialize"
 	ref, err := docstore.Doc("users", row.UID, "conversations", id)
@@ -254,7 +272,7 @@ func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id
 		}
 	}
 	if !found {
-		return "", nil, session.ErrInitializeRefused
+		return "", nil, errTargetMissing
 	}
 	if current["deleted"] == true {
 		if merged(current) {
