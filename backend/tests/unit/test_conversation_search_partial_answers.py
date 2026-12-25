@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from dependencies import get_auth_with_conversations_read
 from routers import developer_read, mcp
 from utils.conversations import search as index_search
@@ -92,6 +93,8 @@ def world(monkeypatch):
             raise list_budget.ListReadBudgetExhausted('deadline')
         if fault == 'dead':
             raise ServiceUnavailable('storage offline')
+        if fault == 'unverified':
+            raise ConversationMarkersUnavailable()
         return [row(cid, transcript=include_transcript) for cid in ids]
 
     monkeypatch.setattr(conversations, 'resolve_mcp_conversation_search_ids', vectors)
@@ -189,14 +192,15 @@ def test_hosted_tool_names_what_it_could_not_search(world, step, found, missing,
     assert result['unavailable_indexes'] == missing
 
 
-def test_first_page_of_hits_survives_a_slow_second_read(world, monkeypatch):
+@pytest.mark.parametrize('fault', ['slow', 'dead', 'unverified'])
+def test_first_page_of_hits_survives_a_failed_second_read(world, monkeypatch, fault):
     """Stale index ids open a second read; when it runs out the hits already read are still returned."""
     read = conversations.conversations_db.get_mcp_conversations_by_id
     world['words_found'] = ['k1', 'k2']
 
     def stale_then_slow(uid, ids, **kwargs):
         if 'k2' in ids:
-            world['transcripts'] = world['cards'] = 'slow'
+            world['transcripts'] = world['cards'] = fault
         return [r for r in read(uid, ids, **kwargs) if r['id'] != 'v1']
 
     monkeypatch.setattr(conversations.conversations_db, 'get_mcp_conversations_by_id', stale_then_slow)

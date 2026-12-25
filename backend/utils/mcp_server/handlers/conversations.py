@@ -1209,7 +1209,7 @@ def search_conversation_hits(
             # Stale index ids (deleted or moved records) leave room for the next hits.
             # ranked holds at most 2*limit ids, so this second read stays bounded.
             conversations += hydrate(ranked[limit:])
-    except _SLOW_STORAGE as exc:
+    except (*_SLOW_STORAGE, ToolExecutionError) as exc:
         if budget is None:
             raise
         if not conversations:
