@@ -243,8 +243,10 @@ void main() {
     late List<ApiProblemKind> errors;
     late int restarts;
     late int setups;
+    late int admissions;
     setUp(() {
       errors = [];
+      admissions = 0;
       restarts = 0;
       setups = 0;
     });
@@ -260,6 +262,7 @@ void main() {
         productBuilder: (_) => _Product(onSetup: () => setups++),
         onFinished: () {},
         onRestored: () => restarts++,
+        onAdmitted: () => admissions++,
         onErrorShown: errors.add,
       )));
       // The loading page never settles, so advance by hand.
@@ -280,7 +283,7 @@ void main() {
       await build(tester, active);
       expect(errorPage, findsNothing);
       expect(find.text('Product'), findsOneWidget);
-      expect(restarts, 1);
+      expect((restarts, setups, admissions), (0, 1, 1));
       expect(errors, [ApiProblemKind.authTerminal]);
     });
 
@@ -289,7 +292,7 @@ void main() {
       await build(tester, deleting);
       expect(find.text('Restore my account'), findsOneWidget);
       expect(find.text('Product'), findsNothing);
-      expect(restarts, 0);
+      expect((restarts, admissions), (0, 0));
     });
 
     testWidgets('that fails too lets nobody in and keeps Try Again', (tester) async {
@@ -297,7 +300,7 @@ void main() {
       await build(tester, down);
       expect(errorPage, findsOneWidget);
       expect(find.text('Product'), findsNothing);
-      expect(restarts, 0);
+      expect((restarts, admissions), (0, 0));
       expect(errors, [ApiProblemKind.server]);
     });
 
@@ -309,37 +312,44 @@ void main() {
       expect(errors, isEmpty);
     });
 
-    testWidgets('that answers first waits for the running one, which then opens the app once', (tester) async {
-      final running = Completer<ApiResult<AccountDeletionStatus>>();
-      await show(tester, running.future);
-      await build(tester, active);
-      expect(find.text('Product'), findsNothing);
-      expect(restarts, 0);
-      running.complete(active);
-      await build(tester, active);
-      await tester.tap(find.text('Product'));
-      await tester.pump();
-      expect(find.text('Opened'), findsOneWidget);
-      // Later rebuilds, as after any sign-in change, leave the opened screen alone.
-      await build(tester, active);
-      await build(tester, turnedAway);
-      expect(find.text('Opened'), findsOneWidget);
-      expect((restarts, setups), (0, 1));
-      expect(errors, isEmpty);
-    });
-
-    testWidgets('that answers first replaces the running one if it fails, with one restart', (tester) async {
+    testWidgets('that answers first opens the app once, whatever the slower check says', (tester) async {
       final running = Completer<ApiResult<AccountDeletionStatus>>();
       await show(tester, running.future);
       final newer = Future.value(active);
       await show(tester, newer);
-      await show(tester, newer);
-      expect(restarts, 0);
+      await tester.tap(find.text('Product'));
+      await tester.pump();
+      expect(find.text('Opened'), findsOneWidget);
       running.complete(turnedAway);
       await show(tester, newer);
+      // Later rebuilds, as after any sign-in change, leave the opened screen alone.
+      await build(tester, active);
+      await build(tester, turnedAway);
+      expect(find.text('Opened'), findsOneWidget);
+      expect((restarts, setups, admissions), (0, 1, 1));
+      expect(errors, isEmpty);
+    });
+
+    testWidgets('that says "being deleted" closes the app an earlier check opened a moment before', (tester) async {
+      final running = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, running.future);
+      final newer = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, newer.future);
+      running.complete(active);
+      await show(tester, newer.future);
       expect(find.text('Product'), findsOneWidget);
-      expect((restarts, setups), (1, 1));
-      expect(errors, isEmpty, reason: 'the error page was never drawn');
+      newer.complete(deleting);
+      await show(tester, newer.future);
+      expect(find.text('Product'), findsNothing);
+      expect(find.text('Restore my account'), findsOneWidget);
+    });
+
+    testWidgets('after Try Again, only the restart loads the account', (tester) async {
+      await build(tester, down);
+      latest = Future.value(active);
+      await tester.tap(find.descendant(of: errorPage, matching: find.byType(OmiButton)));
+      await build(tester, active);
+      expect((restarts, admissions), (1, 0));
     });
 
     testWidgets('that says "being deleted" does not wait, and an older "active" cannot undo it', (tester) async {
@@ -351,7 +361,7 @@ void main() {
       await build(tester, deleting);
       expect(find.text('Restore my account'), findsOneWidget);
       expect(find.text('Product'), findsNothing);
-      expect(restarts, 0);
+      expect((restarts, admissions), (0, 0));
     });
   });
 }

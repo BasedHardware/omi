@@ -157,6 +157,7 @@ class AccountDeletionGate extends StatefulWidget {
       required this.productBuilder,
       required this.onFinished,
       required this.onRestored,
+      this.onAdmitted,
       this.onErrorShown});
 
   /// Without `refresh`, answers with the account's latest check: the same future until a newer one starts.
@@ -164,6 +165,9 @@ class AccountDeletionGate extends StatefulWidget {
   final WidgetBuilder productBuilder;
   final VoidCallback onFinished;
   final VoidCallback onRestored;
+
+  /// Called when a check lets the account in without a restart ([onRestored] restarts on its own).
+  final VoidCallback? onAdmitted;
 
   /// Called once per check whose failure was drawn as the error page.
   final void Function(ApiProblemKind)? onErrorShown;
@@ -174,12 +178,13 @@ class AccountDeletionGate extends StatefulWidget {
 
 class _AccountDeletionGateState extends State<AccountDeletionGate> {
   late Future<ApiResult<AccountDeletionStatus>> _status;
+  Future<ApiResult<AccountDeletionStatus>>? _following;
   bool _answered = false;
 
   @override
   void initState() {
     super.initState();
-    _watch(widget.check());
+    _watch(widget.check(), admits: true);
   }
 
   @override
@@ -188,13 +193,15 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     if (!_answered) unawaited(_followNewer());
   }
 
-  void _watch(Future<ApiResult<AccountDeletionStatus>> status) {
+  void _watch(Future<ApiResult<AccountDeletionStatus>> status, {bool admits = false}) {
     _status = status;
+    _following = null;
     unawaited(status.then((result) {
       if (!mounted || !identical(status, _status)) return;
       switch (result) {
-        case ApiSuccess<AccountDeletionStatus>():
+        case ApiSuccess<AccountDeletionStatus>(:final data):
           _answered = true;
+          if (admits && !data.pendingDeletion) widget.onAdmitted?.call();
         case ApiFailure<AccountDeletionStatus>(:final problem):
           // Counted once drawn: a newer answer that is already here replaces it within the same frame.
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -204,20 +211,16 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     }));
   }
 
-  /// Sign-in checks the account once more when it finishes. Its answer replaces a failed one here; a
-  /// newer failure changes nothing. "Being deleted" shows at once. "Active" waits for the first check to
-  /// fail: until then the app is still starting behind it, and a restart would run that setup twice.
+  /// Sign-in checks the account once more when it finishes. A successful answer replaces a check that failed
+  /// or is still running, and "being deleted" also replaces "active". A newer failure changes nothing.
   Future<void> _followNewer() async {
-    final shown = _status;
     final newer = widget.check();
-    if (identical(newer, shown)) return;
+    if (identical(newer, _status) || identical(newer, _following)) return;
+    _following = newer;
     final result = await newer;
-    if (result is! ApiSuccess<AccountDeletionStatus>) return;
-    final deleting = result.data.pendingDeletion;
-    if (!deleting && await shown is! ApiFailure<AccountDeletionStatus>) return;
-    if (!mounted || _answered || !identical(shown, _status)) return;
-    setState(() => _watch(newer));
-    if (!deleting) widget.onRestored();
+    if (!mounted || !identical(newer, _following) || result is! ApiSuccess<AccountDeletionStatus>) return;
+    if (_answered && !result.data.pendingDeletion) return;
+    setState(() => _watch(newer, admits: true));
   }
 
   Future<void> _retry() async {

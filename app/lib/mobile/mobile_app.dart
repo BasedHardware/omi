@@ -20,7 +20,10 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class MobileApp extends StatefulWidget {
-  const MobileApp({super.key});
+  const MobileApp({super.key, this.onAdmitted});
+
+  /// Called when the account check lets a signed-in account in (see [AccountDeletionGate.onAdmitted]).
+  final VoidCallback? onAdmitted;
 
   /// Whether a signed-in launch lands on Home rather than consent or onboarding.
   static bool opensHome() =>
@@ -66,6 +69,7 @@ class _MobileAppState extends State<MobileApp> {
           return AccountDeletionGate(
             key: ValueKey(authProvider.user?.uid ?? SharedPreferencesUtil().uid),
             check: authProvider.checkAccountDeletion,
+            onAdmitted: widget.onAdmitted,
             onErrorShown: (kind) => const TypedEvents().emit(AccountCheckErrorShown(
               reason: switch (kind) {
                 ApiProblemKind.transport => AccountCheckErrorShownReason.network,

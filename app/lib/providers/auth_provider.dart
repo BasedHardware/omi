@@ -51,7 +51,10 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 }
 
 class AuthenticationProvider extends BaseProvider {
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  FirebaseAuth get _auth => firebaseAuth;
+
+  @visibleForTesting
+  FirebaseAuth get firebaseAuth => FirebaseAuth.instance;
 
   User? _user;
   User? get user => _user;
@@ -142,7 +145,7 @@ class AuthenticationProvider extends BaseProvider {
     final prefs = SharedPreferencesUtil();
     final auth = AuthService.instance;
     final result = await readForSettledSession(
-      read: () => readAccountDeletionForSignIn(
+      read: () => requestDeletionStatus(
         allowCachedOfflineAccount: canUseCachedAccountOffline(
           uid: uid,
           startupUid: _startupUid,
@@ -161,6 +164,11 @@ class AuthenticationProvider extends BaseProvider {
     }
     return result;
   }
+
+  /// One question to the server. Tests stand in for it here.
+  @visibleForTesting
+  Future<ApiResult<AccountDeletionStatus>> requestDeletionStatus({required bool allowCachedOfflineAccount}) =>
+      readAccountDeletionForSignIn(allowCachedOfflineAccount: allowCachedOfflineAccount);
 
   /// The email and given name to cache for [uid]. Firebase often has no display name (Sign in with Apple
   /// shares it only once) or email, so a missing value keeps what the same account already saved; a
