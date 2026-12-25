@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 from dependencies import ApiKeyAuth
+from models.conversation_enums import CategoryEnum
 from routers import developer, mcp
 from utils import external_list_reads as cache
 from utils.mcp_server.cursors import encode_cursor
@@ -277,6 +278,18 @@ def test_mcp_budget_truncation_and_off_switch(routes, monkeypatch):
     monkeypatch.setenv('OMI_MCP_MEMORY_LIST_BUDGET_ENABLED', 'false')
     assert 'X-Omi-List-Truncated' not in client.get(PATHS[3]).headers
     assert 'budget' not in calls.mcp_memories.call_args.kwargs
+
+
+@pytest.mark.parametrize('extra', ['', '&include_transcript=true', '&starred=true'])
+def test_more_categories_than_one_filter_accepts_are_refused(routes, monkeypatch, extra):
+    client = routes[0]
+    monkeypatch.setattr(
+        developer.conversations_db, 'get_conversations_without_photos', Mock(side_effect=AssertionError)
+    )
+    every_category = ','.join(category.value for category in CategoryEnum)
+    response = client.get(PATHS[0] + '?categories=' + every_category + extra)
+    assert response.status_code == 400
+    assert response.json()['detail'] == 'categories accepts at most 30 values'
 
 
 def test_real_query_validation_not_bypassed_on_warm_cache(routes):

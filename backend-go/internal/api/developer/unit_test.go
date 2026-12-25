@@ -210,6 +210,8 @@ func TestQueryAndMemoryReadRefusals(t *testing.T) {
 		{"conversations?include_transcript=true&cursor=continuation", 400, "cursor requires", "conversations:read"},
 		{"memories?offset=5000&limit=1", 413, "Memory pagination window exceeded", "memories:read"},
 		{"memories?categories=unrecognized", 400, "Invalid category", "memories:read"},
+		{"conversations?categories=" + strings.Repeat("work,", 31), 400, "categories accepts at most 30 values", "conversations:read"},
+		{"conversations?categories=" + strings.Repeat("work,", 30), 200, "", "conversations:read"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()

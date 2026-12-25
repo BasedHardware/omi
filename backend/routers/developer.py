@@ -141,6 +141,7 @@ from utils.conversations.transcript_hash import (
     transcript_sha256_for_binding,
 )
 from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations.list_filters import MAX_CATEGORY_FILTER_VALUES, reject_oversized_filter
 from utils.conversations.location import resolve_geolocation
 from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
 import database.vector_db as vector_db
@@ -1603,6 +1604,7 @@ def get_conversations(
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
             if not home_transcription_presentation_gate_enabled()
+        reject_oversized_filter(category_list, 'categories', MAX_CATEGORY_FILTER_VALUES)
             else None
         )
         if cached is not None:

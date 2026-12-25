@@ -245,6 +245,10 @@ func conversationPage(p Ports, read CardPage) func(context.Context, apix.Call, P
 		if !validCategories(q.Categories, conversationCategories()) {
 			return apix.Output{}, badRequest("Invalid category. Please provide a valid category.")
 		}
+		// One Firestore "in" filter takes 30 values, and there are more categories than that.
+		if len(q.Categories) > 30 {
+			return apix.Output{}, badRequest("categories accepts at most 30 values")
+		}
 		if q.Cursor != nil && *q.Cursor != "" && (q.IncludeText || q.FolderID != "" || q.Starred != nil) {
 			return apix.Output{}, badRequest("cursor requires include_transcript=false and no folder/starred filter")
 		}

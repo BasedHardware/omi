@@ -540,7 +540,7 @@ def list_memory_updated_or_created_index(
         index_state.client = database
     memories_ref = database.collection(users_collection).document(uid).collection(memories_collection)
     if categories:
-        memories_ref = memories_ref.where(filter=FieldFilter('category', 'in', categories))
+        memories_ref = memories_ref.where(filter=FieldFilter('category', 'in', list(dict.fromkeys(categories))))
     if start_date:
         memories_ref = memories_ref.where(filter=FieldFilter('created_at', '>=', start_date))
     if end_date:
@@ -679,7 +679,7 @@ def get_memories(
     memories_ref = database.collection(users_collection).document(uid).collection(memories_collection)
 
     if categories:
-        memories_ref = memories_ref.where(filter=FieldFilter('category', 'in', categories))
+        memories_ref = memories_ref.where(filter=FieldFilter('category', 'in', list(dict.fromkeys(categories))))
 
     if start_date:
         memories_ref = memories_ref.where(filter=FieldFilter('created_at', '>=', start_date))

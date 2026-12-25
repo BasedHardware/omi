@@ -1,7 +1,7 @@
 """Shared date and disjunction validation for conversation list/count requests."""
 
 from datetime import datetime, timezone
-from typing import List
+from typing import Sequence
 
 from fastapi import HTTPException
 
@@ -11,6 +11,9 @@ from fastapi import HTTPException
 # tiny, so a cap of 20 can never reject a request a real client would send.
 MAX_IN_FILTER_VALUES = 20
 
+# There are more conversation categories than one 'in' filter accepts, so a full list must be refused.
+MAX_CATEGORY_FILTER_VALUES = 30
+
 
 def aware_datetime(value: datetime) -> datetime:
     # FastAPI parses a query datetime as naive or timezone-aware depending on whether the client
@@ -19,6 +22,6 @@ def aware_datetime(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
-def reject_oversized_filter(values: List[str], field_name: str) -> None:
-    if len(values) > MAX_IN_FILTER_VALUES:
-        raise HTTPException(status_code=400, detail=f"{field_name} accepts at most {MAX_IN_FILTER_VALUES} values")
+def reject_oversized_filter(values: Sequence[str], field_name: str, limit: int = MAX_IN_FILTER_VALUES) -> None:
+    if len(values) > limit:
+        raise HTTPException(status_code=400, detail=f"{field_name} accepts at most {limit} values")

@@ -19,6 +19,7 @@ import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
 import database.vector_db as vector_db
 from models.conversation_enums import CategoryEnum
+from utils.conversations.list_filters import MAX_CATEGORY_FILTER_VALUES, reject_oversized_filter
 from utils.conversations.mcp_transcript_search import (
     attach_match_snippets_to_conversations,
     resolve_mcp_conversation_search_ids,
@@ -98,6 +99,10 @@ def conversation_cards_page_core(
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     valid_categories = list(categories or [])
+    try:
+        reject_oversized_filter(valid_categories, 'categories', MAX_CATEGORY_FILTER_VALUES)
+    except HTTPException as exc:
+        raise ToolExecutionError(str(exc.detail), code=-32602) from exc
     filters = _card_page_filters(start_dt, end_dt, valid_categories, hide_home=hide_home, kind=kind)
     after = None
     if cursor_token is not None:
