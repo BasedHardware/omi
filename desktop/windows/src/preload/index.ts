@@ -40,6 +40,7 @@ import type {
   CodingAgentRunArgs,
   AgentThreadCardMsg,
   MainChatEvent,
+  MainChatRecordTurnArgs,
   MainChatSendArgs,
   VoiceHubRecordTurnArgs,
   VoiceHubSeedContextArgs,
@@ -388,6 +389,8 @@ const omi: OmiBridgeApi = {
   chatGetEngine: () => ipcRenderer.invoke('chat:getEngine'),
   mainChatSend: (args: MainChatSendArgs) => ipcRenderer.invoke('mainChat:send', args),
   mainChatCancel: (runId: string) => ipcRenderer.invoke('mainChat:cancel', runId),
+  mainChatRecordTurn: (args: MainChatRecordTurnArgs) =>
+    ipcRenderer.invoke('mainChat:recordTurn', args),
   onMainChatEvent: (cb: (event: MainChatEvent) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, event: MainChatEvent): void => cb(event)
     ipcRenderer.on('mainChat:event', listener)

@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Chat now remembers a file you sent, and its answer, when you ask a follow-up question."
+  ]
+}

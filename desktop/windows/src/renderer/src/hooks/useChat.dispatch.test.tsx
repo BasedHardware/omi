@@ -68,6 +68,7 @@ const mainChatSend = vi.fn((args: MainChatSendArgs) => {
 const automationConfirmRun = vi.fn(async (_plan: unknown) => ({ ok: true, canceled: false }))
 // legacy /v2/messages harness (attachment fallthrough).
 let fetchUrls: string[] = []
+const mainChatRecordTurn = vi.fn(async (_turn: unknown) => {})
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -117,6 +118,7 @@ beforeEach(() => {
       }
     },
     mainChatSend,
+    mainChatRecordTurn,
     mainChatCancel: vi.fn(async () => true)
   }
 })
@@ -203,5 +205,11 @@ describe('useChat — send() dispatch order (pi_mono default)', () => {
     expect(mainChatSend).not.toHaveBeenCalled()
     expect(fetchUrls.length).toBe(1)
     expect(fetchUrls[0]).toContain('/v2/messages')
+    // The kernel answers the next message from its own transcript, so the turn is
+    // added there, under the user's own words.
+    expect(mainChatRecordTurn).toHaveBeenCalledTimes(1)
+    expect(mainChatRecordTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ userText: 'describe this', assistantText: 'ok' })
+    )
   })
 })

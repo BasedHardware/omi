@@ -1302,6 +1302,8 @@ export type OmiBridgeApi = {
   /** Request cancellation of an in-flight main-chat run. Resolves true when the
    *  kernel accepted the cancellation. */
   mainChatCancel: (runId: string) => Promise<boolean>
+  /** Add a turn answered outside the kernel (a message with files) to its transcript. */
+  mainChatRecordTurn: (args: MainChatRecordTurnArgs) => Promise<void>
   /** Subscribe to streaming main-chat events. Returns an unsubscribe function. */
   onMainChatEvent: (cb: (event: MainChatEvent) => void) => () => void
   // --- shared-thread agent cards (B4, INV-CHAT-1) ---
@@ -1575,6 +1577,16 @@ export type MainChatSendArgs = {
    *  belt-and-suspenders half of the INV-CHAT-1 double-record fix (the primary
    *  guarantee is hub-XOR-cascade route mutual-exclusivity). */
   idempotencyKey?: string
+}
+
+/** Args for `mainChat:recordTurn`. As with the voice door below, the ownerId is host
+ *  state and never taken from the renderer. */
+export type MainChatRecordTurnArgs = {
+  /** The chatId typed chat uses, so the turn lands in the same transcript. */
+  chatId: string
+  userText: string
+  assistantText: string
+  idempotencyKey: string
 }
 
 /** Args for `voiceHub:recordTurn` — a completed realtime-hub voice turn. The
