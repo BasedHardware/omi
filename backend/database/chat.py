@@ -1,4 +1,4 @@
-from database.conversation_sources import SourceRemoved, filter_chat_sources
+from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
