@@ -74,8 +74,9 @@ rate-limited handlers spend Redis counters, to preserve the order below.
   one use, a two-minute start window and a thirty-minute lifetime. OpenAI expiry
   is compact JSON rendered as a string. Only SHA-256(token) identifies the
   session document (routers/desktop_realtime.py:56–102,126–145).
-  An app older than its platform's minimum version gets the 503
-  provider_not_configured for OpenAI, so it switches to Gemini. The composition
+  An app older than its platform's minimum version gets a 502
+  provider_not_configured for OpenAI, so it switches to Gemini. Windows repeats
+  a 503 for 32 seconds first. The composition
   root fills Ports.OpenAIMinVersions from OMI_REALTIME_OPENAI_MIN_MACOS_VERSION
   and OMI_REALTIME_OPENAI_MIN_WINDOWS_VERSION, the settings Python reads.
 

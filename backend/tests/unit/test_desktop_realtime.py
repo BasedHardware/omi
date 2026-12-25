@@ -332,7 +332,7 @@ def test_openai_mint_is_refused_only_for_apps_older_than_the_minimum(monkeypatch
 
     assert gemini.status_code == 200
     assert minted == (["gemini"] if refused else ["openai", "gemini"])
-    assert openai.status_code == (503 if refused else 200)
+    assert openai.status_code == (502 if refused else 200)
     if refused:
         assert openai.json() == {
             "error": "OpenAI realtime is not configured",

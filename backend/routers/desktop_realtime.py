@@ -207,9 +207,16 @@ async def mint_session(
         await run_blocking(db_executor, require_generated_compute, uid, 'desktop_chat_realtime', allow_byok=False)
     if request.provider == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()
-        # On this answer, installed apps switch to Gemini and keep live voice.
-        if not key or _older_than_minimum(x_app_platform, x_app_version):
-            return _error(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", retryable=True)
+        too_old = _older_than_minimum(x_app_platform, x_app_version)
+        if not key or too_old:
+            # Installed apps switch to Gemini on this answer. Windows repeats a 503 for 32 seconds first, but not a 502.
+            return _error(
+                502 if too_old else 503,
+                "provider_not_configured",
+                "OpenAI realtime is not configured",
+                "OpenAI",
+                retryable=True,
+            )
         data, error = await _post_json(
             _OPENAI_CLIENT_SECRETS_URL,
             "openai",
