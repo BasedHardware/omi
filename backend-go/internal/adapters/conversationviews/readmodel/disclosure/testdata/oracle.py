@@ -126,6 +126,8 @@ def recording(rng, others):
 
 
 def lines(rng):
+    if rng.random() < 0.08:
+        return []  # a Finish with no speech
     out = []
     for n, start in enumerate([0, 10, 20, 30, 40, 50]):
         if rng.random() < 0.25:

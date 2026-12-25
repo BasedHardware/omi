@@ -1265,6 +1265,9 @@ def disclosure_cases() -> list[dict]:
         **late, 'paired_pendants': {device: {'first_paired_at': BASE - timedelta(days=1)}}})  # fmt: skip
     add('untrusted-ended', {}, card={**untrusted, 'manual_end': True}, user=late)
     add('untrusted-recording', {'r': {**whole, **untrusted}}, user=late, note='the recording is withheld')
+    silent = {'transcript_segments': [], 'structured': {'title': 'No speech detected'}}
+    add('silent', {'r': whole}, card=silent, note='a Finish with no speech is the stored card', opened=True)
+    add('silent-middle', {'r': {**whole, 'deleted_spans': [span(2.2, 4.8)]}}, card=silent, note='nothing left: 404')
     return out
 
 

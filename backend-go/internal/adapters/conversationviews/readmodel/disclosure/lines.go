@@ -28,11 +28,11 @@ func seconds(from, to time.Time) float64 { return float64(to.Sub(from).Microseco
 
 // vouched is transcript_fits_card and _claimed: every line has a real place inside the card and
 // inside one owned window, allowing for float rounding of its offsets. STT can time a word at a
-// single instant inside the card.
+// single instant inside the card, and a Finish with no speech has no lines at all.
 func vouched(segments any, card window, owned []window) bool {
 	const rounding = 0.01
 	lines, ok := segments.([]any)
-	if !ok || len(lines) == 0 {
+	if !ok {
 		return false
 	}
 	length := seconds(card.start, card.end)
