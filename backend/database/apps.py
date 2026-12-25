@@ -602,11 +602,6 @@ def apply_versioned_app_review(app_id: str, uid: str, approved: bool, review_ver
     return app['name']
 
 
-def get_app_usage_history_db(app_id: str) -> List[Dict[str, Any]]:
-    usage = db.collection(app_analytics_collection).document(app_id).collection('usage_history').stream()
-    return [_typed_doc(doc) for doc in usage]
-
-
 def get_app_memory_created_integration_usage_count_db(app_id: str) -> Any:
     usage = (
         db.collection(app_analytics_collection)

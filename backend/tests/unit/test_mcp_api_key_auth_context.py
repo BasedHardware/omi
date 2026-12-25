@@ -184,12 +184,6 @@ class _FakeRedis:
         self.cached = {key: value for key, value in payload.items() if key != 'hashed_key'}
         return True
 
-    def get_cached_mcp_api_key_user_id(self, _hashed_key):
-        return None
-
-    def cache_mcp_api_key(self, _hashed_key, _user_id):
-        raise AssertionError('new auth-context cache should be used after Firestore lookup')
-
 
 class _GrantStateRead:
     def __init__(self, state):

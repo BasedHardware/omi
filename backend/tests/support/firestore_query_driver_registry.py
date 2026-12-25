@@ -1136,7 +1136,6 @@ _add(DriverEntry('database.apps.get_app_memory_created_integration_usage_count_d
 _add(DriverEntry('database.apps.get_app_memory_prompt_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_reviews_from_db', base={'app_id': 'app-1'}))
-_add(DriverEntry('database.apps.get_app_usage_history_db', base={'app_id': 'app-1'}))
 _add(
     DriverEntry(
         'database.apps.get_apps_for_tester_db', base={'uid': UID}, setup=_seed(f'testers/{UID}', {'apps': ['app-1']})

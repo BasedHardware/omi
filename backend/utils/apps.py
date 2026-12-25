@@ -23,7 +23,6 @@ from database.apps import (
     get_public_approved_apps_cached_db,
     invalidate_public_approved_apps_cache,
     get_app_by_id_db,
-    get_app_usage_history_db,
     set_app_review_in_db,
     get_app_usage_count_db,
     get_app_memory_created_integration_usage_count_db,
@@ -60,10 +59,6 @@ from database.redis_db import (
     fill_app_reviews_cache,
     get_generic_cache,
     set_generic_cache,
-    set_app_usage_history_cache,
-    get_app_usage_history_cache,
-    get_app_money_made_cache,
-    set_app_money_made_cache,
     get_apps_installs_count,
     get_app_cache_by_id,
     set_app_cache_by_id,
@@ -87,8 +82,6 @@ from database.users import get_stripe_connect_account_id
 from models.app import (
     GENERATED_PROMPT_MARK,
     App,
-    UsageHistoryItem,
-    UsageHistoryType,
     has_mcp_integration,
     is_persona,
     redact_app_credentials,
@@ -723,73 +716,6 @@ def get_app_money_made_amount(app_id: str) -> float:
     amount = round((type1_usage * t1multiplier) + (type2_usage * t2multiplier) + (type3_usage * t3multiplier), 2)
     set_app_money_made_amount_cache(app_id, amount)
     return amount
-
-
-def _safe_usage_history_items(usage: List[Dict[str, Any]], app_id: str) -> List[UsageHistoryItem]:
-    """Build UsageHistoryItem records from raw usage docs, skipping (not raising on) a malformed one.
-
-    get_app_usage_history / get_app_money_made are Redis/process-cached and shared, so one legacy or
-    malformed usage document (a bad type enum, a missing timestamp) must not 500 the whole enrichment.
-    """
-    items: List[UsageHistoryItem] = []
-    for x in usage:
-        try:
-            items.append(UsageHistoryItem(**x))
-        except ValidationError as e:
-            logger.warning(
-                "Skipping malformed usage history item for app %s: %s",
-                app_id,
-                [err['loc'][0] for err in e.errors()],
-            )
-    return items
-
-
-def get_app_usage_history(app_id: str) -> List[Dict[str, Any]]:
-    cached_usage = get_app_usage_history_cache(app_id)
-    if cached_usage:
-        return cached_usage
-    usage = get_app_usage_history_db(app_id)
-    usage = _safe_usage_history_items(usage, app_id)
-    # return usage by date grouped count
-    by_date: 'defaultdict[Any, int]' = defaultdict(int)
-    for item in usage:
-        date = item.timestamp.date()
-        if date > datetime(2024, 11, 1, tzinfo=timezone.utc).date():
-            by_date[date] += 1
-
-    data: List[Dict[str, Any]] = [{'date': k, 'count': v} for k, v in by_date.items()]
-    data = sorted(data, key=lambda x: x['date'])
-    set_app_usage_history_cache(app_id, data)
-    return data
-
-
-def get_app_money_made(app_id: str) -> dict[str, int | float]:
-    cached_money = get_app_money_made_cache(app_id)
-    if cached_money:
-        return cached_money
-    usage = get_app_usage_history_db(app_id)
-    usage = _safe_usage_history_items(usage, app_id)
-    type1 = len(list(filter(lambda x: x.type == UsageHistoryType.memory_created_external_integration, usage)))
-    type2 = len(list(filter(lambda x: x.type == UsageHistoryType.memory_created_prompt, usage)))
-    type3 = len(list(filter(lambda x: x.type == UsageHistoryType.chat_message_sent, usage)))
-    _type4 = len(list(filter(lambda x: x.type == UsageHistoryType.transcript_processed_external_integration, usage)))
-
-    # tbd based on current prod stats
-    t1multiplier = 0.02
-    t2multiplier = 0.01
-    t3multiplier = 0.005
-    _t4multiplier = 0.00001  # This is for transcript processed triggered for every segment, so it should be very low
-
-    money = {
-        'money': round((type1 * t1multiplier) + (type2 * t2multiplier) + (type3 * t3multiplier), 2),
-        'type1': type1,
-        'type2': type2,
-        'type3': type3,
-    }
-
-    set_app_money_made_cache(app_id, money)
-
-    return money
 
 
 def upsert_app_payment_link(

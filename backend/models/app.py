@@ -435,10 +435,3 @@ class UsageHistoryType(str, Enum):
     transcript_processed_external_integration = 'transcript_processed_external_integration'
     memory_created_prompt = 'memory_created_prompt'
     chat_message_sent = 'chat_message_sent'
-
-
-class UsageHistoryItem(BaseModel):
-    uid: str
-    memory_id: Optional[str] = None
-    timestamp: datetime
-    type: UsageHistoryType

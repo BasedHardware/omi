@@ -448,10 +448,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) Redis memories-visibility/public-memories (redis_db.py:561-562)',
     ),
-    'backend/database/redis_db.py::set_migration_status': _writer(
-        NOT_LIVE,
-        '(1) Redis migration_status:{uid} (redis_db.py:915)',
-    ),
     'backend/database/review_memory_hygiene.py::record_change': _writer(
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:144,274,310,328)',

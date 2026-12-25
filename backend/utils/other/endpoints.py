@@ -16,7 +16,7 @@ from config import directory_routing
 from config.rollout_cohorts import load_rollout_cohorts
 import redis as redis_pkg
 
-from database.redis_db import check_rate_limit, try_acquire_listen_lock
+from database.redis_db import check_rate_limit
 from database import users as users_db
 from database.firestore_tier_context import bind_request_owner
 from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, account_deletion_blocks_access
@@ -612,38 +612,6 @@ async def get_current_user_uid_ws_listen(
         if error:
             raise WebSocketException(code=4003, reason=error)
         set_validated_byok_keys(validated_byok_keys, uid)
-
-    return uid
-
-
-def get_current_user_uid_ws(
-    websocket: WebSocket = None,  # pyright: ignore[reportArgumentType]  # FastAPI needs bare WebSocket type for WS injection
-    authorization: str = Header(None),
-):
-    """WebSocket auth WITH per-UID rate limiting (7s window).
-
-    Use for WebSocket endpoints that need retry-storm protection.
-    """
-    uid = _verify_ws_auth(authorization, websocket)
-    enforce_account_deletion_ws_access(uid)
-    if cutover_enforcement_enabled() and websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]
-        enforce_account_cutover_ws_access(
-            uid,
-            path=websocket.url.path,
-            headers=websocket.headers,
-        )
-
-    _resolve_request_plane_ws(uid)
-
-    # Fail-open on Redis errors to avoid reintroducing handshake crashes
-    try:
-        if not try_acquire_listen_lock(uid):
-            logger.warning(f"WebSocket rate limited uid={uid}")
-            raise WebSocketException(code=1008, reason="Rate limited, retry later")
-    except WebSocketException:
-        raise
-    except Exception as e:
-        logger.error(f"Rate limit check failed (allowing connection): {e}")
 
     return uid
 

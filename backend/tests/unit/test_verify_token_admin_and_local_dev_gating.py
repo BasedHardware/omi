@@ -64,7 +64,6 @@ def _build_fakes():
 
     database_redis_stub = types.ModuleType("database.redis_db")
     database_redis_stub.check_rate_limit = MagicMock(return_value=True)
-    database_redis_stub.try_acquire_listen_lock = MagicMock(return_value=True)
     database_redis_stub.try_acquire_user_platform_write_lock = MagicMock(return_value=True)
 
     directory_pkg = types.ModuleType("database.directory")

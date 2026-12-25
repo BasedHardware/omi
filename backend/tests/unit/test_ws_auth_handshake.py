@@ -1,9 +1,8 @@
 """Tests for WebSocket auth handshake fix (#5447).
 
 Verifies that:
-1. get_current_user_uid_ws_listen sends proper close frames on auth failure (no rate limiter)
-2. get_current_user_uid_ws adds per-UID rate limiting on top of auth
-3. /v4/web/listen is NOT affected (uses accept-first pattern)
+1. get_current_user_uid_ws_listen sends proper close frames on auth failure
+2. /v4/web/listen is NOT affected (uses accept-first pattern)
 
 Isolation: ``utils.other.endpoints`` transitively imports ``firebase_admin.auth`` and
 several ``database.*`` modules that construct clients / require a Firebase app at
@@ -23,7 +22,7 @@ from pathlib import Path
 from unittest.mock import ANY, MagicMock, patch
 
 import pytest
-from fastapi import Depends, FastAPI, WebSocket, WebSocketException
+from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -57,7 +56,6 @@ class RevokedIdTokenError(Exception):
 # Populated by the ``_ws_auth_isolation`` module fixture. Tests resolve these module
 # globals at call time (after the fixture has run).
 get_current_user_uid_ws_listen = None
-get_current_user_uid_ws = None
 get_current_user_uid = None
 database_users_stub = None
 
@@ -89,7 +87,6 @@ def _build_fakes():
 
     database_redis_stub = types.ModuleType("database.redis_db")
     database_redis_stub.check_rate_limit = MagicMock(return_value=True)
-    database_redis_stub.try_acquire_listen_lock = MagicMock(return_value=True)
     database_redis_stub.try_acquire_user_platform_write_lock = MagicMock(return_value=True)
 
     directory_pkg = types.ModuleType("database.directory")
@@ -143,7 +140,6 @@ def _ws_auth_isolation():
         endpoints.record_user_platform = users_stub.record_user_platform
         mod = sys.modules[__name__]
         mod.get_current_user_uid_ws_listen = endpoints.get_current_user_uid_ws_listen
-        mod.get_current_user_uid_ws = endpoints.get_current_user_uid_ws
         mod.get_current_user_uid = endpoints.get_current_user_uid
         mod.database_users_stub = users_stub
         yield
@@ -269,97 +265,6 @@ class TestWebSocketAuthListen(WebSocketAuthTestCase):
             with self.client.websocket_connect("/ws-listen", headers={"Authorization": "Bearer token"}):
                 self.fail("Expected connection to fail")
         self.assertEqual(ctx.exception.code, 1008)
-
-    @patch('utils.other.endpoints.try_acquire_listen_lock')
-    @patch('utils.other.endpoints.verify_token', return_value='test-uid-123')
-    def test_no_rate_limiter_called(self, mock_verify, mock_lock):
-        """get_current_user_uid_ws_listen must NOT call the rate limiter."""
-        with self.client.websocket_connect("/ws-listen", headers={"Authorization": "Bearer valid_token"}) as ws:
-            data = ws.receive_json()
-            self.assertEqual(data["uid"], "test-uid-123")
-        mock_lock.assert_not_called()
-
-
-class TestWebSocketAuthWithRateLimit(WebSocketAuthTestCase):
-    """Test get_current_user_uid_ws — auth + rate limiting."""
-
-    def setUp(self):
-        super().setUp()
-        self.app = FastAPI()
-
-        @self.app.websocket("/ws-ratelimited")
-        async def ws_ratelimited(websocket: WebSocket, uid: str = Depends(get_current_user_uid_ws)):
-            await websocket.accept()
-            await websocket.send_json({"uid": uid})
-            await websocket.close()
-
-        self.client = TestClient(self.app)
-
-    @patch('utils.other.endpoints.try_acquire_listen_lock', return_value=True)
-    @patch('utils.other.endpoints.verify_token', return_value='test-uid-123')
-    def test_valid_token_and_lock_connects(self, mock_verify, mock_lock):
-        """Valid token + rate limit available -> successful connection."""
-        with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "Bearer valid_token"}) as ws:
-            data = ws.receive_json()
-            self.assertEqual(data["uid"], "test-uid-123")
-        mock_verify.assert_called_once_with("valid_token", request=ANY)
-        mock_lock.assert_called_once_with("test-uid-123")
-
-    @patch('utils.other.endpoints.try_acquire_listen_lock', return_value=False)
-    @patch('utils.other.endpoints.verify_token', return_value='test-uid-456')
-    def test_rate_limited_sends_close_1008(self, mock_verify, mock_lock):
-        """Valid token but rate limited -> WebSocketDisconnect with code 1008."""
-        with self.assertRaises(WebSocketDisconnect) as ctx:
-            with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "Bearer valid_token"}):
-                self.fail("Expected WebSocket to be closed due to rate limit")
-        self.assertEqual(ctx.exception.code, 1008)
-        mock_verify.assert_called_once_with("valid_token", request=ANY)
-        mock_lock.assert_called_once_with("test-uid-456")
-
-    @patch('utils.other.endpoints.try_acquire_listen_lock', side_effect=ConnectionError('redis down'))
-    @patch('utils.other.endpoints.verify_token', return_value='test-uid-789')
-    def test_redis_failure_fails_open(self, mock_verify, mock_lock):
-        """Redis failure in rate limiter -> fail-open, connection proceeds."""
-        with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "Bearer valid_token"}) as ws:
-            data = ws.receive_json()
-            self.assertEqual(data["uid"], "test-uid-789")
-
-    def test_malformed_auth_header_sends_close_1008(self):
-        """Malformed auth header -> WebSocketDisconnect with code 1008 (via shared _verify_ws_auth)."""
-        with self.assertRaises(WebSocketDisconnect) as ctx:
-            with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "malformed"}):
-                self.fail("Expected WebSocket to be closed by server")
-        self.assertEqual(ctx.exception.code, 1008)
-
-    @patch(
-        'utils.other.endpoints.try_acquire_listen_lock', side_effect=WebSocketException(code=1008, reason='lock ws exc')
-    )
-    @patch('utils.other.endpoints.verify_token', return_value='test-uid-reraise')
-    def test_ws_exception_from_lock_is_reraised(self, mock_verify, mock_lock):
-        """WebSocketException from rate limiter is re-raised, not swallowed by fail-open handler."""
-        with self.assertRaises(WebSocketDisconnect) as ctx:
-            with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "Bearer valid_token"}):
-                self.fail("Expected WebSocket to be closed")
-        self.assertEqual(ctx.exception.code, 1008)
-
-    @patch('utils.other.endpoints.try_acquire_listen_lock')
-    def test_no_auth_does_not_call_rate_limiter(self, mock_lock):
-        """Missing auth header should short-circuit before rate limiter is called."""
-        with self.assertRaises(WebSocketDisconnect) as ctx:
-            with self.client.websocket_connect("/ws-ratelimited"):
-                pass
-        self.assertEqual(ctx.exception.code, 1008)
-        mock_lock.assert_not_called()
-
-    @patch('utils.other.endpoints.try_acquire_listen_lock')
-    @patch('utils.other.endpoints.verify_token', side_effect=InvalidIdTokenError('expired'))
-    def test_expired_token_does_not_call_rate_limiter(self, mock_verify, mock_lock):
-        """Expired token should short-circuit before rate limiter is called."""
-        with self.assertRaises(WebSocketDisconnect) as ctx:
-            with self.client.websocket_connect("/ws-ratelimited", headers={"Authorization": "Bearer bad"}):
-                pass
-        self.assertEqual(ctx.exception.code, 4001)
-        mock_lock.assert_not_called()
 
 
 class TestWebSocketCloseFrameBehavior(WebSocketAuthTestCase):

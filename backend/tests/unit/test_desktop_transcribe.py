@@ -97,7 +97,6 @@ def _restore_package_paths():
     redis_db = sys.modules.get('database.redis_db')
     if redis_db is not None:
         redis_db.check_rate_limit = MagicMock(return_value=(True, 99, 0))
-        redis_db.try_acquire_listen_lock = MagicMock(return_value=True)
         redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=True)
         redis_db.store_chat_share = MagicMock()
         redis_db.get_chat_share = MagicMock(return_value=None)
@@ -214,7 +213,6 @@ def _desktop_transcribe_isolation():
 
         _redis_db_stub = sys.modules['database.redis_db']
         _redis_db_stub.check_rate_limit = MagicMock(return_value=(True, 99, 0))
-        _redis_db_stub.try_acquire_listen_lock = MagicMock(return_value=True)
         _redis_db_stub.try_acquire_goal_extraction_lock = MagicMock(return_value=True)
         _redis_db_stub.store_chat_share = MagicMock()
         _redis_db_stub.get_chat_share = MagicMock(return_value=None)
