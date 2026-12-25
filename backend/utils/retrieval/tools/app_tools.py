@@ -404,6 +404,12 @@ def create_app_tool(
                 )
             except httpx.HTTPStatusError as e:
                 status_code = e.response.status_code
+                # The breaker is shared by everyone who uses this server. A refusal of one person's
+                # request (4xx) shows that it is up; only an overload or an outage may switch it off.
+                if status_code == 429 or status_code >= 500:
+                    cb.record_failure()
+                else:
+                    cb.record_success()
                 action = await run_blocking(
                     db_executor,
                     record_app_webhook_failure,
