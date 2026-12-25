@@ -23,3 +23,5 @@ intake:
   # SCA-10393: matches the running Deployment. "count" logs totals and sends nothing. A value that differs from the one set
   # on the Deployment by another field manager makes Helm's server-side apply refuse the whole release.
   chunkRecovery: "count"
+  # SCA-10741: also matches the running Deployment. Playback saving stays paused.
+  saveSessionAudio: "off"
