@@ -25,7 +25,12 @@ def test_cleanup_failure_withholds_completion_and_retry_uses_same_survivor(monke
     monkeypatch.setattr(coordinator, 'checkpoint', lambda *_args: None)
     # Only the merged card is decoded: a source may already have lost its transcript.
     monkeypatch.setattr(conversations, 'get_conversation', lambda _owner, cid: {'target': rows['target']}[cid])
-    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda _owner, cid: rows.get(cid))
+
+    def raw(_owner, cid):
+        assert cid != 'target', 'the merged card must prove that it can be read'
+        return rows.get(cid)
+
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', raw)
     notify = Mock()
     process = Mock(side_effect=AssertionError('cleanup cannot reprocess'))
     monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', notify)
