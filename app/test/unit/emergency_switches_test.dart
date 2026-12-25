@@ -11,6 +11,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/experiments/emergency_switches.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
+import 'package:omi/services/experiments/superwall_gate.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -32,12 +33,14 @@ void main() {
   late HttpServer server;
   late List<({String line, Map<String, String> headers, String body})> requests;
   var status = 200;
+  int? version = 3;
   var switches = <String, Object?>{};
 
   setUp(() async {
     HttpOverrides.global = null;
     requests = [];
     status = 200;
+    version = 3;
     switches = {stopped: true, 'mobile-phone-mic-disabled': false};
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
@@ -49,7 +52,7 @@ void main() {
         body: await utf8.decodeStream(request),
       ));
       request.response.statusCode = status;
-      request.response.write(jsonEncode({'version': 3, 'switches': switches}));
+      request.response.write(jsonEncode({'version': version, 'switches': switches}));
       await request.response.close();
     });
     AnalyticsManager.resetForTesting();
@@ -156,6 +159,54 @@ void main() {
     await off();
     expect(await AnalyticsManager().resolvedBooleanFeatureFlag('an-experiment', refresh: false), isNull);
     expect(await AnalyticsManager().isFeatureEnabled('an-experiment'), isFalse);
+  });
+
+  test('off: a server that cannot read its switches does not lift an earlier stop', () async {
+    await off();
+    expect(EmergencySwitches.answer(stopped), isTrue);
+
+    version = null;
+    switches = {};
+    EmergencySwitches.nextReadDueForTesting();
+    expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
+    expect(requests, hasLength(2));
+    expect(EmergencySwitches.answer(stopped), isTrue);
+    expect(await OnDeviceRunnerGate.enabled(), isFalse);
+
+    // A failed read is not a read: the next one goes out at once and counts.
+    version = 4;
+    switches = {stopped: false};
+    expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
+    expect(requests, hasLength(3));
+    expect(EmergencySwitches.answer(stopped), isFalse);
+  });
+
+  test('off: a name that is no emergency switch is ignored, whatever the server says', () async {
+    switches = {stopped: true, SuperwallGate.enabledFlag: true, 'an-experiment': true};
+    await off();
+    expect(EmergencySwitches.answer(stopped), isTrue);
+    for (final key in [SuperwallGate.enabledFlag, 'an-experiment']) {
+      expect(AnalyticsManager().resolvedCachedBoolean(key), isNull);
+      expect(AnalyticsManager().isBooleanFeatureEnabledCached(key), isFalse);
+      expect(await AnalyticsManager().resolvedBooleanFeatureFlag(key, refresh: false), isNull);
+      expect(await AnalyticsManager().refreshBooleanFeatureFlag(key), isFalse);
+      expect(await AnalyticsManager().isBooleanFeatureEnabled(key), isFalse);
+      expect(await AnalyticsManager().isFeatureEnabled(key), isFalse);
+    }
+  });
+
+  test('the app knows exactly the emergency switches of the registry', () {
+    final rows = [
+      for (final line in File('../config/feature-flags.yaml').readAsLinesSync())
+        if (line.startsWith('  - {')) jsonDecode(line.substring(4)) as Map<String, dynamic>,
+    ];
+    expect(EmergencySwitches.keys, {
+      for (final row in rows)
+        if (row['lifecycle'] == 'ops_kill' &&
+            (row['surfaces'] as List).contains('mobile') &&
+            (row['posthog'] as Map?)?['role'] == 'kill')
+          row['key'],
+    });
   });
 
   test('off: a server without the route changes nothing', () async {
