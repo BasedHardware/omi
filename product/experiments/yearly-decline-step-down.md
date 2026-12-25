@@ -9,11 +9,10 @@ endpoint must also send `invoice.payment_failed` (it does not today); without th
 the same plan's monthly price bring in more revenue per account than today's retries alone, without more
 disputes, refunds or churn?
 
-**Why.** Live Stripe, yearly USD cycle invoices 21 to 37 days old: 318 invoices, 93 failed the first attempt,
-31 of them paid later, 62 never paid. 87 of the 93 were the first charge after a free trial. First decline:
-insufficient_funds 58, do_not_honor 10, card_velocity_exceeded 4 (soft, 72 of 93). Stripe attempts nine times
-in 14 days (about days 0, 2.3, 3.9, 6, 8, 10, 11.5, 13, 14) and then cancels. In the wider window 51 of 56
-late payments landed on attempts 2 to 5. The one-tap switch to monthly exists today only for true renewals
+**Why.** Live Stripe, yearly USD cycle invoices 21 to 37 days old: most invoices whose first attempt failed
+were never paid, most of them were the first charge after a free trial, and most first declines were soft
+(insufficient funds). Stripe attempts nine times in 14 days (about days 0, 2.3, 3.9, 6, 8, 10, 11.5, 13, 14)
+and then cancels. Almost all late payments landed on attempts 2 to 5. The one-tap switch to monthly exists today only for true renewals
 and has never been used by a customer.
 
 **Enrollment.** Omi flag store rule `yearly-decline-step-down`, read only by the backend
@@ -134,8 +133,8 @@ by `metadata.uid`.
 yearly invoices recovered in full (the move must not replace yearly payments that would have arrived:
 compare yearly recoveries after attempt N between arms).
 
-**Sample size.** About 5.8 declined yearly charges a day, about 4.5 with a soft first decline; about two thirds
-are still unpaid at attempt 5, fewer at attempt 7. At 100% that is at most about 2.9 accounts per arm per day,
+**Sample size.** Most declined yearly charges have a soft first decline, and most are still unpaid at attempt 5,
+fewer at attempt 7. The daily count is private. At 100% rollout enrolment is small,
 so 100 per arm takes five weeks or more and reads only a large difference in revenue per account.
 
 **Decision rule.** Keep `auto_monthly` when its day-30 revenue per exposed account beats control with at

@@ -1,12 +1,14 @@
 """Action-item tool handlers for the hosted MCP server."""
 
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
 
 import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.action_item_visibility import visible_action_items
 import database.conversations as conversations_db
 import utils.mcp_action_items as mcp_action_items
@@ -32,6 +34,7 @@ from utils.mcp_server.errors import ToolExecutionError, raise_action_item_index_
 from utils.mcp_server.handlers.conversations import is_safe_conversation_id
 from utils.mcp_server.helpers import parse_mcp_date
 from utils.mcp_server.payloads import admitted_prefix_count
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 # Hosted tool pages stop at the shared serialized response cap, leaving room for the envelope
 # and for source_started_at, which is added only to admitted items.
@@ -39,11 +42,25 @@ _RESPONSE_MAX_CHARS = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - 2048
 _SOURCE_STARTED_AT_RESERVE = 128
 
 
-def _visible_items(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _unavailable() -> ToolExecutionError:
+    return ToolExecutionError('Action items temporarily unavailable. Retry shortly.', code=-32009, http_status=503)
+
+
+def _visible_items(
+    uid: str, items: list[dict[str, Any]], *, budget: Optional[ListReadBudget] = None
+) -> list[dict[str, Any]]:
+    if budget is not None:
+        budget.check()
     try:
-        return visible_action_items(uid, items)
+        visible = visible_action_items(uid, items, budget=budget)
     except HTTPException as exc:
+        if budget is not None and exc.status_code == 503:
+            raise _unavailable() from exc
         raise_tool_error_from_http(exc)
+    # REST can signal a verified prefix. Hosted pages cannot advance past unchecked rows.
+    if budget is not None and budget.truncated:
+        raise _unavailable()
+    return visible
 
 
 def action_items_list_page_core(
@@ -57,6 +74,7 @@ def action_items_list_page_core(
     cursor_token: Optional[str] = None,
     cursor_kind: str,
     max_response_chars: Optional[int] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     """Shared product-ordered action-item page for the MCP tool and REST list.
 
@@ -81,11 +99,12 @@ def action_items_list_page_core(
             preserve_missing_owner=True,
             limit=limit + 1,
             offset=offset,
+            budget=budget,
         )
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
     page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
-    visible = _visible_items(uid, page)
+    visible = _visible_items(uid, page, budget=budget)
     items = [clean_action_item(i) for i in visible]
     admitted = _admitted(items, max_response_chars)
     if admitted < len(items):
@@ -117,6 +136,7 @@ def action_items_sync_page_core(
     cursor_token: Optional[str] = None,
     cursor_kind: str,
     max_response_chars: Optional[int] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     """Shared ``(updated_at ASC, __name__ ASC)`` incremental feed for REST sync.
 
@@ -140,7 +160,7 @@ def action_items_sync_page_core(
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
     items: List[Dict[str, Any]] = []
-    for row in _visible_items(uid, rows):
+    for row in _visible_items(uid, rows, budget=budget):
         cleaned = clean_action_item(row)
         cleaned["updated_at"] = row.get("updated_at")
         if row.get("deleted", False):
@@ -167,6 +187,14 @@ def get_action_items(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS)
+    try:
+        return _get_action_items(uid, arguments, budget)
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        raise _unavailable() from exc
+
+
+def _get_action_items(uid: str, arguments: Dict[str, Any], budget: ListReadBudget) -> Dict[str, Any]:
     timezone_name = arguments.get("timezone")
     zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     try:
@@ -198,32 +226,29 @@ def get_action_items(
             cursor_token=arguments.get("cursor"),
             cursor_kind="get_action_items",
             max_response_chars=_RESPONSE_MAX_CHARS,
+            budget=budget,
         )
-        _attach_source_started_at(uid, items)
-        result: Dict[str, Any] = {"action_items": items}
-        if next_cursor is not None:
-            result["next_cursor"] = next_cursor
-        return localize_timestamps(result, zone) if zone is not None else result
-
-    items, next_cursor = action_items_list_page_core(
-        uid,
-        completed=completed,
-        due_start=due_start,
-        due_end=due_end,
-        limit=limit,
-        offset=offset,
-        cursor_token=arguments.get("cursor"),
-        cursor_kind="get_action_items",
-        max_response_chars=_RESPONSE_MAX_CHARS,
-    )
-    _attach_source_started_at(uid, items)
-    result = {"action_items": items}
+    else:
+        items, next_cursor = action_items_list_page_core(
+            uid,
+            completed=completed,
+            due_start=due_start,
+            due_end=due_end,
+            limit=limit,
+            offset=offset,
+            cursor_token=arguments.get("cursor"),
+            cursor_kind="get_action_items",
+            max_response_chars=_RESPONSE_MAX_CHARS,
+            budget=budget,
+        )
+    _attach_source_started_at(uid, items, budget=budget)
+    result: Dict[str, Any] = {"action_items": items}
     if next_cursor is not None:
         result["next_cursor"] = next_cursor
     return localize_timestamps(result, zone) if zone is not None else result
 
 
-def _attach_source_started_at(uid: str, items: List[Dict[str, Any]]) -> None:
+def _attach_source_started_at(uid: str, items: List[Dict[str, Any]], *, budget: ListReadBudget) -> None:
     """Add when each item's source conversation was captured.
 
     ``created_at`` is when the item was extracted, which can be days after the conversation when
@@ -232,10 +257,15 @@ def _attach_source_started_at(uid: str, items: List[Dict[str, Any]]) -> None:
     """
     ids = list(dict.fromkeys(i["conversation_id"] for i in items if is_safe_conversation_id(i.get("conversation_id"))))
     rows = (
-        conversations_db.get_mcp_conversations_by_id(uid, ids, include_transcript=False, include_discarded=True)
+        conversations_db.get_mcp_conversations_by_id(
+            uid, ids, include_transcript=False, include_discarded=True, budget=budget
+        )
         if ids
         else []
     )
+    budget.check()
+    if budget.truncated:
+        raise _unavailable()
     started = {row.get("id"): row.get("started_at") or row.get("created_at") for row in rows}
     for item in items:
         item["source_started_at"] = started.get(item.get("conversation_id"))

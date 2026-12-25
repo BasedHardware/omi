@@ -205,16 +205,13 @@ the email, but this experiment did not establish harm.
 
 Evidence at the decision (interim reading, 2026-10-08):
 
-- 192 enrolled (107 emailed, 85 control); 116 with a closed 6-day window.
-- Returned and took a deliberate action within 6 days: emailed 14/70 (20.0%)
-  vs control 19/46 (41.3%). Difference −21.3 points, 99% interval −43.7 to
-  +1.1 (the peeking guard's interval before the confirmatory sample).
+- The interim estimate for a deliberate return within 6 days was lower in the emailed arm. The peeking
+  guard's 99% interval still included zero. Counts and rates are in the private evidence record below.
 - Every robustness cut (6 and 9 days, deliberate or any non-ambient event,
   pre-period stratified) pointed against the email. None was consistent with
   the +12-point lift the test was powered for. The control arm was already more
   active before any email was sent, which explains part of the gap.
-- Unsubscribes were 0 of 105 emailed users. Bounces and complaints were never
-  read.
+- No emailed user unsubscribed. Bounces and complaints were never read.
 - The registered endpoint is ambiguous. "≥1 active day in days 3–9" reads as 6
   days after assignment. The maturation filter (`assigned_at <= now − 9 days`)
   implies 9. The definition was never fixed.

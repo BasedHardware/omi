@@ -60,7 +60,6 @@ const Map<String, int> _ceiling = {
   'lib/pages/settings/wrapped_2025_page.dart': 37,
   'lib/pages/settings/wrapped_2025_share_templates.dart': 24,
   'lib/services/account_cutover/account_cutover_blocking_gate.dart': 1,
-  'lib/ui/feedback/omi_feedback.dart': 1,
   'lib/ui/omi_theme.dart': 1,
   'lib/utils/logger.dart': 1,
   'lib/utils/responsive/responsive_helper.dart': 16,

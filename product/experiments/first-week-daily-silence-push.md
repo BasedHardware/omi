@@ -1,5 +1,7 @@
 # Pre-registration: a push on every silent day of an owner's first week (`first-week-daily-silence-push`)
 
+**Closed 2026-12-25 by Nik: unsuccessful, rule off.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 **Status: mode on, nobody enrolled.** `FIRST_WEEK_SILENCE_PUSH_MODE` is `on` in prod since
 2026-12-14. Nobody is enrolled until the Omi flag store rule `first-week-daily-silence-push` is set,
 which waits for Nik's go on the 50/50 split; until then nothing is sent. The dry run was read on 2026-12-13. Asked for by Nik on 2026-12-12: today a silent owner gets one push, after 24 to 72 hours of
