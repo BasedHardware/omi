@@ -161,8 +161,7 @@ extension AppState {
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: clientConversationId,
-          conversationRole: currentConversationRole,
-          vadGateEnabled: AssistantSettings.shared.vadGateEnabled
+          conversationRole: currentConversationRole
         )
         // PCM the previous session could not send (WS-1) goes out first on open.
         transcriptionService?.enqueueReplayPrefix(replayPCM)
@@ -187,7 +186,6 @@ extension AppState {
 
         // Initialize audio mixer for combining mic and system audio
         audioMixer = AudioMixer()
-        vadGateService = nil
 
         // Initialize system audio capture if supported (macOS 14.4+). The user's one Audio
         // Recording mode controls intent + meeting gating; a hidden developer override may suppress
@@ -1439,8 +1437,7 @@ extension AppState {
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: nextClientConversationId,
-          conversationRole: nextConversationRole ?? currentConversationRole,
-          vadGateEnabled: AssistantSettings.shared.vadGateEnabled
+          conversationRole: nextConversationRole ?? currentConversationRole
         )
         transcriptionService?.enqueueReplayPrefix(cloudReplay)
         transcriptionService?.start(
@@ -1537,9 +1534,6 @@ extension AppState {
     // Stop audio mixer
     audioMixer?.stop()
     audioMixer = nil
-
-    // Clear VAD gate
-    vadGateService = nil
 
     // Stop transcription service
     let unsent = transcriptionService?.stop() ?? Data()
