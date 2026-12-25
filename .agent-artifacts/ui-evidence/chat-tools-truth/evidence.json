@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-task-card-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: a task chat has just saved reads \"No longer available\" (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-task-card-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the saved task, which can be ticked (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-goal-card-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: goals could not be loaded, the card reads \"No longer available\" (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-goal-card-after.png",
+      "platform": "mobile-ios",
+      "description": "After: \"Couldn't load your goals.\" with Try Again and a refresh icon (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-progress-line-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: one selected calendar could not be read, the line says \"Found calendar events\" (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-progress-line-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the line says \"Could not read the whole calendar\" (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-example-app-not-connected-before.png",
+      "platform": "mobile-ios",
+      "description": "Example answer, before: \"configuration issue, try again later\" (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-example-app-not-connected-after.png",
+      "platform": "mobile-ios",
+      "description": "Example answer, after: the app's own message and where to connect (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-task-card-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "Before: a task chat has just saved reads \"No longer available\" (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-task-card-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: the saved task, which can be ticked (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-goal-card-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "Before: goals could not be loaded, the card reads \"No longer available\" (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-goal-card-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: \"Couldn't load your goals.\" with Try Again and a refresh icon (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-progress-line-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "Before: one selected calendar could not be read, the line says \"Found calendar events\" (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-progress-line-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: the line says \"Could not read the whole calendar\" (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-example-app-not-connected-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "Example answer, before: \"configuration issue, try again later\" (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-example-app-not-connected-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "Example answer, after: the app's own message and where to connect (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-task-card-not-loaded-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the task could not be read, \"Can't connect right now.\" with Try Again and a refresh icon (light; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-task-card-not-loaded-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: the task could not be read, \"Can't connect right now.\" with Try Again and a refresh icon (dark; widget render of the chat page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
