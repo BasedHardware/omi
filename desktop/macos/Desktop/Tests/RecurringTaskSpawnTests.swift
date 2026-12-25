@@ -127,4 +127,30 @@ final class RecurringTaskSpawnTests: XCTestCase {
     XCTAssertEqual(open.map(\.description), ["Made offline"])
     XCTAssertNotEqual(open.first?.id, first.toTaskActionItem().id)
   }
+
+  @MainActor
+  func testAFinishTheServerCouldNotBeAskedAboutIsKeptAndARefusedOneIsNot() async throws {
+    let snapshot = try await prepare()
+    let storage = ActionItemStorage.shared
+    let task = TaskActionItem(id: "open-task", description: "Call home", completed: false, createdAt: Date())
+    try await storage.syncTaskActionItems([task], authorization: .unrestricted)
+    try await storage.updateCompletionStatus(
+      backendId: task.id, completed: true, keepsPendingUntilSent: true, authorization: .unrestricted)
+
+    let kept = await TasksStore.shared.settleFailedToggle(
+      task: task, attemptedCompleted: true, error: URLError(.notConnectedToInternet), expectedOwnerID: ownerID,
+      authorizationSnapshot: snapshot)
+    XCTAssertTrue(kept)
+    let waiting = try await storage.getPendingEdits()
+    XCTAssertEqual(waiting.map(\.completed), [true])
+
+    let refused = await TasksStore.shared.settleFailedToggle(
+      task: task, attemptedCompleted: true, error: APIError.httpError(statusCode: 404, detail: nil),
+      expectedOwnerID: ownerID, authorizationSnapshot: snapshot)
+    XCTAssertFalse(refused)
+    let left = try await storage.getPendingEdits()
+    XCTAssertTrue(left.isEmpty)
+    let stored = try await storage.getActionItemByBackendId(task.id)
+    XCTAssertEqual(stored?.completed, false)
+  }
 }
