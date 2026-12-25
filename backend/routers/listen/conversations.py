@@ -237,7 +237,10 @@ class LiveConversationController:
             result = await producer_wait.wait_for_recording(self.host, claim)
         elif result == 'in_use':
             record_wait('in_use', 0)
-        if result in {'busy', 'closing', 'in_use', 'overlap'}:
+        # With packets in hand, only the claim or a proven release lets the phone go on.
+        if result in {'busy', 'closing', 'in_use', 'overlap'} or (
+            waiter.holding and result not in {'claimed', 'released'}
+        ):
             # A competing socket gets no ingress binding and cannot finalize the winner.
             logger.warning('event=listen_batch_reconnect code=1013 reason=producer_busy')
             raise WebSocketException(code=1013, reason='Recording producer is still draining; retry')

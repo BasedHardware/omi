@@ -15,7 +15,8 @@ When a phone reconnected before the server had closed its old connection, the ne
   holder keeps its full 300 s lease: there is no way to tell it from one that is still storing sound.
 - **No packet is stored twice.** The app gives a packet to its one current socket. Android's background socket does not
   follow that rule, so neither side of a wait may be one. The release must also come from the exact holder waited for and
-  say its last packet came before the new connection opened. Packets are never compared or skipped.
+  say its last packet came before the new connection opened. The same proof is needed to take held packets into a next
+  recording, for example at midnight. Packets are never compared or skipped.
 - **Only app build 1789 or newer waits.** Builds before Sep 26 marked pendant sound as delivered once it was sent, and
   later ones up to at least 1520 did so for the phone's microphone. A refusal after a wait would leave a gap in their own
   file. A build that does not say its number is refused at once, as before.

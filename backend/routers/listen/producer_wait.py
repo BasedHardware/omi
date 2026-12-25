@@ -150,12 +150,12 @@ async def wait_for_recording(
                 outcome = 'draining'
                 return 'busy'
             result = await claim()
-            if result in {'in_use', 'overlap'}:
-                outcome = result
-                return 'busy'
-            if result not in {'busy', 'closing'}:
+            if result in {'claimed', 'released'}:
                 outcome = 'claimed' if result == 'claimed' else 'new_recording'
                 return result
+            if result not in {'busy', 'closing'}:
+                outcome = result if result in {'in_use', 'overlap'} else 'error'
+                return 'busy'
         outcome = 'still_storing' if result == 'closing' else 'no_answer'
         return 'busy'
     finally:

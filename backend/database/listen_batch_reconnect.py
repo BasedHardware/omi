@@ -128,6 +128,7 @@ def claim(
     A refused ``waiter`` asks the holder to let go; the answer can then be ``in_use`` or ``closing``. It never
     shortens the holder's lease. While the waiter holds packets, ``overlap`` refuses it unless the holder it
     waited for released the recording and says every packet it took came before the waiter connected.
+    When this recording can't be continued, ``released`` says the same proof holds, so the packets may go to the next one.
     """
     if not config.enabled():
         return 'disabled'
@@ -144,27 +145,34 @@ def claim(
         if waiter is not None and _may_repeat(row, state, token, now, waiter):
             # Also when this recording is over: the packets must not reach the next one either.
             return 'overlap'
+
+        def over(reason: str) -> str:
+            if waiter is None or not waiter.holding:
+                return reason
+            # Its holder is still writing, so nothing yet says which packets it took.
+            return 'overlap' if _held(state, token, now) else 'released'
+
         if not _open(row) or not row.get('private_cloud_sync_enabled') or row.get('uses_custom_stt'):
-            return 'refused'
+            return over('refused')
         if (
             session.get('uid') != uid
             or session.get('conversation_id') != conversation_id
             or session.get('lifecycle_phase') != 'in_progress'
         ):
-            return 'refused'
+            return over('refused')
         external = row.get('external_data') or {}
         origin = state.get('origin_id') or external.get('recording_origin_id') or row.get('id')
         if not origin_id or not device_id or origin != origin_id:
-            return 'refused'
+            return over('refused')
         if not resumable_continuation(row, source=source, device_id=device_id, arrival_at=now, timeout=timeout):
-            return 'expired'
+            return over('expired')
         boundary = _boundary(row, now, (snapshots.get('user') or {}).get('time_zone'))
         if boundary <= now or state.get('phase') == 'ended':
-            return 'expired'
+            return over('expired')
         if state.get('phase') == 'disconnected':
             end = config.utc(state.get('deadline_at'))
             if end is None or now >= end:
-                return 'expired'
+                return over('expired')
         if _held(state, token, now):
             if waiter is None:
                 return 'busy'

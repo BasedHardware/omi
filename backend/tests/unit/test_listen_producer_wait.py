@@ -423,6 +423,46 @@ async def test_a_phone_refused_after_waiting_was_told_nothing_about_its_sound(ba
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('released', [False, True])
+async def test_held_sound_crosses_midnight_only_after_the_old_connection_proved_it_let_go(batch, clock, released):
+    """At midnight the recording is over, but its old connection still holds it and may have taken those packets."""
+    batch.rows[ROW].update(
+        started_at=NOW - timedelta(seconds=60),
+        server_batch_audio_start=NOW.timestamp() - 60,
+        server_batch_audio_end=NOW.timestamp() - 20,
+    )
+    assert claim(batch, 'old', NOW - timedelta(seconds=30)) == 'claimed'
+    clock.now = -5.0
+    if released:
+        clock.at(0.2, lambda: release(batch, clock, -20))
+    phone = Phone()
+    phone.speaks(b'sound')
+    new = returning(batch, clock, phone=phone)
+    documents, before = set(batch.rows), ended('new_recording' if released else 'overlap')
+    if released:
+        # The caller starts the next recording, and its loop reads the sound once.
+        assert not await new._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
+        assert (await phone.websocket.receive())['bytes'] == b'sound'
+    else:
+        await refused(new, batch)
+        assert new.host.early_packets.pending
+        assert batch.rows[ROW][PRODUCER]['phase'] == 'active'
+    assert ended('new_recording' if released else 'overlap') == before + 1
+    assert clock.now == 0.5 and batch.rows[ROW][PRODUCER]['token'] == 'old'
+    assert phone.sent == [] and set(batch.rows) == documents
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['is_locked', 'finalization_job_id', 'uses_custom_stt'])
+async def test_a_recording_closed_under_an_active_holder_does_not_let_held_sound_through(batch, clock, change):
+    assert claim(batch, 'old') == 'claimed'
+    clock.at(11.5, lambda: batch.rows[ROW].update({change: True}))
+    before = ended('overlap')
+    await refused(returning(batch, clock), batch)
+    assert ended('overlap') == before + 1 and clock.now == 12
+
+
+@pytest.mark.asyncio
 async def test_a_recording_deleted_during_the_wait_is_never_claimed(batch, clock):
     """The delete's marker comes before the row says so, and the old connection has just let go."""
     assert claim(batch, 'old') == 'claimed'
