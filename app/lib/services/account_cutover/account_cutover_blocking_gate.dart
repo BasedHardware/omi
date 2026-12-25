@@ -99,7 +99,8 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
         }
 
         if (runtime.blockingReason == AccountCutoverBlockingReason.checkingStatus) {
-          return LaunchWaiting(onRetry: () => unawaited(_refreshFence()));
+          // Asks anew even while an earlier question is still out: the newest answer decides.
+          return LaunchWaiting(onRetry: () => unawaited(AccountCutoverRuntime.instance.refresh()));
         }
 
         return AccountCutoverBlockingView(
