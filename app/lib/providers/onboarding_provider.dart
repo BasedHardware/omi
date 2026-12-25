@@ -391,18 +391,34 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     deviceProvider = provider;
   }
 
+  /// The link of the device tapped in the list.
+  ///
+  /// On Android the tapped device is kept in the service's list first: every scan replaces that list, and the
+  /// one Android's own question cut short can end without it, which failed the connect while Android already
+  /// held the link. Android also often drops a first link within seconds (GATT status 133) and makes the next
+  /// one, so a quick failure is tried once more before the reader sees it.
   @visibleForTesting
-  Future<void> askCompanionAssociation(BtDevice device) async {
-    try {
-      BleHostApi().stopScan();
-      final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(device.id);
-      Logger.debug('CompanionDeviceManager association result: $associatedAddress');
-    } catch (e) {
-      Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
+  Future<DeviceConnection?> linkTapped(
+    BtDevice device, {
+    required bool Function() cancelled,
+    required bool android,
+    Duration pause = const Duration(seconds: 1),
+  }) async {
+    final service = ServiceManager.instance().device;
+    if (android) service.addAuthorizedDevice(device);
+    final tried = Stopwatch()..start();
+    final first = await service.ensureConnection(device.id, force: true, cancelled: cancelled);
+    if (!android ||
+        first?.status == DeviceConnectionState.connected ||
+        tried.elapsed > const Duration(seconds: 15) ||
+        service.staleBondRecoveryRequired ||
+        BluetoothReadiness.instance.state == BluetoothAdapterState.off) {
+      return first;
     }
-    // Every scan replaces the found list, and this one was just cut short: without this the tapped Omi can be
-    // missing from it by the time the reader answers, and the connect fails while Android holds its link.
-    ServiceManager.instance().device.addAuthorizedDevice(device);
+    await Future<void>.delayed(pause);
+    if (cancelled()) return null;
+    service.addAuthorizedDevice(device);
+    return service.ensureConnection(device.id, force: true, cancelled: cancelled);
   }
 
   // Method to handle taps on devices
@@ -424,14 +440,21 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       // On Android, associate via CompanionDeviceManager BEFORE GATT connection.
       // Device must still be advertising for the system chooser to find it.
       // Stop our scan first so CompanionDeviceManager's scan doesn't conflict.
-      if (Platform.isAndroid) await askCompanionAssociation(device);
+      if (Platform.isAndroid) {
+        try {
+          BleHostApi().stopScan();
+          final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(device.id);
+          Logger.debug('CompanionDeviceManager association result: $associatedAddress');
+        } catch (e) {
+          Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
+        }
+      }
 
       final resolvedDeviceType = DeviceConnectionFactory.resolveDeviceType(device);
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
           !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
       if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
-      final connection =
-          await ServiceManager.instance().device.ensureConnection(device.id, force: true, cancelled: cancelled);
+      final connection = await linkTapped(device, cancelled: cancelled, android: Platform.isAndroid);
       if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (connection == null || connection.status != DeviceConnectionState.connected) {
         throw StateError('Device initialization did not complete');
