@@ -85,6 +85,18 @@ def merge_end(conversation_id, row, read, *, stop=None):
     return stop
 
 
+REDIRECT_RULE_FIELDS = (GO_SESSION_BINDING, 'v3_derived')
+
+
+def keeps_redirect(row) -> bool:
+    """Whether a merged row leaves a redirect, so that late words and old links find the conversation it went into.
+
+    ``row`` is None for a missing one. A v3 card leaves none: its words belong to its recording, whose claims move
+    to the merged card.
+    """
+    return row is not None and bool(row.get(GO_SESSION_BINDING) or not row.get('v3_derived'))
+
+
 def _tombstoned(transaction, user_ref, conversation_id):
     return user_ref.collection('deleted_conversations').document(conversation_id).get(transaction=transaction).exists
 
@@ -108,9 +120,9 @@ def _living_survivor(transaction, user_ref, conversation_id):
 def delete_document(client, conversation_ref, uid, conversation_id, merged_into=None, *, erase_later=False):
     """Read the binding and remove the conversation in the same commit as the notice.
 
-    A merge is not a deletion. While the merged row lives, a Go-bound source keeps a redirect with
-    no content instead of owing a purge, and the merged row lists it so that deleting the merged
-    row also purges the source.
+    A merge is not a deletion. While the merged row lives, a source keeps a redirect with no content
+    (``keeps_redirect``) instead of owing a purge, and the merged row lists it so that deleting the
+    merged row also deletes the source.
 
     ``erase_later`` is for a removal that no delete by the owner covers: a merged source, or the target of a merge
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
@@ -120,14 +132,14 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
 
     fields = [GO_SESSION_BINDING]
     if merged_into is not None:
-        fields = [*REDIRECT_FIELDS, 'sync_content_revision', 'sync_merged_into', 'sync_merged_from']
+        fields = [*REDIRECT_FIELDS, 'v3_derived', 'sync_content_revision', 'sync_merged_into', 'sync_merged_from']
 
     @firestore.transactional
     def commit(transaction):
         snapshot = conversation_ref.get(field_paths=fields, transaction=transaction)
         row = snapshot.to_dict() or {}
         survivor = None
-        if merged_into and row.get(GO_SESSION_BINDING):
+        if merged_into and keeps_redirect(snapshot.to_dict()):
             user_ref = client.collection('users').document(uid)
             # The owner can delete a source while its merge runs. That deletion wins.
             if not _tombstoned(transaction, user_ref, conversation_id):

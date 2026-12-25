@@ -38,7 +38,9 @@ class FirestoreWorld(World):
         job = conversation_merge_jobs.admit(self.uid, list(sources), False)
         assert job
         assert asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation'])) == 'completed'
-        assert not any(self.documents.document(cid).get().exists for cid in sources)
+        # A source leaves a redirect without content, or nothing when it was a v3 card.
+        rows = [self.documents.document(cid).get().to_dict() for cid in sources]
+        assert all(row is None or row['deleted'] and 'transcript_segments' not in row for row in rows)
         return job['merge_target_id']
 
 
@@ -84,3 +86,24 @@ def test_two_merges_in_a_row_keep_and_later_erase_every_audio_file(world):
     assert world.stored(second) == []
     recording = world.documents.document('rec').get().to_dict()
     assert recording['claims'] == [] and recording['v3_audio_purge_pending'] is True
+
+
+def test_every_source_of_two_merges_leads_to_the_result_until_its_owner_deletes_it(world):
+    for cid, offset in (('a', 0), ('b', 100), ('c', 200)):
+        world.ordinary(cid, (offset, 10, 1))
+    world.seed()
+    first = world.merge('a', 'b')
+    second = world.merge(first, 'c')
+
+    def deleted(cid):
+        return conversation_tombstones.is_deleted(world.uid, cid)
+
+    sources = ['a', 'b', 'c', first]
+    # The phone may still hold audio of any of them. A tombstone would make it drop that audio.
+    assert [world.documents.document(cid).get().get('sync_merged_into') for cid in sources] == [second] * 4
+    assert not any(deleted(cid) for cid in sources)
+
+    merge.delete_conversation_with_sync_sources(world.uid, second)
+
+    assert not any(world.documents.document(cid).get().exists for cid in [*sources, second])
+    assert all(deleted(cid) for cid in sources)

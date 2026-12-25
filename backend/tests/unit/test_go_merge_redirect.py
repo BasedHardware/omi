@@ -1,4 +1,4 @@
-"""A merge keeps a Go-bound source as an empty redirect; only a deletion owes its purge."""
+"""A merge keeps its source as an empty redirect; only a deletion owes its purge."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -121,10 +121,19 @@ def test_a_deletion_during_the_merge_still_owes_the_purge(delete, rows):
     assert SOURCE not in store
 
 
-def test_a_source_without_a_go_session_is_removed_as_before(delete):
+def test_a_source_without_a_go_session_also_leads_to_the_merged_conversation(delete):
+    """The phone can still upload audio for it. Without a redirect Go refuses those words for ever."""
     row = _source()
     del row[purge.GO_SESSION_BINDING]
     store = {SOURCE: row, MERGED: {}}
+    assert delete(store) == []
+    assert (store[SOURCE]['sync_merged_into'], store[SOURCE]['deleted']) == ('merged', True)
+    assert not {'structured', 'transcript_segments', 'started_at'} & store[SOURCE].keys()
+    assert store[MERGED] == {'sync_merged_from': ['source']}
+
+
+def test_a_merged_card_is_removed_because_its_words_belong_to_its_recording(delete):
+    store = {SOURCE: {'id': 'source', 'v3_derived': True}, MERGED: {}}
     assert delete(store) == []
     assert store == {MERGED: {}}
 
@@ -142,7 +151,7 @@ def test_a_merge_owes_the_later_erasures_of_a_source_once(delete, bound):
     assert delete(store, erase_later=True) == []
     (owed,) = _later(store)
     assert (owed['uid'], owed['conversation_ids']) == ('u', ['donor', 'source'])
-    assert (SOURCE in store) is bound
+    assert store[SOURCE]['sync_merged_into'] == 'merged'
     before = dict(owed)
     delete(store, erase_later=True)
     assert _later(store) == [before]
@@ -184,9 +193,18 @@ def test_a_merge_asks_for_later_erasures_only_where_they_are_dispatched(monkeypa
 
 
 @pytest.mark.parametrize(
-    'merged_into,bound,tombstoned', [('merged', True, False), ('merged', False, True), (None, True, True)]
+    'merged_into,row,tombstoned',
+    [
+        ('merged', {purge.GO_SESSION_BINDING: 'session'}, False),
+        ('merged', {}, False),
+        ('merged', {'v3_derived': True}, True),
+        ('merged', None, True),
+        (None, {purge.GO_SESSION_BINDING: 'session'}, True),
+    ],
+    ids=['go session', 'any recording', 'card', 'already gone', 'deleted by its owner'],
 )
-def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, bound, tombstoned):
+def test_only_a_deletion_tombstones_the_donor_of_an_earlier_merge(monkeypatch, merged_into, row, tombstoned):
+    """A tombstone tells the phone that its owner deleted the audio it still holds, and the phone drops it."""
     from utils.conversations import merge_conversations as merge
 
     monkeypatch.setattr(merge, '_purge_rederive_priors', MagicMock())
@@ -195,7 +213,6 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', record)
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete_row)
-    row = {purge.GO_SESSION_BINDING: 'session'} if bound else {}
     monkeypatch.setattr(merge.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: row)
 
     merge.delete_conversation_with_sync_sources(

@@ -30,7 +30,7 @@ from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import db as firestore_db
-from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
+from database.go_conversation_purge import REDIRECT_RULE_FIELDS, keeps_redirect, merged_cloud_sync
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -1093,9 +1093,9 @@ def _purge_rederive_priors(uid: str, conversation_ids: list) -> None:
     conversations_v3_backfill_runs.purge_conversation_priors(uid, conversation_ids, 'deleted')
 
 
-def _go_bound(uid: str, conversation_id: str) -> bool:
-    row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=[GO_SESSION_BINDING])
-    return bool(row and row.get(GO_SESSION_BINDING))
+def _keeps_redirect(uid: str, conversation_id: str) -> bool:
+    fields = list(REDIRECT_RULE_FIELDS)
+    return keeps_redirect(conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields))
 
 
 def _erase_later() -> Dict[str, bool]:
@@ -1132,8 +1132,8 @@ def delete_conversation_with_sync_sources(
         if source_id != conversation_id:
             # Erasure must invalidate the donor's custody fence before any
             # prefix is removed. Leave the cascade retryable on write failure.
-            # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
-            if not (merged_into and _go_bound(uid, source_id)):
+            # A merge keeps the donor's words, and a tombstone would purge them and refuse its late audio.
+            if not (merged_into and _keeps_redirect(uid, source_id)):
                 conversation_tombstones.record_deletion(uid, source_id)
             _delete_conversation_and_related_data(
                 uid,
