@@ -498,6 +498,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         // Audio is opened later, and only the oldest lost files.
         final key = path.normalize(file.path);
         audio[key] = _Metadata(key, 0, 0, 0);
+        if (audio.length % 256 == 0) pace?.checkpoint();
         return false;
       }
       files.add(file);

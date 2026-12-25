@@ -252,7 +252,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   bool _touchRouteAdded = false;
   int _pendantTicksSinceDrain = 0;
   DateTime? _lastOrphanRecoveryWake;
-  bool _lastOrphanRecoveryCancelled = false, _orphanPassCutShort = false;
+  bool _lastOrphanRecoveryCancelled = false;
+
+  /// When a short pass began that was cut short. It goes on 15 minutes later, without the full search.
+  DateTime? _orphanShortPassCutAt;
   int _lastOrphansReturned = 0;
 
   /// When the last live audio frame was buffered; the orphan census backs off while audio streams.
@@ -267,7 +270,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         now: _now(),
         lastRun: _effectiveOrphanRecoveryWake(),
         lastLiveFrame: _lastLiveFrameAt,
-        cutShort: _orphanPassCutShort,
       );
   Future<RecordingOrphanCensus?>? _orphanRecoveryInFlight;
   Future<void>? _orphanReclaimInFlight;

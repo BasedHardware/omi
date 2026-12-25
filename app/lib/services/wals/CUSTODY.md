@@ -712,9 +712,10 @@ still runs, and the delay only defers adoption, never audio retention.
 A wake runs two passes. The full census rarely fits a short app session on a phone with
 thousands of files, so a **short pass** goes first (`OrphanShortPass`). It reads every reference
 and owner source like the full census, but takes only names from the Documents listing. Then it
-stats and frame-reads the oldest unreferenced recordings until it has as many as may return today,
-for at most `orphanShortPassReading` (time spent waiting for a scroll to end does not count).
-Without room in the limits it does not touch the disk. An incomplete census or another account's
+stats and frame-reads the oldest unreferenced recordings whose name has a complete shape until it has
+as many as may return today, for at most `orphanShortPassReading` (time spent waiting for a scroll to
+end does not count). Without room in the limits it does not touch the disk; a damaged limits file is
+replaced and counts as a full day, as in the full pass. An incomplete census or another account's
 trace stops it, as before. Directory and source stamps do not: new audio and index saves arrive all
 the time beside a recording. Each file is checked at commit instead: unchanged, in no in-memory
 row, and written at least an hour ago (`orphanSettledSeconds`), because a younger one may still get
@@ -722,11 +723,14 @@ its row. The short pass proves nothing for reclaim, which keeps needing the full
 
 The place where a short pass stopped is kept in the preference `orphanRecoveryStop`: the last
 recording such that every lost one up to it was opened and either cannot return or did return. The
-next pass goes on behind it, also after a kill. It starts from the oldest again when the stop
-belongs to another account or is unreadable, when more lost recordings lie before it than it had
-passed (the index lost older rows), and a day after the round began. A pass stopped by its time
-limit is due again after 15 minutes even beside a live recording; a finished or failed one keeps
-the two hours. Leaving the app gives the wake back, so the next foreground continues.
+next pass goes on behind it, also after a kill, until the round comes to the last lost recording.
+A day after that it starts from the oldest again. It also does so when the stop belongs to another
+account or is unreadable, and when more lost recordings lie before it than it had passed (the index
+lost older rows). Files that were deleted before the stop can hide such older rows from this count;
+they then wait for the next round. A short pass stopped by its time limit goes on alone after 15
+minutes, also beside a live recording; a finished or failed one waits for the next full wake.
+Leaving the app gives the wake back, so the next foreground continues. A wake that falls into a
+running pass starts nothing of its own.
 
 The shared read-only
 inventory census runs outside the capture queue and includes active, retired,

@@ -61,7 +61,9 @@ const orphanRecoveryStreamingInterval = Duration(hours: 2);
 const _orphanRecoveryWakePrefKey = 'lastOrphanRecoveryWakeMs';
 
 /// How long a short pass may open files. Listing names and reading the index come on top.
+/// A pass that was cut short goes on [orphanShortPassRepeat] later, also beside a live recording.
 const orphanShortPassReading = Duration(seconds: 4);
+const orphanShortPassRepeat = Duration(minutes: 15);
 const _orphanStopPrefKey = 'orphanRecoveryStop';
 
 /// A census neither starts nor advances while the user touched the screen this recently.
@@ -77,13 +79,11 @@ bool _liveCaptureStreaming(DateTime now, DateTime? lastLiveFrame) =>
 /// two-hour interval even when a worker paces directory and framing reads.
 /// A live capture that has never been scanned is not due: the sync persists
 /// [lastRun] on that wake so process restarts never reset the two-hour clock.
-/// A pass that was [cutShort] goes on after 15 minutes in any case.
 @visibleForTesting
-bool orphanRecoveryDue({required DateTime now, DateTime? lastRun, DateTime? lastLiveFrame, bool cutShort = false}) {
+bool orphanRecoveryDue({required DateTime now, DateTime? lastRun, DateTime? lastLiveFrame}) {
   final streaming = _liveCaptureStreaming(now, lastLiveFrame);
   if (lastRun == null) return !streaming;
-  return now.difference(lastRun) >=
-      (streaming && !cutShort ? orphanRecoveryStreamingInterval : const Duration(minutes: 15));
+  return now.difference(lastRun) >= (streaming ? orphanRecoveryStreamingInterval : const Duration(minutes: 15));
 }
 
 /// What the last 24 hours took from the daily limit, for this account and for the whole phone.
@@ -208,7 +208,22 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         return;
       }
     }
-    if (!orphanRecoveryDueNow) {
+    final due = orphanRecoveryDueNow;
+    if (_orphanRecoveryInFlight != null) {
+      // The pass under way answers for this wake too. Do not start the next one right behind it.
+      if (due) _recordOrphanRecoveryWake(now);
+      return;
+    }
+    if (!due) {
+      final cutAt = _orphanShortPassCutAt;
+      if (cutAt != null && now.difference(cutAt) >= orphanShortPassRepeat) {
+        unawaited(() async {
+          await recoverOrphanAudio(short: true);
+          // The app was left: go on as soon as it is back.
+          if (_lastOrphanRecoveryCancelled) _orphanShortPassCutAt = cutAt;
+        }());
+        return;
+      }
       // Anchor the two-hour clock durably without a directory walk. Orphans are
       // old unreferenced files; live frames never depend on this census, and
       // persisting the anchor ensures restarts cannot starve adoption/reclaim.
@@ -249,7 +264,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       }();
 
   Future<RecordingOrphanCensus?> _recoverOrphanAudioOnce({required bool short, required int cap}) async {
-    final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
+    final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid, startedAt = _now();
     RecordingOrphanCensus? census;
     RecordingOrphanCensus? reusable;
     Directory? auditDirectory;
@@ -295,11 +310,16 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       final legacyPreferences = RecordingInventoryPreferences.capture(prefs.getKeys(), prefs.get);
       OrphanShortPass? shortPass;
       if (short) {
-        // Nothing may return today: do not look at the disk.
         final budget = _OrphanBudget.read(await budgetFile.readAsBytes(), uid, _now());
         result = fence() ?? 'completed';
         if (result != 'completed') return null;
-        shortPassWant = min(cap, min(budget?.room ?? 0, max(0, maxRetainedCaptureWalCount - _orphanPendingCount())));
+        if (budget == null) {
+          result = 'budget_unavailable';
+          await _countOrphanDayAsSpent(budgetFile);
+          return null;
+        }
+        // Nothing may return today: do not look at the disk.
+        shortPassWant = min(cap, min(budget.room, max(0, maxRetainedCaptureWalCount - _orphanPendingCount())));
         if (shortPassWant == 0) return null;
         shortPass =
             OrphanShortPass(want: shortPassWant, readFor: orphanShortPassReading, from: _orphanStop(prefs, uid));
@@ -367,14 +387,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         if (result != 'completed') return;
         final budget = _OrphanBudget.read(budgetRaw, uid, _now());
         if (budget == null) {
-          // Nobody can tell what today already spent. Count it as fully spent for
-          // every account, so recovery resumes in a day instead of never.
           result = 'budget_unavailable';
-          await _replaceOrphanBudget(budgetFile, {
-            _anyAccountBudgetKey: [
-              {'at': now, 'count': orphanRecoveryDailyCap}
-            ]
-          });
+          await _countOrphanDayAsSpent(budgetFile);
           return;
         }
         if (budget.aheadOfClock) {
@@ -538,8 +552,10 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       if (short) {
         _lastOrphanRecoveryCancelled = result == 'background';
         final pass = census?.shortPass;
-        _orphanPassCutShort = result == 'sources_changed' ||
+        final cutShort = result == 'background' ||
+            result == 'sources_changed' ||
             (result == 'completed' && pass != null && !pass.ended && pass.files.length < shortPassWant);
+        _orphanShortPassCutAt = cutShort ? startedAt : null;
         if (pass != null && census!.complete && fence() != 'generation_changed') {
           await _saveOrphanStop(uid, counts['adopted'] == pass.files.length ? pass.reached : pass.unusable);
         }
@@ -563,7 +579,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     try {
       final saved = jsonDecode(prefs.getString(_orphanStopPrefKey)!) as Map;
       if (saved['account'] != _OrphanBudget.accountKey(uid)) return null;
-      return OrphanStop(saved['at'] as int, saved['name'] as String, saved['passed'] as int, saved['since'] as int);
+      return OrphanStop(saved['at'] as int, saved['name'] as String, saved['passed'] as int, saved['ended_at'] as int?);
     } catch (_) {
       return null; // None yet, or not ours to read: start from the oldest file.
     }
@@ -582,9 +598,17 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
           'at': stop.at,
           'name': stop.name,
           'passed': stop.passed,
-          'since': stop.since,
+          'ended_at': stop.endedAt,
         }));
   }
+
+  /// Nobody can tell what today already spent. Count it as fully spent for every
+  /// account, so recovery resumes in a day instead of never.
+  Future<void> _countOrphanDayAsSpent(File budgetFile) => _replaceOrphanBudget(budgetFile, {
+        _anyAccountBudgetKey: [
+          {'at': _now().millisecondsSinceEpoch ~/ 1000, 'count': orphanRecoveryDailyCap}
+        ]
+      });
 
   /// Whole old file or whole new one, even if the app is killed. This changes the
   /// Documents stamp, so a pass that is about to adopt must write in place instead.
@@ -641,7 +665,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       'result': result,
       'census_complete': census?.complete ?? false,
       'short_pass': short,
-      if (census?.shortPass case final pass?) ...{'opened': pass.opened, 'ended': pass.ended},
+      // Also of a pass that was stopped before it had a result: it opened nothing.
+      if (short) ...{'opened': census?.shortPass?.opened ?? 0, 'ended': census?.shortPass?.ended ?? false},
     };
     try {
       if (_orphanTelemetryOverride != null) {
@@ -683,7 +708,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         result: OrphanAudioRecoveryResult.values
             .firstWhere((v) => v.wireName == result, orElse: () => OrphanAudioRecoveryResult.failed),
         censusComplete: census?.complete ?? false,
-        shortPassOpened: census?.shortPass?.opened,
+        shortPassOpened: short ? census?.shortPass?.opened ?? 0 : null,
       ));
       if (short) return;
       const TypedEvents().emit(OrphanAudioReceiptless(

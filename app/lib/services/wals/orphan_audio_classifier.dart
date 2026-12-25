@@ -209,6 +209,41 @@ const orphanAudioClasses = [
   'receiptless_managed',
 ];
 
+final _monoShape = RegExp(
+  r'^(audio_.+_(?:opus(?:_fs(?:160|320))?|pcm16|pcm8)_\d+_1_fs(\d+))(?:_r\d+_\d+)?(?:_u\d+)?(?:_clke([0-9a-z]{1,32}))?_\d+(?:\.\d{1,6})?(?:_u\d{1,9})?\.bin$',
+);
+
+/// What a file name says about its recording. Only a [readable] one can be recovered.
+///
+/// BatchRecordingInfo is intentionally forgiving for legacy native intake;
+/// unattended orphan adoption additionally requires the complete mono shape.
+/// Strip only known producer suffixes for the legacy parser. Preserve the
+/// original path and estimated-clock provenance on the recovered row.
+({BatchRecordingInfo? info, String? clockRun, bool readable}) _nameFacts(String name, int phoneSeconds) {
+  final shape = _monoShape.firstMatch(name), time = shape == null ? null : _filenameTime(name);
+  if (shape == null || time == null) return (info: null, clockRun: null, readable: false);
+  final BatchRecordingInfo? info;
+  try {
+    // Preserve the exact original filename for the uploader. The ledger's
+    // integer timer uses the same conservative floor as inventory clocks.
+    info = BatchRecordingInfo.fromFileName('${shape.group(1)}_$time.bin');
+  } catch (_) {
+    return (info: null, clockRun: null, readable: false); // Unparseable metadata retains the original bytes.
+  }
+  if (info == null) return (info: null, clockRun: null, readable: false);
+  return (
+    info: info,
+    clockRun: shape.group(3),
+    readable: int.tryParse(shape.group(2)!) == info.frameSize &&
+        info.sampleRate == info.frameSize * info.codec.getFramesPerSecond() &&
+        info.sampleRate > 0 &&
+        info.frameSize > 0 &&
+        info.timerStart >= 1704067200 &&
+        info.timerStart <= phoneSeconds &&
+        phoneSeconds <= 0x7fffffff,
+  );
+}
+
 ({
   List<OrphanAudioFile> files,
   OrphanAudioFrameCache cache,
@@ -245,36 +280,10 @@ const orphanAudioClasses = [
     var frames = 0;
     var classification = 'working';
     if (!working) {
-      // BatchRecordingInfo is intentionally forgiving for legacy native intake;
-      // unattended orphan adoption additionally requires the complete mono shape.
-      // Strip only known producer suffixes for the legacy parser. Preserve the
-      // original path and estimated-clock provenance on the recovered row.
-      final shape = RegExp(
-        r'^(audio_.+_(?:opus(?:_fs(?:160|320))?|pcm16|pcm8)_\d+_1_fs(\d+))(?:_r\d+_\d+)?(?:_u\d+)?(?:_clke([0-9a-z]{1,32}))?_\d+(?:\.\d{1,6})?(?:_u\d{1,9})?\.bin$',
-      ).firstMatch(name);
-      if (shape != null) {
-        final time = _filenameTime(name);
-        if (time != null) {
-          // Preserve the exact original filename for the uploader. The ledger's
-          // integer timer uses the same conservative floor as inventory clocks.
-          final normalized = '${shape.group(1)}_$time.bin';
-          try {
-            info = BatchRecordingInfo.fromFileName(normalized);
-            clockRun = shape.group(3);
-          } catch (_) {
-            /* Unparseable metadata retains the original bytes. */
-          }
-        }
-      }
-      final suffixFrame = shape?.group(2);
-      if (info != null &&
-          int.tryParse(suffixFrame ?? '') == info.frameSize &&
-          info.sampleRate == info.frameSize * info.codec.getFramesPerSecond() &&
-          info.sampleRate > 0 &&
-          info.frameSize > 0 &&
-          info.timerStart >= 1704067200 &&
-          info.timerStart <= phoneSeconds &&
-          phoneSeconds <= 0x7fffffff) {
+      final facts = _nameFacts(name, phoneSeconds);
+      info = facts.info;
+      clockRun = facts.clockRun;
+      if (info != null && facts.readable) {
         // Framing matters only for files recovery could adopt. Unowned or out-of-window files are
         // classified from metadata alone (reclaim needs only age and references), so they cost no
         // audio reads on any wake.
@@ -358,7 +367,7 @@ class OrphanShortPass {
 
 /// Every lost recording up to this one was opened and cannot return.
 class OrphanStop {
-  const OrphanStop(this.at, this.name, this.passed, this.since);
+  const OrphanStop(this.at, this.name, this.passed, this.endedAt);
 
   /// Capture time and file name of the last one.
   final int at;
@@ -368,8 +377,9 @@ class OrphanStop {
   /// recordings meanwhile, so that pass starts over.
   final int passed;
 
-  /// When the round began. After [round] the next pass starts over in any case.
-  final int since;
+  /// When the round came to the last lost file. The next round starts [round] later. Null while it is on its way:
+  /// damaged files may take days to pass, and the good ones behind them must get their turn.
+  final int? endedAt;
   static const round = 86400;
 
   bool isBefore(({int at, String name}) file) => at != file.at ? at < file.at : name.compareTo(file.name) < 0;
@@ -408,26 +418,32 @@ Future<OrphanShortPassResult> _oldestOrphans(
 ) async {
   final lost = <({int at, String name})>[];
   for (final file in unreferenced) {
+    pace?.checkpoint();
     final name = path.basename(file.filePath), at = _filenameTime(name);
     if (at == null || at < 1704067200 || at > phoneSeconds || phoneSeconds - at > orphanRecoveryWindowSeconds) continue;
     if (path.dirname(file.filePath) != documents || _isWorkingFile(name) || LiveWalReceipt.isManagedBasename(name)) {
       continue;
     }
-    lost.add((at: at, name: name));
+    // Another shape can never return, so it is not worth a read.
+    if (_nameFacts(name, phoneSeconds).readable) lost.add((at: at, name: name));
   }
   lost.sort((a, b) => a.at != b.at ? a.at.compareTo(b.at) : a.name.compareTo(b.name));
-  var next = 0, since = phoneSeconds;
-  if (pass.from case final from? when phoneSeconds >= from.since && phoneSeconds - from.since < OrphanStop.round) {
+  var next = 0;
+  int? endedAt;
+  if (pass.from case final from?
+      when from.endedAt == null || (phoneSeconds >= from.endedAt! && phoneSeconds - from.endedAt! < OrphanStop.round)) {
     final behind = lost.indexWhere(from.isBefore);
     final passed = behind < 0 ? lost.length : behind;
-    if (passed <= from.passed) (next, since) = (passed, from.since);
+    if (passed <= from.passed) (next, endedAt) = (passed, from.endedAt);
   }
   final files = <OrphanAudioFile>[], buffer = Uint8List(64 * 1024), reading = Stopwatch()..start();
   // Waiting for a scroll to end is not reading.
   Duration held() => pace?._heldFor.elapsed ?? Duration.zero;
   final heldBefore = held();
-  OrphanStop? stop() =>
-      next == 0 ? null : OrphanStop(lost[next - 1].at, lost[next - 1].name, next - files.length, since);
+  OrphanStop? stop() => next == 0
+      ? null
+      : OrphanStop(lost[next - 1].at, lost[next - 1].name, next - files.length,
+          next == lost.length ? endedAt ?? phoneSeconds : null);
   final from = next;
   var unusable = stop();
   try {
