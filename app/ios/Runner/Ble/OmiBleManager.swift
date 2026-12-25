@@ -222,6 +222,7 @@ final class OmiBleManager: NSObject {
     // Terminal setup failures must cool down across transport release, scans and foreground re-entry.
     private var savedSetupRetryAfter: [String: TimeInterval] = [:]
     private var savedConnectRetryAfter: [String: TimeInterval] = [:]
+    private var connectPacing = OmiConnectPacing()
     private var savedOutageStarted: [String: Date] = [:]
     private var savedRetryTelemetry: [String: OmiSavedReconnectTelemetry] = [:]
 
@@ -240,6 +241,7 @@ final class OmiBleManager: NSObject {
             savedSetupRetryAfter.removeValue(forKey: uuid)
             savedConnectRetryAfter.removeValue(forKey: uuid)
             savedOutageStarted.removeValue(forKey: uuid)
+            connectPacing.forget(uuid)
         }
     }
 
@@ -271,12 +273,23 @@ final class OmiBleManager: NSObject {
         savedOutageStarted[uuid] = savedOutageStarted[uuid] ?? Date()
         // A Bee waits a flat 2 s instead of backing off, but never less than a failed setup's cooldown.
         let delay = max(isBeeLink(uuid) ? OmiBeeLinkPolicy.reconnectDelay
-                            : OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0),
+                            : connectPacing.retryDelay(uuid, attempt: savedRetryAttempts[uuid] ?? 0),
                         setupRetryRemaining(uuid))
+        connectAfterAppWait(peripheral, uuid: uuid, delay: delay)
+        // Submit now, before suspension. CoreBluetooth owns any setup cooldown.
+        if centralManager?.state == .poweredOn,
+           peripherals[uuid] === peripheral, peripheral.state != .connected {
+            issueConnect(peripheral, uuid: uuid, source: "saved_retry_pending")
+        }
+    }
+
+    /// Connects once the app itself has waited. A wait already running for this peripheral stands.
+    private func connectAfterAppWait(_ peripheral: CBPeripheral, uuid: String, delay: TimeInterval) {
+        guard savedRetryTasks[uuid] == nil else { return }
         let task = DispatchWorkItem { [weak self, weak peripheral] in
             guard let self, let peripheral else { return }
             self.savedRetryTasks.removeValue(forKey: uuid)
-            guard self.savedReconnect.contains(uuid), self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
+            guard self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
                   self.centralManager?.state == .poweredOn, self.peripherals[uuid] === peripheral,
                   peripheral.state != .connected else { return }
             self.endSavedScan(uuid, reason: "retry_connect")
@@ -284,11 +297,12 @@ final class OmiBleManager: NSObject {
         }
         savedRetryTasks[uuid] = task
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
-        // Submit now, before suspension. CoreBluetooth owns any setup cooldown.
-        if centralManager?.state == .poweredOn,
-           peripherals[uuid] === peripheral, peripheral.state != .connected {
-            issueConnect(peripheral, uuid: uuid, source: "saved_retry_pending")
-        }
+    }
+
+    private func submitConnect(_ peripheral: CBPeripheral, uuid: String, startDelay: TimeInterval) {
+        connectPacing.submitted(uuid, startDelay: startDelay, now: ProcessInfo.processInfo.systemUptime)
+        centralManager?.connect(peripheral, options: startDelay > 0
+            ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: startDelay)] : nil)
     }
 
     private func setupRetryRemaining(_ uuid: String) -> TimeInterval {
@@ -305,6 +319,19 @@ final class OmiBleManager: NSObject {
             armHeadlessWake(uuid)
             return
         }
+        // Discovery is fresh evidence to retry a radio failure immediately.
+        // A failed GATT setup still retains its separate cooldown.
+        let now = ProcessInfo.processInfo.systemUptime
+        let radioDelay = source == "scan_result" ? 0 : max(0, (savedConnectRetryAfter[uuid] ?? 0) - now)
+        var startDelay = max(setupRetryRemaining(uuid), connectPacing.floorRemaining(uuid, now: now),
+                             isBeeLink(uuid) ? OmiBeeLinkPolicy.startDelay(source: source) : radioDelay)
+        if startDelay > 0, connectPacing.refusesDelay.contains(uuid) || !savedReconnect.contains(uuid) {
+            guard source == "saved_retry" else {
+                connectAfterAppWait(peripheral, uuid: uuid, delay: startDelay)
+                return
+            }
+            startDelay = 0 // This retry has already waited in the app.
+        }
         if savedReconnect.contains(uuid), connectPendingSince[uuid] == nil {
             // Native scan/restoration/retry paths need the same bounded GATT
             // readiness recovery as an explicit Flutter manageDevice request.
@@ -316,17 +343,10 @@ final class OmiBleManager: NSObject {
         }
         let since = connectPendingSince[uuid] ?? CheckedIntegerConversion.epochMs()
         connectPendingSince[uuid] = since
-        // Discovery is fresh evidence to retry a radio failure immediately.
-        // A failed GATT setup still retains its separate cooldown.
-        let radioDelay = source == "scan_result" ? 0
-            : max(0, (savedConnectRetryAfter[uuid] ?? 0) - ProcessInfo.processInfo.systemUptime)
-        let startDelay = max(setupRetryRemaining(uuid),
-                             isBeeLink(uuid) ? OmiBeeLinkPolicy.startDelay(source: source) : radioDelay)
         logBle(uuid: uuid, event: "connect_requested", detail: "source=\(source),state=\(peripheral.state.rawValue),pending_since_ms=\(since),start_delay_s=\(startDelay)")
         // The OS owns this delay too: a suspended app timer cannot strand GATT
         // recovery, and repeated foreground/scan requests cannot skip its deadline.
-        centralManager?.connect(peripheral, options: startDelay > 0
-            ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: startDelay)] : nil)
+        submitConnect(peripheral, uuid: uuid, startDelay: startDelay)
         // One five-second observation window per outage, never a connect timeout.
         if savedReconnect.contains(uuid), diagnosticScanStarted.insert(uuid).inserted {
             diagnosticScanTargets.insert(uuid)
@@ -2181,9 +2201,14 @@ extension OmiBleManager: CBCentralManagerDelegate {
         peripheral.delegate = self
         peripherals[uuid] = peripheral
         let startDelay = max(remaining, (savedConnectRetryAfter[uuid] ?? 0) - now)
+        if startDelay > 0, connectPacing.refusesDelay.contains(uuid) {
+            // The app can only keep the time itself; a suspended app wakes this late, but never spins.
+            logBle(uuid: uuid, event: "headless_wake", detail: "app_wait:delay_s=\(Int(startDelay))")
+            connectAfterAppWait(peripheral, uuid: uuid, delay: startDelay)
+            return
+        }
         logBle(uuid: uuid, event: "headless_wake", detail: "armed:start_delay_s=\(Int(startDelay))")
-        centralManager?.connect(peripheral, options: startDelay > 0
-            ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: startDelay)] : nil)
+        submitConnect(peripheral, uuid: uuid, startDelay: startDelay)
     }
 
     private func endAdoptionHold(adopted uuid: String?) {
@@ -2192,6 +2217,10 @@ extension OmiBleManager: CBCentralManagerDelegate {
             // Dart must not inherit the wake's start delay; its own request follows.
             logBle(uuid: uuid, event: "headless_wake", detail: "retired")
             centralManager?.cancelPeripheralConnection(peripheral)
+        }
+        // Nor the wait the app holds for a wake, which can be far longer than Dart's own.
+        if let uuid, adoptionHold.owesWake(uuid), connectPacing.refusesDelay.contains(uuid) {
+            savedRetryTasks.removeValue(forKey: uuid)?.cancel()
         }
         let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] }
             ?? adoptionHold.expire(now: ProcessInfo.processInfo.systemUptime)
@@ -2352,6 +2381,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
+        connectPacing.settled(uuid)
         // An OS-owned pending connect can complete as restoration cancels it.
         guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else {
             cancelConnectionWithoutCapture(peripheral, uuid: uuid)
@@ -2411,6 +2441,9 @@ extension OmiBleManager: CBCentralManagerDelegate {
             currentOwner: peripherals[uuid] === peripheral, connected: peripheral.state == .connected
         ) else { return }
         savedRetryTasks.removeValue(forKey: uuid)?.cancel()
+        if connectPacing.failed(uuid, error: error, now: ProcessInfo.processInfo.systemUptime) {
+            logBle(uuid: uuid, event: "connect_start_delay_refused", detail: "app_holds_the_wait")
+        }
         logBle(uuid: uuid, event: "connect_down_callback", detail: "pending_since_ms=\(connectPendingSince.removeValue(forKey: uuid) ?? 0)")
         let isManual = manuallyDisconnected.contains(uuid)
         let pairingLost = OmiBlePairingPolicy.isPairingLost(error)
@@ -2419,7 +2452,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         if !isManual, savedReconnect.contains(uuid) {
             savedRetryAttempts[uuid, default: 0] += 1
             savedConnectRetryAfter[uuid] = ProcessInfo.processInfo.systemUptime
-                + OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0)
+                + connectPacing.retryDelay(uuid, attempt: savedRetryAttempts[uuid] ?? 0)
         }
         if let recovery = captureReconnects[uuid] {
             cleanupPeripheral(uuid)
@@ -2470,6 +2503,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
             currentOwner: peripherals[uuid] === peripheral, connected: peripheral.state == .connected
         ) else { return }
         savedRetryTasks.removeValue(forKey: uuid)?.cancel()
+        connectPacing.settled(uuid)
         logBle(uuid: uuid, event: "connect_down_callback", detail: "pending_since_ms=\(connectPendingSince.removeValue(forKey: uuid) ?? 0)")
         let isManual = manuallyDisconnected.contains(uuid)
         let pairingLost = OmiBlePairingPolicy.isPairingLost(error)

@@ -1,0 +1,6 @@
+{
+  "change": "Omi now reconnects more reliably to Limitless, Bee and other supported pendants after a dropped connection",
+  "platforms": [
+    "ios"
+  ]
+}

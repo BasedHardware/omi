@@ -93,6 +93,63 @@ struct OmiSavedReconnectTelemetry {
     }
 }
 
+/// Spaces the connects of one peripheral after a failure, whoever holds the wait.
+///
+/// A wait normally goes to the OS as a connect start delay, which survives app suspension. For some
+/// peripherals iOS fails such a request at once instead of waiting, and repeating it only fails again.
+/// For those the app holds the wait and then sends a connect without a delay. Learned per process.
+struct OmiConnectPacing {
+    /// The shortest time between a connect that failed and the next one. Equal to the first step of
+    /// `savedRetryDelay`, so it adds nothing to a retry that already backs off.
+    static let floor: TimeInterval = 1
+    /// iOS lets an app it woke for Bluetooth run for about ten seconds; a longer backoff held by the
+    /// app would freeze with it and leave no request with the OS.
+    static let appHeldLimit: TimeInterval = 8
+
+    private(set) var refusesDelay: Set<String> = []
+    /// When the outstanding request may start; the earliest one if several overlap.
+    private var startsAt: [String: TimeInterval] = [:]
+    private var lastUndelayed: [String: TimeInterval] = [:]
+    private var notBefore: [String: TimeInterval] = [:]
+
+    mutating func submitted(_ uuid: String, startDelay: TimeInterval, now: TimeInterval) {
+        startsAt[uuid] = min(startsAt[uuid] ?? .infinity, now + startDelay)
+        if startDelay <= 0 { lastUndelayed[uuid] = now }
+    }
+
+    /// The outstanding request ended without a failure: it connected or the link went down.
+    mutating func settled(_ uuid: String) {
+        startsAt.removeValue(forKey: uuid)
+        lastUndelayed.removeValue(forKey: uuid)
+        notBefore.removeValue(forKey: uuid)
+    }
+
+    /// True when this failure is the first to show that the peripheral's delayed connects are refused:
+    /// the request ended with an error before it was due to start. Any other error than "invalid
+    /// parameters" must be early by more than a second, so a rounded delay is not taken for a refusal.
+    mutating func failed(_ uuid: String, error: Error?, now: TimeInterval) -> Bool {
+        if let sent = lastUndelayed.removeValue(forKey: uuid) { notBefore[uuid] = sent + Self.floor }
+        guard let start = startsAt.removeValue(forKey: uuid), let error,
+              start - now > ((error as? CBError)?.code == .invalidParameters ? 0 : 1) else { return false }
+        return refusesDelay.insert(uuid).inserted
+    }
+
+    func floorRemaining(_ uuid: String, now: TimeInterval) -> TimeInterval {
+        max(0, (notBefore[uuid] ?? 0) - now)
+    }
+
+    /// The backoff after a failed connect, shortened when the app has to hold it.
+    func retryDelay(_ uuid: String, attempt: Int) -> TimeInterval {
+        let delay = OmiBleConnectionPolicy.savedRetryDelay(attempt: attempt)
+        return refusesDelay.contains(uuid) ? min(Self.appHeldLimit, delay) : delay
+    }
+
+    mutating func forget(_ uuid: String) {
+        settled(uuid)
+        refusesDelay.remove(uuid)
+    }
+}
+
 /// CoreBluetooth relaunches the app in the background and iOS suspends it again
 /// within seconds, before Dart has started and asked for the saved pendant.
 /// Tracks which restored pendants still wait for Dart so the manager can hold

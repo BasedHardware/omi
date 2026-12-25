@@ -25,7 +25,8 @@ class OmiBleConnectionPolicyTest < Minitest::Test
   def test_saved_reconnect_manager_callbacks_with_suspended_timers
     manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
     signatures = [
-      'private func hasEverConnected(', 'private func scheduleSavedRetry(', 'private func setupRetryRemaining(',
+      'private func hasEverConnected(', 'private func scheduleSavedRetry(', 'private func connectAfterAppWait(',
+      'private func submitConnect(', 'private func setupRetryRemaining(',
       'private func canConnect(', 'private func issueConnect(', 'private func reconcileSavedReconnect(',
       'private func cancelConnectionWithoutCapture(', 'func centralManagerDidUpdateState(',
       'private func holdUntilDartAdopts(', 'private func armHeadlessWake(', 'private func endAdoptionHold(',
