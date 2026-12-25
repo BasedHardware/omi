@@ -26,6 +26,7 @@ from utils.observability.reasons import (
     CaptureEndProofOutcome,
     CaptureEndTypeReason,
     ReasonFamily,
+    ReturnedRecordingOutcome,
     UploadTraceGateReason,
     reason_label,
 )
@@ -57,6 +58,8 @@ UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
 UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
 UPLOAD_TRACE_SIX_HOURS = 21600
 RETURNED_FILES_MAX = 20  # ``utils.sync.input_limits.MAX_BACKFILL_FILES``: what one upload can carry.
+RETURNED_MAX_EXACT_BUILDS = 16
+_returned_builds: set[str] = set()  # Only builds that send ``returned``.
 
 
 def enabled() -> bool:
@@ -399,7 +402,7 @@ def parse_trace(header: str | None, *, received_at: float) -> tuple[str, float] 
     """``sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>`` to ``(gate, seconds)``.
 
     Measurement only. Anything malformed is dropped, never an upload error.
-    ``returned=<n>`` may follow (``observe_returned``).
+    ``returned=<n>`` may follow (``_returned_files``).
     """
     fields = _trace_fields(header)
     try:
@@ -425,15 +428,36 @@ def observe_trace(
     _upload_trace_age().labels(
         age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h', **_client_labels(client_headers)
     ).inc()
+    if _returned_files(header) is not None:
+        # An ordinary upload says 0. Its series start there, so the first recording that returns is an increase.
+        labels = _returned_labels(client_headers)
+        _returned_recordings().labels(outcome=ReturnedRecordingOutcome.NEW, **labels)
+        _returned_recordings().labels(outcome=ReturnedRecordingOutcome.REPEAT, **labels)
 
 
-def _client_labels(client_headers: Mapping[str, str | None] | None) -> dict[str, str]:
+def _client_labels(
+    client_headers: Mapping[str, str | None] | None,
+    max_exact: int = UPLOAD_TRACE_MAX_EXACT_BUILDS,
+    seen: set[str] | None = None,
+) -> dict[str, str]:
     platform = ((client_headers or {}).get('x-app-platform') or '').strip().lower()
     platform = platform if platform in ('ios', 'android') else 'unknown'
     band = release_build_band(
-        client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
+        client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=max_exact, seen=seen
     )
     return {'platform': platform, 'build_band': band}
+
+
+def _returned_labels(client_headers: Mapping[str, str | None] | None) -> dict[str, str]:
+    return _client_labels(client_headers, RETURNED_MAX_EXACT_BUILDS, _returned_builds)
+
+
+def _returned_files(header: str | None) -> int | None:
+    """How many files of this upload the phone had lost and found again. None from an app that does not say."""
+    returned = _trace_fields(header).get('returned', '')
+    if not returned.isascii() or not returned.isdigit():
+        return None
+    return files if (files := int(returned)) <= RETURNED_FILES_MAX else None
 
 
 def observe_returned(
@@ -441,11 +465,12 @@ def observe_returned(
 ) -> None:
     """Count the recordings of an accepted upload that the phone had lost and found again (``returned=<n>``).
 
-    ``admitted`` is the first durable admission. Any other accepted answer is a repeat of sound that is here already.
+    ``admitted`` is a durable admission. Any other accepted answer means there was nothing new to take.
     """
-    returned = _trace_fields(header).get('returned', '')
-    if not enabled() or status_code >= 300 or not returned.isascii() or not returned.isdigit():
-        return
-    if 0 < (files := int(returned)) <= RETURNED_FILES_MAX:
-        outcome = 'new' if admitted else 'repeat'
-        _returned_recordings().labels(outcome=outcome, **_client_labels(client_headers)).inc(files)
+    files = _returned_files(header)
+    if files and enabled() and status_code < 300:
+        outcome = ReturnedRecordingOutcome.NEW if admitted else ReturnedRecordingOutcome.REPEAT
+        _returned_recordings().labels(
+            outcome=reason_label(ReasonFamily.CAPTURE_END, outcome, ReturnedRecordingOutcome),
+            **_returned_labels(client_headers),
+        ).inc(files)

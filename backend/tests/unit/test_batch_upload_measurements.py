@@ -238,7 +238,15 @@ def test_v2_upload_tells_a_returned_recording_from_a_repeat(client, monkeypatch,
         files=[('files', (_filename(-60), b'\x00' * 32, 'application/octet-stream'))],
     )
     assert response.status_code == 202, response.text
-    counter.labels.assert_called_once_with(outcome='new' if fresh else 'repeat', platform='android', build_band='1930')
+    assert [call.kwargs['outcome'] for call in counter.labels.call_args_list] == [
+        *('new', 'repeat'),  # Both start at 0 when the upload arrives.
+        'new' if fresh else 'repeat',
+    ]
+    assert counter.labels.call_args.kwargs | {'outcome': ''} == {
+        'outcome': '',
+        'platform': 'android',
+        'build_band': '1930',
+    }
     counter.labels.return_value.inc.assert_called_once_with(1)
 
 

@@ -206,7 +206,7 @@ void main() {
 
   test('a first attempt with no gate reports none and one attempt', () {
     trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990);
-    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=none;attempts=1');
+    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=none;attempts=1;returned=0');
     expect(trace.take('/a.bin'), isNull, reason: 'taken once');
   });
 
@@ -224,7 +224,7 @@ void main() {
     trace.noteGate('rate_limited');
     clock = at(4000);
     trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990);
-    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=rate_limited;attempts=2');
+    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=rate_limited;attempts=2;returned=0');
   });
 
   test('a gate from before the file was sealed did not hold it', () {
@@ -250,7 +250,7 @@ void main() {
     trace.accepted('w1');
     clock = at(3000);
     trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990);
-    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=3000;gate=none;attempts=1');
+    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=3000;gate=none;attempts=1;returned=0');
   });
 
   test('memory stays bounded', () {

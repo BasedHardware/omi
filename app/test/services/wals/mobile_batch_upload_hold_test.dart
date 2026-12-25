@@ -795,7 +795,7 @@ void main() {
       }
       single ? await ledger.syncWal(wal: (await ledger.getAllWals()).single) : await ledger.syncAll();
       final returned = [for (final trace in traces) RegExp(r';returned=(\d+)$').firstMatch(trace)?.group(1)];
-      expect(returned.nonNulls.map(int.parse).fold(0, (sum, n) => sum + n), single ? 1 : 2, reason: '$traces');
+      expect(returned.map((n) => int.parse(n!)).fold(0, (sum, n) => sum + n), single ? 1 : 2, reason: '$traces');
     });
   }
 
