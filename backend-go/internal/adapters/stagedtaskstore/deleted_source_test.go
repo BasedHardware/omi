@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -187,10 +188,96 @@ func TestSuggestedHidesDeletedSourcesAndKeepsAnswers(t *testing.T) {
 	b.list(t, "surface=suggested", 3, false, "mixed", "unsourced", "twin-live")
 }
 
+func TestStagedTasksHideRowsFromDeletedConversations(t *testing.T) {
+	b := openSources(t)
+	b.mark(t)
+	// migrated is a task that an old migration moved here with all its fields.
+	migrated := func(id string, score int, conversation any) {
+		row := map[string]any{
+			"description": "Fixture " + id, "completed": false, "created_at": b.now, "updated_at": b.now.Add(time.Minute),
+			"due_at": b.now.Add(time.Hour), "source": "conversation_migration", "priority": "high", "metadata": `{"app":"x"}`,
+			"category": "work", "relevance_score": score, "conversation_id": conversation, "sort_order": 3,
+		}
+		if conversation == nil {
+			delete(row, "conversation_id")
+		}
+		b.seed(t, "users/"+sourceOwner+"/staged_tasks/"+id, row)
+	}
+	migrated("a-gone", 1, "deleted")
+	migrated("b-live", 2, "live")
+	migrated("c-merged", 3, "merged")
+	migrated("d-gone", 4, "deleted")
+	migrated("e-foreign", 5, "foreign")
+	migrated("f-invalid", 6, "a/b")
+	migrated("g-unsourced", 7, nil)
+	migrated("h-scored", 8, "deleted")
+	migrated("i-scored", 9, "live")
+	b.seed(t, "users/"+sourceOwner+"/staged_tasks/j-done", map[string]any{"completed": true, "conversation_id": "only-done"})
+	// Scoring a task stores a Candidate that stands for the row and does not name its conversation.
+	scored := func(id string) map[string]any {
+		return map[string]any{"source_surface": "legacy_staged", "evidence_refs": []any{
+			map[string]any{"kind": "external", "id": "legacy-staged-" + id, "scope": "canonical"},
+		}}
+	}
+	b.candidate(t, "candidate-gone", 1, scored("h-scored"))
+	b.candidate(t, "candidate-live", 2, scored("i-scored"))
+
+	page := func(query string, more bool, want ...string) (rows []json.RawMessage) {
+		t.Helper()
+		// Four markers: deleted, live, merged and foreign.
+		body := b.get(t, b.http, "/v1/staged-tasks"+query, http.StatusOK, 4)
+		var answer struct {
+			Items []json.RawMessage `json:"items"`
+			More  bool              `json:"has_more"`
+		}
+		if err := json.Unmarshal([]byte(body), &answer); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(answer.Items))
+		for _, item := range answer.Items {
+			var row struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(item, &row); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, row.ID)
+		}
+		if answer.Items == nil || !slices.Equal(got, want) || answer.More != more {
+			t.Errorf("%s = %v more=%v, want %v more=%v", query, got, answer.More, want, more)
+		}
+		for _, hidden := range []string{"gone", "merged", "h-scored", "conversation_id"} {
+			if strings.Contains(body, hidden) {
+				t.Errorf("%s shows %s: %s", query, hidden, body)
+			}
+		}
+		return answer.Items
+	}
+	rows := page("", false, "b-live", "e-foreign", "f-invalid", "g-unsourced", "candidate-live")
+	// Hidden rows leave the list before it is cut into pages.
+	page("?limit=1", true, "b-live")
+	page("?limit=2&offset=1", true, "e-foreign", "f-invalid")
+	page("?limit=2&offset=3", false, "g-unsourced", "candidate-live")
+
+	// fmt prints the keys of a map in order, so equal rows print the same.
+	var got, want map[string]any
+	if err := errors.Join(json.Unmarshal(rows[0], &got), json.Unmarshal([]byte(`{
+		"id": "b-live", "description": "Fixture b-live", "completed": false, "created_at": "2026-12-11T08:00:00Z",
+		"updated_at": "2026-12-11T08:01:00Z", "due_at": "2026-12-11T09:00:00Z", "source": "conversation_migration",
+		"priority": "high", "metadata": "{\"app\":\"x\"}", "category": "work", "relevance_score": 2
+	}`), &want)); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", want) {
+		t.Errorf("ordinary row = %v, want %v", got, want)
+	}
+}
+
 func TestCandidatesFailWhenAMarkerCannotBeRead(t *testing.T) {
 	host := os.Getenv(docstoretest.HostEnv)
 	b := openSources(t)
 	b.candidate(t, "live", 1, nil, "live")
+	b.seed(t, "users/"+sourceOwner+"/staged_tasks/live", map[string]any{"description": "Fixture", "conversation_id": "live"})
 	project := strings.Split(b.raw.Raw.Doc("users/x").Path, "/")[1]
 	docs, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: refuseMarkers(t, host)})
 	if err != nil {
@@ -202,7 +289,7 @@ func TestCandidatesFailWhenAMarkerCannotBeRead(t *testing.T) {
 		}
 	})
 	handler := b.serve(t, docs)
-	for _, target := range []string{"/v1/candidates", "/v1/candidates/live", "/v1/candidates?surface=suggested"} {
+	for _, target := range []string{"/v1/candidates", "/v1/candidates/live", "/v1/candidates?surface=suggested", "/v1/staged-tasks"} {
 		if body := b.get(t, handler, target, http.StatusInternalServerError, 0); strings.Contains(body, "Fixture") {
 			t.Errorf("%s answered %s", target, body)
 		}

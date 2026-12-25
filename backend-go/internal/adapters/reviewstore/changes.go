@@ -196,37 +196,56 @@ func changeConversations(row map[string]any) []string {
 			ids = append(ids, id)
 		}
 	}
-	return slices.DeleteFunc(ids, func(id string) bool { return id == "" })
+	return ids
 }
 
-// memoryConversations lists the conversations that a rewritten memory, or the two memories
-// of a merge, came from. The row does not say which one its words are from, so only losing
-// all of them hides it.
-func memoryConversations(row map[string]any) []string {
-	memories, merged := row["before"].([]any)
-	if !merged {
-		memories = []any{row["before"]}
+// closedMemories lists the memories a change rewrote, merged or closed, as they were stored.
+// A cleanup also stores the newer memory that replaced its target; a live source of that one
+// says nothing about the target.
+func closedMemories(row map[string]any) []any {
+	if merged, ok := row["before"].([]any); ok {
+		return merged
 	}
+	cleanup := asObject(row["memory_hygiene"])
+	edit := asObject(cleanup["edit"])
+	if edit["kind"] == "merge_memories" {
+		return objectValues(cleanup["before"])
+	}
+	_, target, _ := strings.Cut(text(edit["target"]), "/")
+	return []any{row["before"], asObject(cleanup["before"])[target]}
+}
+
+// memoryConversations lists the conversations that the closed memories came from. The row
+// does not say which one its words are from, so only losing all of them hides it.
+func memoryConversations(row map[string]any) []string {
 	var ids []string
-	for _, memory := range memories {
+	for _, memory := range closedMemories(row) {
 		for _, value := range list(asObject(memory)["evidence"]) {
 			evidence := asObject(value)
 			id := text(evidence["conversation_id"])
 			if id == "" && evidence["source_type"] == "conversation" {
-				id = text(evidence["source_id"]) // A memory saved by a merge keeps only this one.
+				id = text(evidence["source_id"]) // A ledger write (merge, rewrite) and the legacy backfill keep only this one.
 			}
-			if id != "" {
-				ids = append(ids, id)
-			}
+			ids = append(ids, id)
 		}
 	}
 	return ids
 }
 
-func sourceDeleted(row map[string]any, deleted map[string]bool) bool {
-	origins := memoryConversations(row)
+func sourceDeleted(row map[string]any, deleted docstore.DeletedSet) bool {
 	return slices.ContainsFunc(changeConversations(row), func(id string) bool { return deleted[id] }) ||
-		len(origins) > 0 && !slices.ContainsFunc(origins, func(id string) bool { return !deleted[id] })
+		deleted.All(memoryConversations(row))
+}
+
+// dropUnnamedSpeech leaves the quoted speech, its conversation's title and date, and the reason
+// that explains it out of the answer when the row does not name that conversation: nobody can
+// tell whether it is deleted. The sources of a rewritten memory do not say it either.
+func dropUnnamedSpeech(row map[string]any, checked docstore.DeletedSet) {
+	change := asObject(row["change"])
+	if change["context"] != nil && !checked.Names(changeConversations(row)) {
+		delete(change, "context")
+		delete(change, "reason")
+	}
 }
 
 func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
@@ -252,6 +271,7 @@ func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 		if sourceDeleted(row, deleted) {
 			continue
 		}
+		dropUnnamedSpeech(row, deleted)
 		change, err := projectChange(row)
 		if err != nil {
 			return review.ChangesPage{}, err

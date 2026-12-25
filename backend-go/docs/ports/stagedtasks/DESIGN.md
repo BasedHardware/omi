@@ -4,7 +4,7 @@ Python reference: `origin/main` at `a4d6bca7aa414e2e053e3770e411cfd0c07fb91c`.
 
 | Python route | Contract |
 | --- | --- |
-| GET /v1/staged-tasks | Merge all active legacy rows and pending compatibility Candidates before paging (`backend/routers/staged_tasks.py:86–174,317–325`). |
+| GET /v1/staged-tasks | Merge all active legacy rows and pending compatibility Candidates before paging (`backend/routers/staged_tasks.py:86–174,317–325`). Hides a legacy row whose conversation is deleted. |
 | POST /v1/staged-tasks/migrate | Retired acknowledgement (`backend/routers/staged_tasks.py:470–473`). |
 | POST /v1/staged-tasks/migrate-conversation-items | Inert migration receipt with validated query (`backend/routers/staged_tasks.py:476–497`). |
 | POST /v1/action-items/restore-legacy-conversation-items | Inert restoration receipt with validated query (`backend/routers/staged_tasks.py:500–513`). |
@@ -19,14 +19,15 @@ Python reference: `origin/main` at `a4d6bca7aa414e2e053e3770e411cfd0c07fb91c`.
 
 The control document at `users/{uid}/task_intelligence_control/state` defaults to generation zero when missing (`backend/database/task_intelligence_control.py:13–34`). A missing historical `completed` field means active (`backend/database/staged_tasks.py:114–141`). A terminal compatibility Candidate still suppresses the historical rows named in its evidence. Those rows remain physically present until explicit cleanup.
 
-A control read costs one document plus the deletion fence. Candidate point reads add one document. Normal Candidate pages read the filtered ordered page and skipped prefix, plus lookahead. All three Candidate reads add one marker read per distinct conversation cited by the rows they would return, or for Suggested by its open rows. Staged projection reads both collections in pages of 500. Inventory reads legacy IDs after the supplied checkpoint. Inert endpoints perform no domain reads or writes. These counts exclude retries and the HTTP gate. Projection deliberately bypasses the Python compatibility caches in this draft.
+A control read costs one document plus the deletion fence. Candidate point reads add one document. Normal Candidate pages read the filtered ordered page and skipped prefix, plus lookahead. All three Candidate reads add one marker read per distinct conversation cited by the rows they would return, or for Suggested by its open rows. Staged projection reads both collections in pages of 500 and adds one marker read per distinct conversation of its open legacy rows. Inventory reads legacy IDs after the supplied checkpoint. Inert endpoints perform no domain reads or writes. These counts exclude retries and the HTTP gate. Projection deliberately bypasses the Python compatibility caches in this draft.
 
 ## Deleted conversations
 
-Python has no check here. Go reads `deleted_conversations` in the snapshot that reads the Candidates, and a failed marker read fails the request. A marker left by a merge counts as deleted.
+Python has no check here. Go reads `deleted_conversations` in the snapshot that reads the rows, and a failed marker read fails the request. A marker left by a merge counts as deleted.
 
 - A Candidate is hidden only when it cites at least one conversation in `evidence_refs` and every one is deleted. With one left, or with other evidence only, it stays.
-- `has_more` and offsets count stored rows, so a page with hidden rows is shorter and paging still reaches the rest.
+- A legacy staged row is hidden when its `conversation_id` is deleted, together with the Candidate that stands for it, whose evidence names only the legacy row. This list pages after hiding, so its pages stay full. A row without `conversation_id` cannot be checked and stays.
+- On the Candidate list `has_more` and offsets count stored rows, so a page with hidden rows is shorter and paging still reaches the rest.
 - Suggested hides open rows only. An accepted, rejected or muted Candidate keeps suppressing its duplicates after its conversation is deleted.
 
 ## Crash and race table

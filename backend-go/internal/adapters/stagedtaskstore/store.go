@@ -79,10 +79,7 @@ func sourcesDeleted(tx docstore.TenantReadTx, rows ...stagedtasks.Document) (gon
 		ids = append(ids, stagedtasks.ConversationEvidence(row)...)
 	}
 	deleted, err := tx.DeletedConversations(ids)
-	return func(row stagedtasks.Document) bool {
-		cited := stagedtasks.ConversationEvidence(row)
-		return len(cited) > 0 && !slices.ContainsFunc(cited, func(id string) bool { return !deleted[id] })
-	}, err
+	return func(row stagedtasks.Document) bool { return deleted.All(stagedtasks.ConversationEvidence(row)) }, err
 }
 
 func candidateScan(generation int64) docstore.GroupScan {
@@ -174,7 +171,7 @@ func (s *Store) Projection(ctx context.Context, call apix.Call) (legacy, candida
 	err = s.read(ctx, call, func(tx docstore.TenantReadTx, generation int64) error {
 		scan := docstore.GroupScan{Collection: "staged_tasks", Fields: []string{
 			"description", "completed", "created_at", "updated_at", "due_at", "source",
-			"priority", "metadata", "category", "relevance_score",
+			"priority", "metadata", "category", "relevance_score", "conversation_id",
 		}}
 		if scanErr := scanAll(tx, scan, maxScanRows, func(row docstore.ScanRow) {
 			row.Fields["id"] = path.Base(row.Path)
@@ -182,13 +179,43 @@ func (s *Store) Projection(ctx context.Context, call apix.Call) (legacy, candida
 		}); scanErr != nil {
 			return scanErr
 		}
-		return scanAll(tx, candidateScan(generation), maxScanRows, func(row docstore.ScanRow) {
+		if scanErr := scanAll(tx, candidateScan(generation), maxScanRows, func(row docstore.ScanRow) {
 			if data := candidateDocument(row.Fields, generation); data != nil {
 				candidates = append(candidates, data)
 			}
-		})
+		}); scanErr != nil {
+			return scanErr
+		}
+		return closeDeletedRows(tx, legacy, candidates)
 	})
 	return legacy, candidates, err
+}
+
+// closeDeletedRows closes, in this read only, the open historical rows whose conversation is
+// deleted and the Candidates that stand for them, which do not name the conversation.
+func closeDeletedRows(tx docstore.TenantReadTx, legacy, candidates []stagedtasks.Document) error {
+	sources := make([]string, len(legacy))
+	for i, row := range legacy {
+		if source, ok := row["conversation_id"].(string); ok && row["completed"] != true {
+			sources[i] = source
+		}
+	}
+	deleted, err := tx.DeletedConversations(sources)
+	if err != nil {
+		return err
+	}
+	closed := make(map[any]bool)
+	for i, row := range legacy {
+		if deleted[sources[i]] {
+			row["completed"], closed[row["id"]] = true, true
+		}
+	}
+	for _, row := range candidates {
+		if slices.ContainsFunc(stagedtasks.LegacyIDs(row), func(id string) bool { return closed[id] }) {
+			row["status"] = "expired"
+		}
+	}
+	return nil
 }
 
 // Inventory returns only the ordered historical IDs needed by the dry-run report.

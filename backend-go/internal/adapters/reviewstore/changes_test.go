@@ -209,6 +209,24 @@ func TestJournalSkipsAudienceForFilteredRows(t *testing.T) {
 	}
 }
 
+// seal encrypts each field, as the Python writers store it.
+func seal(t *testing.T, fields map[string]any) map[string]any {
+	t.Helper()
+	codec := crypt.New(journalTestSecret())
+	for name, value := range fields {
+		plain, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := codec.Seal(journalOwner, plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields[name] = map[string]any{"review_encrypted_v1": sealed}
+	}
+	return fields
+}
+
 func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	b := openJournal(t)
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
@@ -235,26 +253,11 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		}
 		return map[string]any{"content": "Fixture", "evidence": evidence}
 	}
-	// saved is the evidence of a memory that a merge wrote: the conversation id moved to source_id.
+	// saved is evidence that names its conversation only as the source.
 	saved := func(source, id string) map[string]any {
 		return map[string]any{"content": "Fixture", "evidence": []any{
 			map[string]any{"source_type": source, "source_id": id, "conversation_id": nil},
 		}}
-	}
-	codec := crypt.New(journalTestSecret())
-	seal := func(fields map[string]any) map[string]any {
-		for name, value := range fields {
-			plain, err := json.Marshal(value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sealed, err := codec.Seal(journalOwner, plain)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fields[name] = map[string]any{"review_encrypted_v1": sealed}
-		}
-		return fields
 	}
 	rows := []struct {
 		id     string
@@ -271,18 +274,23 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		{"transcript-deleted", map[string]any{"transcript_overlay": map[string]any{"conversation_id": "deleted"}}},
 		{"transcript-live", map[string]any{"transcript_overlay": map[string]any{"conversation_id": "live"}}},
 		{"cleanup-deleted", cleanup("memories/one", "conversations/live#s1", "conversations/deleted#s2")},
-		{"cleanup-sealed-deleted", seal(cleanup("conversations/deleted"))},
+		{"cleanup-sealed-deleted", seal(t, cleanup("conversations/deleted"))},
 		{"cleanup-live", cleanup("conversations/live#s1", "memories/deleted")},
 		{"rewrite-deleted", map[string]any{"before": memory("only-memory")}},
 		{"rewrite-mixed", map[string]any{"before": memory("deleted", "live")}},
-		{"rewrite-merged-deleted", map[string]any{"before": saved("conversation", "deleted")}},
-		{"rewrite-merged-live", map[string]any{"before": saved("conversation", "live")}},
+		{"rewrite-source-deleted", map[string]any{"before": saved("conversation", "deleted")}},
+		{"rewrite-source-live", map[string]any{"before": saved("conversation", "live")}},
 		{"rewrite-other-source", map[string]any{"before": saved("memory", "deleted")}},
 		{"rewrite-no-source", map[string]any{"before": memory(nil)}},
 		{"merge-deleted", map[string]any{"before": []any{memory("deleted"), memory("merged")}}},
-		{"merge-sealed-deleted", seal(map[string]any{"before": []any{memory("deleted"), memory("merged")}})},
+		{"merge-sealed-deleted", seal(t, map[string]any{"before": []any{memory("deleted"), memory("merged")}})},
 		{"merge-mixed", map[string]any{"before": []any{memory("deleted"), memory("live")}}},
 		{"no-source", nil},
+		// Firestore stores no conversation under these IDs, so only the other sources count.
+		{"cleanup-invalid", cleanup("conversations/a/b", "conversations/..", "conversations/__x__")},
+		{"cleanup-invalid-deleted", cleanup("conversations/a/b", "conversations/deleted")},
+		{"rewrite-invalid", map[string]any{"before": memory("a/b", "..", "__x__")}},
+		{"rewrite-invalid-deleted", map[string]any{"before": memory("a/b", "deleted")}},
 		// Not shown for another reason, so its marker is not read.
 		{"undone", map[string]any{"phase": "undo", "transcript_overlay": map[string]any{"conversation_id": "only-undone"}}},
 	}
@@ -296,7 +304,8 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	page, err := b.page(t, "", int64(len(rows)+1+4))
 	assertJournalPage(t, page, err, []string{
 		"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "cleanup-live",
-		"rewrite-mixed", "rewrite-merged-live", "rewrite-other-source", "rewrite-no-source", "merge-mixed", "no-source",
+		"rewrite-mixed", "rewrite-source-live", "rewrite-other-source", "rewrite-no-source", "merge-mixed", "no-source",
+		"cleanup-invalid", "rewrite-invalid",
 	}, "")
 }
 
@@ -367,10 +376,12 @@ func TestJournalStopsAfterTenHiddenPages(t *testing.T) {
 func TestJournalFailsWhenAMarkerCannotBeRead(t *testing.T) {
 	b := openJournal(t)
 	b.row(t, journalOwner, "plain", b.now, nil)
-	// Firestore refuses a reserved ID, so this marker cannot be read.
-	b.row(t, journalOwner, "unreadable", b.now, map[string]any{
-		"transcript_overlay": map[string]any{"conversation_id": "__reserved__"},
-	})
+	// More conversations than one page can check.
+	edits := make([]any, 5001)
+	for i := range edits {
+		edits[i] = map[string]any{"collection": "conversations", "document_id": fmt.Sprint(i)}
+	}
+	b.row(t, journalOwner, "unreadable", b.now, seal(t, map[string]any{"edits": edits}))
 	page, err := b.page(t, "", 3)
 	if err == nil || page.Changes != nil {
 		t.Fatalf("page = %+v, err = %v; want an error and no changes", page, err)

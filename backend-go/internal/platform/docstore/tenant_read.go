@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 )
@@ -177,15 +178,36 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 
 const maxDeletedLookups = 5000
 
+// DeletedSet tells, for each conversation checked in one snapshot, whether it has a deletion
+// marker. An ID that Firestore cannot store is left out: it names no conversation.
+type DeletedSet map[string]bool
+
+// Names reports whether ids holds a conversation that was checked.
+func (d DeletedSet) Names(ids []string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool { _, checked := d[id]; return checked })
+}
+
+// All reports whether ids holds a checked conversation and every one of them is deleted.
+func (d DeletedSet) All(ids []string) bool {
+	return d.Names(ids) && !slices.ContainsFunc(ids, func(id string) bool { gone, checked := d[id]; return checked && !gone })
+}
+
+// storableID reports whether Firestore accepts id as a document ID.
+func storableID(id string) bool {
+	reserved := len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
+	return validSegment(id) && !reserved && len(id) <= 1500 && utf8.ValidString(id)
+}
+
 // DeletedConversations reports which of these conversations have a deletion marker in the
 // fenced snapshot, at one read per distinct ID. A marker left by a merge counts too. More
 // than 5,000 conversations is an error, because a partial answer would show deleted content.
-func (t TenantReadTx) DeletedConversations(ids []string) (map[string]bool, error) {
-	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+func (t TenantReadTx) DeletedConversations(ids []string) (DeletedSet, error) {
+	ids = slices.DeleteFunc(slices.Sorted(slices.Values(ids)), func(id string) bool { return !storableID(id) })
+	ids = slices.Compact(ids)
 	if len(ids) > maxDeletedLookups {
 		return nil, errors.New("docstore: too many conversations to check for deletion")
 	}
-	deleted := make(map[string]bool, len(ids))
+	deleted := make(DeletedSet, len(ids))
 	for chunk := range slices.Chunk(ids, 100) {
 		markers, err := t.GetMany("deleted_conversations", chunk)
 		if err != nil {

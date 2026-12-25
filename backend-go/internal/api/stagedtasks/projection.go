@@ -53,7 +53,8 @@ func candidateRow(candidate Document) Document {
 	}, text(candidate["candidate_id"]), created, updated)
 }
 
-func legacyIDs(candidate Document) []string {
+// LegacyIDs lists the historical rows a Candidate stands for.
+func LegacyIDs(candidate Document) []string {
 	refs, ok := candidate["evidence_refs"].([]any)
 	if !ok {
 		return nil
@@ -98,7 +99,7 @@ func projection(legacy, candidates []Document) []Document {
 	represented := make(map[string]bool)
 	rows := make(map[string]Document)
 	for _, candidate := range candidates {
-		ids := legacyIDs(candidate)
+		ids := LegacyIDs(candidate)
 		if candidate["subject_kind"] != "task" || candidate["proposed_action"] != "create" ||
 			(candidate["source_surface"] != "legacy_staged" && len(ids) == 0) {
 			continue

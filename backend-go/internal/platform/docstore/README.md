@@ -20,7 +20,7 @@ error when the marker cannot be read, and takes no locks. A write inside it fail
 | Rule | Test |
 | --- | --- |
 | Reads see documents only while the marker allows; a deleting owner is refused before the callback; a write fails and does not land; an ended guard is refused. | `TestFencedReadSeesDocumentsOnlyWhileTheMarkerAllowsAndNeverWrites` |
-| `TenantReadTx.DeletedConversations` checks up to 5,000 distinct conversations in the caller's snapshot, one read each. Another owner's marker does not count. A failed read returns no result. | `TestDeletedConversations` |
+| `TenantReadTx.DeletedConversations` checks up to 5,000 distinct conversations in the caller's snapshot, one read each. An ID that Firestore cannot store is left out. Another owner's marker does not count. A failed read returns no result. | `TestDeletedConversations`, `TestDeletedSet` |
 
 # Size rejections
 
