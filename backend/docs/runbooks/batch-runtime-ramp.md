@@ -274,6 +274,11 @@ a restart with the same journal. `workerd` goes on asking for it. More than 500 
 **Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
 already open is still saved, so stop and `undo` first if that matters.
 
+**Leaving out single recordings.** A save settles a file that is gone from staging as `staged_missing` for good. If
+another way to bring back such files still needs them listed, give `mark` its recordings with `--leave-out-recordings
+FILE SHA256`. It starts only if the file has that checksum. Compare `recordings_left_out` in the dry run with the
+number you expect: 0 means a wrong file or a forgotten option.
+
 **Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
 --apply` takes back those `workerd` has not asked for yet. If that is not enough, turn saving off as below; that also
 stops new recordings. Stopping halfway loses nothing by itself: a saved recording is complete, one in progress stays
