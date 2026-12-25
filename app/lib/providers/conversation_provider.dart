@@ -232,6 +232,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   String? _conversationPagingKey;
   bool _conversationPagedDeeper = false;
 
+  /// Goes up when paging starts over, so that Home may ask for an offset it has already asked for.
+  int _conversationPagingRestarts = 0;
+  int get conversationPagingRestarts => _conversationPagingRestarts;
+
   /// The older-page request in flight, if any. A newest-page read under the same filters waits for
   /// it to settle instead of superseding it, so a refresh never throws a loaded page away. The wait
   /// outlasts the server's 30 s request cutoff, so it only ends early on a request that never returns.
@@ -1080,6 +1084,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final fetchRevision = ++_conversationFetchRevision;
     _conversationLoadingRevision = fetchRevision;
     final pagingKey = _homePagingKey();
+    // The place reached under other filters would skip the first rows of these.
+    if (_conversationPagingKey != pagingKey) _forgetServerPosition();
     final conversationsAtStart = <String, ServerConversation>{
       for (final conversation in conversations) conversation.id: conversation,
     };
@@ -1119,8 +1125,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         // "No conversations yet" state: keep the cache (if any) and auto-retry
         // so the list self-heals without the user having to pull-to-refresh.
         conversationsLoadFailed = true;
-        // A position read under other filters would skip the first rows of these.
-        if (_conversationPagingKey != pagingKey) _forgetServerPosition();
         if (conversations.isEmpty && selectedFolderId == null) {
           if (!await _restoreCacheForFetch(generation, fetchRevision)) {
             if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);

@@ -159,6 +159,36 @@ void main() {
     });
   }
 
+  for (final refreshFails in [true, false]) {
+    test('a refresh that overtakes a filter change starts from the new filter (fails: $refreshFails)', () async {
+      final requests = <Uri>[];
+      final first = Completer<http.Response>();
+      var overtaken = false;
+      final provider = providerFor((uri) {
+        if (uri.queryParameters['starred'] != 'true') return threePages(uri);
+        if (!overtaken) {
+          overtaken = true;
+          return first.future;
+        }
+        return refreshFails ? Future.value(http.Response('{}', 503)) : threePages(uri);
+      }, requests);
+      await provider.fetchConversations();
+      await provider.getMoreConversationsFromServer();
+
+      provider.showStarredOnly = true;
+      final change = provider.fetchConversations();
+      await provider.forceRefreshConversations();
+      first.complete(page(rows(0, 50), cursor: 'late'));
+      await change;
+
+      expect(provider.isAwaitingInitialFetchRetry, refreshFails);
+      expect(await provider.getMoreConversationsFromServer(), !refreshFails);
+      expect(
+          requests.where((uri) => uri.queryParameters['starred'] == 'true').map((uri) => uri.queryParameters['cursor']),
+          [null, null, if (!refreshFails) 'k1']);
+    });
+  }
+
   test('a refresh waits for an older page in flight instead of throwing it away', () async {
     final requests = <Uri>[];
     final second = Completer<http.Response>();

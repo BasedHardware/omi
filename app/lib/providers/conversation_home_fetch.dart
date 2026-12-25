@@ -113,11 +113,12 @@ extension _ConversationHomeFetch on ConversationProvider {
     _conversationServerLoadedIds.clear();
     _conversationPagingKey = null;
     _conversationPagedDeeper = false;
+    _conversationPagingRestarts++;
   }
 
   /// The newest page, or a failed read when the server's time ran out before it got past any row.
-  /// Such an answer says nothing about the list, so it is handled as a 503: the rows on screen and
-  /// the paging position stay.
+  /// Such an answer says nothing about the list, so it is handled as a 503: the rows on screen stay,
+  /// and so does the paging position under the same filters.
   _HomePage _newestPage(_HomePage page) => page.truncated && page.storageCount == 0 && page.items.isEmpty
       ? _packTypedConversationList(const ApiFailure(ApiProblem(ApiProblemKind.server)))
       : page;
