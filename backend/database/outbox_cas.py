@@ -8,12 +8,12 @@ def mutate(ref, operation):
     from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
     from google.cloud import firestore
 
-    written = result = None
+    refused = None
     for attempt in range(10):
         snapshot = ref.get()
         old = snapshot.to_dict() if snapshot.exists else None
-        if written is not None and old == written:
-            return result  # The refused write is the one that landed: only its reply was lost.
+        if refused is not None and old == refused[0]:
+            return refused[1]  # The refused write is the one that landed: only its reply was lost.
         new, result = operation(old)
         if new == old:
             return result
@@ -27,6 +27,6 @@ def mutate(ref, operation):
         except (AlreadyExists, FailedPrecondition, NotFound):
             if attempt == 9:
                 raise
-            written = new
+            refused = (new, result) if new is not None else None
             time.sleep(random.uniform(0.005, min(0.2, 0.01 * 2**attempt)))
     raise AssertionError('outbox CAS retry budget exhausted')
