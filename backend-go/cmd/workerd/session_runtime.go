@@ -247,11 +247,12 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
-	pool, err := pgxpool.New(startup, cfg.databaseURL)
+	pools, err := openSessionPools(startup, cfg.databaseURL)
 	if err != nil {
-		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
+		return nil, sessionprivacy.Store{}, nil, nil, err
 	}
-	store := sessionstore.New(pool, q)
+	store := sessionstore.New(pools.sessions, q)
+	store.Checks = pools.checks
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
 	store.KeepStagedAudio = cfg.session.keepStagedAudio
@@ -265,23 +266,14 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 			}
 		}
 	}
-	// Admission holds a per-owner privacy transaction while intake uses the
-	// session pool, so the two cannot exhaust each other's connections.
-	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
-	if err != nil {
-		pool.Close()
-		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session privacy Postgres pool")
-	}
 	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
 	if err != nil {
-		pool.Close()
-		privacyPool.Close()
+		pools.close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session document adapter")
 	}
 	deletions, err := docstore.OpenDeletionReader(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
 	if err != nil {
-		pool.Close()
-		privacyPool.Close()
+		pools.close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
 	}
 	store.ReadDeletion = deletions.Deleted
@@ -289,8 +281,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		if closeErr := deletions.Close(); closeErr != nil {
 			logger.Warn("could not close session deletion reader")
 		}
-		pool.Close()
-		privacyPool.Close()
+		pools.close()
 		if closeErr := docs.Close(); closeErr != nil {
 			logger.Warn("could not close session document adapter")
 		}
@@ -299,7 +290,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session log schema is unavailable")
 	}
-	privacy := sessionprivacy.New(privacyPool)
+	privacy := sessionprivacy.New(pools.privacy)
 	if readyErr := errors.Join(privacy.Ready(startup), privacy.PurgeReady(startup)); readyErr != nil {
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")

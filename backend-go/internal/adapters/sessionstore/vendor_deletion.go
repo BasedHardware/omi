@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -53,7 +54,7 @@ func (s *Store) CheckVendorDeletion(parent context.Context, a queue.Admitting, k
 			ended(name, err != nil && ctx.Err() != nil && parent.Err() == nil)
 		}
 	}
-	conn, err := s.pool.Acquire(ctx)
+	conn, err := cmp.Or(s.Checks, s.pool).Acquire(ctx)
 	step("connection", err)
 	if err != nil {
 		return err

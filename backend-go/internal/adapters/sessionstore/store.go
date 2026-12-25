@@ -39,6 +39,9 @@ type Store struct {
 	pool            *pgxpool.Pool
 	queue           *queue.Store
 	Plans           *PlanReader
+	// Checks has the connections of deletion checks alone, so fleet-wide counts and
+	// publication cannot hold up a chunk that is ready to go. Nil shares the pool.
+	Checks *pgxpool.Pool
 	// ObserveDeletionSteps starts the clock of one piece's check. The check calls ended
 	// after each step, and says whether time ran out in it.
 	ObserveDeletionSteps func() (ended func(step string, timeout bool))

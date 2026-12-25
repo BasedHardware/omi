@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +104,50 @@ func TestPieceCheckWaitsOutAShortStall(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Whatever else holds the session store's connections, a check has its own.
+func TestDeletionChecksDoNotWaitForOtherWork(t *testing.T) {
+	f := newHandoverFixture(t)
+	// Opening the stores wants Google credentials. Nothing here calls Google.
+	credentials := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(credentials, []byte(`{"type":"authorized_user","client_id":"test","client_secret":"test","refresh_token":"test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", credentials)
+	// The connections come from the stores workerd opens, so a pool nobody hands over shows here.
+	cfg := config{databaseURL: f.pool.Config().ConnString(), firestoreProject: strings.Split(f.db.Raw.Doc("users/owner").Path, "/")[1]}
+	opened, _, _, closeStores, err := openSessionStores(t.Context(), t.Context(), cfg, f.gpu.queue,
+		newSessionFirestoreAccounting(prometheus.NewRegistry()), slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeStores)
+	f.gpu.store.Checks = opened.Checks
+	f.admitVendor(session.Modulate)
+	f.exec("UPDATE sessions SET conversation_id='bound'")
+	if _, err := f.db.Raw.Doc("users/owner/conversations/bound").Set(t.Context(), map[string]any{"deleted": false}); err != nil {
+		t.Fatal(err)
+	}
+	f.tenant(func(a queue.Admitting) error {
+		defer f.holdConnections(1500 * time.Millisecond)()
+		began := time.Now()
+		for _, err := range []error{
+			f.gpu.store.CheckVendorSend(t.Context(), a, handoverKey(), sessionstore.BeforeGrant),
+			f.gpu.store.CheckVendorDeletion(t.Context(), a, "", handoverKey().UploadID()),
+		} {
+			if err != nil {
+				t.Error(err)
+			}
+		}
+		if took := time.Since(began); took > 700*time.Millisecond {
+			t.Errorf("took %v", took)
+		}
+		return nil
+	})
+	if n := opened.Checks.Config().MaxConns; n != 2 {
+		t.Errorf("%d connections", n)
 	}
 }
 

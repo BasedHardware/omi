@@ -511,7 +511,8 @@ that nobody deleted its card. The check has one second.
 checks without an answer: the chunk is tried again, and a reply that is already
 there is kept until shortly before the lease ends.
 `omi_session_vendor_deletion_step_seconds{step,outcome}` shows where the time
-goes: `connection` (waiting for a free Postgres connection of this replica),
+goes: `connection` (waiting for one of the two Postgres connections that this
+replica keeps for these checks),
 `query` or `documents` (Firestore). `outcome="timeout"` is the step in which the
 second ran out. `done` covers every other end of a step, errors too.
 
