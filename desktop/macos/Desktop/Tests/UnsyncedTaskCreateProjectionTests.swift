@@ -42,7 +42,8 @@ final class UnsyncedTaskCreateProjectionTests: XCTestCase {
       recurrenceRule: "weekly"
     )
 
-    let record = TasksStore.nextOccurrenceRecord(of: finished.toTaskActionItem(), due: due, rule: "weekly")
+    let record = TasksStore.nextOccurrenceRecord(
+      of: finished.toTaskActionItem(), due: due, rule: "weekly", seriesID: "task-1")
     XCTAssertFalse(record.backendSynced)
     XCTAssertNil(record.backendId)
     XCTAssertEqual(record.recurrenceParentId, "task-1")
@@ -54,12 +55,6 @@ final class UnsyncedTaskCreateProjectionTests: XCTestCase {
     XCTAssertEqual(projection.source, "recurring")
     XCTAssertEqual(projection.recurrenceRule, "weekly")
     XCTAssertEqual(projection.recurrenceParentId, "task-1")
-
-    // A later repeat stays in the first task's series.
-    var later = finished
-    later.recurrenceParentId = "series-1"
-    let next = TasksStore.nextOccurrenceRecord(of: later.toTaskActionItem(), due: due, rule: "weekly")
-    XCTAssertEqual(next.recurrenceParentId, "series-1")
   }
 
   func testProjectionPreservesLatestCreateSupportedFields() throws {

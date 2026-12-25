@@ -2845,6 +2845,65 @@ class TasksStore: ObservableObject {
     TaskRecurrenceDatePolicy.nextDueDate(from: dueDate, rule: rule, now: now, calendar: calendar)
   }
 
+  /// The next occurrence of a repeating task, as a row the server has not seen yet.
+  static func nextOccurrenceRecord(
+    of task: TaskActionItem, due: Date, rule: String, seriesID: String?
+  ) -> ActionItemRecord {
+    ActionItemRecord(
+      description: task.description,
+      source: "recurring",
+      priority: task.priority,
+      category: task.category,
+      dueAt: due,
+      recurrenceRule: rule,
+      recurrenceParentId: seriesID
+    )
+  }
+
+  /// Create the next occurrence of a finished repeating task. It is stored here before it is sent, so a
+  /// failed or interrupted send neither ends the series nor, as every attempt carries one key, doubles it.
+  private func keepRepeating(_ task: TaskActionItem, seriesID: String?, lease: OwnerOperationLease) async {
+    guard let rule = task.recurrenceRule, !rule.isEmpty,
+      let due = nextFutureDueDate(from: task.dueAt ?? Date(), rule: rule)
+    else { return }
+    await addNextOccurrence(
+      Self.nextOccurrenceRecord(of: task, due: due, rule: rule, seriesID: seriesID),
+      authorizationSnapshot: lease.authorizationSnapshot)
+  }
+
+  func addNextOccurrence(
+    _ record: ActionItemRecord,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot,
+    createRemote:
+      @MainActor (UnsyncedTaskCreateProjection, RuntimeOwnerAuthorizationSnapshot) async throws -> TaskActionItem = {
+        try await $0.create(authorizationSnapshot: $1)
+      }
+  ) async {
+    guard let lease = captureOwnerLease(authorizationSnapshot: authorizationSnapshot) else { return }
+    do {
+      let inserted = try await ActionItemStorage.shared.insertLocalActionItem(
+        record, authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot))
+      guard isCurrent(lease), let localID = inserted.id else { return }
+      let shown = inserted.toTaskActionItem()
+      incompleteTasks.insert(shown, at: 0)
+      do {
+        guard let stored = try await ActionItemStorage.shared.getActionItem(id: localID) else { return }
+        let created = try await createRemote(
+          UnsyncedTaskCreateProjection(record: stored), lease.authorizationSnapshot)
+        guard isCurrent(lease) else { return }
+        _ = try await finishCreate(localID: localID, localTaskID: shown.id, created: created, lease: lease)
+      } catch {
+        guard isCurrent(lease) else { return }
+        logError("TasksStore: Next recurring task is kept here until it can be sent", error: error)
+      }
+    } catch {
+      guard isCurrent(lease) else { return }
+      logError("TasksStore: Failed to keep the next recurring task", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't schedule the next repeat of this task.", systemImage: "exclamationmark.triangle")
+    }
+  }
+
   // MARK: - Task Actions
 
   private nonisolated static func captureOperationOwner(_ expectedOwnerID: String?) -> String? {
@@ -2983,7 +3042,8 @@ class TasksStore: ObservableObject {
     if operationOverrides == nil, ActionItemTaskIdentity(surfacedId: task.id).isLocalOnly {
       guard let createdID = await createdBackendID(for: task) else {
         log("TasksStore: Skipped backend toggle for unsynced local task \(task.id)")
-        return true
+        if newCompleted { await keepRepeating(task, seriesID: task.recurrenceParentId, lease: lease) }
+        return isCurrent(lease)
       }
       backendID = createdID
     }
@@ -3014,37 +3074,9 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return false }
       // Spawn next recurring instance when completing a recurring task
       if newCompleted, operationOverrides == nil, #available(macOS 27, *) { SiriDonations.taskCompleted(task.id) }
-      if newCompleted, let rule = task.recurrenceRule, !rule.isEmpty {
-        let baseDueDate = task.dueAt ?? Date()
-        if let nextDue = nextFutureDueDate(from: baseDueDate, rule: rule) {
-          let parentId = task.recurrenceParentId ?? task.id
-          if let spawned = try? await APIClient.shared.createActionItem(
-            description: task.description,
-            dueAt: nextDue,
-            source: "recurring",
-            priority: task.priority,
-            category: task.category,
-            recurrenceRule: rule,
-            recurrenceParentId: parentId,
-            expectedOwnerId: ownerID,
-            authorizationSnapshot: lease.authorizationSnapshot
-          ) {
-            guard isCurrent(lease) else { return false }
-            try? await ActionItemStorage.shared.syncTaskActionItems(
-              [spawned],
-              authorization: Self.localMutationAuthorization(
-                snapshot: lease.authorizationSnapshot
-              )
-            )
-            guard isCurrent(lease) else { return false }
-            incompleteTasks.insert(spawned, at: 0)
-            log("TasksStore: Spawned recurring task \(spawned.id) due \(nextDue)")
-          } else {
-            guard isCurrent(lease) else { return false }
-            await keepNextOccurrenceLocally(of: task, due: nextDue, rule: rule, lease: lease)
-            guard isCurrent(lease) else { return false }
-          }
-        }
+      if newCompleted {
+        await keepRepeating(task, seriesID: task.recurrenceParentId ?? backendID, lease: lease)
+        guard isCurrent(lease) else { return false }
       }
 
       if let operationOverrides {
@@ -3620,14 +3652,16 @@ class TasksStore: ObservableObject {
     } catch {
       guard isCurrent(lease) else { return .ownerChanged }
       if remoteFailureBehavior == .preserveLocalEdit {
+        self.error = error.localizedDescription
+        logError("TasksStore: Failed to update task on backend (local update preserved)", error: error)
+        // Any other failure leaves the edit pending, and `flushPendingEdits` sends it later.
         if let edited, Self.isPermanentRejection(error) {
           try? await ActionItemStorage.shared.settlePendingEdits(
             edited, authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot))
+          guard isCurrent(lease) else { return .ownerChanged }
+          OmiToastCenter.shared.notice(
+            "Couldn't save the task change. Try again.", systemImage: "exclamationmark.triangle")
         }
-        self.error = error.localizedDescription
-        logError("TasksStore: Failed to update task on backend (local update preserved)", error: error)
-        OmiToastCenter.shared.notice(
-          "Couldn't save the task change. Try again.", systemImage: "exclamationmark.triangle")
         return .preservedLocalAfterRemoteFailure
       }
       let rolledBack = await rollbackTaskUpdateAfterBackendFailure(
@@ -3639,39 +3673,6 @@ class TasksStore: ObservableObject {
       )
       if rolledBack { return .rolledBackAfterRemoteFailure }
       return isCurrent(lease) ? .rollbackFailed : .ownerChanged
-    }
-  }
-
-  /// The next occurrence of a repeating task as an unsynced local row, for when the server
-  /// could not create it. `retryUnsyncedItems` sends it later; without it the repeat ends here.
-  static func nextOccurrenceRecord(of task: TaskActionItem, due: Date, rule: String) -> ActionItemRecord {
-    ActionItemRecord(
-      description: task.description,
-      source: "recurring",
-      priority: task.priority,
-      category: task.category,
-      dueAt: due,
-      recurrenceRule: rule,
-      recurrenceParentId: task.recurrenceParentId ?? task.id
-    )
-  }
-
-  private func keepNextOccurrenceLocally(
-    of task: TaskActionItem, due: Date, rule: String, lease: OwnerOperationLease
-  ) async {
-    do {
-      let inserted = try await ActionItemStorage.shared.insertLocalActionItem(
-        Self.nextOccurrenceRecord(of: task, due: due, rule: rule),
-        authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
-      )
-      guard isCurrent(lease) else { return }
-      incompleteTasks.insert(inserted.toTaskActionItem(), at: 0)
-      log("TasksStore: Next recurring task kept locally until it can be sent")
-    } catch {
-      guard isCurrent(lease) else { return }
-      logError("TasksStore: Failed to keep the next recurring task", error: error)
-      OmiToastCenter.shared.notice(
-        "Couldn't schedule the next repeat of this task.", systemImage: "exclamationmark.triangle")
     }
   }
 
