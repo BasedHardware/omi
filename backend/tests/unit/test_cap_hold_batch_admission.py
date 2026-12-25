@@ -124,7 +124,7 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
     assert call['should_lock'] is False and 'byok_enabled' not in call
     assert call['vendor_table'] is False
     assert (call['conversation_id'], call['source'], call['lane']) == ('conv-1', 'omi', 'backfill')
-    assert call['backfill'].metadata()['hold_accepted_at'] == '2023-11-14T22:15:00+00:00'  # When the server took it.
+    assert call['backfill'].capture_facts() == {'hold_accepted_at': '2023-11-14T22:15:00+00:00'}
     assert held.calls[1]['content_id'] == content_id  # a retried sweep re-presents the same content
     assert held.directory.cleaned
 

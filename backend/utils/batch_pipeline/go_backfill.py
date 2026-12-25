@@ -35,11 +35,13 @@ class Backfill:
     def metadata(self):
         if self.generation is not None:
             return {'journal_generation': self.generation}
-        hold = {'hold_content': self.content_id, 'hold_period': self.period, 'hold_release': self.release}
-        if self.accepted_at:
-            # A workerd without this field refuses the whole upload, so it must be deployed everywhere first.
-            hold['hold_accepted_at'] = datetime.fromtimestamp(self.accepted_at, timezone.utc).isoformat()
-        return hold
+        return {'hold_content': self.content_id, 'hold_period': self.period, 'hold_release': self.release}
+
+    def capture_facts(self):
+        """Sent in the capture header, which a workerd that does not know a fact accepts and ignores."""
+        if self.generation is not None or not self.accepted_at:
+            return {}
+        return {'hold_accepted_at': datetime.fromtimestamp(self.accepted_at, timezone.utc).isoformat()}
 
 
 def supports_target(conversation_id, target):
