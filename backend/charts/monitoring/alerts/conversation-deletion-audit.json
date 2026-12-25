@@ -1,0 +1,174 @@
+[
+  {
+    "uid": "omi-conversation-deletion-audit-lag",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Conversation deletion audit",
+    "title": "Conversation deletion audit is more than two hours behind",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_conversation_deletion_audit_oldest_unprocessed_seconds{project_id=\"based-hardware\"} and topk by (project_id) (1, omi_conversation_deletion_audit_observed_at_seconds{project_id=\"based-hardware\"} > time() - 1800)) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  7200
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "The oldest deletion marker the audit has not checked is more than two hours old.",
+      "user_impact": "A deleted conversation that is still visible would be reported late.",
+      "scope": "Agent tier. Newest pass younger than 30 minutes across every service that can hold the purge lease. An older value counts as no data here and fires the stale rule instead.",
+      "verification": "The first hours after the first deploy or after Redis loses its record are a 24-hour replay and can fire. Search the logs for event=conversation_deletion_audit_started.",
+      "safe_next_action": "Wait for a replay to finish. Otherwise look for event=conversation_deletion_audit_failed. The audit only reads: never erase anything because of it.",
+      "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-12-24-conversation-deletion-audit.md"
+    },
+    "labels": {
+      "alert_identity": "omi-conversation-deletion-audit-lag",
+      "component": "conversation-deletion",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
+  },
+  {
+    "uid": "omi-conversation-deletion-audit-stale",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Conversation deletion audit",
+    "title": "Conversation deletion audit has stopped",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "((time() - max(omi_conversation_deletion_audit_observed_at_seconds{project_id=\"based-hardware\"})) >= bool 1800) or vector(1)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "No deletion audit pass has been saved for 30 minutes.",
+      "user_impact": "A deleted conversation that is still visible would go unnoticed.",
+      "scope": "Agent tier. Newest pass across every service that can hold the purge lease. Provision only after backend, backend-sync, backend-integration and backend-listen have rolled, because a missing series fires.",
+      "verification": "In Grafana Explore, read omi_conversation_deletion_audit_passes_total by result on gmp-cloud-run. redis_unavailable means Redis is down and the audit is skipping by design.",
+      "safe_next_action": "Restore Redis or Firestore reads. The next pass continues from the saved position.",
+      "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-12-24-conversation-deletion-audit.md"
+    },
+    "labels": {
+      "alert_identity": "omi-conversation-deletion-audit-stale",
+      "component": "conversation-deletion",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
+  }
+]
