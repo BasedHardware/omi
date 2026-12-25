@@ -43,3 +43,12 @@ it('tags the whole clicked block', async () => {
     }),
   );
 });
+
+it('leaves every other segment unticked once the last tick is removed', async () => {
+  open();
+  fireEvent.click(await screen.findByText('Tag other segments from this speaker'));
+  expect(screen.getByText('2/2 selected')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('later'));
+  fireEvent.click(screen.getByText('latest'));
+  expect(screen.getByText('0/2 selected')).toBeInTheDocument();
+});

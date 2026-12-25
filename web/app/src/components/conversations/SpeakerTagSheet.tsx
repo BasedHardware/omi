@@ -117,15 +117,15 @@ export function SpeakerTagSheet({
     }
   }, [isOpen, segment]);
 
-  // Initialize selected segments when expanding bulk tagging
-  useEffect(() => {
-    if (tagOtherSegments && selectedSegmentIds.size === 0) {
+  const handleToggleTagOthers = () => {
+    if (!tagOtherSegments) {
       // Select all by default
       setSelectedSegmentIds(
         new Set(otherUntaggedSegments.map((s) => s.id!).filter(Boolean)),
       );
     }
-  }, [tagOtherSegments, otherUntaggedSegments, selectedSegmentIds.size]);
+    setTagOtherSegments(!tagOtherSegments);
+  };
 
   const handleSelectPerson = (person: Person) => {
     if (selectedPersonId === person.id) {
@@ -364,7 +364,7 @@ export function SpeakerTagSheet({
                 <div className="border-t border-bg-tertiary pt-4">
                   {/* Toggle Header */}
                   <button
-                    onClick={() => setTagOtherSegments(!tagOtherSegments)}
+                    onClick={handleToggleTagOthers}
                     className={cn(
                       'w-full flex items-center justify-between p-3 rounded-lg',
                       'bg-bg-tertiary hover:bg-bg-quaternary transition-colors',
