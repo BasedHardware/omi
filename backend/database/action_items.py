@@ -1126,6 +1126,11 @@ def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
     return FirestoreActionItems(uid, firestore_client=db).delete_conversation_documents(conversation_id)
 
 
+def move_action_items_to_conversation(uid: str, conversation_id: str, target_id: str) -> int:
+    """Hand a merged conversation's tasks to the merged result: same ids, ticks, edits and export links."""
+    return FirestoreActionItems(uid, firestore_client=db).move_conversation_documents(conversation_id, target_id)
+
+
 def retire_action_items_for_conversation(
     uid: str,
     conversation_id: str,
@@ -1822,6 +1827,26 @@ class FirestoreActionItems:
         if total > 0:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return total
+
+    def move_conversation_documents(self, conversation_id: str, target_id: str) -> int:
+        # updated_at stays: it tells a task the user edited from an untouched one.
+        uid = self.space_id
+        query = (
+            self.client.collection('users')
+            .document(uid)
+            .collection(action_items_collection)
+            .where(filter=FieldFilter('conversation_id', '==', conversation_id))
+        )
+        docs = list(self._stream(query))
+        self._check_bulk_transaction_budget(len(docs))
+        for start in range(0, len(docs), 499):
+            batch = self._batch()
+            for doc in docs[start : start + 499]:
+                self._transaction_write(batch, 'update', doc.reference, {'conversation_id': target_id})
+            self._commit_batch(batch)
+        if docs:
+            self._post_commit(lambda: bump_action_items_list_version(uid))
+        return len(docs)
 
     def retire_conversation_documents(
         self, conversation_id: str, *, active_ids: List[str], replacements: Optional[Dict[str, str]] = None

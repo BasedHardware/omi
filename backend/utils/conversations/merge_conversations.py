@@ -1199,7 +1199,7 @@ def _delete_conversation_and_related_data(
 
     Deletes:
     - Memories linked to this conversation
-    - Action items linked to this conversation (standalone collection)
+    - Action items linked to this conversation (standalone collection), unless ``merged_into`` takes them
     - Photos subcollection
     - Audio chunks in GCS
     - Vector embedding
@@ -1247,6 +1247,19 @@ def _delete_conversation_and_related_data(
         # stop if that authority is unavailable or active memories could retain
         # evidence that points at a deleted conversation.
         raise
+
+    if merged_into:
+        # The tasks are the user's, not the source's: ticks, edits, hand-added rows and task-app
+        # links go to the merged conversation, with their reminders and vectors. A failure stops
+        # the source's deletion, and the merge cleanup is retried.
+        finished = [
+            item
+            for item in action_items_db.get_action_items_by_conversation(uid, conversation_id)
+            if item.get('completed')
+        ]
+        action_items_db.move_action_items_to_conversation(uid, conversation_id, merged_into)
+        for item in finished:
+            action_items_db.mirror_completion_to_conversation(uid, item['id'], True)
 
     try:
         # Delete action items from standalone collection. Read them first: a deleted

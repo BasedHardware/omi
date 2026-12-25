@@ -274,6 +274,7 @@ from utils.notifications import send_action_item_data_message, sync_action_item_
 from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
+from config.action_item_similarity import near_duplicate
 from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
@@ -2278,6 +2279,12 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
     }
 
 
+def _merge_source_ids(conversation: Conversation) -> list[str]:
+    """The conversations the user merged into this one."""
+    metadata = (getattr(conversation, 'external_data', None) or {}).get('merge_metadata')
+    return list(metadata.get('source_conversation_ids') or []) if isinstance(metadata, dict) else []
+
+
 def _write_action_items(
     uid: str,
     conversation: Conversation,
@@ -2299,6 +2306,21 @@ def _write_action_items(
             return
         action_items_data = []
 
+    # A merge keeps the tasks of its sources (they move here when a source is deleted, before or
+    # after this write): add only what they lack. Only a regenerate the user asks for replaces them.
+    source_ids = _merge_source_ids(conversation) if trigger != ProcessingTrigger.USER_REPROCESS else []
+    if source_ids and action_items_data:
+        kept = [
+            item.get('description')
+            for cid in (*source_ids, conversation.id)  # this order: a row moved meanwhile is still seen
+            for item in action_items_db.get_action_items_by_conversation(uid, cid)
+        ]
+        action_items_data = [
+            item
+            for item in action_items_data
+            if not any(near_duplicate(item.get('description'), description) for description in kept)
+        ]
+
     if finalization_job_id is not None:
         # A retry must never enter the delete-and-replace path. The transaction
         # consumes the marker even when policy filtered every item.
@@ -2313,7 +2335,7 @@ def _write_action_items(
     if not action_items_data:
         return
 
-    old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id)
+    old_items = [] if source_ids else action_items_db.get_action_items_by_conversation(uid, conversation.id)
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     # Write before deleting: a failed create leaves the conversation the tasks it had.
