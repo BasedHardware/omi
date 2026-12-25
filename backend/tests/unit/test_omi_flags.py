@@ -277,6 +277,21 @@ def test_store_failure_keeps_last_known_good(store, monkeypatch):
     assert recorded.call_args.kwargs['to_mode'] == 'last_known_good'
 
 
+def test_local_audio_retention_expires_without_snapshot_refresh(store, monkeypatch):
+    key = 'local_audio_retention'
+    assert cli.registry_entry(cli.load_registry(), key)['surfaces'] == ['mobile']
+    cutoff = datetime(2027, 1, 8, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(omi_flags.time, 'time', lambda: cutoff - 1, raising=False)
+    store.docs = {
+        key: {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile'], 'platforms': ['ios'], 'payload': '{}'}
+    }
+    assert omi_flags.resolve_surface('u', 'mobile', 'android')[1][key] == omi_flags.Resolved(False)
+    answer = omi_flags.resolve_surface('u', 'mobile', 'ios')[1][key]
+    assert answer.enabled and json.loads(answer.payload) == {'days': 30, 'cap_mb': 10240}
+    monkeypatch.setattr(omi_flags.time, 'time', lambda: cutoff)
+    assert omi_flags.resolve_surface('u', 'mobile', 'ios')[1][key] == omi_flags.Resolved(False)
+
+
 def test_invalid_platforms_disable_only_that_rule_and_allow_refresh(store, monkeypatch):
     recorded = Mock()
     monkeypatch.setattr(omi_flags, 'record_fallback', recorded)

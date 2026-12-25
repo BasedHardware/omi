@@ -47,6 +47,7 @@ type ClientFlag struct {
 
 // ResolveRequest is everything the answer to one flags request depends on.
 type ResolveRequest struct {
+	Now     time.Time
 	UID     string
 	Surface Surface
 	// Platform and AppBuild are the X-App-Platform and X-App-Build headers when each was
@@ -75,6 +76,14 @@ func ResolveSurface(rules []FlagRule, req ResolveRequest) []ClientFlag {
 		resolved := Evaluate(rule, req.UID, req.Platform, req.Buckets[rule.Key])
 		if rule.Key == mobileBatchUploadHold && req.Platform == "ios" && !BuildAtLeast(req.AppBuild, req.HoldIOSMinBuild) {
 			resolved = Resolved{}
+		}
+		// Released phones have no payload expiry. Check even a cached snapshot on every request.
+		if rule.Key == "local_audio_retention" && resolved.Enabled {
+			if req.Surface != SurfaceMobile || !req.Now.Before(time.Date(2027, 1, 8, 0, 0, 0, 0, time.UTC)) {
+				resolved = Resolved{}
+			} else {
+				resolved = Resolved{Enabled: true, Payload: `{"days":30,"cap_mb":10240}`}
+			}
 		}
 		if rule.Key == receiptLongPoll {
 			longPoll = &resolved

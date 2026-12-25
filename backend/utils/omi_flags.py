@@ -20,6 +20,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from threading import Lock
 from typing import Any, Mapping
 
@@ -36,6 +37,8 @@ STORE_POLL_SECONDS = 60.0
 _LONG_SCALE = float(0xFFFFFFFFFFFFFFF)
 CLIENT_SURFACES = ('macos', 'mobile', 'web-app', 'windows')
 MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
+LOCAL_AUDIO_RETENTION = 'local_audio_retention'
+_AUDIO_HOLD_END = datetime(2027, 1, 8, tzinfo=timezone.utc).timestamp()
 # Only a wire alias for released phones, never an independently selectable experiment.
 LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 
@@ -290,7 +293,14 @@ def resolve_surface(
             if not minimum or build is None or build < minimum:
                 resolved[key] = Resolved(False)
                 continue
-        resolved[key] = evaluate(rule, uid, platform)
+        answer = evaluate(rule, uid, platform)
+        # Released phones have no payload expiry. Check each response even on a stale snapshot.
+        if key == LOCAL_AUDIO_RETENTION and answer.enabled:
+            if surface != 'mobile' or time.time() >= _AUDIO_HOLD_END:
+                answer = Resolved(False)
+            else:
+                answer = Resolved(True, payload='{"days":30,"cap_mb":10240}')
+        resolved[key] = answer
     if surface == 'mobile' and RECEIPT_LONG_POLL_FLAG_KEY in resolved:
         # Released phones read both names from this snapshot, including at fractional rollouts.
         resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]

@@ -6,6 +6,25 @@ import (
 	"time"
 )
 
+func TestLocalAudioRetentionExpiresWithoutSnapshotRefresh(t *testing.T) {
+	t.Parallel()
+	cutoff := time.Date(2027, 1, 8, 0, 0, 0, 0, time.UTC)
+	rules := []FlagRule{{Key: "local_audio_retention", Active: true, Rollout: 100, Surfaces: []string{"mobile"}, Platforms: []string{"ios"}, Payload: "{}"}}
+	req := ResolveRequest{Surface: SurfaceMobile, Platform: "ios", Now: cutoff.Add(-time.Second)}
+	if got := ResolveSurface(rules, req)[0].Resolved; got != (Resolved{Enabled: true, Payload: `{"days":30,"cap_mb":10240}`}) {
+		t.Fatalf("before cutoff: %+v", got)
+	}
+	req.Platform = "android"
+	if got := ResolveSurface(rules, req)[0].Resolved; got != (Resolved{}) {
+		t.Fatalf("outside platform: %+v", got)
+	}
+	req.Platform = "ios"
+	req.Now = cutoff
+	if got := ResolveSurface(rules, req)[0].Resolved; got != (Resolved{}) {
+		t.Fatalf("at cutoff: %+v", got)
+	}
+}
+
 func TestRolloutBucketMatchesPostHogHash(t *testing.T) {
 	t.Parallel()
 	type vector struct {

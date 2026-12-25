@@ -134,7 +134,7 @@ func (h handlers) flags(ctx context.Context, call apix.Call, req flagsRequest) (
 	}
 	return flagsAnswer{state: state, version: snap.Version, flags: rules.ResolveSurface(snap.Rules, rules.ResolveRequest{
 		UID: call.Tenant(), Surface: req.surface, Platform: req.platform, AppBuild: req.appBuild,
-		HoldIOSMinBuild: h.p.Config.HoldIOSMinBuild, Buckets: buckets,
+		HoldIOSMinBuild: h.p.Config.HoldIOSMinBuild, Buckets: buckets, Now: h.p.Clock.Now(),
 	})}, nil
 }
 
