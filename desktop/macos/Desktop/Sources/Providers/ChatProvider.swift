@@ -4233,8 +4233,9 @@ class ChatProvider: ObservableObject {
     telemetryAttempt.bindBridgeModePreference(bridgeMode)
     let turnUsesOmiAccount = accountingPolicy.usesOmiAccountQuota
     // A refusal is re-checked: an upgrade on another device leaves this snapshot blocking.
+    // A slow network must not hold the send, so the snapshot decides after two seconds.
     if turnUsesOmiAccount, usageLimiter.serverQuota == nil || usageLimiter.isLimitReached {
-      await usageLimiter.syncQuota()
+      await usageLimiter.syncQuota(waitingAtMost: .seconds(2))
     }
     guard
       ChatQueryResultAuthority.acceptsContinuation(

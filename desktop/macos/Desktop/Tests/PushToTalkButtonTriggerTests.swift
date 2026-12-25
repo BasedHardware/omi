@@ -141,13 +141,14 @@ final class PushToTalkButtonTriggerTests: XCTestCase {
 
     let popup = expectation(forNotification: .showUsageLimitPopup, object: nil)
     manager.togglePushToTalkFromButton()
+    manager.togglePushToTalkFromButton()
     XCTAssertNil(manager.phase, "Nothing may be recorded while the quota is read again.")
     await fulfillment(of: [popup], timeout: 5)
 
     XCTAssertEqual(
       reasons.snapshot(),
       ["ptt"],
-      "A blocked click must surface the same usage-limit popup the shortcut does.")
+      "Blocked clicks must surface the same usage-limit popup the shortcut does, once per wait.")
     XCTAssertNil(manager.phase, "A blocked click must not open a capture turn.")
   }
 
