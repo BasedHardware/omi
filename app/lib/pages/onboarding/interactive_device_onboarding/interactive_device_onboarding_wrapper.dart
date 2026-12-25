@@ -33,7 +33,10 @@ class InteractiveDeviceOnboardingWrapper extends StatefulWidget {
 
   final String? source;
 
-  const InteractiveDeviceOnboardingWrapper({super.key, this.allowExit = false, this.source});
+  /// Drawn in the omi.me look: opened from connect-first onboarding, or with the app itself in it.
+  final bool fresh;
+
+  const InteractiveDeviceOnboardingWrapper({super.key, this.allowExit = false, this.source, this.fresh = false});
 
   @override
   State<InteractiveDeviceOnboardingWrapper> createState() => _InteractiveDeviceOnboardingWrapperState();
@@ -221,6 +224,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
         }
         return DoublePressConfigStep(
           key: const ValueKey(DeviceOnboardingProvider.doublePressStep),
+          firstRun: !widget.allowExit,
           onComplete: () => _onStepComplete('double_press_config'),
         );
       default:
@@ -260,6 +264,27 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
     Navigator.of(context).pop();
   }
 
+  Widget _freshTour() => OmiFreshScope(
+        child: ColoredBox(
+          color: OmiFresh.page,
+          child: Consumer<DeviceOnboardingProvider>(
+            builder: (context, tour, _) => OmiFreshChrome(
+              top: _TourTop(step: _showIntro ? 0 : tour.currentStep, onClose: _skipOnboarding),
+              child: AnimatedSwitcher(
+                duration: OmiMotion.of(context).standard,
+                child: _showIntro
+                    ? OnboardingIntroScreen(
+                        key: const ValueKey('intro'),
+                        onStart: _startTutorial,
+                        onSkip: _skipOnboarding,
+                      )
+                    : _buildStep(tour.currentStep),
+              ),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider.value(
@@ -274,85 +299,171 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
           if (didPop) return;
           _skipOnboarding();
         },
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [OmiColors.surface1, OmiColors.surface0],
-              ),
-            ),
-            child: SafeArea(
-              child: AnimatedSwitcher(
-                duration: OmiMotion.of(context).standard,
-                child: _showIntro
-                    ? OnboardingIntroScreen(
-                        key: const ValueKey('intro'),
-                        onStart: _startTutorial,
-                        onSkip: _skipOnboarding,
-                      )
-                    : Column(
-                        key: const ValueKey('steps'),
-                        children: [
-                          // Always dismissible: a stuck step (e.g. the mic-test
-                          // waiting on a response) must never trap the user. The
-                          // tutorial floats over the app, so it leaves by a trailing
-                          // close X, never a back chevron (docs/ux-contract.md §1).
-                          SizedBox(
-                            height: 48,
-                            child: Row(
+        child: widget.fresh || OmiColors.isFresh
+            ? _freshTour()
+            : Scaffold(
+                backgroundColor: Colors.transparent,
+                body: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [OmiColors.surface1, OmiColors.surface0],
+                    ),
+                  ),
+                  child: SafeArea(
+                    child: AnimatedSwitcher(
+                      duration: OmiMotion.of(context).standard,
+                      child: _showIntro
+                          ? OnboardingIntroScreen(
+                              key: const ValueKey('intro'),
+                              onStart: _startTutorial,
+                              onSkip: _skipOnboarding,
+                            )
+                          : Column(
+                              key: const ValueKey('steps'),
                               children: [
-                                const SizedBox(width: OmiSpacing.md),
-                                // Live device state: the reader sees the pendant respond while learning it.
-                                Consumer<DeviceProvider>(
-                                  builder: (context, devices, _) => _DeviceStatePill(connected: devices.isConnected),
+                                // Always dismissible: a stuck step (e.g. the mic-test
+                                // waiting on a response) must never trap the user. The
+                                // tutorial floats over the app, so it leaves by a trailing
+                                // close X, never a back chevron (docs/ux-contract.md §1).
+                                SizedBox(
+                                  height: 48,
+                                  child: Row(
+                                    children: [
+                                      const SizedBox(width: OmiSpacing.md),
+                                      // Live device state: the reader sees the pendant respond while learning it.
+                                      Consumer<DeviceProvider>(
+                                        builder: (context, devices, _) =>
+                                            _DeviceStatePill(connected: devices.isConnected),
+                                      ),
+                                      const Spacer(),
+                                      OmiCloseButton(
+                                        key: const Key('device_onboarding_close_button'),
+                                        onPressed: _skipOnboarding,
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                const Spacer(),
-                                OmiCloseButton(
-                                  key: const Key('device_onboarding_close_button'),
-                                  onPressed: _skipOnboarding,
+                                // Persistent progress indicator — stays fixed and animates the
+                                // active dot in place while only the content below transitions.
+                                Consumer<DeviceOnboardingProvider>(
+                                  builder: (_, provider, __) =>
+                                      OnboardingProgressDots(currentStep: provider.currentStep),
+                                ),
+                                Expanded(
+                                  child: Consumer<DeviceOnboardingProvider>(
+                                    builder: (context, provider, _) => AnimatedSwitcher(
+                                      duration: const Duration(milliseconds: 320),
+                                      switchInCurve: Curves.easeOutCubic,
+                                      switchOutCurve: Curves.easeInCubic,
+                                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                                        alignment: Alignment.topCenter,
+                                        children: [...previousChildren, if (currentChild != null) currentChild],
+                                      ),
+                                      transitionBuilder: (child, animation) {
+                                        final slide = Tween<Offset>(
+                                          begin: const Offset(0.08, 0),
+                                          end: Offset.zero,
+                                        ).animate(animation);
+                                        return FadeTransition(
+                                          opacity: animation,
+                                          child: SlideTransition(position: slide, child: child),
+                                        );
+                                      },
+                                      child: _buildStep(provider.currentStep),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                          ),
-                          // Persistent progress indicator — stays fixed and animates the
-                          // active dot in place while only the content below transitions.
-                          Consumer<DeviceOnboardingProvider>(
-                            builder: (_, provider, __) => OnboardingProgressDots(currentStep: provider.currentStep),
-                          ),
-                          Expanded(
-                            child: Consumer<DeviceOnboardingProvider>(
-                              builder: (context, provider, _) => AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 320),
-                                switchInCurve: Curves.easeOutCubic,
-                                switchOutCurve: Curves.easeInCubic,
-                                layoutBuilder: (currentChild, previousChildren) => Stack(
-                                  alignment: Alignment.topCenter,
-                                  children: [...previousChildren, if (currentChild != null) currentChild],
-                                ),
-                                transitionBuilder: (child, animation) {
-                                  final slide = Tween<Offset>(
-                                    begin: const Offset(0.08, 0),
-                                    end: Offset.zero,
-                                  ).animate(animation);
-                                  return FadeTransition(
-                                    opacity: animation,
-                                    child: SlideTransition(position: slide, child: child),
-                                  );
-                                },
-                                child: _buildStep(provider.currentStep),
+                    ),
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+/// The top of the tour in the omi.me look: a piece of the bar per lesson, the live state of the Omi,
+/// and the way out.
+class _TourTop extends StatelessWidget {
+  const _TourTop({required this.step, required this.onClose});
+
+  /// 0 is the intro.
+  final int step;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    const lessons = DeviceOnboardingProvider.totalSteps - DeviceOnboardingProvider.askQuestionStep;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(OmiFreshPage.gutter, 6, OmiFreshPage.gutter, 6),
+          child: Row(
+            children: [
+              for (var lesson = 1; lesson <= lessons; lesson++) ...[
+                if (lesson > 1) const SizedBox(width: 6),
+                Expanded(
+                  child: AnimatedContainer(
+                    duration: OmiMotion.of(context).standard,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: lesson <= step ? OmiFresh.blue : OmiFresh.track,
+                      borderRadius: OmiRadius.pillAll,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: OmiFreshPage.gutter - 10),
+            child: Row(
+              children: [
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Consumer<DeviceProvider>(
+                      builder: (context, devices, _) => Semantics(
+                        liveRegion: true,
+                        child: OmiFreshPill(
+                          key: const Key('device_onboarding_state_pill'),
+                          leading: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: devices.isConnected ? OmiFresh.blue : OmiFresh.faint,
                               ),
                             ),
                           ),
-                        ],
+                          label: devices.isConnected
+                              ? context.l10n.deviceOnboardingStatusConnected
+                              : context.l10n.deviceOnboardingStatusDisconnected,
+                        ),
                       ),
-              ),
+                    ),
+                  ),
+                ),
+                OmiCloseButton(
+                  key: const Key('device_onboarding_close_button'),
+                  color: OmiFresh.ink,
+                  onPressed: onClose,
+                ),
+              ],
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

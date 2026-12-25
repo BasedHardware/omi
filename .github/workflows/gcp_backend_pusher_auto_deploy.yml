@@ -131,49 +131,35 @@ jobs:
           python3 -m pip install -q pyyaml
           python3 backend/scripts/validate-backend-runtime-env.py --env "${{ vars.ENV }}"
 
-      - name: Validate Firebase probe signer configuration before publishing
+      - name: Validate Firebase probe credentials before publishing
         env:
-          FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}
+          FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS
         run: |
           set -euo pipefail
-          if [[ -z "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" ]]; then
-            echo "Development Pusher semantic probe requires FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT." >&2
+          umask 077
+          if [[ -z "$FIREBASE_PROBE_PASSWORD_SECRET" ]]; then
+            echo "Development Pusher semantic probe requires FIREBASE_PROBE_PASSWORD_SECRET." >&2
             exit 1
           fi
-          case "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" in
-            *@based-hardware.iam.gserviceaccount.com) ;;
-            *)
-              echo "FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT must belong to the based-hardware Firebase project." >&2
-              exit 1
-              ;;
-          esac
-          # The deploy identity must be able to sign as the Firebase project's
-          # signer. Discovering a denial only after the build and rollout
-          # wastes the whole lane on a run that cannot pass; a rotated
-          # credential for the wrong service account fails this same check, so
-          # fail fast with the resolved caller and both possible causes.
+          # Prove the active deploy identity can read the synthetic probe
+          # credentials from dev Secret Manager and sign in strictly as
+          # uid=omi-release-probe BEFORE spending the Docker build and Helm
+          # rollout. A rotated credential for the wrong service account fails
+          # this same check, so fail fast with the resolved caller named.
           caller="$(gcloud auth list --filter=status:ACTIVE --format='value(account)')"
-          # gcloud cannot dry-run service-account permissions, so prove the
-          # grant by signing a throwaway JWT exactly the way the probe
-          # minter will. A denial here fails the lane before build+rollout
-          # with the resolved caller named.
-          probe_payload="$(mktemp "$RUNNER_TEMP/omi-signjwt-probe.XXXXXX")"
-          probe_signed="$(mktemp "$RUNNER_TEMP/omi-signjwt-probe.XXXXXX")"
-          cleanup_signing_probe() { rm -f "$probe_payload" "$probe_signed"; }
-          trap cleanup_signing_probe EXIT
-          probe_now="$(date +%s)"
-          printf '{"aud":"pusher-preflight-probe","exp":%s,"iat":%s}\n' \
-            "$((probe_now + 300))" "$probe_now" > "$probe_payload"
-          if ! gcloud iam service-accounts sign-jwt \
-            "$probe_payload" "$probe_signed" \
-            --iam-account="$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" >/dev/null 2>&1; then
-              echo "Deploy identity '$caller' cannot sign a Firebase custom token as $FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT." >&2
-              echo "Check the active identity first: a GCP_CREDENTIALS key rotated to another" >&2
+          probe_check_token="$(mktemp "$RUNNER_TEMP/omi-probe-preflight-token.XXXXXX")"
+          cleanup_probe_preflight() { rm -f "$probe_check_token"; }
+          trap cleanup_probe_preflight EXIT
+          if ! python3 backend/scripts/firebase_release_probe_token.py \
+            --secret-project "${{ vars.GCP_PROJECT_ID }}" \
+            --firebase-project based-hardware \
+            --probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET" \
+            --token-output "$probe_check_token" >/dev/null; then
+              echo "Deploy identity '$caller' failed Firebase release-probe password preflight using secret $FIREBASE_PROBE_PASSWORD_SECRET." >&2
+              echo "Check the active identity first: a credential rotated to another" >&2
               echo "service account produces this same denial. If '$caller' is the intended deploy" >&2
-              echo "identity, apply the one-time grant (project owner):" >&2
-              echo "  gcloud iam service-accounts add-iam-policy-binding $FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT \\" >&2
-              echo "    --member='serviceAccount:$caller' \\" >&2
-              echo "    --role='roles/iam.serviceAccountTokenCreator' --project=based-hardware" >&2
+              echo "identity, verify $FIREBASE_PROBE_PASSWORD_SECRET in ${{ vars.GCP_PROJECT_ID }} Secret Manager" >&2
+              echo "and grant roles/secretmanager.secretAccessor on it to '$caller'." >&2
               exit 1
           fi
 
@@ -263,17 +249,11 @@ jobs:
         env:
           # The development backend authenticates against production Firebase
           # (--firebase-project based-hardware below), while this lane's deploy
-          # identity belongs to based-hardware-dev, so signing as the deploy
-          # identity can never pass firebase_release_probe_token.py's closed
-          # signer/project_mismatch check -- the failure that froze this lane
-          # on every run since 2026-08-31. Name the Firebase project's own
-          # signer and impersonate it via IAM signJwt instead: no
-          # service-account key is staged on this backend image builder
-          # (the key-secret guard
-          # test_backend_deploy_workflows_do_not_materialize_an_ignored_service_account_key
-          # forbids one here). The deploy identity needs
-          # roles/iam.serviceAccountTokenCreator on that signer.
-          FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}
+          # identity belongs to based-hardware-dev. Sign in directly as the one
+          # fixed synthetic omi-release-probe user using password credentials in
+          # based-hardware-dev Secret Manager, so this lane holds neither a
+          # service-account key nor any IAM signJwt right on production Firebase.
+          FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS
         run: |
           set -euo pipefail
           umask 077
@@ -335,17 +315,16 @@ jobs:
               echo "Development listen port-forward did not become healthy." >&2
               exit 1
             fi
-            # Mint only after tunnel readiness; keep the five-minute token budget
+            # Mint only after tunnel readiness; keep the token budget
             # for paced audio and finalization rather than Kubernetes setup.
-            if [[ -z "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" ]]; then
-              echo "Development Pusher semantic probe requires FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT:" >&2
-              echo "a based-hardware signer this lane's deploy identity may impersonate." >&2
+            if [[ -z "$FIREBASE_PROBE_PASSWORD_SECRET" ]]; then
+              echo "Development Pusher semantic probe requires FIREBASE_PROBE_PASSWORD_SECRET." >&2
               exit 1
             fi
             python3 backend/scripts/firebase_release_probe_token.py \
               --secret-project "${{ vars.GCP_PROJECT_ID }}" \
               --firebase-project based-hardware \
-              --signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" \
+              --probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET" \
               --token-output "$token_file" || exit 1
             python3 backend/scripts/pusher_semantic_probe.py \
               --api-url http://127.0.0.1:18080 \
