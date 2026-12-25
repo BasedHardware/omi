@@ -389,7 +389,8 @@ Future _init() async {
       // No limit: transcription that is running in the background finishes first.
       await const MethodChannel('com.omi/on_device').invokeMethod<void>('awaitBackgroundIdle');
     }
-    await PhysicalQualification.startupStage('service_manager_init', () => LaunchWait.step(ServiceManager.init));
+    await PhysicalQualification.startupStage(
+        'service_manager_init', () => LaunchWait.step(() => ServiceManager.init()));
     _serviceManagerInitialized = true;
   }
   await PhysicalQualification.startupStage(
