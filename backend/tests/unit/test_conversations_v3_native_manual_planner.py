@@ -207,3 +207,17 @@ def test_manual_finish_publishes_title_without_calling_the_outline_a_summary():
     assert planner.build('owner', window, recordings, preview)['structured']['overview'] == ''
     row.update(v3_notes_written=True, structured={**row['structured'], 'overview': 'Actual notes'})
     assert planner.build('owner', window, recordings, row)['structured']['overview'] == 'Actual notes'
+
+
+def test_the_owners_summary_keeps_its_place_on_a_live_card():
+    spoken, rows = [line('a', 0, 5)], {'a': recording('a', 0, 5)}
+    topics = [[entry(1, sections=[{'first_line': 1, 'title': 'Generated'}])]]
+    (window,) = planner.windows([group(spoken, native=False)], topics)
+    card = planner.build('u', window, rows)
+    assert [section['heading'] for section in card['structured']['sections']] == ['Generated']
+    card.update(user_overview='My words.')
+    card['structured'].update(overview='My words.', sections=[])
+    again = planner.build('u', window, rows, card)
+    assert (again['structured']['overview'], again['structured']['sections']) == ('My words.', [])
+    card.update(user_overview=None)
+    assert planner.build('u', window, rows, card)['structured']['sections'][0]['heading'] == 'Generated'

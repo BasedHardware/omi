@@ -13,7 +13,7 @@ import pytest
 
 from database import action_item_refresh, action_items as action_items_db, conversations as conversations_db
 from database import summary_ready_push
-from models.structured import ActionItem, Structured
+from models.structured import ActionItem, Section, Structured
 from tests.unit.test_restore_recording_obligation import restore_store  # noqa: F401
 from tests.unit.test_restore_recording_obligation import CID, ROW_PATH, UID
 from utils.conversations import action_item_refresh as refresh_flow
@@ -155,6 +155,7 @@ def world(restore_store, monkeypatch):  # noqa: F811
         rebuild=rebuild,
         propose=propose,
         during=during,
+        notes=notes,
     )
 
 
@@ -268,6 +269,38 @@ def test_notes_with_a_rewritten_summary_stay_whole(world, marked):
     assert world.card['user_overview'] == 'My words.'
     world.rebuild(KEEP)
     assert world.card['structured']['overview'] == 'My words.'
+
+
+def headings(world):
+    return [section['heading'] for section in world.card['structured'].get('sections') or []]
+
+
+@pytest.mark.parametrize('writer', ['process', 'upsert'])
+def test_an_ordinary_rebuild_adds_no_sections_beside_the_owners_summary(world, writer):
+    """Shared pages show sections before the overview, so new ones would hide the owner's words."""
+    world.notes.sections = [Section(heading='Generated', body_markdown='Generated text.')]
+
+    def regenerate():
+        if writer == 'process':
+            return world.rebuild()
+        structured = world.notes.model_dump()
+        conversations_db.upsert_conversation_with_lifecycle(UID, {'id': CID, 'structured': structured})
+
+    world.card['user_overview'] = 'My words.'
+    regenerate()
+    assert world.card['structured']['overview'] == 'My words.' and headings(world) == []
+    world.card['user_overview'] = None  # The owner cleared the text.
+    regenerate()
+    assert world.card['structured']['overview'] == 'New overview with late words.'
+    assert headings(world) == ['Generated']
+
+
+def test_a_late_rebuild_keeps_the_sections_beside_the_owners_summary(world):
+    world.notes.sections = [Section(heading='Generated', body_markdown='Generated text.')]
+    world.card['user_overview'] = 'My words.'
+    world.card['structured'].update(overview='My words.', sections=[{'heading': 'Stored', 'body_markdown': 'Old.'}])
+    world.rebuild(KEEP)
+    assert world.card['structured']['overview'] == 'My words.' and headings(world) == ['Stored']
 
 
 @pytest.mark.parametrize('kept', [{'sections': []}, {'overview': ''}])
