@@ -324,6 +324,7 @@ def record_deletion(
     uid: str, conversation_id: str, *, expected_exists: bool = False, kept_by_merge: bool = False
 ) -> None:
     """Tombstone the row and owe its erasures. ``kept_by_merge`` is a merge that removes a source, not its owner."""
+    from config.go_batch import workerd_url
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -372,7 +373,7 @@ def record_deletion(
     else:
         row = conversation_ref.get().to_dict() or {}
         tombstone_payload = _tombstone_payload(conversation_id, row)
-        if row.get(GO_SESSION_BINDING) or not kept_by_merge:
+        if row.get(GO_SESSION_BINDING) or not kept_by_merge and workerd_url():
             try:
                 batch = db.batch()
                 batch.create(tombstone_ref, tombstone_payload)
