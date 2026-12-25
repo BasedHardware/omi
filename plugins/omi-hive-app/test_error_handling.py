@@ -219,6 +219,44 @@ class HiveErrorHandlingTests(unittest.TestCase):
             response = asyncio.run(main.tool_hive_search(FakeRequest({"uid": "u1", "query": "launch"})))
         self.assertEqual(response.error, main.HIVE_UNAVAILABLE)
 
+    def _with_one_project_down(self, tool, body, actions):
+        """Two projects; the actions of the second cannot be read."""
+        writes = []
+
+        def answer(uid, method, endpoint, data=None, params=None):
+            if method != "GET":
+                writes.append((method, endpoint))
+                return {"_id": "written"}
+            if endpoint.endswith("/projects"):
+                return [{"_id": "p1", "name": "Website"}, {"_id": "p2", "name": "App"}]
+            return actions if params["projectId"] == "p1" else {"errors": [{"message": "HTTP 429"}]}
+
+        with patch.object(main, "hive_rest_request", side_effect=answer):
+            return asyncio.run(tool(FakeRequest({"uid": "u1", **body}))), writes
+
+    def test_a_partly_failed_search_is_not_reported_as_complete(self):
+        plan = [{"_id": "t1", "title": "Launch plan", "project": "p1"}]
+        response, _ = self._with_one_project_down(main.tool_hive_search, {"query": "launch"}, [])
+        self.assertEqual(response.error, main.HIVE_INCOMPLETE)
+        response, _ = self._with_one_project_down(main.tool_hive_search, {"query": "launch"}, plan)
+        self.assertIn("Launch plan", response.result)
+        self.assertIn("may be incomplete", response.result)
+
+    def test_a_partly_failed_search_does_not_change_the_wrong_task(self):
+        """The unread project may hold the task with exactly this name."""
+        plan = [{"_id": "t1", "title": "Launch plan", "project": "p1"}]
+        for tool, body in (
+            (main.tool_hive_update_task_status, {"task_name": "launch", "status": "done"}),
+            (main.tool_hive_create_task, {"project_name": "Website", "task_name": "t", "parent_task_name": "launch"}),
+        ):
+            with self.subTest(tool=tool.__name__):
+                response, writes = self._with_one_project_down(tool, body, plan)
+                self.assertEqual((response.error, writes), (main.HIVE_INCOMPLETE, []))
+                exact = [{"_id": "t1", "title": "Launch", "project": "p1"}]
+                response, writes = self._with_one_project_down(tool, body, exact)
+                self.assertIsNone(response.error)
+                self.assertEqual(len(writes), 1)
+
     def test_no_except_block_interpolates_the_exception_into_a_response(self):
         """Pin the class, not the string: `type(e).__name__` logging is fine."""
         import ast
