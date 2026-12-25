@@ -26,7 +26,7 @@ for _mod in ['models.app', 'utils.log_sanitizer']:
     if _mod not in sys.modules:
         sys.modules[_mod] = _AutoMockModule(_mod)
 
-from utils.mcp_client import _extract_tool_result
+from utils.mcp_client import _extract_root_domain, _extract_tool_result
 
 
 def test_success_text_content():
@@ -96,3 +96,19 @@ def test_failures_match_app_tools_prefix_contract(failure_resp):
     # result.startswith('Error') or result.startswith('MCP error').
     result = _extract_tool_result(failure_resp)
     assert result.startswith("Error") or result.startswith("MCP error")
+
+
+@pytest.mark.parametrize(
+    'domain,root',
+    [
+        ('mcp.notion.com', 'notion.com'),
+        ('notion.com', 'notion.com'),
+        ('mcp.example.co.uk', 'example.co.uk'),
+        ('example.com.au', 'example.com.au'),
+        ('a.b.example.co.jp', 'example.co.jp'),
+        ('foo.vercel.app', 'foo.vercel.app'),
+        ('localhost', 'localhost'),
+    ],
+)
+def test_logo_is_asked_for_the_owners_domain(domain, root):
+    assert _extract_root_domain(domain) == root

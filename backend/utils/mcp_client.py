@@ -1091,12 +1091,18 @@ def _extract_tool_result(resp: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
+# Endings under which each owner holds one more label (mcp.example.co.uk -> example.co.uk).
+_TWO_PART_ENDINGS = frozenset("""
+    co.uk org.uk ac.uk gov.uk com.au net.au org.au co.nz co.jp ne.jp or.jp co.kr co.in co.id co.il co.za co.th
+    com.br com.mx com.ar com.co com.cn com.hk com.tw com.sg com.my com.ph com.vn com.tr com.ua
+    vercel.app netlify.app pages.dev workers.dev fly.dev onrender.com herokuapp.com github.io
+    """.split())
+
+
 def _extract_root_domain(domain: str) -> str:
     """Extract root domain from a full domain (e.g. mcp.notion.com -> notion.com)."""
     parts = domain.split(".")
-    if len(parts) > 2:
-        return ".".join(parts[-2:])
-    return domain
+    return ".".join(parts[-3 if ".".join(parts[-2:]).lower() in _TWO_PART_ENDINGS else -2 :])
 
 
 async def fetch_brandfetch_logo(domain: str) -> Optional[str]:
