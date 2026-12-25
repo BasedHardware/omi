@@ -261,5 +261,35 @@ def test_first_import_keeps_posts_pending_when_the_ai_provider_fails(monkeypatch
     assert acknowledgements == []
 
 
+def test_bookmarks_are_read_apart_from_the_users_own_posts(monkeypatch):
+    """A bookmarked post was written by someone else; its "I" is not the user."""
+    posts = [
+        {'id': 'b1', 'text': 'I just sold my company', 'created_at': '2026-07-14', 'kind': 'bookmark'},
+        {'id': 't1', 'text': 'I prefer tea', 'created_at': '2026-07-14', 'kind': 'tweet'},
+        {'id': 'old', 'text': 'Stored before kinds', 'created_at': '2026-07-14'},
+    ]
+    read = []
+    acknowledgements = []
+    monkeypatch.setattr(
+        x_connector,
+        'extract_memories_from_text',
+        lambda _uid, text, source, **_kwargs: read.append((source, text)) or [],
+    )
+    monkeypatch.setattr(
+        x_connector.x_posts_db,
+        'mark_memory_extraction_completed',
+        lambda _uid, post_ids: acknowledgements.append(post_ids),
+    )
+
+    x_connector._extract_and_index('uid-1', posts)
+
+    (own_source, own_text), (saved_source, saved_text) = read
+    assert (own_source, saved_source) == ('twitter_tweets', 'twitter_bookmarks')
+    assert 'I prefer tea' in own_text and 'Stored before kinds' in own_text
+    assert 'sold my company' not in own_text and 'OTHER people' not in own_text
+    assert 'sold my company' in saved_text and 'written by OTHER people' in saved_text
+    assert acknowledgements == [['t1', 'old'], ['b1']]
+
+
 async def _async_value(value):
     return value
