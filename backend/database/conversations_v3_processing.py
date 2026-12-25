@@ -698,7 +698,7 @@ def claim_created(uid, cid, *, firestore_client=None):
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
         now = datetime.now(timezone.utc)
-        if not policy.created_eligible(row) or conversation_tombstoned(tx, client, uid, cid):
+        if not policy.created_eligible(row):
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
             return None
         if row.get('v3_created_claim_until') and row['v3_created_claim_until'] > now:

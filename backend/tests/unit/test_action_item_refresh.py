@@ -5,7 +5,9 @@ from database import action_item_versions
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from itertools import repeat
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import socket
@@ -14,8 +16,9 @@ from google.api_core.exceptions import Aborted
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
 from database.action_item_refresh_policy import RECEIPT, key
+from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
-from utils.conversations import action_item_refresh as flow
+from utils.conversations import action_item_refresh as flow, export_marker
 from utils.conversations import process_conversation as pc, smart_merge
 from utils.conversations.processing_trigger import ProcessingTrigger as Trigger
 
@@ -146,6 +149,32 @@ def world(monkeypatch):
             queue.pop(0)()
 
     return SimpleNamespace(store=store, write=write, effects=effects, queue=queue, external=external, drain=drain)
+
+
+@pytest.mark.parametrize(
+    ('marker', 'sent'),
+    [(set(), True), ({'survivor'}, False), (ConversationMarkersUnavailable('down'), False)],
+    ids=['live', 'deleted', 'unreadable'],
+)
+def test_a_delivery_that_waited_in_the_pool_reads_the_marker_first(world, monkeypatch, marker, sent):
+    """The rows were claimed while the conversation was live; the reminder must not go out before that look."""
+    world.write(['Send report', 'Book room'])
+    new = next(p for p in world.store.rows if p[-2] == 'action_items' and p != task_path('original'))
+    world.store.rows[new]['due_at'] = NOW
+    monkeypatch.setattr(export_marker.time, 'sleep', lambda _seconds: None)
+    monkeypatch.setattr(export_marker, 'deleted_ids', MagicMock(side_effect=repeat(marker)))
+    world.drain()
+    assert [e[1]['action_item_id'] for e in world.effects if e[0] == 'reminder'] == ([new[-1]] if sent else [])
+    assert world.external == ([new[-1]] if sent else [])
+
+
+def test_a_refresh_adds_nothing_to_a_conversation_marked_deleted(world):
+    """The delete can stop after its marker, so the conversation row still looks live."""
+    world.store.rows[('users', UID, 'deleted_conversations', 'survivor')] = {'conversation_id': 'survivor'}
+    before = deepcopy(world.store.rows)
+    with pytest.raises(db.RefreshConversationUnavailable):
+        world.write(['Send report', 'Book room'])
+    assert world.store.rows == before and not world.queue
 
 
 @pytest.mark.parametrize('trigger', [Trigger.SMART_MERGE, Trigger.SYNC_UPDATE])

@@ -16,7 +16,7 @@ from config.action_item_identity import action_item_refresh_preserve_enabled
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
 from database import action_item_refresh as refresh_db
 from utils.conversations.action_item_extraction import filter_extracted_items
-from utils.conversations.export_marker import may_export
+from utils.conversations.export_marker import may_send_tasks
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.executors import postprocess_executor, submit_with_context
 from utils.metrics import OMI_ACTION_ITEM_REFRESH_TOTAL
@@ -68,6 +68,8 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
 
 
 def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) -> None:
+    if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
+        return
     rows = [
         row
         for row in refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows])
@@ -91,8 +93,7 @@ def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) ->
             )
     if skip_old_export('refresh', conversation_id, ended_at, rows):
         return  # The tasks stay in Omi; an old conversation never writes into the task app.
-    if may_export(uid, conversation_id):
-        asyncio.run(auto_sync_action_items_batch(uid, rows))
+    asyncio.run(auto_sync_action_items_batch(uid, rows))
 
 
 def transfer_donor(uid: str, donor_id: str, survivor_id: str) -> None:

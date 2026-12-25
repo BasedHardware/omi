@@ -28,6 +28,7 @@ from google.api_core import exceptions as google_exceptions
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -480,8 +481,8 @@ def perform_merge_async(
                         trigger=ProcessingTrigger.MERGE,
                         created_webhook_observer=created_webhook_sends.append,
                     )
-            except FinalizationOwnedElsewhere:
-                raise
+            except (FinalizationOwnedElsewhere, ConversationMarkersUnavailable):
+                raise  # No summary was tried: the rollback gives the sources back.
             except Exception as e:
                 logger.error(f"Error processing merged conversation: {e}")
                 # Even if processing fails, continue with cleanup

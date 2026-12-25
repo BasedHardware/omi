@@ -151,9 +151,9 @@ def legacy(arm, cid=CID, **fields):
 
 
 def test_a_merge_survivor_keeps_its_summary_and_tasks(arm):
-    """Merging marks each absorbed conversation as deleted. The new one has its own id and no marker."""
-    mark(arm, 'absorbed')
-    legacy(arm, sync_merged_from=['absorbed'])
+    """A merge marks only what its sources had absorbed earlier. The new conversation has its own id, unmarked."""
+    mark(arm, 'absorbed-earlier')
+    legacy(arm, sync_merged_from=['absorbed-earlier'])
     assert persist(arm, CID, sync_content_revision='r1')
     assert stored(arm, CID)['structured']['title'] == SUMMARY['title']
     assert action_items.create_action_items_batch(arm.user.id, [dict(TASK)], source_conversation_id=CID)
@@ -176,15 +176,18 @@ def test_task_writes_read_the_marker(arm, deleted):
     assert len(tasks(arm)) == (0 if deleted else 2)
 
 
-@pytest.mark.parametrize('deleted', [False, True])
-def test_a_task_export_is_claimed_only_for_a_live_conversation(arm, deleted):
+def test_a_refresh_adds_tasks_only_to_a_live_conversation(arm):
     legacy(arm)
-    (task,) = action_items.create_action_items_batch(arm.user.id, [dict(TASK)])
-    arm.user.collection('action_items').document(task).update({'refresh_delivery': 'pending'})
-    if deleted:
-        mark(arm)
-    claimed = action_item_refresh.claim_delivery(arm.user.id, CID, [task])
-    assert bool(claimed) is not deleted
+    action_items.create_action_items_batch(arm.user.id, [dict(TASK)])
+    another = [{**TASK, 'description': 'Another synthetic task'}]
+    assert action_item_refresh.reconcile(arm.user.id, CID, another, expected_revision='r1')['pending']
+    before = tasks(arm)
+    mark(arm)
+    with pytest.raises(action_item_refresh.RefreshConversationUnavailable):
+        action_item_refresh.reconcile(
+            arm.user.id, CID, [{**TASK, 'description': 'A third synthetic task'}], expected_revision='r1'
+        )
+    assert tasks(arm) == before
 
 
 def test_the_summary_ready_push_finds_no_marked_conversation(arm):

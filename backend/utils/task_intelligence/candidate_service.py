@@ -82,12 +82,14 @@ def create_candidate(
     *,
     idempotency_key: str,
     account_generation: int,
+    source_conversation_id: Optional[str] = None,
 ) -> CandidateRecord:
     return candidates_db.create_candidate(
         uid,
         proposal,
         idempotency_key=idempotency_key,
         account_generation=account_generation,
+        source_conversation_id=source_conversation_id,
     )
 
 

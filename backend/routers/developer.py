@@ -2486,7 +2486,10 @@ def _process_from_segments_inline(
     except Exception as error:
         provider_error = None
         if resumable_processing and not isinstance(error, HTTPException):
-            provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
+            if isinstance(error, ConversationMarkersUnavailable):  # Nobody deleted it: keep the row for the retry.
+                provider_error = retryable_processing_response('deletion_marker_unreadable')
+            else:
+                provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
             if resumable_processing and (provider_error is not None or is_retryable_processing_http_exception(error)):
                 try:

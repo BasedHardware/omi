@@ -160,6 +160,20 @@ def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypa
     assert background_flex.budget_ms('memory_l1') == 0
 
 
+def test_demand_enrichment_of_a_conversation_marked_deleted_is_over(monkeypatch):
+    """A delete can stop after its marker, so the row still looks live. The work item must end, not retry."""
+    from utils.conversations import lazy_enrichment
+    from utils.conversations import process_conversation as processor
+
+    monkeypatch.setattr(
+        lazy_enrichment, 'read_product_conversation', lambda *a: {'status': 'completed', 'structured': {}}
+    )
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set(ids))
+    monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: pytest.fail('went on'))
+    monkeypatch.setattr(processor, 'apply_settled_enrichment', lambda *a: pytest.fail('enriched'))
+    assert lazy_enrichment.enrich_settled('u', 'c', 'en') is None
+
+
 def test_ai_profile_refresh_queued_from_a_memory_scope_gets_no_flex_budget(monkeypatch):
     from utils import ai_profile_refresh
 

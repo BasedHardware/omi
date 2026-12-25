@@ -50,7 +50,7 @@ from database.conversation_effect_fence import (
     UndeletedConversation,
     require_active_account,
 )
-from database.conversation_markers import deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from database.conversations_v3_fence import PersistenceDecline, record_persistence_outcome
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
@@ -276,7 +276,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
-from utils.conversations.export_marker import may_export
+from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
@@ -820,6 +820,7 @@ def _get_structured_steps(
     except (
         ConversationAbsorbed,
         ConversationEffectFenced,
+        ConversationMarkersUnavailable,
         SyncConversationPersistenceFenced,
         RequestDeadlineExceeded,
         V3Conflict,
@@ -2242,8 +2243,22 @@ def _memory_model_dispatch_guard(uid, db_client, effect_source):
         return None
 
     def check():
-        require_active_account(None, db_client, uid)
-        effect_source.validate(None, db_client, uid)
+        try:
+            require_active_account(None, db_client, uid)
+            effect_source.validate(None, db_client, uid)
+        except ConversationEffectFenced:
+            raise
+        except Exception:
+            # A live conversation keeps its memories: the write transaction reads both documents again.
+            if not isinstance(effect_source, UndeletedConversation):
+                raise
+            record_fallback(
+                component='other',
+                from_mode='deletion_marker_check',
+                to_mode='write_time_check',
+                reason='unavailable',
+                outcome='degraded',
+            )
 
     return check
 
@@ -2279,7 +2294,7 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
 
 
 def _deleted(uid: str, conversation: Conversation) -> bool:
-    """Read the deletion marker now. An unreadable marker raises, so nothing is written or sent on a guess."""
+    """Read the deletion marker now. An unreadable one raises: the summary has not started, and its caller retries."""
     return bool(deleted_ids(uid, [conversation.id]))
 
 
@@ -2369,7 +2384,7 @@ def _deliver_written_action_items(
     )
 
     try:
-        if _deleted(uid, conversation):
+        if deleted_after_wait(uid, conversation.id):
             return
         saved_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
     except Exception:
@@ -2405,7 +2420,7 @@ def _deliver_written_action_items(
         items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
         if skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
             return
-        if may_export(uid, conversation.id):
+        if may_send_tasks(uid, conversation.id):
             asyncio.run(auto_sync_action_items_batch(uid, items))
 
     if not identity.deliver_after_persist:
@@ -2477,8 +2492,6 @@ def _save_action_items(
     if finalization_job_id is None:
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
-        if _deleted(uid, conversation):
-            return
         if not _proposes_task_candidates(conversation):
             _write_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
@@ -2491,6 +2504,8 @@ def _save_action_items(
 
 
 def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
+    if known_deleted(uid, conversation.id):  # Before the model call; each proposal's write looks again after it.
+        return
     conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
 
     try:
@@ -2510,6 +2525,8 @@ def _propose_action_items(uid: str, conversation: Conversation, people: Sequence
 
     try:
         conversation_capture.process_conversation_before_legacy(uid, conversation, wake_word_gate)
+    except ConversationEffectFenced:
+        return
     except Exception:
         if retryable:
             raise  # The finalizer owns the retry and emits a bounded failure diagnostic.
@@ -3284,7 +3301,8 @@ def _process_conversation_steps(
             raise ConversationEffectSourceChanged('conversation deleted')
         structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
     except ConversationEffectSourceChanged:
-        # Same outcome as a delete that lands before the save: nothing is stored and no effect runs.
+        # Same outcome as a delete that lands before the save: nothing is stored and no effect runs. No row
+        # version was read, so a v3 settle ignores this decline and the next claim of the pass ends it.
         record_persistence_outcome(uid, conversation.id, PersistenceDecline('deleted', None))
         report_persistence(False)
         return cast(Conversation, conversation)
@@ -3524,7 +3542,9 @@ def _process_conversation_steps(
     # User reprocess preserves template results on failure.
 
     def derived_effects_steps() -> Steps[None]:
-        if _deleted(uid, conversation):
+        # Nothing rebuilds these effects, so an unreadable marker must not raise or return here. What leaves the
+        # account (reminders, task export, the created webhook) has its own look right before it is sent.
+        if known_deleted(uid, conversation.id):
             return
         assigned_folder_id = None
         if not discarded and not is_reprocess and not conversation.folder_id and not no_side_calls(conversation):
@@ -3588,7 +3608,7 @@ def _process_conversation_steps(
             # selected app's own call: starting it with a spent budget would answer a
             # 502 app failure instead of the retryable budget answer.
             require_request_budget()
-            if _deleted(uid, conversation):
+            if known_deleted(uid, conversation.id):
                 return
             try:
                 trigger_conversation_apps(

@@ -150,11 +150,7 @@ def claim_delivery(uid: str, conversation_id: str, task_ids: list[str], *, fires
         refs = [user.collection('action_items').document(task_id) for task_id in dict.fromkeys(task_ids)]
         rows = [(ref, typed_doc(ref.get(transaction=transaction))) for ref in refs]
         result = []
-        if (
-            not conversation
-            or conversation.get('deleted')
-            or conversation_tombstoned(transaction, client, uid, conversation_id)
-        ):
+        if not conversation or conversation.get('deleted'):
             return result
         for ref, row in rows:
             if (
