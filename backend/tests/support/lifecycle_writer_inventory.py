@@ -5142,6 +5142,11 @@ KNOWN_TERMINAL_WRITERS = {
         ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
         ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
+        # Empties a deleted recording of its words. The status is on the list of kept fields, so it is never written.
+        (
+            'database/conversations_v3_text_erasure.py',
+            'erase_words.empty',
+        ): 'known_extra_writer: deleted recording without a status field',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
         (
             'database/go_conversation_purge.py',

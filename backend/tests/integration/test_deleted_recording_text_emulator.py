@@ -447,10 +447,11 @@ def test_a_late_upload_neither_revives_nor_refills_the_recording(world, delete, 
         'finished_at': AT + 5 * MINUTE,
         'transcript_segments': [_line('late', 0)],
     }
-    for incoming, candidate in ((RID, None), ('late', RID)):
+    # The same upload again, and one that names the recording as its target.
+    for incoming, target in ((RID, None), ('late', RID)):
         with pytest.raises(SyncAssignmentSuperseded):
             conversations.assign_sync_conversation(
-                world.uid, {**late, 'id': incoming}, candidate_id=candidate, firestore_client=world.client
+                world.uid, {**late, 'id': incoming}, target_id=target, firestore_client=world.client
             )
     assert _row(world, RID).get().to_dict() == row
     assert {snapshot.id for snapshot in _row(world, RID).parent.stream()} == known

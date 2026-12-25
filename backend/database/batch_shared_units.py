@@ -24,8 +24,7 @@ class SharedUnits:
 
     def _row(self, cid: str) -> Mapping[str, Any]:
         if cid not in self._rows:
-            fields = ['recording', 'deleted', 'sync_merged_into', 'v3_text_erasure']
-            snapshot = self._user.collection('conversations').document(cid).get(fields)
+            snapshot = self._user.collection('conversations').document(cid).get()
             self._rows[cid] = {**(snapshot.to_dict() or {}), 'exists': True} if snapshot.exists else {}
         return self._rows[cid]
 

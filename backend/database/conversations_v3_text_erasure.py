@@ -23,6 +23,7 @@ from config.record_wal_duplicate import AUDIO_PURGE_CUSTODY_FIELDS, MERGE_TARGET
 from database import conversations, legal_holds, transcript_multipart
 from database._client import delete_collection_recursive
 from database import conversations_v3 as store
+from database.conversations_v3 import _merged_ids  # pyright: ignore[reportPrivateUsage]
 from database.conversation_batch_purge_jobs import arm_fields, job_ref, post_window_job
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.conversation_tombstones import OWNER_DELETED_FIELD, deletion_metadata
@@ -160,7 +161,7 @@ def _reason_to_keep(uid, row, spans, first_deletion) -> Outcome | None:
 
 def _merged_sources(rid, row, read):
     """The merged rows that lead here and that nothing else shows. Each still holds its own copy of its words."""
-    for source in store._merged_ids(row, rid):
+    for source in _merged_ids(row, rid):
         merged = read(source).to_dict() or {}
         if merged.get('claims') or merged.get('v3_backfill_run') or merged.get(MERGE_TARGET_FIELD) not in (None, rid):
             continue
@@ -185,7 +186,7 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
 
     row = read(rid).to_dict() or {}
     if row.get(STATE_FIELD) == 'owed':
-        sources = [cid for cid in store._merged_ids(row, rid) if (read(cid).to_dict() or {}).get(STATE_FIELD) == 'owed']
+        sources = [cid for cid in _merged_ids(row, rid) if (read(cid).to_dict() or {}).get(STATE_FIELD) == 'owed']
         return Plan(owners=(*sources, rid))
     if row.get('sync_merged_into'):
         return Plan(kept=(Outcome.KEPT_MERGED,))  # They go with the recording this one leads to.

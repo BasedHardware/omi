@@ -100,7 +100,7 @@ class _Store:
 
     document = collection
 
-    def get(self, _fields=None):
+    def get(self):
         self.exists, self.data = self.path in self.rows, self.rows.get(self.path)
         return self
 
