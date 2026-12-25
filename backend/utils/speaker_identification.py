@@ -525,7 +525,7 @@ ZH_INVALID_CHARS = frozenset('的了着得地')
 # Checked on the first character only. 向, 哈 and 都 are deliberately absent:
 # they start real surnames and transliterated names (向东, 哈里).
 ZH_INVALID_LEADING_CHARS = frozenset(
-    '我你他她它咱您谁什哪怎不没别吗呢吧啊呀哦喔嗯嘛啦呗来去到在有是叫说看听做吃喝买卖想要把被给让跟往就还又再很太也些该会能过从'
+    '我你他她它咱您谁什哪怎不没别吗呢吧啊呀哦喔嗯嘛啦呗来去到在有是叫说看听做吃喝卖想要把被给让跟往就还又再很太也些该会能过从'
 )
 
 KO_NAME_STOPWORDS = frozenset(
