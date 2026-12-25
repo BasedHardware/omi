@@ -46,6 +46,7 @@ from utils.memory.retraction_scope import (
 )
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
+from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.merge_skipped_audio import (
     SkippedAudioNotCovered,
     require_skipped_audio_covered,
@@ -449,6 +450,15 @@ def perform_merge_async(
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
+        # Owe the notes from the first write, so the usual repair writes them if the pass below never does.
+        # Only the stored row: processing tells a raw capture by its empty `structured`.
+        if v3_merge:
+            if new_conversation.tile_state == 'writing':
+                merged_stub['v3_process_pending'] = True
+        elif reprocess:
+            merged_stub['structured'] = build_deterministic_minimum_structured(
+                new_conversation, uid=uid, historical=historical
+            ).model_dump()
         lifecycle_service.create_processing_conversation(uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
