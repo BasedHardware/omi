@@ -17,6 +17,7 @@ of a stored recurring-subscription ID.
 | Verified state | Checkout decision |
 | --- | --- |
 | No stored ID and no existing customer-based recovery | Existing new-buyer path |
+| `stripe_checkout_guard` on: stored subscription absent or ended, but a renewing plan with this UID exists on any Stripe customer | HTTP 409. A failed search allows checkout and marks it for a later check (below) |
 | One-time organization grant (`pi_...`) | Existing path; never retrieve it as a Subscription |
 | `canceled` or `incomplete_expired` | Fresh checkout allowed |
 | Retrieve returns `resource_missing` with HTTP 404 | Fresh checkout allowed |
@@ -64,6 +65,15 @@ for entitlement healing.
 
 Regression contract: `backend/tests/unit/test_checkout_first_subscription.py`.
 Read-only drift reporting: [billing reconciliation](runbooks/billing-reconciliation.md).
+
+## Plan search that Stripe could not answer
+
+The new subscription carries `omi_plan_check: pending` in its Stripe metadata.
+`utils/checkout_plan_check.py` searches again on each live
+`customer.subscription.created` or `updated` event until Stripe answers, then
+stores `clear` or `duplicate`. It never cancels or refunds. Find open cases with
+the Stripe subscription search `metadata['omi_plan_check']:'duplicate'` (and
+`'pending'`). `omi_checkout_plan_check_total{result}` counts later searches.
 
 ## Checkout before webhook delivery
 

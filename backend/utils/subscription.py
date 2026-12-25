@@ -1186,6 +1186,20 @@ def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription
     return None
 
 
+def is_renewing_plan(uid: str, sub: Any) -> bool:
+    """A live Omi plan of this account that will charge again."""
+    return (
+        sub.get('status') in stripe_uid_heal.LIVE_STATUSES
+        and not sub.get('cancel_at_period_end')
+        and _first_active_paid(uid, [sub]) is not None
+    )
+
+
+def has_renewing_plan(uid: str, except_id: Optional[str] = None) -> bool:
+    """True when this account pays for a renewing plan on any Stripe customer. Raises when Stripe cannot answer."""
+    return any(is_renewing_plan(uid, live) for live in stripe_uid_heal.verified_candidates(uid, except_id))
+
+
 def is_pending_cancellation(subscription: Optional[Subscription], now: Optional[int] = None) -> bool:
     if not subscription or not subscription.cancel_at_period_end:
         return False

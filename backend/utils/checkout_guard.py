@@ -21,6 +21,10 @@ class AlreadySubscribed(Exception):
     pass
 
 
+class ExistingPlan(AlreadySubscribed):
+    """A renewing plan older than a day, which the buyer can manage."""
+
+
 def _degraded(error: stripe.StripeError) -> None:
     logger.warning('Stripe checkout preflight unavailable: %s', type(error).__name__)
     record_fallback(
@@ -56,16 +60,27 @@ def _live(sub: Any, uid: str) -> bool:
     )
 
 
-def _check_legacy(uid: str) -> None:
+def _check_existing(uid: str) -> None:
+    # Imported here: utils.subscription imports utils.stripe, which imports this module.
+    from utils.subscription import is_renewing_plan
+
     # Legacy Checkout let Stripe choose a customer on completion. Search is eventually
     # consistent, so new attempts always use the direct session/customer probes below.
     value = uid.replace('\\', '\\\\').replace("'", "\\'")
-    recent = stripe.Subscription.search(query=f"metadata['uid']:'{value}'", limit=10)
-    for sub in recent.data:
-        if _live(sub, uid) and sub.get('created', 0) >= time.time() - 86400:
-            # Search can also lag a cancellation. Confirm the current state.
-            if not sub.get('id') or _live(stripe.Subscription.retrieve(sub['id']), uid):
-                raise AlreadySubscribed
+    hits = stripe.Subscription.search(query=f"metadata['uid']:'{value}'", limit=100)
+    for sub in hits.data:
+        if not _live(sub, uid):
+            continue
+        recent = sub.get('created', 0) >= time.time() - 86400
+        if not recent and not is_renewing_plan(uid, sub):
+            continue
+        # Search can also lag a cancellation. Confirm the current state.
+        live = stripe.Subscription.retrieve(sub['id']) if sub.get('id') else sub
+        if recent and _live(live, uid):
+            raise AlreadySubscribed
+        # An older plan can live on a Stripe customer the account does not name.
+        if not recent and _live(live, uid) and is_renewing_plan(uid, live):
+            raise ExistingPlan
 
 
 def _owned(session: Any, uid: str, customer: str | None) -> bool:
@@ -173,9 +188,11 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
     pending = checkout_intents.intent(uid, billing_customer)
     # Check across billing identities before expiring or replacing any link.
     try:
-        _check_legacy(uid)
+        _check_existing(uid)
     except stripe.StripeError as error:
         _degraded(error)
+        # The purchase goes through; utils.checkout_plan_check searches again once it is live.
+        params['metadata']['omi_plan_check'] = params['subscription_data']['metadata']['omi_plan_check'] = 'pending'
     terms = {k: params.get(k) for k in ('line_items', 'currency', 'discounts', 'allow_promotion_codes')}
     terms['subscription_data'] = {k: v for k, v in params['subscription_data'].items() if k != 'metadata'}
     offer = hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()
@@ -248,8 +265,8 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
         return session
     try:
         session, outcome = _guarded(uid, params, lane)
-    except AlreadySubscribed:
-        metrics.mark(lane, 'guard_400')
+    except AlreadySubscribed as refusal:
+        metrics.mark(lane, 'guard_409' if isinstance(refusal, ExistingPlan) else 'guard_400')
         raise
     except checkout_intents.AccountChanged:
         metrics.mark(lane, 'guard_409')

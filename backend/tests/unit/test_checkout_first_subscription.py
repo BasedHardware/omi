@@ -5,6 +5,7 @@ and Checkout-session builder with fake persistence and real Stripe SDK objects.
 Stripe status contract: https://docs.stripe.com/api/subscriptions/object#subscription_object-status
 """
 
+import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -18,6 +19,7 @@ from models.users import PlanType, Subscription, SubscriptionStatus
 from database import checkout_intents
 from routers import payment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils import checkout_plan_check
 
 UID = 'checkout-owner'
 # The default checkout target is the new-buyer single plan (Omi Pro /
@@ -292,3 +294,130 @@ def test_active_plan_change_must_use_upgrade_not_a_second_subscription(checkout)
     checkout.stored.current_period_end = checkout.payload['current_period_end']
     assert request_checkout(checkout, OTHER_PRICE).status_code == 409
     assert_no_new_billing(checkout)
+
+
+def _plan_on_another_customer(checkout, **changes):
+    """The stored subscription ended; a 13-day-old plan lives on a customer the account does not name."""
+    now = int(datetime.now(timezone.utc).timestamp())
+    ended = dict(checkout.payload, status='canceled')
+    other = dict(
+        checkout.payload,
+        id='sub_other',
+        customer='cus_other',
+        created=now - 13 * 86400,
+        current_period_end=now + 300 * 86400,
+        **changes,
+    )
+    rows = {'sub_existing': ended, 'sub_other': other}
+    checkout.retrieve.side_effect = lambda sid: stripe.Subscription.construct_from(rows[sid], 'fake')
+    # The index can lag: it still calls the plan active, and the re-read by id decides.
+    hit = dict(other, status='active')
+    checkout.search.return_value = SimpleNamespace(data=[stripe.Subscription.construct_from(hit, 'fake')])
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing'])
+def test_live_plan_on_another_customer_blocks_a_second_one(checkout, status):
+    _plan_on_another_customer(checkout, status=status)
+    response = request_checkout(checkout)
+    assert response.status_code == 409
+    assert response.json()['detail'] == payment.EXISTING_SUBSCRIPTION_DETAIL
+    assert_no_new_billing(checkout)
+    checkout.writes.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'changes',
+    [
+        {'status': 'canceled'},
+        {'status': 'incomplete_expired'},
+        {'cancel_at_period_end': True},
+        {'metadata': {'uid': UID, 'app_id': 'creator-app'}},
+        {'metadata': {'uid': 'someone-else'}},
+        {'items': {'data': [{'price': {'id': 'price_not_a_plan'}}]}},
+    ],
+    ids=['canceled', 'expired', 'set-to-end', 'creator-app', 'other-owner', 'other-product'],
+)
+def test_nothing_renewing_on_another_customer_keeps_checkout(checkout, changes):
+    _plan_on_another_customer(checkout, **changes)
+    assert request_checkout(checkout).status_code == 200
+    checkout.create.assert_called_once()
+
+
+def test_guard_off_never_searches_for_other_plans(checkout, monkeypatch):
+    monkeypatch.setattr(checkout_intents, 'rollout', lambda _: 'legacy')
+    _plan_on_another_customer(checkout)
+    assert request_checkout(checkout).status_code == 200
+    checkout.search.assert_not_called()
+
+
+def test_failed_plan_search_never_blocks_a_buyer_but_marks_the_purchase(checkout):
+    checkout.payload['status'] = 'canceled'
+    checkout.search.side_effect = stripe.APIConnectionError('offline')
+    assert request_checkout(checkout).status_code == 200
+    params = checkout.create.call_args.kwargs
+    assert (
+        params['metadata']['omi_plan_check'] == params['subscription_data']['metadata']['omi_plan_check'] == 'pending'
+    )
+
+
+def test_answered_plan_search_leaves_no_mark(checkout):
+    checkout.payload['status'] = 'canceled'
+    assert request_checkout(checkout).status_code == 200
+    assert 'omi_plan_check' not in checkout.create.call_args.kwargs['subscription_data']['metadata']
+
+
+def _marked_event(mark='pending', status='active', kind='customer.subscription.updated', **metadata):
+    row = {'id': 'sub_new', 'status': status, 'metadata': {'uid': UID, 'omi_plan_check': mark, **metadata}}
+    return {'id': 'evt_1', 'type': kind, 'data': {'object': row}}
+
+
+def test_only_a_live_marked_consumer_plan_is_checked_later():
+    assert checkout_plan_check.wants(_marked_event())
+    assert checkout_plan_check.wants(_marked_event(status='trialing', kind='customer.subscription.created'))
+    assert not checkout_plan_check.wants(_marked_event(mark='clear'))
+    assert not checkout_plan_check.wants(_marked_event(status='incomplete'))
+    assert not checkout_plan_check.wants(_marked_event(app_id='creator-app'))
+    assert not checkout_plan_check.wants(_marked_event(kind='customer.subscription.deleted'))
+
+
+@pytest.mark.parametrize('other,result', [('active', 'duplicate'), ('canceled', 'clear')])
+def test_later_check_records_the_answer_and_cancels_nothing(checkout, monkeypatch, other, result):
+    _plan_on_another_customer(checkout, status=other)
+    # The search also returns the marked purchase itself; it is not its own duplicate.
+    checkout.search.return_value.data.append(
+        stripe.Subscription.construct_from(dict(checkout.payload, id='sub_new'), 'fake')
+    )
+    cancel = MagicMock()
+    monkeypatch.setattr(stripe.Subscription, 'cancel', cancel)
+    asyncio.run(checkout_plan_check.run(_marked_event()))
+    checkout.modify.assert_called_once_with('sub_new', metadata={'omi_plan_check': result})
+    cancel.assert_not_called()
+
+
+def test_later_check_stays_pending_while_stripe_is_down(checkout):
+    checkout.search.side_effect = stripe.APIConnectionError('offline')
+    asyncio.run(checkout_plan_check.run(_marked_event()))
+    checkout.modify.assert_not_called()
+
+
+def test_webhook_schedules_the_later_check(monkeypatch):
+    async def dispatched(*args):
+        return {'status': 'success'}
+
+    async def observed(event):
+        return None
+
+    checked = MagicMock()
+
+    async def run(event):
+        checked(event['data']['object']['id'])
+
+    monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda *args: _marked_event())
+    monkeypatch.setattr(payment, 'dispatch_with_ledger', dispatched)
+    monkeypatch.setattr(payment, 'observe_verified_event', observed)
+    monkeypatch.setattr(payment.superwall_revenue, 'wants', lambda event: False)
+    monkeypatch.setattr(checkout_plan_check, 'run', run)
+    app = FastAPI()
+    app.include_router(payment.router)
+    assert TestClient(app).post('/v1/stripe/webhook', content=b'{}').status_code == 200
+    checked.assert_called_once_with('sub_new')

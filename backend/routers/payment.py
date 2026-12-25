@@ -12,7 +12,7 @@ from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from database import stripe_checkout
-from utils import new_owner_offer, play_stripe_guard
+from utils import checkout_plan_check, new_owner_offer, play_stripe_guard
 from utils.observability import checkout as checkout_metrics
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
@@ -638,6 +638,11 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
         return True
 
 
+EXISTING_SUBSCRIPTION_DETAIL = (
+    'You already have a subscription. Manage your existing subscription instead of starting a new checkout.'
+)
+
+
 @fresh_reader
 def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
     """
@@ -745,7 +750,7 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
         # Plan changes belong on the existing upgrade/management rail.
         raise HTTPException(
             status_code=409,
-            detail='You already have a subscription. Manage your existing subscription instead of starting a new checkout.',
+            detail=EXISTING_SUBSCRIPTION_DETAIL,
         )
     except HTTPException:
         raise
@@ -1226,6 +1231,8 @@ def create_checkout_session_endpoint(
         if superwall_metadata:
             checkout_options['superwall_metadata'] = superwall_metadata
         session = stripe_utils.create_subscription_checkout_session(uid, request.price_id, None, **checkout_options)
+    except stripe_utils.ExistingPlan as error:
+        raise HTTPException(status_code=409, detail=EXISTING_SUBSCRIPTION_DETAIL) from error
     except stripe_utils.AlreadySubscribed as error:
         raise HTTPException(status_code=400, detail="User already has an active subscription (pending sync)") from error
     except stripe_utils.AccountChanged as error:
@@ -2050,6 +2057,8 @@ async def stripe_webhook(
         background_tasks.tasks.insert(0, BackgroundTask(observe_verified_event, event))
     else:
         await observe_verified_event(event)
+    if background_tasks is not None and checkout_plan_check.wants(event):
+        background_tasks.add_task(checkout_plan_check.run, event)
     # Last, after the response and every other background task: tells Superwall about a
     # subscription its paywall sold. Reads no entitlement state and cannot fail the webhook.
     if background_tasks is not None and superwall_revenue.wants(event):
