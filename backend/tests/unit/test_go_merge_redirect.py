@@ -138,7 +138,8 @@ def test_a_merge_owes_the_later_erasures_of_a_source_once(delete, bound):
     row = _source(sync_merged_from=['donor'])
     if not bound:
         del row[purge.GO_SESSION_BINDING]
-    store = {SOURCE: row, MERGED: {}}
+    donor = (*SOURCE[:-1], 'donor')
+    store = {SOURCE: row, MERGED: {}, donor: {'deleted': True, 'sync_merged_into': 'source'}}
     assert delete(store, erase_later=True) == []
     (owed,) = _later(store)
     assert (owed['uid'], owed['conversation_ids']) == ('u', ['donor', 'source'])
@@ -190,6 +191,7 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     from utils.conversations import merge_conversations as merge
 
     monkeypatch.setattr(merge, '_purge_rederive_priors', MagicMock())
+    monkeypatch.setattr(merge.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge, 'record_survivor_deleted', MagicMock())
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)

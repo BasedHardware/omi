@@ -722,6 +722,7 @@ def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
     delete_packs = MagicMock()
     delete_prefixes = MagicMock()
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(dict.fromkeys(listed)))
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
     monkeypatch.setattr(storage, 'delete_conversation_audio_files', delete_prefixes)
     monkeypatch.setattr(legal_holds, '_place_legal_hold_transaction', legal_holds._place_legal_hold_transaction.to_wrap)
