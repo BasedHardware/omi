@@ -354,8 +354,10 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     if effects_only:
         worlds['c'].update(finalization_engine='go', finalization_owner_epoch=1)
         monkeypatch.setattr(conversations, 'get_conversation', lambda uid, cid: worlds[cid])
-        monkeypatch.setattr(conversations, 'record_demand_enrichment_checkpoint', checkpoint)
-        monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(id='c'))
+        monkeypatch.setattr(conversations, 'update_demand_enrichment', checkpoint)
+        monkeypatch.setattr(
+            lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(id='c', model_dump=lambda **_: {})
+        )
         monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda _: 'effects-input')
         monkeypatch.setattr(process_conversation, 'apply_settled_enrichment', apply_effects)
     probe = Mock(side_effect=lambda uid, cid, **_: worlds[cid])
@@ -413,8 +415,10 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
         assert worlds['target']['finalization_engine'] == 'go'
         assert [call.args for call in probe.call_args_list] == [('u', 'c')] * 4
         assert deliver(tasks[-1]['task_token'], now + 1) == 'stale'
-        apply_effects.assert_called_once_with('u', SimpleNamespace(id='c'))
-        checkpoint.assert_called_once_with('u', 'c', 'effects-input')
+        apply_effects.assert_called_once()
+        assert apply_effects.call_args.args[1].id == 'c'
+        checkpoint.assert_called_once()
+        assert checkpoint.call_args.args[2]({}) == {lazy_enrichment.CHECKPOINT: 'effects-input'}
     else:
         assert calls == ['process', 'process']
 

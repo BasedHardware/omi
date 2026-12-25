@@ -145,13 +145,19 @@ def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypa
     monkeypatch.setattr(lazy_enrichment, 'python_owns_finalization', lambda row: True)
     monkeypatch.setattr(lazy_enrichment, 'is_silent_redrive', lambda row: False)
     monkeypatch.setattr(lazy_enrichment.historical_tier, 'is_historical', lambda row: False)
-    monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(finished_at=finished))
+    monkeypatch.setattr(
+        lazy_enrichment,
+        'deserialize_conversation',
+        lambda row: SimpleNamespace(finished_at=finished, model_dump=lambda **_: {}),
+    )
     monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda conversation: 'digest')
-    monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', lambda *a: None)
+    monkeypatch.setattr(lazy_enrichment.conversations_db, 'update_demand_enrichment', lambda *a: None)
     monkeypatch.setattr(
         processor,
         'apply_settled_enrichment',
-        lambda uid, conversation: seen.append({f: background_flex.budget_ms(f) for f in ('memory_l1', 'memories')}),
+        lambda uid, conversation, **_: seen.append(
+            {f: background_flex.budget_ms(f) for f in ('memory_l1', 'memories')}
+        ),
     )
     lazy_enrichment.enrich_settled('u', 'c', 'en')
     ((budget,),) = [tuple(seen)]

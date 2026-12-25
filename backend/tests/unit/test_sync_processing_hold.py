@@ -589,7 +589,7 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     apply = Mock()
     checkpoint = Mock()
     monkeypatch.setattr(processor, 'apply_settled_enrichment', apply)
-    monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', checkpoint)
+    monkeypatch.setattr(lazy_enrichment.conversations_db, 'update_demand_enrichment', checkpoint)
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
     monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
     from utils.conversations import demand_processing
@@ -689,7 +689,7 @@ def test_rollback_processing_settles_hold_before_lazy_effects(monkeypatch):
     assert not world.raw('parent')[hold.FIELD]['held']
     apply = Mock()
     monkeypatch.setattr(processor, 'apply_settled_enrichment', apply)
-    monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', Mock())
+    monkeypatch.setattr(lazy_enrichment.conversations_db, 'update_demand_enrichment', Mock())
     lazy_enrichment.enrich_settled('user-1', 'parent', 'en')
     apply.assert_called_once()
 

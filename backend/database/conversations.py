@@ -4052,17 +4052,30 @@ def record_batch_enrichment(uid: str, source, source_version, results: dict) -> 
     commit(client.transaction())
 
 
-def record_demand_enrichment_checkpoint(
-    uid: str, conversation_id: str, digest: str, *, firestore_client: Any = None
-) -> bool:
-    """Blind metadata-only checkpoint. Never recreate a removed conversation."""
+def update_demand_enrichment(
+    uid: str, source, change: Callable[[Dict[str, Any]], Dict[str, Any]], *, firestore_client: Any = None
+) -> Dict[str, Any]:
+    """Apply ``change(stored memory state)`` to exactly the settled version that ``source`` names.
+
+    Raises ``ConversationEffectFenced`` when that version, its conversation or its account is gone.
+    ``change`` may raise to refuse; nothing is written then.
+    """
+    from database.conversation_effect_fence import require_active_account
+
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
-    try:
-        ref.update({'demand_enrichment_applied_hash': digest})
-    except NotFound:
-        return False
-    return True
+    ref = client.collection('users').document(uid).collection(conversations_collection).document(source.conversation_id)
+
+    @firestore.transactional
+    def commit(transaction):
+        require_active_account(transaction, client, uid)
+        source.validate(transaction, client, uid)
+        stored = ref.get(field_paths=['demand_memories'], transaction=transaction).to_dict() or {}
+        patch = change(stored.get('demand_memories') or {})
+        if patch:
+            transaction.update(ref, patch)
+        return patch
+
+    return run_preloaded_transaction_with_contention_retry(client, commit)
 
 
 def update_conversation_chat(uid: str, conversation_id: str, expected: dict, update_data: dict) -> dict:

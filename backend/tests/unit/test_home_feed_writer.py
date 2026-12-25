@@ -76,6 +76,15 @@ def test_live_title_claim_leaves_home_ready_but_publication_invalidates_it():
     assert len(writer.augment_home_writes([publication])) > 1
 
 
+def test_enrichment_progress_does_not_rebuild_home():
+    progress = update(
+        demand_memories=Value(map_value={}),
+        demand_enrichment_steps=Value(map_value={}),
+        demand_enrichment_applied_hash=Value(string_value='digest'),
+    )
+    assert writer.augment_home_writes([progress]) == [progress]
+
+
 def test_additive_live_append_and_progress_do_not_require_repreparation():
     progress = update(last_speech_at=Value(timestamp_value={'seconds': 1}))
     append = update(home_append_only=Value(boolean_value=True), transcript_segments=Value(string_value='encrypted'))

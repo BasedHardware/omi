@@ -2055,12 +2055,13 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     monkeypatch.setattr(process_conversation, '_get_structured', notes)
     monkeypatch.setattr(
         lazy_enrichment.conversations_db,
-        'record_demand_enrichment_checkpoint',
-        lambda uid, cid, digest: row.update({lazy_enrichment.CHECKPOINT: digest}),
+        'update_demand_enrichment',
+        lambda uid, source, change: row.update(change({})),
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with('uid', completed)
+    memory.assert_called_once()
+    assert memory.call_args.args == ('uid', completed)
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()
