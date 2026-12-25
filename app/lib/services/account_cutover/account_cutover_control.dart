@@ -172,4 +172,27 @@ class AccountCutoverControl {
       authBootstrapReachable: _requireBool(json, 'auth_bootstrap_reachable'),
     );
   }
+
+  /// The wire shape [AccountCutoverControl.fromJson] reads, for keeping the last answer on the phone.
+  Map<String, dynamic> toJson() => {
+        'state': switch (state) {
+          AccountCutoverState.legacy => 'legacy',
+          AccountCutoverState.migrating => 'migrating',
+          AccountCutoverState.neu => 'new',
+          AccountCutoverState.rolledBackStranded => 'rolled_back_stranded',
+        },
+        'account_generation': accountGeneration,
+        'ui_generation': uiGeneration,
+        'api_generation': apiGeneration,
+        'client_action': switch (clientAction) {
+          AccountCutoverClientAction.none => 'none',
+          AccountCutoverClientAction.forceUpgrade => 'force_upgrade',
+          AccountCutoverClientAction.migrationMaintenance => 'migration_maintenance',
+        },
+        'offline_queue_instruction': offlineQueueInstruction.name,
+        'stranded_new_data': strandedNewData,
+        'legacy_writes_allowed': legacyWritesAllowed,
+        'product_traffic_allowed': productTrafficAllowed,
+        'auth_bootstrap_reachable': authBootstrapReachable,
+      };
 }

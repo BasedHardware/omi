@@ -63,6 +63,7 @@ class _MobileAppState extends State<MobileApp> {
           return AccountDeletionGate(
             key: ValueKey(authProvider.user?.uid ?? SharedPreferencesUtil().uid),
             check: authProvider.checkAccountDeletion,
+            openWhileChecking: authProvider.opensBeforeDeletionCheck,
             onFinished: () =>
                 Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false),
             onRestored: () {

@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 072cdc44c9752e1109c1b05f32571df0b7b02ee777276628e42354fe8f1bd0b6
+// Extracted shell SHA256 (imports, telemetry field, builder chain): fcff0d6bf7c99ce0d0f31cb3be22a1a14b6acf0b85467f19e979fdf2a360a514
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
@@ -29,6 +29,7 @@ import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/account_cutover/account_cutover_last_allow.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';

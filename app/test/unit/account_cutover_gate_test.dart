@@ -3,12 +3,15 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
+import 'package:omi/services/account_cutover/account_cutover_last_allow.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 
 Map<String, dynamic> _validControlJson({
@@ -237,6 +240,117 @@ void main() {
     expect(runtime.hasAuthoritativeControl, isFalse);
     expect(runtime.decision, AccountCutoverGateDecision.allowProductTraffic);
     expect(runtime.blockingReason, AccountCutoverBlockingReason.none);
+  });
+
+  group('launch on the last allow', () {
+    final runtime = AccountCutoverRuntime.instance;
+    final lastAllow = AccountCutoverControl.fromJson(_validControlJson(accountGeneration: 4));
+    late Completer<AccountCutoverFetchResult> answer;
+    late int fetches;
+    late List<(String, int?)> remembered;
+    late AccountCutoverControlClient client;
+
+    setUp(() {
+      answer = Completer();
+      fetches = 0;
+      remembered = [];
+      client = AccountCutoverControlClient(fetch: () {
+        fetches++;
+        return answer.future;
+      });
+      runtime.rememberAllow = (uid, allow) => remembered.add((uid, allow?.accountGeneration));
+    });
+
+    test('opens before the server answers, holds uploads until it does', () async {
+      final bind = runtime.bindAuthenticatedOwner('owner-a', client: client, lastAllow: lastAllow);
+      expect(runtime.decision, AccountCutoverGateDecision.allowProductTraffic);
+      expect(runtime.control.accountGeneration, 4);
+      expect(runtime.isResolvedForOwner, isFalse);
+      expect(runtime.allowsOfflineQueueUpload, isFalse);
+      expect(runtime.quarantinesOfflineQueues, isTrue);
+
+      // The auth listener binds the same owner moments later; it shares the request in flight.
+      final listenerBind = runtime.bindAuthenticatedOwner('owner-a', client: client);
+      expect(fetches, 1);
+      answer.complete(AccountCutoverFetchResult.success(
+        AccountCutoverControl.fromJson(_validControlJson(accountGeneration: 5)),
+      ));
+      await Future.wait([bind, listenerBind]);
+      expect(runtime.allowsOfflineQueueUpload, isTrue);
+      expect(remembered, [('owner-a', 5)]);
+    });
+
+    test('a fence that arrives after opening still fences, and is what the next launch gets', () async {
+      final bind = runtime.bindAuthenticatedOwner('owner-a', client: client, lastAllow: lastAllow);
+      answer.complete(AccountCutoverFetchResult.success(AccountCutoverControl.fromJson(_validControlJson(
+        state: 'migrating',
+        clientAction: 'migration_maintenance',
+        offlineQueueInstruction: 'quarantine',
+        productTrafficAllowed: false,
+        legacyWritesAllowed: false,
+      ))));
+      await bind;
+      expect(runtime.decision, AccountCutoverGateDecision.migrationMaintenance);
+      expect(runtime.blockingReason, AccountCutoverBlockingReason.confirmedMigration);
+      expect(runtime.canSkipUnresolvedFence, isFalse);
+      expect(runtime.allowsOfflineQueueUpload, isFalse);
+      expect(remembered, [('owner-a', null)]);
+    });
+
+    test('a 503 fences with the way back open, and the next launch waits for the server', () async {
+      final bind = runtime.bindAuthenticatedOwner('owner-a', client: client, lastAllow: lastAllow);
+      answer.complete(const AccountCutoverFetchResult.unavailable());
+      await bind;
+      expect(runtime.decision, AccountCutoverGateDecision.migrationMaintenance);
+      expect(runtime.canSkipUnresolvedFence, isTrue);
+      expect(remembered, [('owner-a', null)]);
+    });
+
+    test('no network keeps the last allow and leaves what is saved alone', () async {
+      final bind = runtime.bindAuthenticatedOwner('owner-a', client: client, lastAllow: lastAllow);
+      answer.complete(const AccountCutoverFetchResult.transportFailure());
+      await bind;
+      expect(runtime.decision, AccountCutoverGateDecision.allowProductTraffic);
+      expect(runtime.control.accountGeneration, 4);
+      expect(remembered, isEmpty);
+    });
+
+    test('never opens on a saved fence, or for the account that replaces another', () async {
+      final fence = AccountCutoverControl.fromJson(_validControlJson(
+        clientAction: 'force_upgrade',
+        productTrafficAllowed: false,
+      ));
+      unawaited(runtime.bindAuthenticatedOwner('owner-a', client: client, lastAllow: fence));
+      expect(runtime.decision, AccountCutoverGateDecision.migrationMaintenance);
+      unawaited(runtime.bindAuthenticatedOwner('owner-b', client: client, lastAllow: lastAllow));
+      expect(runtime.decision, AccountCutoverGateDecision.migrationMaintenance);
+      expect(fetches, 2);
+    });
+
+    test('switching accounts drops the opening allow at once', () async {
+      unawaited(runtime.bindAuthenticatedOwner('owner-a', client: client, lastAllow: lastAllow));
+      unawaited(runtime.bindAuthenticatedOwner('owner-b', client: client));
+      expect(runtime.decision, AccountCutoverGateDecision.migrationMaintenance);
+      expect(runtime.control.accountGeneration, 0);
+    });
+
+    test('the saved allow is read back for its own account only, and a torn one is ignored', () async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      final quarantined = AccountCutoverControl.fromJson(_validControlJson(
+        state: 'new',
+        accountGeneration: 6,
+        offlineQueueInstruction: 'drain',
+        strandedNewData: true,
+      ));
+      rememberCutoverAllow('owner-a', quarantined);
+      expect(readCutoverAllow('owner-a')!.toJson(), quarantined.toJson());
+      expect(readCutoverAllow('owner-b'), isNull);
+      rememberCutoverAllow('owner-a', null);
+      expect(readCutoverAllow('owner-a'), isNull);
+      await SharedPreferencesUtil().saveString('accountCutoverLastAllow', '{"uid":"owner-a","contr');
+      expect(readCutoverAllow('owner-a'), isNull);
+    });
   });
 
   test('a genuine owner switch stays fenced across a transport failure (no leaked prior allow)', () async {
