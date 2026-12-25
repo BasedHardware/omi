@@ -19,37 +19,48 @@ func cohortUID(uid string) bool {
 		!strings.Contains(uid, "/") && !strings.HasPrefix(uid, "_ramp")
 }
 
-// cohortAdmits is config/rollout_cohorts.cohort_admits: uid:<uid> and pct:<0..100> tokens, or
+// cohort is config/rollout_cohorts.cohort_admits: uid:<uid> and pct:<0..100> tokens, or
 // all. Any malformed token denies everyone. The percent bucket is the free-tier-cohort one.
-func cohortAdmits(uid, raw string) bool {
-	if !cohortUID(uid) {
-		return false
-	}
+type cohort struct {
+	all   bool
+	named map[string]bool
+	share int
+}
+
+// parseCohort returns an empty cohort, which admits nobody, unless every token is valid.
+func parseCohort(raw string) (cohort, bool) {
 	if strings.EqualFold(strings.TrimSpace(raw), "all") {
-		return true
+		return cohort{all: true}, true
 	}
-	share, named := -1, false
+	parsed, percent := cohort{named: map[string]bool{}}, false
 	for token := range strings.SplitSeq(raw, ",") {
 		name, value, _ := strings.Cut(token, ":")
 		value = strings.TrimSpace(value)
 		switch strings.ToLower(strings.TrimSpace(name)) {
 		case "uid":
 			if !cohortUID(value) {
-				return false
+				return cohort{}, false
 			}
-			named = named || uid == value
+			parsed.named[value] = true
 		case "pct":
-			parsed, valid := cohortPercent(value)
-			if share >= 0 || !valid {
-				return false
+			share, valid := cohortPercent(value)
+			if percent || !valid {
+				return cohort{}, false
 			}
-			share = parsed
+			parsed.share, percent = share, true
 		default:
-			return false
+			return cohort{}, false
 		}
 	}
+	return parsed, true
+}
+
+func (c cohort) admits(uid string) bool {
+	if !cohortUID(uid) {
+		return false
+	}
 	hash := sha256.Sum256([]byte("free-tier-cohort:" + uid))
-	return named || int(binary.BigEndian.Uint32(hash[:4])%100) < share
+	return c.all || c.named[uid] || int(binary.BigEndian.Uint32(hash[:4])%100) < c.share
 }
 
 func cohortPercent(value string) (int, bool) {

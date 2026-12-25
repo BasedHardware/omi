@@ -22,14 +22,14 @@ def is_session_item(artifacts, item):
     return item.audio_uri.startswith(f'gs://{artifacts.bucket_name}/{_prefix(artifacts, item)}audio#')
 
 
-def fetch_session_audio(artifacts, item):
+def fetch_session_audio(artifacts, item, *, timeout=30):
     if not is_session_item(artifacts, item):
         return artifacts.fetch_audio(item)
     _, _, generation = item.audio_uri.partition('#')
     if not generation.isascii() or not generation.isdecimal() or int(generation) <= 0:
         raise ValueError('session audio requires an immutable generation')
     blob = artifacts.bucket.blob(_prefix(artifacts, item) + 'audio', generation=int(generation))
-    sealed = blob.download_as_bytes(end=_MAX_AUDIO, if_generation_match=int(generation), timeout=30, retry=None)
+    sealed = blob.download_as_bytes(end=_MAX_AUDIO, if_generation_match=int(generation), timeout=timeout, retry=None)
     if len(sealed) > _MAX_AUDIO:
         raise ValueError('session audio exceeds the size limit')
     raw = base64.b64decode(sealed, validate=True)
