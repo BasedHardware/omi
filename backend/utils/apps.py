@@ -1098,7 +1098,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
 
     # Add a guideline about tweets if they exist
     if tweets:
-        persona_prompt += "7. Utilize tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
+        persona_prompt += f"7. Utilize tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
 
     persona_prompt += f"""
     **Rules:**
@@ -1238,7 +1238,7 @@ You have:
 
     # Add a guideline about tweets if they exist
     if condensed_tweets:
-        persona_prompt += "7. Utilize condensed tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
+        persona_prompt += f"7. Utilize condensed tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
 
     persona_prompt += f"""
 **Rules:**
