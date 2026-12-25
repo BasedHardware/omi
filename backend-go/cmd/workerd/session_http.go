@@ -55,6 +55,12 @@ type sessionHTTP struct {
 	deletionsErase bool
 }
 
+// newSessionHTTP adds what GET /internal/batch/session-native-ready tells other services about this configuration.
+func newSessionHTTP(cfg config, s sessionHTTP) sessionHTTP {
+	s.nativeRecord, s.deletionsErase = cfg.session.nativeRecord, cfg.deletionsErase()
+	return s
+}
+
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
 // admission; every other route carries platform funding.
 type sessionOwnerProof struct {

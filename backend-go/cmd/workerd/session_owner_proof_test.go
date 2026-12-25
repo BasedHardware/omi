@@ -29,8 +29,7 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 	}
 	subject := base64.RawURLEncoding.EncodeToString([]byte("owner"))
 	for _, enabled := range []bool{false, true} {
-		edge := s
-		edge.nativeRecord, edge.deletionsErase = enabled, !enabled
+		edge := newSessionHTTP(config{quietRecovery: enabled, session: sessionConfig{nativeRecord: enabled}}, s)
 		mux := http.NewServeMux()
 		edge.mount(mux)
 		const readyPath = "/internal/batch/session-native-ready"

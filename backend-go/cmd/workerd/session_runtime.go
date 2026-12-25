@@ -120,16 +120,15 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
+	edge := newSessionHTTP(cfg, sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
-		nativeRecord: s.nativeRecord, deletionsErase: cfg.deletionsErase(),
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
 		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
-		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
+		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }})
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()

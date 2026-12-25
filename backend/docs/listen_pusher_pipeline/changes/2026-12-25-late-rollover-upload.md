@@ -59,7 +59,7 @@ Nothing runs at all unless workerd says that its own deletions erase the audio (
 `GET /internal/batch/session-native-ready`). With `WORKER_QUIET_RECOVERY_ENABLED` or `WORKER_MERGE_RETRACTION_ENABLED`
 it marks conversations as deleted and leaves their audio. A repeat would then take an accepted upload for a deleted one
 and erase its original. A yes counts for a minute in each process. Any other answer, or none, refuses the upload
-(`go_deletions`) before anything is read or erased. See `docs/runbooks/late-rollover-upload.md`.
+(`go_deletions`) before any conversation is read or anything erased. See `docs/runbooks/late-rollover-upload.md`.
 
 The stored files are linked to every conversation that has sound of this time, however little: the recordings, Go
 conversations and Go sessions that touch it. If speech goes to Go, they are also linked to every conversation that may
@@ -112,9 +112,10 @@ start to the last check (`slow`), which is also made before each file is stored.
 The claim on the account ends with the request, or by itself after 120 s; the claim on the files after 180 s.
 
 The phone's clock is its send time against the arrival, so a connection that takes over a second to open looks like a
-slow clock and is refused. The phone sends the file again the next day. `clock` counts the uploads that nothing but a
-clock 1 s to 2 min off keeps away, so for these everything else is compared first. That is what a limit of 2 min would
-let in. `clock_far` is further off, and `clock_unknown` has no usable send time.
+slow clock and is refused. The phone sends the file again the next day, or at once: a wrong clock claims no files.
+`clock` counts the uploads with a clock 1 s to 2 min off for which the comparison found no other reason. That is at
+most what a limit of 2 min would let in, and part of its speech may be there already under other times (see the
+runbook). `clock_far` is up to 10 min off, and `clock_unknown` further, or without a usable send time.
 
 ## Known limits
 
@@ -122,6 +123,15 @@ let in. `clock_far` is further off, and `clock_unknown` has no usable send time.
   stored: by another upload, by a second try with a new neighbour, or because the route had stored the file first
   (`audio_omimobilebatch…`). It then goes with the next deletion of another linked conversation or of the account. If
   the phone does send the file again, every try is refused (`deleted`), and the phone keeps it.
+- **A clock that was wrong while the phone recorded** and is right at the upload. A deletion within 12 h stops the
+  upload, but a kept conversation does not: if the server has the same sound under its right time, the words come twice,
+  as a second conversation up to 12 h away. Deleting one of the two leaves the other.
+- **A neighbour that only touches the files.** Another recording of the same iPhone that has a second of them, or ends
+  in the second they begin, is compared and linked like any other. Deleting it erases the originals of this upload;
+  the words stay. If its last unit has unknown holes, is unfinished or has live sound without a time, the upload is
+  refused, and the phone keeps the files.
+- **A file under 4 s next to such a recording** can lose up to 2 s of words: what is missing is no more than what is
+  there, so it is `covered`. The original is stored.
 - **A fast phone clock on an equally slow connection** passes the 1 s limit. The speech is then sent as much too late
   as the clock is ahead: a little at one end gets no words, a little at the other gets them twice.
 - **Too many links.** All files of one upload get the same links, and links are never taken back when a later try has

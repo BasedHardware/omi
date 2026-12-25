@@ -625,8 +625,9 @@ def test_nothing_is_accepted_unless_every_original_was_read_back(late, unit, fau
 )
 def test_a_wrong_or_unknown_phone_clock_keeps_the_refusal(late, skew, outcome):
     refused(late, outcome, skew=skew)
-    assert not late.originals()
+    assert not late.originals() and not late.claims
     assert late.seconds == ({'clock': 26.0, 'refused': 30.0} if outcome == 'clock' else {})
+    assert late.send() == 'sent'  # the same files at once, with a good clock
 
 
 @pytest.mark.parametrize(
@@ -1633,12 +1634,12 @@ def test_old_speech_never_joins_an_ordinary_conversation(late, recording, age, o
 def test_one_late_upload_at_a_time_for_an_account_and_two_for_a_process(late):
     token = sync_record_wait_cache.claim_late_rollover_account(UID)  # another request
     assert late.post().status_code == 409 and late.outcome() == ['account_busy']
-    assert len(late.accounts) == 1 and not late.claims and not late.originals()
+    assert len(late.accounts) == 1 and not late.claims and not late.originals() and not late.go.settings_asked
     sync_record_wait_cache.release_late_rollover_account(UID, token)
     assert late_rollover._slots.acquire(blocking=False) and late_rollover._slots.acquire(blocking=False)
     try:
         assert late.post().status_code == 409 and late.outcome() == ['process_busy']
-        assert not late.accounts and not late.claims
+        assert not late.accounts and not late.claims and not late.go.settings_asked
     finally:
         late_rollover._slots.release(2)
     assert late.send() == 'sent'

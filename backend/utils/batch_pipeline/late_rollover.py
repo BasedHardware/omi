@@ -674,9 +674,9 @@ async def accept(
         if not await run_blocking(db_executor, enabled, uid):
             return None
         outcome = 'failed'
-        if not await run_blocking(sync_executor, _go_erases, uid):
-            raise Refused('go_deletions')
         async with _turn(uid):
+            if not await run_blocking(sync_executor, _go_erases, uid):
+                raise Refused('go_deletions')
             try:
                 response, outcome = await _accept(upload, content_id, clock, paths, admit)
             except (Refused, BatchPrivacyBlocked, go_session.AdmissionPrivacyBlocked) as error:
@@ -732,7 +732,8 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
             return start_response(receipt), 'repeated'
         upload = replace(upload, taken=True)
     file_ids = (await run_blocking(sync_executor, compute_sync_content_ids, upload.uid, paths))[1]
-    if not await run_blocking(db_executor, claim_late_rollover_files, file_ids):
+    # With a wrong clock nothing is stored or sent, and the same files may come again at once with a good one.
+    if not wrong_clock and not await run_blocking(db_executor, claim_late_rollover_files, file_ids):
         raise Refused('busy')
     audio, times = await run_blocking(sync_executor, _decode, paths)
     files = [_span(at, pcm) for at, pcm in audio]

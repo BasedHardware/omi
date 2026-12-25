@@ -16,8 +16,9 @@ While the switch is on for anyone, all of these must hold.
 
 ## What stops by itself
 
-Conditions 1 and 2: workerd tells the backend whether its deletions erase audio, and each process asks once a minute. If
-one of the two settings is on, or workerd does not say, every late upload keeps its 409, nothing is read or erased, and
+Conditions 1 and 2: workerd tells the backend whether its deletions erase audio. Each process keeps a yes for a minute and
+asks again after anything else. If one of the two settings is on, or workerd does not say, every late upload keeps its
+409, no conversation is read and nothing is erased, and
 `omi_record_wal_handoff_late_rollover_uploads_total{outcome="go_deletions"}` counts it. The phones keep their files.
 
 This is a safety net, not the procedure. While workerd is rolled out, a copy without the new setting can still say yes.
@@ -36,10 +37,18 @@ someone has looked at the conversations that Go marked.
 
 | Outcome | Meaning |
 |---|---|
-| `go_deletions` | Stopped by itself, see above. Expected to be 0 |
+| `go_deletions` | Stopped by itself, see above. Near 0: a question to Go that fails counts too. If it stays up, a setting is on or an old workerd runs |
 | `deleted` | Something was deleted within 12 h of the files, or the recording itself was |
-| `clock` | Only a clock 1 s to 2 min off keeps the upload away. Its speech is `late_rollover_seconds_total{kind="clock"}` |
-| `clock_far`, `clock_unknown` | More than 2 min off, or no usable send time |
+| `clock` | A clock 1 s to 2 min off keeps the upload away, and nothing else was found up to there. Its speech is `late_rollover_seconds_total{kind="clock"}` |
+| `clock_far` | 2 to 10 min off |
+| `clock_unknown` | Over 10 min off, or no usable send time |
 | `failed`, `not_stored`, `changed` | Expected to stay near zero |
+
+`clock` is **at most** what a limit of 2 min would let in, for uploads and for seconds:
+
+- The last checks (stored, compared again, admitted by Go) come later and can still refuse.
+- The times are compared as the phone gave them. With a clock 60 s off, up to 60 s look missing though the server has
+  them, and a higher limit would send them **twice**.
+- A file counts again each time the phone sends it, about once a day.
 
 To stop everything: deactivate `late_rollover_upload`. The 409 comes back, and nothing accepted before is touched.

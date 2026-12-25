@@ -475,7 +475,7 @@ def deletions_erase_audio(uid: str) -> bool:
     """Whether Go erases the audio of whatever it marks as deleted (cmd/workerd/config.go). No answer is a no."""
     try:
         reply = _call('GET', '/internal/batch/session-native-ready', uid, timeout=3, token_timeout=2)
-    except (GoAdmissionRefused, GoAdmissionUnavailable):
+    except GoAdmissionUnavailable:
         return False
     return reply is not None and reply.get('version') == 1 and reply.get('deletions_erase_audio') is True
 

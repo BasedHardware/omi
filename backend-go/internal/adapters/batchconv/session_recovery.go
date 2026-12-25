@@ -143,7 +143,7 @@ func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row sessi
 }
 
 const (
-	// Stay inside the 30 days tombstones are kept.
+	// How far back a match is looked for. The tombstones themselves never expire.
 	lostMatchAge = 25 * 24 * time.Hour
 	// Cover histories of 800 with room while bounding reads and locks per attempt.
 	lostMatchLimit = 2000
