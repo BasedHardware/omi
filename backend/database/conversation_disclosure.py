@@ -11,6 +11,9 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
+# The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
+NO_SPEECH_TITLE = 'No speech detected'
+
 
 @dataclass(frozen=True)
 class Disclosure:
@@ -51,6 +54,22 @@ def transcript_fits_card(segments: object, duration: float) -> bool:
         return all(_interval(segment, point_limit=duration)[1] <= duration for segment in segments)
     except (ValueError, OverflowError):
         return False
+
+
+def recorded_no_speech(row: Mapping[str, Any]) -> bool:
+    """The untouched row of a Finish without speech: no lines, that title and no other notes.
+
+    Any other card with no lines has lost them, to a repeat of deleted speech or to a transcript that
+    could not be read, and its notes may still retell them.
+    """
+    notes = row.get('structured')
+    return (
+        row.get('transcript_segments') == []
+        and isinstance(notes, Mapping)
+        and notes.get('title') == NO_SPEECH_TITLE
+        and not any(value for key, value in notes.items() if key not in ('title', 'emoji', 'category'))
+        and not row.get('apps_results')
+    )
 
 
 def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> Disclosure:

@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Iterable, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Iterable, Iterator, List, Optional
 
 try:  # google-api_core ships with google-cloud-firestore
     from google.api_core.exceptions import DeadlineExceeded as _FirestoreDeadlineExceeded  # type: ignore[assignment]
@@ -298,6 +299,22 @@ class ListReadBudget:
         return self._max_documents
 
     # -- accounting ---------------------------------------------------------
+
+    @contextmanager
+    def reserve_time(self, seconds: float) -> Iterator[None]:
+        """Stop a scan early enough to verify its rows under the original deadline."""
+        deadline = self._deadline
+        previous = self._exhaustion
+        self._deadline -= max(0.0, min(seconds, self.remaining_seconds / 2))
+        try:
+            yield
+        finally:
+            self._deadline = deadline
+            if previous is None and self._exhaustion == 'deadline' and self.remaining_seconds > 0:
+                # Only the scan ran out of time. Keep truncation sticky while
+                # allowing the verification reads to charge the same budget.
+                self._exhaustion = None
+                self.mark_partial()
 
     def mark_exhausted(self, reason: BudgetExhaustionReason) -> None:
         """Flag truncation without raising; partial results still ship."""

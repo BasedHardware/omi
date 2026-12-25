@@ -551,6 +551,16 @@ async def get_uid_with_conversations_write(auth: ApiKeyAuth = Depends(get_api_ke
     return auth.uid
 
 
+async def get_auth_for_conversation_delete(
+    cascade: bool = False,
+    auth: ApiKeyAuth = Depends(get_auth_with_conversations_write),
+) -> ApiKeyAuth:
+    if cascade:
+        write_context = get_developer_memory_default_memory_write_auth_context(auth)
+        await get_developer_memory_default_memory_write_context(write_context)
+    return auth
+
+
 async def get_uid_with_conversations_from_segments_write(
     auth: ApiKeyAuth = Depends(get_auth_with_conversations_write),
     request: Request = None,

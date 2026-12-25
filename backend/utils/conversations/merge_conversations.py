@@ -28,7 +28,7 @@ from google.api_core import exceptions as google_exceptions
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs
-from database.conversation_merge_policy import source_has_merge_receipt
+from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
@@ -231,6 +231,7 @@ def perform_merge_async(
     merge_job_id: str | None = None,
     merge_lease_epoch: int = 0,
     merge_target_id: str | None = None,
+    enforce_audio: bool = False,
 ) -> bool | None:
     """
     Background task to perform conversation merge.
@@ -321,8 +322,13 @@ def perform_merge_async(
         # strict: step 9 deletes every source's audio, so a failure to build the
         # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
-        # Every source's own folder is listed and copied, because step 9 erases all of them. A v3 source
-        # mostly references its recordings' audio, but it can hold audio of its own, with or without a record.
+        # Check every source before the first listing, including a v3 source's own audio.
+        packs_before_copy = {
+            c['id']: lifecycle_service.merge_jobs.regional_pack_paths(uid, c['id'], before_copy=True)
+            for c in sorted_convs
+            if enforce_audio
+        }
+        # Step 9 erases every source's own folder, even if it holds audio without a file record.
         merged_audio_files = _copy_audio_chunks_for_merge(
             uid,
             sorted_convs,
@@ -493,6 +499,11 @@ def perform_merge_async(
 
         from database.review_overlay_merge import transfer
 
+        if any(
+            lifecycle_service.merge_jobs.regional_pack_paths(uid, cid, before_copy=False) != paths
+            for cid, paths in packs_before_copy.items()
+        ):
+            raise RuntimeError('source audio arrived after the merge copied it')
         checkpoint('source_retraction')
         if transfer(
             uid,
@@ -534,12 +545,18 @@ def perform_merge_async(
                 failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
 
             checkpoint()
+            claim = None
+            if enforce_audio and merge_job_id:
+                claim = lifecycle_service.merge_jobs.store.CleanupClaim(
+                    merge_job_id, merge_lease_epoch, new_conversation_id
+                )
             _delete_conversation_and_related_data(
                 uid,
                 conv["id"],
                 on_authoritative_retraction=mark_source_deletion_started,
                 historical_source_ids=historical_source_ids,
                 merged_into=new_conversation_id,
+                **({'merge_claim': claim} if claim else {}),
             )
 
         # 10. Send FCM notification
@@ -559,6 +576,8 @@ def perform_merge_async(
         return None
     except Exception as e:
         if merge_job_id is not None:
+            if isinstance(e, UploadPending):
+                raise
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
             logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
@@ -1103,9 +1122,15 @@ def _erase_later() -> Dict[str, bool]:
     return {'erase_later': True} if is_conversation_batch_purge_dispatch_configured() is True else {}
 
 
-def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str]) -> None:
+def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str], merge_claim=None) -> None:
     if merged_into:
-        conversations_db.delete_conversation(uid, conversation_id, merged_into=merged_into, **_erase_later())
+        conversations_db.delete_conversation(
+            uid,
+            conversation_id,
+            merged_into=merged_into,
+            **_erase_later(),
+            **({'merge_claim': merge_claim} if merge_claim else {}),
+        )
     else:
         conversations_db.delete_conversation(uid, conversation_id)
 
@@ -1115,6 +1140,7 @@ def delete_conversation_with_sync_sources(
     conversation_id: str,
     *,
     merged_into: Optional[str] = None,
+    merge_claim=None,
     conversation_row: Optional[Dict] = None,
 ) -> None:
     """User/source deletion owns retained bridge artifacts, unlike raw DB deletion."""
@@ -1141,7 +1167,7 @@ def delete_conversation_with_sync_sources(
                 purge_sync_sources=False,
                 merged_into=merged_into,
             )
-    _delete_document(uid, conversation_id, merged_into)
+    _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
     folder_id = row.get('folder_id')
@@ -1166,6 +1192,7 @@ def _delete_conversation_and_related_data(
     retain_capture: bool = False,
     purge_sync_sources: bool = True,
     merged_into: Optional[str] = None,
+    merge_claim=None,
 ) -> None:
     """
     Delete a conversation and all its generated/related data.
@@ -1179,7 +1206,9 @@ def _delete_conversation_and_related_data(
     - Conversation document
     """
     if merged_into and not retain_capture:
-        retain_capture = fence_record_audio_removal(uid, conversation_id)
+        retain_capture = fence_record_audio_removal(
+            uid, conversation_id, **({'merge_claim': merge_claim} if merge_claim else {})
+        )
     # Import here to avoid circular imports
     import database.action_items as action_items_db
 
@@ -1280,7 +1309,12 @@ def _delete_conversation_and_related_data(
         # Rollback of a newly created merge target still uses raw DB deletion.
         if purge_sync_sources:
             if merged_into:
-                delete_conversation_with_sync_sources(uid, conversation_id, merged_into=merged_into)
+                delete_conversation_with_sync_sources(
+                    uid,
+                    conversation_id,
+                    merged_into=merged_into,
+                    **({'merge_claim': merge_claim} if merge_claim else {}),
+                )
             else:
                 delete_conversation_with_sync_sources(uid, conversation_id)
         else:
@@ -1375,9 +1409,9 @@ def _handle_merge_failure(
             logger.error(f"Error resetting status for {conv_id}: {e}")
 
 
-def delete_merged_source(uid: str, conversation_id: str, target_id: str) -> None:
+def delete_merged_source(uid: str, conversation_id: str, target_id: str, *, merge_claim=None) -> None:
     """Replay the existing idempotent derived/source retraction for a sealed merge."""
-    _delete_conversation_and_related_data(uid, conversation_id, merged_into=target_id)
+    _delete_conversation_and_related_data(uid, conversation_id, merged_into=target_id, merge_claim=merge_claim)
     # The merge-source delete path also owns the sibling ledger row; the
     # conversation delete above normally removes it, and this is idempotent.
     conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
