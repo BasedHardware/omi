@@ -159,9 +159,13 @@ func TestRepeatChecksDefaultOn(t *testing.T) {
 	if err := cfg.read(envLookup(env)); err != nil || cfg.disableRepeatCheck {
 		t.Fatalf("default: %v, %v", cfg.disableRepeatCheck, err)
 	}
-	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "false"
+	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "off"
 	if err := cfg.read(envLookup(env)); err != nil || !cfg.disableRepeatCheck {
 		t.Fatalf("disabled: %v, %v", cfg.disableRepeatCheck, err)
+	}
+	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "false"
+	if err := cfg.read(envLookup(env)); err == nil {
+		t.Fatal("a value that is neither on nor off was accepted")
 	}
 }
 

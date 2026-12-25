@@ -91,13 +91,14 @@ func (s *sessionConfig) readAll(lookup lookupEnv) error {
 	return s.read(lookup)
 }
 
-func (s *sessionConfig) readSwitches(lookup lookupEnv) {
-	repeatCheck, _ := lookup("GO_BATCH_REPEAT_CHECK_ENABLED")
-	s.disableRepeatCheck = strings.EqualFold(strings.TrimSpace(repeatCheck), "false")
+func (s *sessionConfig) readSwitches(lookup lookupEnv) error {
+	repeatCheck, err := sessionSwitch(lookup, "GO_BATCH_REPEAT_CHECK_ENABLED")
+	s.disableRepeatCheck = !repeatCheck
 	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
 	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
 	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")
 	s.routeMetrics = metrics == "true"
+	return err
 }
 
 func (s *sessionConfig) read(lookup lookupEnv) error {
@@ -107,7 +108,9 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.parts = readParts(lookup)
-	s.readSwitches(lookup)
+	if err := s.readSwitches(lookup); err != nil {
+		return err
+	}
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil

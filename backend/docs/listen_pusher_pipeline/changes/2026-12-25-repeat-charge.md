@@ -10,6 +10,6 @@ so nothing already counted is given back.
 
 The usage response is unchanged, so Python and Go can ship in either order. During a rolling install an
 older worker counts at settlement as before. If it also deletes a pending file's conversation in those
-minutes, that file is not counted. `GO_BATCH_REPEAT_CHECK_ENABLED=false` counts new files at settlement;
+minutes, that file is not counted. `GO_BATCH_REPEAT_CHECK_ENABLED=off` counts new files at settlement;
 updated workers still resolve pending ones. After a full rollback, pending files keep their reservation
 and are not counted. No historical scan or migration.

@@ -153,7 +153,7 @@ Workerd checks ordinary metered files from one named iPhone with trusted timesta
 against landed live audio from the same source and device. At usage publication a
 proven repeat costs no extra minutes. Otherwise speech counts in its original month
 after two hours, or after 24 hours if checks remain unavailable. Automatic checks
-share one lookup per owner per minute. `GO_BATCH_REPEAT_CHECK_ENABLED=false` counts
+share one lookup per owner per minute. `GO_BATCH_REPEAT_CHECK_ENABLED=off` counts
 new files immediately. [Rollout and fair use](changes/2026-12-25-repeat-charge.md).
 
 ### Mobile Standard batch admission
