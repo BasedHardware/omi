@@ -1,3 +1,5 @@
+// Fetches the signed token that identifies this person to support chat.
+// Chat opens without one, so every failure here is an ordinary result.
 import 'dart:convert';
 
 import 'package:omi/backend/http/api_result.dart';
