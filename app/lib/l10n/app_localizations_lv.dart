@@ -16487,7 +16487,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Pārsniegts šī mēneša mākoņa minūšu limits. Tālrunis bez maksas transkribēs ierakstu, kamēr tas lādēsies.';
+      'Omi paturēja šo jūsu tālrunī. Kamēr tālrunis uzlādējas, tas transkribē šo ierakstu bez maksas.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Transkribēšana šajā tālrunī…';
@@ -16500,10 +16500,10 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Šis tālrunis nevar transkribēt ierakstu. Izmantojiet šī mēneša minūtes vai jauniniet plānu.';
+      'Šis tālrunis nevar transkribēt ierīcē. Jauniniet uz Omi Pro, lai transkribētu mākonī.';
 
   @override
-  String get processOnPhoneNow => 'Transkribēt tālrunī tagad';
+  String get processOnPhoneNow => 'Transkribēt šajā tālrunī';
 
   @override
   String get useThisMonthsMinutes => 'Izmantot šī mēneša minūtes';
@@ -17810,6 +17810,92 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Jūsu bezmaksas plāns transkribē jūsu tālrunī. Jauniniet, lai transkribētu mākonī.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Katrs klikšķis pārvērš vienu ierakstu par transkripciju bez kopsavilkuma, izmantojot šā mēneša minūtes.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Šis audio pieder saglabātām sarunām, tāpēc tālrunis nevar to transkribēt. Jauniniet uz Omi Pro, lai transkribētu mākonī.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Kamēr tālrunis uzlādējas, tas bez maksas transkribē $freeAmount. Atlikusī daļa ($linkedAmount) pieder saglabātām sarunām, un tai nepieciešams Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Turpināt šajā tālrunī';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Mākoņa transkripcija beidzas $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Mākoņa transkripcija līdz $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Saglabājiet momentānas mākoņa transkripcijas ar Omi Pro. Pretējā gadījumā Omi pārslēdzas uz neierobežotu bezmaksas transkripciju ierīcē — automātiski naktī, kamēr tālrunis uzlādējas, vai jebkurā laikā pēc pieprasījuma (izmanto akumulatoru).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Šis tālrunis nevar transkribēt ierīcē. Jauniniet uz Omi Pro, lai turpinātu transkribēt pēc $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Kāpēc šis tālrunis nevar transkribēt';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Lai novērstu avārijas, Android 17 ierīcēs bezsaistes transkripcija ir īslaicīgi apturēta. Jūsu ieraksti paliek droši jūsu tālrunī — vai jauniniet uz Omi Pro, lai iegūtu momentānu mākoņa transkripciju.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Transkripcijai ierīcē ir nepieciešams atbalstīts 64 bitu tālruņa procesors. Jūsu ieraksti paliek droši jūsu tālrunī — vai jauniniet uz Omi Pro, lai iegūtu momentānu mākoņa transkripciju.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Transkripcija ierīcē šim tālrunim vai valodai vēl nav pieejama. Jūsu ieraksti paliek droši jūsu tālrunī — vai jauniniet uz Omi Pro, lai iegūtu momentānu mākoņa transkripciju.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Kāpēc jūsu tālrunis nevar transkribēt šo';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Šis audio ir papildu runa sarunām, kas jau saglabātas mākonī. Tā transcribēšana tālrunī izveidotu dublētas sarunas. Jauniniet uz Omi Pro, lai to automātiski apvienotu ar jūsu saglabātajām sarunām.';
+
+  @override
+  String get phoneHelpHowTitle => 'Kā darbojas transkripcija tālrunī';
+
+  @override
+  String get phoneHelpChargingTitle => 'Bez maksas naktī uzlādes laikā';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi automātiski transcribē paturētos ierakstus, kamēr tālrunis pievienots barošanas avotam (balss modeļa lejupielādei vienreiz nepieciešams Wi-Fi).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Jebkurā laikā pēc pieprasījuma';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Pieskarieties $button, lai apstrādātu nekavējoties (izmanto akumulatoru).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Momentāni ar Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Jauniniet, lai iegūtu reāllaika mākoņa transkripcijas un runātāju etiķetes, negaidot tālruņa uzlādi.';
 
   @override
   String get leadAgentTitle => 'Vadošais aģents';

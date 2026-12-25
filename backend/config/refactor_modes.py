@@ -109,7 +109,7 @@ _expired_logged: set[str] = set()
 
 
 def _shadow_expired(name: str, today: date | None = None) -> bool:
-    """True once a registry shadow row is past readout_by + grace (config/shadow_expiry.py)."""
+    """True once a registry shadow row is at its settlement deadline (config/shadow_expiry.py)."""
     expires = SHADOW_EXPIRES.get(name)
     if expires is None:
         return False

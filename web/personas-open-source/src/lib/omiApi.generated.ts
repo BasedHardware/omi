@@ -6654,8 +6654,11 @@ export interface TranscriptSegment {
 
 export interface TranscriptionAllowanceSnapshot {
   mode: string;
+  monthly_cloud_minutes?: boolean;
+  pairing_cloud_window_ends_at?: number | null;
   reason?: string;
   remaining_seconds?: number | null;
+  uploads_use_cloud_minutes?: boolean;
 }
 
 export interface TranscriptionErrorDetail {
@@ -17728,10 +17731,13 @@ export async function updateConversation(path: { conversation_id: string }, body
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function deleteConversation(path: { conversation_id: string }, init?: OmiApiClientInit): Promise<DeveloperSuccessResponse> {
+export async function deleteConversation(path: { conversation_id: string }, query: { cascade?: boolean }, init?: OmiApiClientInit): Promise<DeveloperSuccessResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/dev/user/conversations/${path.conversation_id}`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
     headers: {

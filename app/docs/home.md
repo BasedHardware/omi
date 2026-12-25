@@ -88,7 +88,8 @@ reader leaves, or that fails, closes the plans sheet back to Home
   and never count in the row; its sheet and the Activity log list them as "Too old to
   transcribe" with Save and Delete (no Transcribe or Try Again). Save shares WAV files through the
   system share sheet (one per recording, or Save All in one sheet) and never changes custody. Save All
-  also saves the phone's `owner_unknown` files (REQ-004), never another account's, after one confirm
+  also saves the phone's `owner_unknown` files (REQ-004) and files no recording lists that are too old
+  for recovery, never another account's, after one confirm
   when some can't be matched to the signed-in account. Activity's On this phone offers Download all
   when nothing there can be sent, including when the only available audio has no proven owner.
   Nothing is deleted on its own. Recordings made before 2026-10-22 (the WAL custody migration

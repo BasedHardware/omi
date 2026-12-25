@@ -26,6 +26,7 @@ from routers.listen.receiver import ListenReceiver
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_durable_outbox import Blob, Bucket
 from utils.other import live_audio_archive, live_audio_hold as hold, storage
+from utils.other.audio_outbox_metrics import UNRECEIPTED_SESSIONS
 from utils.other.live_audio_archive import LiveAudioArchive
 from utils.other.live_audio_hold import SESSION_SECONDS
 from utils.pusher_protocol import AudioBackpressure
@@ -245,6 +246,38 @@ async def test_gate_held_five_real_seconds_across_a_flush_a_close_and_both(world
         assert stored(world, h.request.uid) == acknowledged(h) == everything
         assert account.delta() == {'received': seconds, 'committed': seconds}
         assert not archive.uncommitted and not archive.frames and not archive._charged
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['expired', 'recovered', 'deleted', 'projection_failed'])
+async def test_receipt_alert_waits_for_held_packs_to_settle(world, quick, monkeypatch, outcome):
+    quick(HOLD_SECONDS=0.3)
+    archive = LiveAudioArchive(host())
+    if outcome == 'projection_failed':
+        monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
+        monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', MagicMock(side_effect=OSError))
+    else:
+        gate_up(world, 'owner')
+
+    def total():
+        return sum(s.value for s in UNRECEIPTED_SESSIONS.collect()[0].samples if s.name.endswith('_total'))
+
+    before = total()
+    gate = UNRECEIPTED_SESSIONS.labels('deletion_gate', 'private')
+    previous = gate._value.get()
+    for channel in range(2):
+        await archive.append(second(0), 'recording', 1000, RATE, channel)
+    await archive.leave()
+    assert archive.uncommitted and total() == before
+    if outcome == 'recovered':
+        gate_down(world, 'owner')
+    elif outcome == 'deleted':
+        delete_conversation(world, 'owner', 'recording')
+    await settled(archive)
+    assert not archive._windows
+    expected = int(outcome == 'expired')
+    assert total() == before + expected
+    assert gate._value.get() == previous + expected
 
 
 @pytest.mark.asyncio

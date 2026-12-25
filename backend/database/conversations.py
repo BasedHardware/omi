@@ -127,7 +127,7 @@ from database.sync_live_overlap import find_sync_live_overlap_candidates
 from utils.sync.live_overlap import live_overlap_enabled
 from .conversation_status_transitions import recovery_discard_payload
 from .notes_identity import plan_notes_identity, stage_notes_identity, stage_notes_people
-from .audio_timeline import group_chunks_by_coverage
+from .audio_timeline import group_playback_parts
 from .capture_groups import CAPTURE_GROUP_FIELD, leave_capture_group, preserve_duplicate_hint, transcript_fingerprint
 from .firestore_index_registry import (
     CONVERSATIONS_BY_STATUS_FINISHED_AFTER_QUERY,
@@ -1305,11 +1305,13 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
         rows = []
         ids = []
         candidates = 0
-        # Leave room for marker verification and preparation even on a slow stream.
-        reserve = budget.remaining_seconds / 2 if budget is not None else None
+        remaining = budget.remaining_seconds if budget is not None else 0
         if budget is not None and budget.large_conversation_page:
             # Avoid repeated half-page splits as a slow scan approaches its deadline.
-            reserve = min(reserve, conversation_markers.BATCH_READ_SECONDS)
+            reserve = min(remaining / 2, conversation_markers.BATCH_READ_SECONDS)
+        else:
+            # Verify an early prefix before a slow stream can strand the whole page.
+            reserve = remaining - min(2.0, remaining / 2)
         for _ in range(100 if uid is not None else 1):
             try:
                 doc = next(stream, None)
@@ -1335,7 +1337,9 @@ def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed
                 break
         if not rows:
             return
-        blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget) if uid is not None else set()
+        blocked = set()
+        if uid is not None:
+            blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget, timeout_limit=4.0)
         for doc, row, candidate in rows:
             allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
             if allowed:
@@ -1745,7 +1749,7 @@ def _collect_visible_conversation_page(
     def consume(row, doc, storage_rows, hidden_rows):
         budget.check()
         try:
-            # The projected page resolves missing evidence before preparing any row.
+            # The projected reader checks compact evidence before preparation.
             prepared = (
                 row if hydrate_fields is not None else prepare_conversation_for_read(row, uid, read_budget=budget)
             )
@@ -3171,6 +3175,7 @@ def get_conversations_without_photos(
     indexed_home: bool = False,
     metadata_only: bool = False,
     on_prepared=None,
+    rewind_prepared: Optional[Callable[[int], None]] = None,
     home_cutoff: Optional[datetime] = None,
     home_branch: Optional[str] = None,
     list_route: Optional[str] = None,
@@ -3327,6 +3332,10 @@ def get_conversations_without_photos(
         return collect(conversations_ref, None, on_prepared)
 
     def full_page_fallback(reason: str):
+        # A replay can change order or visibility. Rewind just this branch,
+        # preserving any indexed rows preceding a replay of the legacy tail.
+        if published and rewind_prepared is not None:
+            rewind_prepared(published)
         record_fallback(
             component='firestore_read',
             from_mode='projected',
@@ -3337,17 +3346,28 @@ def get_conversations_without_photos(
         )
         return collect(conversations_ref, None, on_prepared)
 
+    published = 0
     checkpoints = {}
 
-    def record_checkpoint(row, checkpoint):
-        checkpoints[id(row)] = checkpoint
+    def attach_evidence(row):
+        value = None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row)
+        if value is None:
+            return False
+        row.pop('_home_list_snapshot_id', None)
+        row['home_list_transcript_evidence'] = value
+        return True
 
-    rows = collect(
-        conversations_ref.select(hydrate_fields), hydrate_fields, record_checkpoint if on_prepared is not None else None
-    )
-    compact = [None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row) for row in rows]
-    missing = [row for row, value in zip(rows, compact) if value is None]
-    if missing:
+    def publish(row, checkpoint):
+        budget.check()
+        try:
+            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
+        except ListReadBudgetExhausted as error:
+            budget.mark_exhausted(error.reason)
+            raise
+        budget.check()
+        on_prepared(prepared, checkpoint)
+
+    def hydrate(missing) -> Optional[str]:
         # A certified account can still have stale or ineligible rows. Hydrate
         # only those rows. A newer snapshot may use the original checkpoint
         # if neither its ordering nor the fields used by the query changed.
@@ -3356,7 +3376,9 @@ def get_conversations_without_photos(
                 db, [collection.document(row['_home_list_snapshot_id']) for row in missing], budget
             )
         except ListReadBudgetExhausted as exc:
-            return full_page_fallback('timeout' if exc.reason == 'deadline' else 'capacity_full')
+            if published:
+                raise
+            return 'timeout' if exc.reason == 'deadline' else 'capacity_full'
         full_rows = {doc.id: document_data_with_revision(doc) for doc in snapshots}
         visible = _visibility(
             include_discarded=include_discarded,
@@ -3373,29 +3395,57 @@ def get_conversations_without_photos(
         for row in missing:
             full = full_rows.get(row['_home_list_snapshot_id'])
             if not full or not row.get('updated_at') or not full.get('updated_at'):
-                return full_page_fallback('input_missing')
+                return 'input_missing'
             if any(type(row.get(key)) is not type(full.get(key)) or row.get(key) != full.get(key) for key in page_keys):
-                return full_page_fallback('revision_changed')
+                return 'revision_changed'
             # datetime equality ignores Firestore timestamp precision below a microsecond.
             if (
                 getattr(row.get('created_at'), 'nanosecond', 0) % 1000
                 != getattr(full.get('created_at'), 'nanosecond', 0) % 1000
             ):
-                return full_page_fallback('revision_changed')
+                return 'revision_changed'
             if not visible(full):
-                return full_page_fallback('policy')
+                return 'policy'
             row.clear()
             row.update(full)
-    for row, value in zip(rows, compact):
-        row.pop('_home_list_snapshot_id', None)
-        if value is not None:
-            row['home_list_transcript_evidence'] = value
+        return None
+
+    replay_reason = None
+
+    def record_checkpoint(row, checkpoint):
+        nonlocal published, replay_reason
+        if rewind_prepared is None or checkpoints:
+            checkpoints[id(row)] = checkpoint
+            return
+        if not attach_evidence(row):
+            # Prepare a first verified row before a refill can time out.
+            # Later gaps and pages that cannot return a prefix stay batched.
+            if published or budget.large_conversation_page:
+                checkpoints[id(row)] = checkpoint
+                return
+            replay_reason = hydrate([row])
+            if replay_reason:
+                checkpoints[id(row)] = checkpoint
+                return
+        publish(row, checkpoint)
+        published += 1
+
+    rows = collect(
+        conversations_ref.select(hydrate_fields),
+        hydrate_fields,
+        record_checkpoint if on_prepared is not None else None,
+    )
+    if replay_reason:
+        return full_page_fallback(replay_reason)
+    pending = rows[published:]
+    missing = [row for row in pending if not attach_evidence(row)]
+    if missing:
+        replay_reason = hydrate(missing)
+        if replay_reason:
+            return full_page_fallback(replay_reason)
     if on_prepared is not None:
-        for row in rows:
-            budget.check()
-            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
-            budget.check()
-            on_prepared(prepared, checkpoints[id(row)])
+        for row in pending:
+            publish(row, checkpoints[id(row)])
     return rows
 
 
@@ -4102,7 +4152,7 @@ def create_audio_files_from_chunks(
     # Group chunks based on gap rule (90s threshold accommodates both 5s and 60s
     # chunk durations). v2 listings split at actual uncovered ends or overlaps.
     audio_files = []
-    for chunk_group in group_chunks_by_coverage(chunks, gap_threshold=90):
+    for chunk_group in group_playback_parts(chunks, gap_threshold=90):
         audio_file = _finalize_audio_file_group(uid, conversation_id, chunk_group, audio_files)
         if audio_file:
             audio_files.append(audio_file)
@@ -4251,16 +4301,14 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
 
 
-def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False):
+def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False, merge_claim=None):
     """Delete a conversation and every subcollection underneath it.
 
-    ``merged_into`` names the row a merge moved the words to. For it and ``erase_later`` see ``delete_document``.
+    ``delete_document`` checks the merge claim and schedules deferred audio erasure in the same commit when requested.
 
-    Firestore does not cascade, and a conversation owns more than ``photos``: the per-provider
-    post-processing transcripts (verbatim segment text), the Hume emotion predictions, and the
-    analytics marker. Purging only photos left those behind as data no query can reach — not even
-    the account-deletion wipe, which walks *existing* documents and never sees a deleted parent.
-    Children are enumerated live, so a subcollection added later is purged too.
+    Firestore deletes do not cascade. Enumerate all children, including photos, provider transcripts,
+    Hume predictions and analytics markers. Once the parent is gone, even the account wipe cannot
+    find these records because it walks existing documents.
     """
     speaker_auto_enroll.retract_conversation(uid, conversation_id, firestore_client=db)
     try:
@@ -4275,7 +4323,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        delete_document(db, conversation_ref, uid, conversation_id, merged_into, erase_later=erase_later)
+        delete_document(
+            db, conversation_ref, uid, conversation_id, merged_into, erase_later=erase_later, merge_claim=merge_claim
+        )
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

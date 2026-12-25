@@ -373,7 +373,8 @@ def budgeted_product_search(monkeypatch):
         query.stream.side_effect = rpc('legacy index', rows)
         return expected_ids
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    # Surface failed RPC budget assertions instead of masking them as HTTP 500s.
+    with TestClient(app) as client:
         yield client, calls, failing_scan, lambda: elapsed, set_scan_results, set_legacy_results
 
 

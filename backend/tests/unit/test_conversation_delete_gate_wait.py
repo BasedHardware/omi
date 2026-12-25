@@ -687,7 +687,9 @@ def dispatch(monkeypatch):
     monkeypatch.setattr(
         purge_jobs,
         'due_jobs',
-        lambda **kwargs: _due(kwargs.get('now'), kwargs.get('collection', purge_jobs.COLLECTION), kwargs.get('limit')),
+        lambda *, now=None, collection=purge_jobs.COLLECTION, limit=None, post_window=False: _due(
+            now, collection, limit, 'post_window_due_at' if post_window else 'due_at'
+        ),
     )
     return sent
 
@@ -695,16 +697,16 @@ def dispatch(monkeypatch):
 _PLANE: list = []
 
 
-def _due(now=None, collection=purge_jobs.COLLECTION, limit=None):
+def _due(now=None, collection=purge_jobs.COLLECTION, limit=None, field='due_at'):
     client = _PLANE[0]
     now = now or purge_jobs._now()
     prefix = f'{collection}/'
     rows = [
-        (row['due_at'], path)
+        (row[field], path)
         for path, row in client.docs.items()
-        if path.startswith(prefix) and path.count('/') == 1 and row.get('due_at') is not None and row['due_at'] <= now
+        if path.startswith(prefix) and path.count('/') == 1 and row.get(field) is not None and row[field] <= now
     ]
-    # Oldest first, like the single-field ``due_at`` query.
+    # Oldest first, like the single-field due query.
     return [_Ref(client, path).get() for _due_at, path in sorted(rows)][:limit]
 
 

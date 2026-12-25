@@ -659,6 +659,15 @@ def find_billable_subscription_ids(uid: str) -> list[str]:
     ]
 
 
+def find_bought_app_ids(uid: str) -> set[str]:
+    """Every marketplace app this account ever subscribed to, including ended subscriptions and removed apps."""
+    if not stripe.api_key:
+        return set()
+    subscriptions = stripe.Subscription.search(query=f"metadata['uid']:'{_search_escape(uid)}'", limit=100)
+    app_ids = ((subscription.get('metadata') or {}).get('app_id') for subscription in subscriptions.auto_paging_iter())
+    return {app_id for app_id in app_ids if app_id}
+
+
 # incomplete/paused never billed and may reject cancel_at_period_end, so they are not cancel targets.
 CANCELABLE_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
 

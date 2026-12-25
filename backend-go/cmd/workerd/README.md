@@ -435,7 +435,9 @@ Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
 settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`
 measures time since intake of the oldest eligible chunk. `active_leases`
-counts unexpired reservations, including external GPU leases.
+counts unexpired reservations, including external GPU leases. The elected
+replica samples these four gauges once a minute; the others export none, and a
+sample older than three minutes is withdrawn.
 
 Sum local Soniox and Modulate `slots_in_use`, and use the rate of
 `slot_seconds_total` for average busy slots over a window. Both include claim

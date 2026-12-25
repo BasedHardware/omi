@@ -650,12 +650,15 @@ async def _inline(fn, *args, **kwargs):
         (provider_stt.UnitOutcome('done', 'processed', provider_reason='provider_failed'), True),
         (provider_stt.UnitOutcome('done', 'superseded'), False),
         (provider_stt.UnitOutcome('deferred', 'not_due', 260.0), False),
-        (provider_stt.UnitOutcome('discarded', 'privacy_blocked'), False),
+        # So does a deleted one, and a unit that starts to wait on deleted time.
+        (provider_stt.UnitOutcome('discarded', 'privacy_blocked'), True),
+        (provider_stt.UnitOutcome('deferred', 'not_due', 260.0, defer_cause='dispatch_span_overlap_1'), True),
+        (provider_stt.UnitOutcome('deferred', 'not_due', 260.0, defer_cause='dispatch_unavailable_1'), False),
         (provider_stt.UnitOutcome('retry', 'dependency_warming'), False),
     ],
 )
 @pytest.mark.asyncio
-async def test_only_a_processed_delivery_wakes_the_owner_merge(unit, woken):
+async def test_only_a_delivery_that_frees_later_audio_wakes_the_owner_merge(unit, woken):
     seen = []
     consumer = provider_stt.ProviderSttConsumer(lambda: AsyncStubStage(unit), clock=lambda: 100.0, settled=seen.append)
     await consumer.process_async(_claim(), lambda: True, _inline)

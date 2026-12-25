@@ -281,6 +281,7 @@
     "Notification Frequency Changed",
     "Notification Sent",
     "Omi Double Tap",
+    "On Device Capability Observed",
     "Onboarding AI Tools Answered",
     "Onboarding Completed",
     "Onboarding First Capture Choice Selected",
@@ -4078,6 +4079,15 @@
    "purpose": "debug",
    "note": "SCA-3665 Package A (2026-12-16): dropped at ingestion; zero PostHog insights and zero query_log reads."
   },
+  "WAL Local Failures Daily": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/wal-local-failures.sql"
+   ],
+   "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when a failed recording file is still on the phone."
+  },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
    "identified": true,
@@ -5474,6 +5484,20 @@
    "identified": true,
    "purpose": "product",
    "note": "SCA-3665: was kept at 100% by the deleted keep-list marker auto-keep; no saved insight or repo reader, so it takes the 2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
+  },
+  "On Device Capability Observed": {
+   "est_events_per_day": 3500,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/on-device-capability.sql"
+   ],
+   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from about 8,659 free accounts active in 30 days; replace with a 7-day count once a release carries it. Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-23",
+    "reason": "SCA-6157 (R-20261223-01): waive to 100% sampling for free users until the 10% rollout finishes. Temporary."
+   }
   }
  }
 }

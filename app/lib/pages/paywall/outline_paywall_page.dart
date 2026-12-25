@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/paywall/graphite.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
@@ -136,7 +137,6 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final top = MediaQuery.paddingOf(context).top;
     // Paid outside Play on a Play build (the plan or Play setup arrived while open): close, nothing bought.
     // Only while this page is the top route: a code-success sheet above it stays until Done (ModalRoute.of
     // rebuilds this page when it is on top again).
@@ -155,7 +155,7 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
         if (!didPop) _dismiss();
       },
       child: Scaffold(
-        backgroundColor: _Graphite.background,
+        backgroundColor: Graphite.background,
         body: Consumer<UsageProvider>(
           builder: (context, usage, _) {
             final subscription = usage.subscription?.subscription;
@@ -170,61 +170,22 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                 widget.offer == null &&
                 (usage.isLoadingPlans || usage.playOffersLoading || usage.billingProviderPending);
             final blocked = cancelPending && widget.offer == null && !loading && offer?.resubscribe != true;
-            final freeMinutes = (usage.subscription?.transcriptionSecondsLimit ?? 0) ~/ 60;
+            final freeMinutes = usage.subscription?.freeCloudMinutes ?? 0;
+            final phoneOnlyFree = usage.subscription?.hasMonthlyCloudMinutes == false;
             final yearly = offer?.yearly;
             final monthly = offer?.monthly;
             final saving = offer?.yearlySavingPercent;
             return CustomScrollView(
               slivers: [
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 150 + top,
-                    child: Stack(
-                      clipBehavior: Clip.hardEdge,
-                      children: [
-                        const Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: RadialGradient(
-                                center: Alignment(0.6, -0.2),
-                                radius: 1,
-                                colors: [_Graphite.surface2, _Graphite.background],
-                              ),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          right: -10,
-                          top: top - 10,
-                          child: Image.asset(
-                            'assets/images/omi-with-rope-no-padding.webp',
-                            height: 190,
-                            fit: BoxFit.contain,
-                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                          ),
-                        ),
-                        Positioned(
-                          left: 8,
-                          right: 20,
-                          top: top + 8,
-                          child: Row(
-                            children: [
-                              IconButton(
-                                key: const Key('outline_paywall_close'),
-                                tooltip: l10n.useFreePlan,
-                                onPressed: _dismiss,
-                                icon: const Icon(Icons.close, color: _Graphite.text),
-                              ),
-                              const Spacer(),
-                              TextButton(
-                                key: const Key('outline_paywall_restore'),
-                                onPressed: _restore,
-                                child: Text(l10n.restoreAction, style: _Graphite.label(size: 14)),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                  child: GraphiteHero(
+                    closeKey: const Key('outline_paywall_close'),
+                    closeLabel: l10n.useFreePlan,
+                    onClose: _dismiss,
+                    trailing: TextButton(
+                      key: const Key('outline_paywall_restore'),
+                      onPressed: _restore,
+                      child: Text(l10n.restoreAction, style: Graphite.label(size: 14)),
                     ),
                   ),
                 ),
@@ -235,11 +196,13 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(l10n.paywallOutlineHeadline, style: _Graphite.headline(30)),
+                        Text(l10n.paywallOutlineHeadline, style: Graphite.headline(30)),
                         const SizedBox(height: 10),
                         Text(
-                          freeMinutes > 0 ? l10n.basicPlanDesc(freeMinutes) : l10n.unlimitedConversations,
-                          style: _Graphite.body(),
+                          phoneOnlyFree
+                              ? l10n.freePlanPhoneOnlyDesc
+                              : (freeMinutes > 0 ? l10n.basicPlanDesc(freeMinutes) : l10n.unlimitedConversations),
+                          style: Graphite.body(),
                         ),
                         const SizedBox(height: 18),
                         if (loading) ...[
@@ -250,7 +213,7 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                           if (usage.playBilledPurchaser || usage.billingProviderFailed)
                             const PlayPlansError()
                           else
-                            Text(l10n.unableToLoadPlans, style: _Graphite.body()),
+                            Text(l10n.unableToLoadPlans, style: Graphite.body()),
                         ] else if (offer != null) ...[
                           if (yearly != null)
                             _PlanOption(
@@ -285,7 +248,7 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                             _notice!,
                             key: const Key('outline_paywall_notice'),
                             textAlign: TextAlign.center,
-                            style: _Graphite.body(size: 13, color: _Graphite.text),
+                            style: Graphite.body(size: 13, color: Graphite.text),
                           ),
                           const SizedBox(height: 12),
                         ],
@@ -294,16 +257,16 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                             l10n.resubscribeFirstToChangePlans,
                             key: const Key('outline_paywall_blocked'),
                             textAlign: TextAlign.center,
-                            style: _Graphite.body(size: 14, color: _Graphite.text),
+                            style: Graphite.body(size: 14, color: Graphite.text),
                           ),
                           const SizedBox(height: 12),
-                          _Button(
+                          GraphiteButton(
                             key: const Key('outline_paywall_open_plans'),
                             label: l10n.resubscribe,
                             onPressed: _openPlans,
                           ),
                         ] else
-                          _Button(
+                          GraphiteButton(
                             key: const Key('outline_paywall_cta'),
                             label: offer?.resubscribe == true ? l10n.resubscribe : l10n.upgradeToUnlimited,
                             busy: _busy,
@@ -311,18 +274,18 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                           ),
                         const SizedBox(height: 8),
                         if (usage.playBilledPurchaser)
-                          const PlayBillingDisclosure(color: _Graphite.textTertiary)
+                          const PlayBillingDisclosure(color: Graphite.textTertiary)
                         else
                           Text(
                             l10n.paywallCancelAnytime,
                             textAlign: TextAlign.center,
-                            style: _Graphite.body(size: 12, color: _Graphite.textTertiary),
+                            style: Graphite.body(size: 12, color: Graphite.textTertiary),
                           ),
                         const SizedBox(height: 4),
-                        _Button(
+                        GraphiteButton(
                           key: const Key('outline_paywall_free'),
                           label: l10n.useFreePlan,
-                          kind: _ButtonKind.text,
+                          kind: GraphiteButtonKind.text,
                           onPressed: _dismiss,
                         ),
                       ],
@@ -332,79 +295,6 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
               ],
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-/// Graphite tokens from the prototype: pure black, white and nothing else.
-abstract final class _Graphite {
-  static const background = Color(0xFF000000); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const surface = Color(0xFF1C1C1E); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const surface2 = Color(0xFF2C2C2E); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const border = Color(0xFF38383A); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const text = Color(0xFFFFFFFF); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const textSecondary = Color(0xFFAEAEB2); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const textTertiary = Color(0xFF8E8E93); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const accent = Color(0xFFFFFFFF); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const onAccent = Color(0xFF000000); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const success = Color(0xFF30D158); // omi-ux-allow: color-literal -- fixed black design canvas
-  static const double buttonRadius = 14;
-
-  static TextStyle headline(double size) => TextStyle(
-        fontSize: size,
-        height: 1.1,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.02 * size,
-        color: text,
-      );
-
-  static TextStyle body({double size = 16, Color? color, double height = 1.4}) =>
-      TextStyle(fontSize: size, height: height, fontWeight: FontWeight.w400, color: color ?? textSecondary);
-
-  static TextStyle label({double size = 15, Color? color, FontWeight weight = FontWeight.w500}) =>
-      TextStyle(fontSize: size, fontWeight: weight, color: color ?? text);
-}
-
-enum _ButtonKind { primary, text }
-
-class _Button extends StatelessWidget {
-  const _Button(
-      {super.key, required this.label, required this.onPressed, this.kind = _ButtonKind.primary, this.busy = false});
-
-  final String label;
-  final VoidCallback? onPressed;
-  final _ButtonKind kind;
-  final bool busy;
-
-  @override
-  Widget build(BuildContext context) {
-    final primary = kind == _ButtonKind.primary;
-    final radius = BorderRadius.circular(_Graphite.buttonRadius);
-    return Opacity(
-      opacity: onPressed == null && !busy ? 0.35 : 1,
-      child: Material(
-        color: primary ? _Graphite.accent : Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
-          borderRadius: radius,
-          onTap: onPressed,
-          child: SizedBox(
-            height: 54,
-            child: Center(
-              child: busy
-                  ? const OmiSpinner(size: OmiSpinnerSize.small, color: _Graphite.onAccent)
-                  : Text(
-                      label,
-                      style: _Graphite.label(
-                        size: 17,
-                        color: primary ? _Graphite.onAccent : _Graphite.textSecondary,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-            ),
-          ),
         ),
       ),
     );
@@ -444,9 +334,9 @@ class _PlanOption extends StatelessWidget {
           duration: const Duration(milliseconds: 150),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
-            color: _Graphite.surface,
+            color: Graphite.surface,
             borderRadius: OmiRadius.lgAll,
-            border: Border.all(color: selected ? _Graphite.accent : _Graphite.border, width: selected ? 2 : 1),
+            border: Border.all(color: selected ? Graphite.accent : Graphite.border, width: selected ? 2 : 1),
           ),
           child: Row(
             children: [
@@ -456,8 +346,8 @@ class _PlanOption extends StatelessWidget {
                 height: 22,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: selected ? _Graphite.accent : Colors.transparent,
-                  border: Border.all(color: selected ? _Graphite.accent : _Graphite.textTertiary, width: 1.5),
+                  color: selected ? Graphite.accent : Colors.transparent,
+                  border: Border.all(color: selected ? Graphite.accent : Graphite.textTertiary, width: 1.5),
                 ),
               ),
               const SizedBox(width: 12),
@@ -470,20 +360,20 @@ class _PlanOption extends StatelessWidget {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text(title, style: _Graphite.label(size: 16, weight: FontWeight.w600)),
+                        Text(title, style: Graphite.label(size: 16, weight: FontWeight.w600)),
                         if (badge != null)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: const BoxDecoration(borderRadius: OmiRadius.smAll, color: _Graphite.success),
+                            decoration: const BoxDecoration(borderRadius: OmiRadius.smAll, color: Graphite.success),
                             child: Text(
                               badge.toUpperCase(),
-                              style: _Graphite.label(size: 10, weight: FontWeight.w700, color: _Graphite.onAccent),
+                              style: Graphite.label(size: 10, weight: FontWeight.w700, color: Graphite.onAccent),
                             ),
                           ),
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Text(subtitle, style: _Graphite.body(size: 13, height: 1.3)),
+                    Text(subtitle, style: Graphite.body(size: 13, height: 1.3)),
                   ],
                 ),
               ),
@@ -491,8 +381,8 @@ class _PlanOption extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(price, style: _Graphite.label(size: 16, weight: FontWeight.w600)),
-                  Text(per, style: _Graphite.body(size: 12, color: _Graphite.textTertiary)),
+                  Text(price, style: Graphite.label(size: 16, weight: FontWeight.w600)),
+                  Text(per, style: Graphite.body(size: 12, color: Graphite.textTertiary)),
                 ],
               ),
             ],
@@ -511,6 +401,6 @@ class _Skeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         height: height,
-        decoration: const BoxDecoration(color: _Graphite.surface, borderRadius: OmiRadius.lgAll),
+        decoration: const BoxDecoration(color: Graphite.surface, borderRadius: OmiRadius.lgAll),
       );
 }

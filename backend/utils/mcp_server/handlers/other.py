@@ -24,7 +24,7 @@ from utils.memory.product_authorization import (
 from utils.mcp_data import clean_chat_message, clean_person, clean_screen_activity_row
 from utils.mcp_memories import parse_mcp_bool, parse_mcp_int
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict, summary_read_payload
-from utils.other.recap_window import MAX_SPAN, parse_utc
+from utils.other.recap_window import LOOKBACK, parse_utc
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone, offset_timestamp
 from utils.mcp_server.constants import (
     MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
@@ -46,6 +46,10 @@ from utils.retrieval.token_overlap import rank_by_overlap
 logger = logging.getLogger(__name__)
 
 _LEXICAL_X_POST_SCAN = 200
+
+
+# Stored recaps can span up to seven days back.
+_LONGEST_RECAP_SPAN = timedelta(days=7)
 
 
 def _mcp_can_read_memories(auth_context: Optional[ProductAuthorizationContext]) -> bool:
@@ -598,7 +602,7 @@ def get_daily_summaries(
                 elif daily_summaries_db.get_day_recording_count(uid, day_start, day_end) == 0:
                     status = 'no_recordings'
                 else:
-                    horizon = (date_key + MAX_SPAN + timedelta(days=1)).isoformat()
+                    horizon = (date_key + _LONGEST_RECAP_SPAN + timedelta(days=1)).isoformat()
                     if not looked_ahead and horizon > dates[0]:
                         # Page rows already cover all in-page candidates. Fetch
                         # the eight dates beyond the newest row once.
@@ -607,7 +611,7 @@ def get_daily_summaries(
                             uid,
                             limit=8,
                             start_date=(newest + timedelta(days=1)).isoformat(),
-                            end_date=(newest + MAX_SPAN + timedelta(days=1)).isoformat(),
+                            end_date=(newest + _LONGEST_RECAP_SPAN + timedelta(days=1)).isoformat(),
                         )
                         later_windows |= {
                             candidate['date']: start
@@ -627,7 +631,7 @@ def get_daily_summaries(
                         status = 'covered_by_later_recap'
                         stub['covered_by_date'] = covered
                     else:
-                        status = 'pending_next_recap' if today - date_key <= MAX_SPAN else 'not_generated'
+                        status = 'pending_next_recap' if today - date_key <= LOOKBACK else 'not_generated'
             page.append({**stub, 'status': status})
         has_more = available > limit
         consumed = len(dates)

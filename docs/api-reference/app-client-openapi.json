@@ -41482,6 +41482,22 @@
             "title": "Mode",
             "type": "string"
           },
+          "monthly_cloud_minutes": {
+            "default": true,
+            "title": "Monthly Cloud Minutes",
+            "type": "boolean"
+          },
+          "pairing_cloud_window_ends_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Cloud Window Ends At"
+          },
           "reason": {
             "default": "",
             "title": "Reason",
@@ -41497,6 +41513,11 @@
               }
             ],
             "title": "Remaining Seconds"
+          },
+          "uploads_use_cloud_minutes": {
+            "default": true,
+            "title": "Uploads Use Cloud Minutes",
+            "type": "boolean"
           }
         },
         "required": [
@@ -61817,7 +61838,7 @@
     },
     "/v1/dev/user/conversations/{conversation_id}": {
       "delete": {
-        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete",
+        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete\n- **cascade**: If True, also retract memories extracted from this conversation (defaults to False)",
         "operationId": "deleteConversation",
         "parameters": [
           {
@@ -61827,6 +61848,16 @@
             "schema": {
               "title": "Conversation Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cascade",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Cascade",
+              "type": "boolean"
             }
           }
         ],

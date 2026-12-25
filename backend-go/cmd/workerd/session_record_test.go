@@ -132,7 +132,7 @@ type recordBench struct {
 func openRecordBench(t *testing.T, enabled bool) recordBench {
 	t.Helper()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
-	edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.Admit, nativeRecord: enabled,
+	edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.AdmitPrepared, nativeRecord: enabled,
 		intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}}
 	return recordBench{t: t, store: store, privacy: privacy, pool: pool, queue: q, edge: edge}
 }

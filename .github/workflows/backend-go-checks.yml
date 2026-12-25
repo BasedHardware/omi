@@ -4,14 +4,9 @@ name: Backend Go Checks
 # with the race detector against Postgres 16 and the Firestore emulator. Also
 # refuses edits to migrations already applied on the base branch.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "backend-go/**"
-      - "backend/**/*.py"
-      - ".github/scripts/go_port_tasks.py"
-      - ".github/scripts/test_go_port_tasks.py"
-      - ".github/workflows/backend-go-checks.yml"
+  # No push trigger: the merge group ran the check on the same commit, and the
+  # nightly call runs it on main. The main-push job only listed port candidates
+  # that nothing read, after a full-history checkout of its own (SCA-9202).
   # Nightly calls run the same check job against one immutable main snapshot.
   workflow_call:
     inputs:
@@ -39,8 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Each main push owns a distinct PR range; do not let one publisher cancel another.
-  group: backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}
+  group: backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: true
 
 env:
@@ -50,161 +44,6 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  port-tasks:
-    if: github.event_name == 'push' && inputs.nightly_main_sha == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      # Main pushes no longer publish replay follow-ups; keep their Go-check gate closed.
-      go_changed: ${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}
-      has_candidates: ${{ steps.scope.outputs.has_candidates }}
-    steps:
-      - name: Checkout code
-        id: checkout
-        uses: actions/checkout@v7
-        # Retried by the recovery step below: actions/checkout's own retries
-        # span only ~40s, shorter than a brief github.com outage
-        # (FC-checkout-retry-window-shorter-than-outage).
-        continue-on-error: true
-        timeout-minutes: 10
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Recover checkout after a truncated fetch
-        # A full-history checkout has no recovery inside actions/checkout, so a
-        # runner egress outage that outlasts its ~40s built-in retry reds a
-        # clean commit unless this step waits it out
-        # (FC-checkout-retry-window-shorter-than-outage). This repository is
-        # public, so the anonymous fetch needs no persisted credential.
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        timeout-minutes: 10
-        env:
-          TARGET_SHA: ${{ github.sha }}
-        run: |
-          # Ride out a transient github.com outage inside the step ceiling.
-          retry_deadline=$(( SECONDS + 480 ))
-          attempt=0
-          retry_delay=10
-          while :; do
-            attempt=$(( attempt + 1 ))
-            echo "::notice::checkout attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
-            if git -c protocol.version=2 fetch --no-tags --prune \
-                 --no-recurse-submodules origin \
-                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
-                 "$TARGET_SHA" \
-               && git checkout --progress --force "$TARGET_SHA" \
-               && git diff --quiet HEAD --; then
-              exit 0
-            fi
-            remaining=$(( retry_deadline - SECONDS ))
-            if (( remaining <= 0 )); then
-              break
-            fi
-            sleep_for=$retry_delay
-            if (( sleep_for >= remaining )); then
-              # Leave budget for another attempt instead of sleeping the
-              # remaining window away.
-              sleep_for=$(( remaining / 2 ))
-            fi
-            if (( sleep_for < 1 )); then
-              sleep_for=1
-            fi
-            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
-            sleep "$sleep_for"
-            retry_delay=$(( retry_delay * 2 ))
-            if (( retry_delay > 60 )); then
-              retry_delay=60
-            fi
-          done
-          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
-          exit 1
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Install port task dependency
-        run: python -m pip install PyYAML==6.0.3
-      - name: Find mapped Python PRs in first-parent merges
-        id: scope
-        env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          git merge-base --is-ancestor "$BEFORE" "$AFTER"
-          range="$BEFORE..$AFTER"
-          git log --first-parent --diff-merges=first-parent --format= --name-only -z "$range" \
-            > "$RUNNER_TEMP/changed-paths.nul"
-          python - "$RUNNER_TEMP/changed-paths.nul" "$RUNNER_TEMP/changed-files.json" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          raw = Path(sys.argv[1]).read_bytes()
-          paths = raw.decode("utf-8", errors="surrogateescape").split("\0")
-          records = [{"filename": path} for path in paths if path]
-          Path(sys.argv[2]).write_text(json.dumps(records), encoding="utf-8")
-          PY
-          go_changed=$(python .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/changed-files.json")
-          if [[ "$go_changed" == true ]]; then
-            echo "go_changed=true" >> "$GITHUB_OUTPUT"
-          fi
-          git rev-list --first-parent --reverse "$range" > "$RUNNER_TEMP/port-merges"
-          : > "$RUNNER_TEMP/port-candidates.ndjson"
-          while IFS= read -r sha; do
-            prs=$(gh api --paginate --slurp "repos/$REPO/commits/$sha/pulls?per_page=100" |
-              jq -r --arg sha "$sha" '
-                add | .[] | select(.base.ref == "main" and .merged_at and .merge_commit_sha == $sha) | .number
-              ')
-            while IFS= read -r pr; do
-              [[ -n "$pr" ]] || continue
-              pr_data=$(gh api "repos/$REPO/pulls/$pr")
-              changed_count=$(jq -r '.changed_files' <<< "$pr_data")
-              merge_sha=$(jq -r '.merge_commit_sha' <<< "$pr_data")
-              title=$(jq -r '.title' <<< "$pr_data")
-              [[ "$merge_sha" == "$sha" ]] || { echo "PR #$pr merge SHA does not match $sha" >&2; exit 1; }
-              files_path="$RUNNER_TEMP/pr-$pr-files.json"
-              gh api --paginate --slurp "repos/$REPO/pulls/$pr/files?per_page=100" | jq 'add' > "$files_path"
-              mapped=$(python .github/scripts/go_port_tasks.py --mapped-only --changed-files "$changed_count" < "$files_path")
-              if jq -e 'length > 0' <<< "$mapped" > /dev/null; then
-                jq -cn --arg pr "$pr" --arg sha "$sha" --arg title "$title" \
-                  --argjson changed_count "$changed_count" \
-                  '{pr: ($pr | tonumber), merge_sha: $sha, title: $title, changed_files: $changed_count}' \
-                  >> "$RUNNER_TEMP/port-candidates.ndjson"
-              fi
-            done <<< "$prs"
-          done < "$RUNNER_TEMP/port-merges"
-          python - "$RUNNER_TEMP/port-candidates.ndjson" "$RUNNER_TEMP/port-candidates.json" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-          candidates = [json.loads(line) for line in lines if line]
-          Path(sys.argv[2]).write_text(json.dumps(candidates), encoding="utf-8")
-          if candidates:
-              print(f"Found {len(candidates)} mapped Python PR(s)")
-          PY
-          if [[ -s "$RUNNER_TEMP/port-candidates.ndjson" ]]; then
-            echo "has_candidates=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Test the port generator and mapped paths
-        run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
-
   port-task-tests:
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
@@ -221,6 +60,7 @@ jobs:
       pull-requests: read
     outputs:
       go_changed: ${{ steps.scope.outputs.go_changed || steps.merge-group-scope.outputs.go_changed }}
+      go_uncached: ${{ steps.scope.outputs.go_uncached || steps.merge-group-scope.outputs.go_uncached }}
       group_base: ${{ steps.merge-group-scope.outputs.group_base }}
     steps:
       - name: Checkout code
@@ -342,6 +182,8 @@ jobs:
             < "$RUNNER_TEMP/pr-paths.nul" > "$RUNNER_TEMP/pr-files.json"
           go_changed=$(python .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/pr-files.json")
           echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
+          go_uncached=$(python .github/scripts/go_port_tasks.py --uncached-only < "$RUNNER_TEMP/pr-files.json")
+          echo "go_uncached=$go_uncached" >> "$GITHUB_OUTPUT"
           mapped=$(python .github/scripts/go_port_tasks.py --mapped-only < "$RUNNER_TEMP/pr-files.json")
           if jq -e 'length > 0' <<< "$mapped" > /dev/null; then
             jq -r 'to_entries[] | .key as $family | .value[] | "::warning file=\(.),title=Go-mapped (\($family))::backend-go mirrors this file. Port the behavior in this PR or say in the PR body why Go needs no change."' <<< "$mapped"
@@ -364,11 +206,12 @@ jobs:
           # Every path the group adds to the base branch: merge_group.base_sha
           # is the previous queue entry and would list the last entry only.
           bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/group-paths.nul"
-          go_changed=$(
-            jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' < "$RUNNER_TEMP/group-paths.nul" |
-              python .github/scripts/go_port_tasks.py --scope-only
-          )
+          jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' \
+            < "$RUNNER_TEMP/group-paths.nul" > "$RUNNER_TEMP/group-files.json"
+          go_changed=$(python .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/group-files.json")
           echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
+          go_uncached=$(python .github/scripts/go_port_tasks.py --uncached-only < "$RUNNER_TEMP/group-files.json")
+          echo "go_uncached=$go_uncached" >> "$GITHUB_OUTPUT"
       - name: Test the port generator and mapped paths
         if: steps.scope.outputs.go_changed == 'true' || steps.merge-group-scope.outputs.go_changed == 'true'
         run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
@@ -377,12 +220,11 @@ jobs:
   # 'workflow_call', so it is recognised by its input. Until 2026-12-22 the
   # condition tested the event name and the nightly run skipped this job.
   check:
-    needs: [port-tasks, port-task-tests]
+    needs: [port-task-tests]
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           !cancelled() && (
             inputs.nightly_main_sha != '' ||
-            (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
             (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true') ||
             (github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false') ||
             (github.event_name == 'merge_group' && needs.port-task-tests.result != 'success')
@@ -457,7 +299,7 @@ jobs:
       # into a ref no other run can read, which also evicted main's entries.
       # Only the nightly run on main saves; every run restores the newest one.
       # Go and golangci-lint key entries by content, so an old entry can only
-      # miss. Tests still run every time (-count=1).
+      # miss. The entry also holds the nightly's test passes: see make check.
       - uses: actions/setup-go@v7
         with:
           go-version-file: backend-go/go.mod
@@ -473,6 +315,10 @@ jobs:
           restore-keys: |
             backend-go-check-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend-go/go.sum') }}-
             backend-go-check-v1-${{ runner.os }}-${{ runner.arch }}-
+      # 32 of 39 recent failures were lint findings. Report one before paying
+      # for Java, the emulator and the tests.
+      - name: make lint
+        run: make lint
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -490,15 +336,31 @@ jobs:
         env:
           REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: docker exec "$REDIS_CONTAINER" redis-cli CONFIG SET requirepass backend-go-test
+      # -count=1 would neither read nor write test results. Dropping the old ones
+      # instead makes the nightly run every test and leaves its passes in the cache.
+      - name: Discard cached test results before the nightly run
+        if: inputs.nightly_main_sha != ''
+        run: go clean -testcache
+      # Go keys a cached pass on the mtime of each file the test opened. This is
+      # the last step before the tests, so nothing written after it moves one.
+      - name: Give the module's files content-derived mtimes
+        run: python3 scripts/content_mtimes.py
       - name: make check
         env:
+          # Empty replays the nightly's passes for packages whose inputs have not
+          # changed; scripts/package_sets.py keeps every package that uses a
+          # service or a file outside backend-go out of that. A change outside
+          # backend-go, or an undecided scope, runs them all again.
+          # Kill switch: repository variable GO_TEST_COUNT=-count=1.
+          GO_TEST_COUNT: ${{ vars.GO_TEST_COUNT || (inputs.nightly_main_sha == '' && needs.port-task-tests.outputs.go_uncached != 'false' && '-count=1') || '' }}
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
           TEST_FIRESTORE_REQUIRED: "1"
           # scripts/with-redis.sh then makes the Redis tests required instead of skipping.
           REDIS_TEST_ADDR: 127.0.0.1:6379
           # Not a secret: the public test password scripts/with-redis.sh also uses.
           REDIS_TEST_PASSWORD: backend-go-test
-        run: make check
+        # make lint already passed above; -o keeps it from running twice.
+        run: make -o lint check
       - name: Save Go build and lint caches from the nightly main run
         if: inputs.nightly_main_sha != '' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
