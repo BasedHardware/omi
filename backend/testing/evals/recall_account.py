@@ -413,7 +413,7 @@ def _tools(account: Account, index: Any) -> Iterator[Dict[str, Callable[[str], s
             'get_action_items_by_ids',
             lambda _uid, ids: [{**tasks[key], 'id': key} for key in ids if key in tasks],
         ),
-        patch.object(task_handler, 'visible_action_items', lambda _uid, rows: rows),
+        patch.object(task_handler, 'visible_action_items', lambda _uid, rows, **_k: rows),
         patch.object(
             conversations_db,
             'get_conversations_by_id',

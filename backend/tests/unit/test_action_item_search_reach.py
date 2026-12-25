@@ -41,7 +41,7 @@ def account(monkeypatch):
         ),
     )
     monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
-    monkeypatch.setattr(handler, 'visible_action_items', lambda uid, rows: rows)
+    monkeypatch.setattr(handler, 'visible_action_items', lambda uid, rows, **_k: rows)
     monkeypatch.setattr(
         mcp_action_items.action_items_db,
         'get_action_items_by_ids',
