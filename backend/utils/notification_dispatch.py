@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 import logging
-from typing import Any, Awaitable, Callable, Mapping, Optional
+from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
 
 from models.notification_message import NotificationMessage
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -342,6 +342,7 @@ def _action_item_reminder_delivery(
         completed=bool(data.get('completed')),
         status=data.get('status'),
         deleted=bool(data.get('deleted')),
+        batch=data['batch'],
     )
     return None
 
@@ -355,6 +356,7 @@ def dispatch_action_item_reminder(
     completed: bool = False,
     status: Optional[str] = None,
     deleted: bool = False,
+    batch: Sequence[dict[str, Any]] = (),
 ) -> NotificationDispatchOutcome:
     intent = NotificationIntent(
         user_id=user_id,
@@ -369,6 +371,7 @@ def dispatch_action_item_reminder(
             'completed': completed,
             'status': status,
             'deleted': deleted,
+            'batch': batch,
         },
     )
     return NotificationDispatcher(

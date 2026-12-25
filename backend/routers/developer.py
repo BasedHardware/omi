@@ -1050,6 +1050,7 @@ def create_action_items_batch(
                 completed=bool(item.get('completed')),
                 status=item.get('status'),
                 deleted=bool(item.get('deleted')),
+                batch=created_items_list,
             )
 
     # Convert to response objects

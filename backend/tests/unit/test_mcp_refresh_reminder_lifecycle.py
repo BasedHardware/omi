@@ -61,9 +61,11 @@ def world(monkeypatch):
             'utils.conversations.action_item_refresh', str(BACKEND / 'utils/conversations/action_item_refresh.py')
         )
         sent = []
-        monkeypatch.setattr(
-            notifications, '_send_to_user', lambda uid, tag, **kwargs: sent.append((uid, kwargs['data']))
-        )
+
+        def capture(uid, tag, *, data, **_kwargs):
+            sent.append((uid, {key: value for key, value in data.items() if key not in ('sent_at', 'items')}))
+
+        monkeypatch.setattr(notifications, '_send_to_user', capture)
         external = AsyncMock()
         monkeypatch.setattr(refresh, 'auto_sync_action_items_batch', external)
         yield SimpleNamespace(
@@ -226,5 +228,6 @@ def test_refresh_passes_saved_lifecycle_to_dispatcher(world, monkeypatch):
             'completed': False,
             'status': 'active',
             'deleted': False,
+            'batch': [saved],
         }
     ]

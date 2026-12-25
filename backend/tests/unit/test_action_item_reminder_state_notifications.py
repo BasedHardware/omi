@@ -1,7 +1,8 @@
 """Real reminder transports admit canonical lifecycle, not just completed=False."""
 
 import inspect
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -101,7 +102,9 @@ def test_active_and_legacy_tasks_arm_the_fcm_reminder(reminder_transports, statu
         expected_type = 'action_item_reminder'
 
     assert len(reminder_transports.fcm) == 1
-    assert reminder_transports.fcm[0]['data'] == {
+    data = dict(reminder_transports.fcm[0]['data'])
+    assert int(data.pop('sent_at')) > 0
+    assert data == {
         'type': expected_type,
         'action_item_id': 'task-1',
         'description': 'Synthetic task',
@@ -133,7 +136,7 @@ def test_reconcile_fields_are_exactly_what_a_reminder_is_armed_from(reminder_tra
     # The phone keeps whatever the armed message carried; the admission predicate reads the rest.
     # A field added to either side must also make task writers reconcile the reminder.
     notifications.sync_action_item_reminder('test-user', 'task-1', 'Synthetic task', False, DUE, status='active')
-    shown_fields = set(reminder_transports.fcm[0]['data']) - {'type', 'action_item_id'}
+    shown_fields = set(reminder_transports.fcm[0]['data']) - {'type', 'action_item_id', 'sent_at'}
     lifecycle_fields = set(inspect.signature(should_schedule_action_item_reminder).parameters)
 
     assert ACTION_ITEM_REMINDER_FIELDS == shown_fields | lifecycle_fields
@@ -153,3 +156,73 @@ def test_reconcile_fields_are_exactly_what_a_reminder_is_armed_from(reminder_tra
 )
 def test_only_writes_to_armed_fields_reconcile_the_reminder(update_data, expected):
     assert action_item_write_affects_reminder(update_data) is expected
+
+
+def _batch(count, description='Synthetic task'):
+    return [
+        {'id': f'task-{n}', 'description': f'{description} {n}', 'due_at': DUE + timedelta(hours=n), 'status': 'active'}
+        for n in range(count)
+    ]
+
+
+def _send_batch(batch):
+    for item in batch:
+        notifications.send_action_item_data_message(
+            'test-user', item['id'], item['description'], item['due_at'].isoformat(), batch=batch
+        )
+
+
+def test_any_one_message_of_a_batch_carries_every_reminder(reminder_transports):
+    batch = _batch(5)
+    _send_batch(batch)
+
+    assert [call['data']['action_item_id'] for call in reminder_transports.fcm] == [item['id'] for item in batch]
+    for call, item in zip(reminder_transports.fcm, batch):
+        # Released apps read these fields only, exactly as before.
+        assert (call['data']['description'], call['data']['due_at']) == (
+            item['description'],
+            item['due_at'].isoformat(),
+        )
+        carried = {other['id']: other['due_at'] for other in json.loads(call['data']['items'])}
+        carried[call['data']['action_item_id']] = call['data']['due_at']
+        assert carried == {other['id']: other['due_at'].isoformat() for other in batch}
+
+
+def test_batch_carries_only_tasks_that_should_remind(reminder_transports):
+    batch = _batch(5)
+    batch[1]['completed'] = True
+    batch[2]['deleted'] = True
+    batch[3]['due_at'] = None
+    batch[4]['status'] = 'cancelled'
+    notifications.send_action_item_data_message('test-user', 'task-0', 'Only', DUE.isoformat(), batch=batch)
+
+    assert 'items' not in reminder_transports.fcm[0]['data']
+
+
+def test_a_large_batch_stays_under_the_payload_limit_and_reaches_every_task_twice(reminder_transports):
+    batch = _batch(40, description='\u00e9' * 100)
+    _send_batch(batch)
+
+    carried = [[other['id'] for other in json.loads(call['data']['items'])] for call in reminder_transports.fcm]
+    for call in reminder_transports.fcm:
+        assert sum(len(k.encode()) + len(v.encode()) for k, v in call['data'].items()) <= 3400
+    assert all(sum(item['id'] in ids for ids in carried) >= 2 for item in batch)
+
+
+def test_messages_about_one_task_share_a_slot_so_an_offline_phone_gets_the_newest(reminder_transports):
+    notifications.send_action_item_data_message('test-user', 'task-1', 'Synthetic task', DUE.isoformat())
+    notifications.sync_action_item_reminder('test-user', 'task-1', 'Synthetic task', False, DUE)
+    notifications.sync_action_item_reminder('test-user', 'task-1', 'Synthetic task', True, DUE)
+    notifications.send_action_item_deletion_message('test-user', 'task-2')
+
+    tags = [call['tag'] for call in reminder_transports.fcm]
+    assert len(set(tags[:3])) == 1
+    assert tags[3] != tags[0]
+    sent = [int(call['data']['sent_at']) for call in reminder_transports.fcm]
+    assert sent == sorted(sent)
+
+
+def test_bulk_deletion_says_when_it_was_sent(reminder_transports):
+    notifications.send_action_items_batch_deletion_message('test-user', ['task-1', 'task-2'])
+
+    assert int(reminder_transports.fcm[0]['data']['sent_at']) > 0

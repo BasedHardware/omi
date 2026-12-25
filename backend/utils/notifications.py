@@ -7,7 +7,7 @@ import math
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
 import database.notifications as notification_db
@@ -668,6 +668,54 @@ def send_new_app_review_notification(
     send_notification(app_owner_uid, title, body, data)
 
 
+def _task_reminder_tag(user_id: str, action_item_id: str) -> str:
+    """One slot per task for every message that sets or cancels its reminder.
+
+    An offline phone is then handed only the newest, not an old reminder after the message that cancelled it.
+    """
+    return _generate_tag(f"{user_id}:task_reminder:{action_item_id}")
+
+
+def _sent_at() -> str:
+    """When a reminder message was sent, in milliseconds: the app ignores one older than the last it applied."""
+    return str(time.time_ns() // 1_000_000)
+
+
+# FCM rejects data payloads over 4096 bytes; leave headroom for keys and envelope.
+FCM_MAX_DATA_BYTES = 3400
+
+
+def _data_bytes(data: Dict[str, str]) -> int:
+    return sum(len(k.encode('utf-8')) + len(v.encode('utf-8')) for k, v in data.items())
+
+
+def _with_batch_reminders(data: Dict[str, str], batch: Sequence[Dict[str, Any]]) -> Dict[str, str]:
+    """Add the other tasks of ``batch`` that need a reminder, as many as fit.
+
+    Phones deliver only some of a burst of silent messages, so any one of them must be enough. Starting after
+    this message's own task spreads a batch too large for one message over all of them.
+    """
+    ids = [item['id'] for item in batch]
+    own = ids.index(data['action_item_id']) if data['action_item_id'] in ids else -1
+    others: List[Dict[str, str]] = []
+    for item in [*batch[own + 1 :], *batch[: max(own, 0)]]:
+        due_at = item.get('due_at')
+        if not should_schedule_action_item_reminder(
+            completed=bool(item.get('completed')),
+            due_at=due_at,
+            status=item.get('status'),
+            deleted=bool(item.get('deleted')),
+        ):
+            continue
+        due_iso = due_at.isoformat() if isinstance(due_at, datetime) else str(due_at)
+        others.append({'id': item['id'], 'description': item.get('description') or '', 'due_at': due_iso})
+        grown = {**data, 'items': json.dumps(others, ensure_ascii=False, separators=(',', ':'))}
+        if _data_bytes(grown) > FCM_MAX_DATA_BYTES:
+            break
+        data = grown
+    return data
+
+
 def send_action_item_data_message(
     user_id: str,
     action_item_id: str,
@@ -677,10 +725,14 @@ def send_action_item_data_message(
     completed: bool = False,
     status: Optional[str] = None,
     deleted: bool = False,
+    batch: Sequence[Dict[str, Any]] = (),
 ):
     """
     Sends a data-only FCM message for action item reminder scheduling.
     The app receives this in the background and schedules a local notification.
+
+    ``batch``: the tasks created together with this one. Each still gets its own message, which is all that
+    older apps read; newer apps set every reminder from whichever message arrives.
     """
     if not should_schedule_action_item_reminder(completed=completed, due_at=due_at, status=status, deleted=deleted):
         send_action_item_deletion_message(user_id=user_id, action_item_id=action_item_id)
@@ -691,13 +743,10 @@ def send_action_item_data_message(
         'action_item_id': action_item_id,
         'description': description,
         'due_at': due_at,
+        'sent_at': _sent_at(),
     }
-    tag = _generate_tag(f"{user_id}:action_item_reminder:{action_item_id}")
-    _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
-
-
-# FCM rejects data payloads over 4096 bytes; leave headroom for keys and envelope.
-APPLE_REMINDERS_SYNC_MAX_DATA_BYTES = 3400
+    data = _with_batch_reminders(data, batch)
+    _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
 
 
 def _apple_reminders_item_payload(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -730,10 +779,6 @@ def _apple_reminders_sync_data(items_payload: List[Dict[str, Any]]) -> Dict[str,
     }
 
 
-def _apple_reminders_data_bytes(data: Dict[str, str]) -> int:
-    return sum(len(k.encode('utf-8')) + len(v.encode('utf-8')) for k, v in data.items())
-
-
 def _build_apple_reminders_sync_messages(
     user_id: str, action_items: List[Dict[str, Any]]
 ) -> List[Tuple[str, Dict[str, str]]]:
@@ -745,10 +790,7 @@ def _build_apple_reminders_sync_messages(
     chunks: List[List[Dict[str, Any]]] = []
     for item in action_items:
         payload = _apple_reminders_item_payload(item)
-        if chunks and (
-            _apple_reminders_data_bytes(_apple_reminders_sync_data(chunks[-1] + [payload]))
-            <= APPLE_REMINDERS_SYNC_MAX_DATA_BYTES
-        ):
+        if chunks and (_data_bytes(_apple_reminders_sync_data(chunks[-1] + [payload])) <= FCM_MAX_DATA_BYTES):
             chunks[-1].append(payload)
         else:
             chunks.append([payload])
@@ -837,9 +879,9 @@ def send_action_item_update_message(user_id: str, action_item_id: str, descripti
         'action_item_id': action_item_id,
         'description': description,
         'due_at': due_at,
+        'sent_at': _sent_at(),
     }
-    tag = _generate_tag(f"{user_id}:action_item_update:{action_item_id}")
-    _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
+    _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
 
 
 def send_action_item_deletion_message(user_id: str, action_item_id: str):
@@ -851,9 +893,9 @@ def send_action_item_deletion_message(user_id: str, action_item_id: str):
     data = {
         'type': 'action_item_delete',
         'action_item_id': action_item_id,
+        'sent_at': _sent_at(),
     }
-    tag = _generate_tag(f"{user_id}:action_item_delete:{action_item_id}")
-    _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
+    _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
 
 
 def sync_action_item_reminder(
@@ -908,6 +950,7 @@ def send_action_items_batch_deletion_message(user_id: str, action_item_ids: List
         data = {
             'type': 'action_item_batch_delete',
             'ids': ','.join(chunk),
+            'sent_at': _sent_at(),
         }
         tag = _generate_tag(f"{user_id}:action_item_batch_delete:{nonce}:{start}")
         _send_to_user(user_id, tag, data=data, is_background=True, priority='high')

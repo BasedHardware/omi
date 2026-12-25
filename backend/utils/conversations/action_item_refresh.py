@@ -87,6 +87,7 @@ def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) ->
                 completed=bool(row.get('completed')),
                 status=row.get('status'),
                 deleted=bool(row.get('deleted')),
+                batch=rows,
             )
     if skip_old_export('refresh', conversation_id, ended_at, rows):
         return  # The tasks stay in Omi; an old conversation never writes into the task app.

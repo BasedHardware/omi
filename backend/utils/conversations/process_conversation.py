@@ -2378,6 +2378,7 @@ def _deliver_written_action_items(
                 completed=bool(action_item.get('completed')),
                 status=action_item.get('status'),
                 deleted=bool(action_item.get('deleted')),
+                batch=saved_items,
             )
 
     created_items = [{"id": aid, **data} for aid, data in zip(action_item_ids, identity.items)]

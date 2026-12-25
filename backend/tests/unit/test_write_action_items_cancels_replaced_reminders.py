@@ -152,20 +152,15 @@ def test_a_failing_reminder_cancel_does_not_skip_the_new_tasks(monkeypatch, writ
     [('cancelled', False, False), ('superseded', False, False), ('active', False, True), ('completed', True, False)],
 )
 def test_created_reminders_use_saved_lifecycle_not_extraction(monkeypatch, writer, status, completed, deleted):
-    monkeypatch.setattr(
-        writer.action_items_db,
-        'get_action_items_by_ids',
-        lambda uid, ids: [
-            {
-                'id': ids[0],
-                'description': 'Saved task',
-                'due_at': DUE,
-                'completed': completed,
-                'status': status,
-                'deleted': deleted,
-            }
-        ],
-    )
+    saved = {
+        'id': 'new-task',
+        'description': 'Saved task',
+        'due_at': DUE,
+        'completed': completed,
+        'status': status,
+        'deleted': deleted,
+    }
+    monkeypatch.setattr(writer.action_items_db, 'get_action_items_by_ids', lambda uid, ids: [saved])
     _write(monkeypatch, writer, [])
     writer.send_action_item_data_message.assert_called_once_with(
         user_id='uid-1',
@@ -175,6 +170,7 @@ def test_created_reminders_use_saved_lifecycle_not_extraction(monkeypatch, write
         completed=completed,
         status=status,
         deleted=deleted,
+        batch=[saved],
     )
 
 
