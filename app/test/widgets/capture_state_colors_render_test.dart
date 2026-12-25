@@ -62,7 +62,7 @@ class _Wal implements IWalService {
 
 /// A real CaptureProvider recording from the pendant, with the two failure signals injected.
 class _Capture extends CaptureProvider {
-  _Capture({this.notTranscribing = false, this.noAudio = false})
+  _Capture({this.notTranscribing = false, this.noAudio = false, this.pausePending = false, this.resumePending = false})
       : super(
           walService: _Wal(),
           connectivity: CaptureConnectivityBoundary(
@@ -74,11 +74,17 @@ class _Capture extends CaptureProvider {
 
   final bool notTranscribing;
   final bool noAudio;
+  @override
+  final bool pausePending;
+  @override
+  final bool resumePending;
   late final BtDevice _omi = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
   @override
   MessageServiceStatusEvent? get terminalTranscriptionFailure =>
       notTranscribing ? MessageServiceStatusEvent(status: 'transcription_unavailable') : null;
+  @override
+  bool get isPaused => pausePending;
   @override
   bool get pendantCaptureActionRequired => noAudio;
   @override
@@ -112,6 +118,38 @@ void main() {
         height: kToolbarHeight,
         child: ConversationStateAppBar(state: state),
       );
+
+  testWidgets('a Resume the pendant has not confirmed says Waiting for device once', (tester) async {
+    final listening = _Capture();
+    final pausing = _Capture(pausePending: true);
+    final resuming = _Capture(pausePending: true, resumePending: true);
+    for (final c in [listening, pausing, resuming]) {
+      addTearDown(c.dispose);
+    }
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      theme: buildOmiTheme(brightness: Brightness.dark),
+      home: Scaffold(
+        body: Column(children: [
+          KeyedSubtree(key: const Key('listening'), child: row(listening)),
+          KeyedSubtree(key: const Key('pausing'), child: row(pausing)),
+          KeyedSubtree(key: const Key('resuming'), child: row(resuming)),
+        ]),
+      ),
+    ));
+    await tester.pump();
+
+    List<String?> words(String key) => tester
+        .widgetList<Text>(find.descendant(of: find.byKey(Key(key)), matching: find.byType(Text)))
+        .map((text) => text.data)
+        .toList();
+    expect(words('resuming'), ['Waiting for device…']);
+    expect(words('pausing'), ['Waiting for device…', 'Still recording']);
+    expect(find.descendant(of: find.byKey(const Key('resuming')), matching: find.byType(QuietSpinner)), findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('resuming'))), tester.getSize(find.byKey(const Key('listening'))),
+        reason: 'the row keeps its height');
+  });
 
   for (final light in [true, false]) {
     final theme = light ? 'light' : 'dark';
