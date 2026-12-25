@@ -1,0 +1,163 @@
+[
+  {
+    "uid": "omi-v3-home-stalled",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "V3 Home delivery",
+    "title": "V3 Home - new 12h stalls or incomplete census",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 60,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(sum((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and ignoring(state,reason,scope) (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))) and (count((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and ignoring(state,reason,scope) (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))) == 4)) or vector(1)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "reduce",
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ],
+                "reducer": {
+                  "params": [],
+                  "type": "last"
+                },
+                "type": "query"
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              }
+            }
+          ],
+          "reducer": "last"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold",
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ],
+                "reducer": {
+                  "params": [],
+                  "type": "last"
+                },
+                "type": "query"
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "Alerting",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "New V3 Home stalls or no complete census in four hours.",
+      "user_impact": "Pendant recordings keep arriving but no new Home card appears for at least 12 hours.",
+      "scope": "Blocked V3 builders, excluding the incident backlog. Upload alarms are separate.",
+      "verification": "Check the newest complete omi_v3_home_stalls_observed_at_seconds. Break down omi_v3_home_stalled_people by state and reason on that replica.",
+      "safe_next_action": "Check census caps and indexes if blind. Otherwise compare builder blocks and the latest release. Escalate to Pipeline without releasing held work.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "runbook": "backend/docs/runbooks/v3-home-stalls.md"
+    },
+    "labels": {
+      "alert_identity": "omi-v3-home-stalled",
+      "component": "queue-flow",
+      "impact": "product",
+      "instatus_component": "speech-processing",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "goal-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  }
+]
