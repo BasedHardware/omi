@@ -776,10 +776,11 @@ struct ConversationDetailView: View {
     isUpdatingTitle = true
     defer { isUpdatingTitle = false }
 
-    await AppState.current?.updateConversationTitle(conversation.id, title: editedTitle)
-    guard isCurrentDetailRequest(requestGeneration) else { return }
-    loadedConversation?.structured.title = editedTitle
-    onTitleUpdated?(editedTitle)
+    let title = editedTitle
+    let saved = await AppState.current?.updateConversationTitle(conversation.id, title: title) ?? false
+    guard saved, isCurrentDetailRequest(requestGeneration) else { return }
+    loadedConversation?.structured.title = title
+    onTitleUpdated?(title)
   }
 
   private func deleteConversation() async {
