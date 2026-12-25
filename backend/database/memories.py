@@ -1664,7 +1664,7 @@ def migrate_memories_level_batch(
             continue
 
         # Decrypt the data first (if needed) to get a clean slate.
-        plain_data = cast(Dict[str, Any], _prepare_memory_for_read(memory_data, uid) or {})
+        plain_data = _prepare_memory_for_read(memory_data, uid) or {}
         content = {key: plain_data[key] for key in ('content', 'evidence') if key in plain_data}
 
         # Update the document with the migrated data and the new protection level.
