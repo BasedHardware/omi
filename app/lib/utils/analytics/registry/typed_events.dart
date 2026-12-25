@@ -10,5 +10,3 @@ class TypedEvents {
   void emit(RegisteredEvent event) =>
       AnalyticsManager().track(event.wireName, properties: Map<String, dynamic>.from(event.properties));
 }
-
-enum EventPhase { point, attempt, progress, outcome }

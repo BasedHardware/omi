@@ -478,9 +478,6 @@ final class _ReviewState {
   List<_StoredAttempt> attempts;
   Map<String, int> badExperiences;
 
-  DateTime? get firstSeen => firstSeenAtMs == null ? null : DateTime.fromMillisecondsSinceEpoch(firstSeenAtMs!);
-  DateTime? get migratedAt => migratedAtMs == null ? null : DateTime.fromMillisecondsSinceEpoch(migratedAtMs!);
-
   Map<String, Object?> toJson() => <String, Object?>{
         'schema': 1,
         'migrationComplete': migrationComplete,

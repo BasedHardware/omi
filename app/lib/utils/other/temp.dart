@@ -8,14 +8,6 @@ import 'package:omi/ui/format/omi_date_format.dart';
 import 'package:omi/ui/omi_routes.dart';
 import 'package:omi/utils/analytics/lag_recorder.dart';
 
-/// Formats [dateTime] with a pattern string. Legacy: a pattern fixes the order and the 12/24-hour
-/// clock for every locale. New code uses `OmiDateFormat.of(context)` (docs/ux-contract.md §7); the
-/// mobile UX ratchet counts new `dateTimeFormat('…')` calls.
-String dateTimeFormat(String format, DateTime? dateTime, {String? locale}) {
-  if (dateTime == null) return '';
-  return DateFormat(format, locale).format(dateTime);
-}
-
 /// Pushes [page] with the platform route ([omiPageRoute]: Cupertino with the iOS back swipe on
 /// iOS, Material elsewhere). With [replace], it becomes the only route.
 Future routeToPage(BuildContext context, Widget page, {bool replace = false}) {

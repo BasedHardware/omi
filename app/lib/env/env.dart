@@ -223,8 +223,6 @@ abstract class Env {
     }
   }
 
-  static void requireProductionRouting() => validateStartupRouting(productionFamily: true);
-
   static bool _isLocalDevelopmentApi(String base) {
     final uri = Uri.tryParse(base);
     if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) {
@@ -280,10 +278,6 @@ abstract class Env {
     final key = _klaviyoPublicApiKeyFromDefine.trim();
     return key.isEmpty ? null : key;
   }
-
-  static String? get googleClientId => _instance.googleClientId;
-
-  static String? get googleClientSecret => _instance.googleClientSecret;
 
   static bool get useWebAuth => _instance.useWebAuth ?? false;
 

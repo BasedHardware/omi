@@ -10,9 +10,8 @@ import 'package:omi/utils/logger.dart';
 /// Event data for important conversation completion
 class ImportantConversationEvent {
   final String conversationId;
-  final String navigateTo;
 
-  ImportantConversationEvent({required this.conversationId, required this.navigateTo});
+  ImportantConversationEvent({required this.conversationId});
 }
 
 /// Handler for important conversation FCM notifications
@@ -23,9 +22,6 @@ class ImportantConversationNotificationHandler {
   /// Stream controller for important conversation events
   static final StreamController<ImportantConversationEvent> _importantConversationController =
       StreamController<ImportantConversationEvent>.broadcast();
-
-  /// Stream to listen for important conversation events
-  static Stream<ImportantConversationEvent> get onImportantConversation => _importantConversationController.stream;
 
   /// Handle important_conversation FCM data message
   ///
@@ -55,7 +51,6 @@ class ImportantConversationNotificationHandler {
     _importantConversationController.add(
       ImportantConversationEvent(
         conversationId: conversationId,
-        navigateTo: navigateTo ?? '/conversation/$conversationId?share=1',
       ),
     );
 

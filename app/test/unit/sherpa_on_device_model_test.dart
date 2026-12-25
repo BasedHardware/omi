@@ -31,7 +31,6 @@ AsrModelSpec _spec(AsrModelId id, {String revision = '11111111111111111111111111
         for (final entry in _bodies.entries)
           AsrModelFile(entry.key, entry.value.length, sha256.convert(entry.value).toString()),
       ],
-      languages: const {},
       needsLargeRam: false,
     );
 

@@ -121,7 +121,6 @@ class PurePollingSocket implements IPureSocket {
   final OnDeviceUsageTracker? onDeviceUsage;
 
   PurePollingStatus _status = PurePollingStatus.notConnected;
-  PurePollingStatus get pollingStatus => _status;
 
   @override
   PureSocketStatus get status {
@@ -171,7 +170,6 @@ class PurePollingSocket implements IPureSocket {
 
   /// Why the latest attempt failed, while [isBuffering]; null otherwise.
   SttBufferingReason? get bufferingReason => _bufferingSince == null ? null : _bufferingReason;
-  int get consecutiveFailures => _consecutiveFailures;
   bool get isBuffering => _bufferingSince != null;
   int get bufferedBytes => _totalBufferBytes;
 

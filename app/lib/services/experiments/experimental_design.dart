@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// Turns on the new design of the app before it is released.
@@ -83,14 +82,6 @@ abstract final class ExperimentalDesign {
     }
     _active.value = manual || _flag;
   }
-}
-
-/// A conversation row's title: the theme's, or 17pt medium in the experimental design.
-TextStyle? experimentalRowTitleStyle(BuildContext context) {
-  final style = Theme.of(context).textTheme.titleMedium;
-  return ExperimentalDesign.of(context)
-      ? style?.copyWith(fontSize: OmiType.body.fontSize, fontWeight: FontWeight.w500)
-      : style;
 }
 
 /// Rebuilds the widgets that read [ExperimentalDesign.of] when the answer changes. One at the root

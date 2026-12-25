@@ -74,8 +74,6 @@ class CaptureScenarioResult {
     this.contractVersion = captureScenarioContractVersion,
   });
 
-  bool get passed => outcome == CaptureScenarioOutcome.passed;
-
   Map<String, Object?> toJson() => {
         'scenario_id': scenarioId,
         'contract_version': contractVersion,
@@ -94,8 +92,6 @@ class CaptureScenarioResult {
 /// discovery; new scenarios append additively and bump nothing — ids are
 /// immutable once published.
 class CaptureScenarioCatalog {
-  static const String schemaVersion = 'capture-scenario-catalog/v1';
-
   static const List<CaptureScenarioDescriptor> recordingRecovery = [
     CaptureScenarioDescriptor(
       id: 'network-loss-reconnect-during-capture',

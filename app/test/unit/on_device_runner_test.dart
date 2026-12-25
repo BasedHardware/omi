@@ -589,7 +589,6 @@ void main() {
           repo: 'repo-${id.name}',
           revision: '1111111111111111111111111111111111111111',
           files: const [AsrModelFile('tokens.txt', 8, '00')],
-          languages: const {},
           needsLargeRam: false,
         );
 

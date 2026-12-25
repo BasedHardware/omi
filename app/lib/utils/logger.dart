@@ -1,13 +1,10 @@
-import 'package:omi/utils/support_chat.dart';
 import 'package:omi/env/physical_qualification.dart';
-import 'package:flutter/material.dart';
 
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/debugging/non_fatal_reporter.dart';
-import 'package:omi/utils/l10n_extensions.dart';
 
 class CrashlyticsTalkerObserver extends TalkerObserver {
   CrashlyticsTalkerObserver();
@@ -60,37 +57,5 @@ class Logger {
   static void handle(dynamic exception, StackTrace? stackTrace, {String? message}) {
     instance.talker.handle(exception, stackTrace, message ?? 'An error occurred. Please try again later.');
     DebugLogManager.logError(exception, stackTrace, message);
-  }
-}
-
-class LoggerSnackbar extends StatelessWidget {
-  final TalkerError? error;
-  final TalkerException? exception;
-
-  const LoggerSnackbar({super.key, this.error, this.exception}) : assert(error != null || exception != null);
-
-  @override
-  Widget build(BuildContext context) {
-    final data = error ?? exception!;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(10)),
-      child: ListTile(
-        contentPadding: const EdgeInsets.all(0),
-        leading: const Icon(Icons.error_outline, color: Colors.white),
-        title: Text(
-          data.message ?? context.l10n.somethingWentWrongTryAgain,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-        ),
-        trailing: IconButton(
-          icon: const Icon(Icons.share, color: Colors.white),
-          onPressed: () async {
-            // TODO: Have a custom form which can be prefilled with the error stack trace instead of opening the Gleap Homepage
-            await openSupportMessenger(context);
-          },
-        ),
-      ),
-    );
   }
 }

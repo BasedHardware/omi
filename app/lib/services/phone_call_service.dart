@@ -305,16 +305,6 @@ class PhoneCallService {
     }
   }
 
-  /// Check if CallKit is available (false in China).
-  Future<bool> isCallKitAvailable() async {
-    try {
-      final result = await _methodChannel.invokeMethod<bool>('isCallKitAvailable');
-      return result ?? true;
-    } catch (e) {
-      return true; // Default to available
-    }
-  }
-
   void dispose() {
     stopListening();
   }

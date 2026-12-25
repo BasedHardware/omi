@@ -212,25 +212,6 @@ class FreemiumTranscriptionService extends ChangeNotifier {
     return createOnDeviceSttConfig(modelPath: _cachedModelPath);
   }
 
-  /// Switch to free (on-device) STT
-  void switchToFree() {
-    _state = FreemiumTranscriptionState.free;
-    notifyListeners();
-    onAutoSwitch?.call();
-  }
-
-  /// Switch back to premium STT
-  void switchToPremium() {
-    _state = FreemiumTranscriptionState.premium;
-    notifyListeners();
-  }
-
-  /// Check if currently using free (on-device) STT
-  bool get isUsingFreeStt => _state == FreemiumTranscriptionState.free;
-
-  /// Check if currently using premium (Omi) STT
-  bool get isUsingPremiumStt => _state == FreemiumTranscriptionState.premium;
-
   /// Reset state
   void reset() {
     _state = FreemiumTranscriptionState.premium;

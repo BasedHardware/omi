@@ -89,14 +89,6 @@ class CaptureDependencies {
     this.pendantReconnectBlocked,
     this.excludeSpeaker,
   });
-  @Deprecated('Conversation capture uses wearable audio.')
-  IMicRecorderService get phoneMic => throw UnsupportedError('Phone conversation capture was removed');
-
-  @Deprecated('Query the wearable capture capability instead.')
-  bool get batchSupported => throw UnsupportedError('Phone batch capture was removed');
-
-  @Deprecated('Conversation capture uses wearable audio.')
-  Future<bool> Function() get microphonePermission => throw UnsupportedError('Phone conversation capture was removed');
 
   final Future<DeviceConnection?> Function(String) ensureDeviceConnection;
   final Future<void> Function(String deviceId)? pendantReconnect;

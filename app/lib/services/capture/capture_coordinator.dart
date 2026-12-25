@@ -319,8 +319,6 @@ class CaptureCoordinatorState {
   bool get pendantHoldsCapture =>
       connectedDevice != null && (phase == CapturePhase.pendantLive || phase == CapturePhase.pendantPaused);
 
-  String nextSessionKey(CaptureSource source) => '${source.name}-${sessionSeq + 1}';
-
   CaptureCoordinatorState copyWith({
     CapturePhase? phase,
     ActiveCaptureSession? Function()? active,
@@ -558,7 +556,6 @@ class CaptureEnvironment {
     required this.deviceRecording,
     required this.micCapturing,
     this.silencePaused = false,
-    this.uplinkSilenceExpired = false,
     this.systemAudioRecording = false,
     this.systemSurfaceRecordingId,
     this.systemSurfaceConversationRevision = 0,
@@ -576,7 +573,6 @@ class CaptureEnvironment {
 
   final bool policyMuted;
   final bool silencePaused;
-  final bool uplinkSilenceExpired;
 
   /// `_preferences.deviceMuted` — the user pause flag.
   final bool paused;
@@ -1075,12 +1071,8 @@ class StopPhoneBatchStage extends CaptureStage {
 class StopPhonePolicyRestoreStage extends CaptureStage {
   const StopPhonePolicyRestoreStage({
     required this.mutedBefore,
-    required this.pendantResumeFollows,
-    required this.userStop,
   });
   final bool? mutedBefore;
-  final bool pendantResumeFollows;
-  final bool userStop;
 }
 
 /// Flush buffered phone frames to the WAL/socket before the mic releases.
@@ -1140,8 +1132,7 @@ class ReconnectSystemAudioStage extends CaptureStage {
 }
 
 class MicInterruptionStage extends CaptureStage {
-  const MicInterruptionStage({required this.began});
-  final bool began;
+  const MicInterruptionStage();
 }
 
 /// `_onMicStalled` escalation for the live lane.
@@ -1185,8 +1176,7 @@ class OnboardingBatchStage extends CaptureStage {
 
 /// `startPhoneMicBatchForTesting`-equivalent direct batch start.
 class StartPhoneBatchStage extends CaptureStage {
-  const StartPhoneBatchStage({required this.auto});
-  final bool auto;
+  const StartPhoneBatchStage();
 }
 
 // ---------------------------------------------------------------------------
@@ -1301,21 +1291,10 @@ class CaptureReadModel {
   CapturePhase get phase => state.phase;
   bool get phoneOwnsCapture => state.phoneOwns;
   bool get pendantOwns => state.pendantOwns;
-  bool get phonePaused => state.phase == CapturePhase.phonePaused;
-  bool get phoneBatchActive =>
-      state.phase == CapturePhase.phoneBatchLive || state.phase == CapturePhase.phoneBatchPaused;
-  bool get micInterrupted => state.micInterrupted;
   bool get callActive => state.callActive;
   ConnectedDevice? get connectedDevice => state.connectedDevice;
   SuspendedCapture? get pendantSuspension => state.pendantSuspension;
-  bool get pendantSuspendedForPhone => pendantSuspension?.reason == SuspendReason.phone;
   bool get pendantSuspendedForCall => pendantSuspension?.reason == SuspendReason.call;
-  bool get pendantHoldsCapture => state.pendantHoldsCapture;
-  String? get activeRecordingId => state.active?.recordingId;
-
-  /// A phone Transcribe Later session exists (running or paused or interrupted):
-  /// the native writer owns its file regardless of the momentary phase.
-  bool get phoneBatchSession => state.phoneOwns && state.active?.mode == CaptureTransport.batch;
 
   /// A pendant Transcribe Later session owns capture (live or paused): the
   /// phone cannot take over until the pendant batch ends.
@@ -1339,10 +1318,6 @@ class CaptureReadModel {
         _ => null,
       };
 
-  /// Inputs for `liveCaptureDisplayState` — an interruption or any paused
-  /// phase reports paused; a pendant pause is the device mute.
-  bool get audioInterrupted => state.micInterrupted;
-
   bool get paused => switch (phase) {
         CapturePhase.pendantPaused ||
         CapturePhase.pendantBatchPaused ||
@@ -1351,8 +1326,6 @@ class CaptureReadModel {
           true,
         _ => false,
       };
-
-  bool get deviceMuted => state.phase == CapturePhase.pendantPaused || state.phase == CapturePhase.pendantBatchPaused;
 }
 
 // ---------------------------------------------------------------------------
@@ -1501,16 +1474,6 @@ class CaptureCoordinator {
     _drain ??= Completer<void>();
     _pump();
     return done.future;
-  }
-
-  /// Lifecycle invalidation is synchronous, so resume cannot sit behind the
-  /// stale watchdog event it must retire. Already-issued WAL writes may finish.
-  void clearPendingLivenessFailures() {
-    _queue.removeWhere((item) {
-      if (item.event is! CaptureLivenessFailure) return false;
-      if (!item.done.isCompleted) item.done.complete(CaptureDispatchOutcome.denied(_state));
-      return true;
-    });
   }
 
   /// Deny new dispatches; in-flight effects drain on their own.
@@ -2148,7 +2111,7 @@ CapturePhase _pendantResumePhase(CaptureTransport mode, bool wasPaused) => switc
 
 // The next owner restores its policy after the previous socket and telemetry close.
 const _closeMicrophoneForHandoff = RunStage(
-  StopPhonePolicyRestoreStage(mutedBefore: null, pendantResumeFollows: true, userStop: true),
+  StopPhonePolicyRestoreStage(mutedBefore: null),
 );
 
 CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopRequested event) {
@@ -2321,11 +2284,7 @@ CaptureTransition _reducePhoneStop(CaptureCoordinatorState state, PhoneStopReque
 
   effects.add(
     RunStage(
-      StopPhonePolicyRestoreStage(
-        mutedBefore: mutedBefore,
-        pendantResumeFollows: pendantSuspension?.reason == SuspendReason.phone,
-        userStop: event.userStop,
-      ),
+      StopPhonePolicyRestoreStage(mutedBefore: mutedBefore),
     ),
   );
 
@@ -2502,7 +2461,7 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
     );
   }
   effects.add(
-    RunStage(StopPhonePolicyRestoreStage(mutedBefore: mutedBefore, pendantResumeFollows: false, userStop: true)),
+    RunStage(StopPhonePolicyRestoreStage(mutedBefore: mutedBefore)),
   );
   return CaptureTransition(
     state.copyWith(
@@ -3103,7 +3062,7 @@ CaptureTransition _reduceMicInterruption(CaptureCoordinatorState state, MicInter
     phase = state.active?.mode == CaptureTransport.batch ? CapturePhase.phoneBatchLive : CapturePhase.phoneLive;
   }
   return CaptureTransition(state.copyWith(phase: phase, micInterrupted: event.began), [
-    RunStage(MicInterruptionStage(began: event.began)),
+    const RunStage(MicInterruptionStage()),
   ]);
 }
 
@@ -3337,7 +3296,7 @@ CaptureTransition _reducePhoneBatchStart(CaptureCoordinatorState state, PhoneBat
         telemetrySource: event.auto ? 'phone_mic_batch_auto' : 'phone_mic_batch',
         requestOrigin: event.auto ? 'unknown' : 'explicit_user',
       ),
-      RunStage(StartPhoneBatchStage(auto: event.auto)),
+      const RunStage(StartPhoneBatchStage()),
     ],
   );
 }

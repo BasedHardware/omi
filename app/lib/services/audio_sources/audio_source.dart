@@ -14,8 +14,6 @@ class WalFrame {
   final int? sourceClockEpoch;
 
   final int? connectionEpoch;
-  final int? livePacketCounter;
-  final int? liveFragmentIndex;
   final int? liveOrdinal;
   final int? liveRingId;
   final Map<String, dynamic>? ringMark;
@@ -29,8 +27,6 @@ class WalFrame {
     this.sourceFramePosition,
     this.sourceClockEpoch,
     this.connectionEpoch,
-    this.livePacketCounter,
-    this.liveFragmentIndex,
     this.liveOrdinal,
     this.liveRingId,
     this.ringMark,

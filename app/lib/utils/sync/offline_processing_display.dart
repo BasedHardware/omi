@@ -41,15 +41,6 @@ class OfflineProcessingDisplay {
     return ((normalized.processed / normalized.total) * 100).round().clamp(0, 100);
   }
 
-  /// Fraction in 0.0–1.0 for progress bars.
-  static double completionFraction({required int processed, required int total}) {
-    final normalized = normalizeCounts(current: processed, total: total);
-    if (normalized.total <= 0) {
-      return 0;
-    }
-    return (normalized.processed / normalized.total).clamp(0.0, 1.0);
-  }
-
   /// Server-side processing progress measured by audio length, for the status card.
   ///
   /// [tracked] is false when no upload batch is being followed (the app

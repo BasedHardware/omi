@@ -4177,8 +4177,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       micEpoch: frame.micEpoch,
       sourceClockEpoch: captureRoot == null ? null : _sourceClockEpoch,
       connectionEpoch: liveEpoch,
-      livePacketCounter: liveOrdinal != null ? _packetCounterOf(frame) : null,
-      liveFragmentIndex: liveOrdinal != null ? _fragmentIndexOf(frame) : null,
       liveOrdinal: liveOrdinal,
       liveRingId: liveRingId,
     );

@@ -60,8 +60,6 @@ class AudioPipelineStatus {
   /// transfer still runs, so neither hides the other.
   final bool transferring;
 
-  bool get isCatchingUp => state == AudioPipelineState.catchingUp;
-
   /// [rows] are the collapsed pending-work rows (`derivedWals.pendingWork`). [transferActive] is
   /// true only while a pendant download (ring, SD card, flash pages) is running; [ringSeconds] is
   /// ring audio announced by the pendant and not yet indexed as rows. [manualSyncOnly] is

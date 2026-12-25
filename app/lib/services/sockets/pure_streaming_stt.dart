@@ -57,9 +57,6 @@ class StreamingSttConfig {
     this.keepAliveInterval = const Duration(seconds: 10),
   });
 
-  /// Alias for backward compatibility
-  String get wsUrl => url;
-
   /// Factory for generic schema-based streaming WebSocket
   factory StreamingSttConfig.schemaBased({
     required String wsUrl,

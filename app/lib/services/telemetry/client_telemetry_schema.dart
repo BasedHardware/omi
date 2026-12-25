@@ -57,8 +57,6 @@ class ClientTelemetrySchema {
     'cancelled',
     'unknown',
   };
-  static const processingOutcomes = {'completed', 'failed', 'cancelled'};
-  static const latencyBases = {'processing_observed', 'request_started', 'unknown'};
 
   /// Native OmiCaptureHealth phases (OmiCaptureHealth.swift) in wire form, plus
   /// the legacy names other emitters may still send. The native set is
@@ -90,19 +88,7 @@ class ClientTelemetrySchema {
   };
   static const recoveryOutcomes = {'none', 'attempted', 'recovered', 'failed', 'exhausted', 'unknown'};
   static const wedgePhases = {'detected', 'resolved'};
-  static const wedgeTriggers = {
-    'zero_bytes',
-    'rapid_reconnect',
-    'bytes_sent_no_transcript',
-    'upload_silence',
-    'ingress_recovery_failed',
-    'other',
-    'unknown',
-  };
   static const wedgeOutcomes = {'pending', 'recovered', 'failed', 'exhausted', 'unknown'};
-  static const vendors = {'omi', 'limitless', 'other', 'unknown'};
-  static const disconnectClasses = {'intentional', 'link_loss', 'timeout', 'adapter_off', 'permission', 'unknown'};
-  static const requestOrigins = {'explicit_user', 'automatic_roll', 'unknown'};
 
   static bool isUuid(String value) => uuidPattern.hasMatch(value);
 
@@ -132,11 +118,6 @@ class ClientTelemetrySchema {
   }
 
   static int utf8Length(String value) => utf8.encode(value).length;
-
-  static String? boundedLatency(int? latencyMs, {int max = maxLatencyMs}) {
-    if (latencyMs == null || latencyMs < 0 || latencyMs > max) return null;
-    return 'ok';
-  }
 
   static Map<String, Object?> uploadAttributes({
     required String attemptId,
@@ -221,8 +202,6 @@ class ClientTelemetrySchema {
       _ => 'unknown',
     };
   }
-
-  static String mapRequestOrigin(String? origin) => requestOrigins.contains(origin) ? origin! : 'unknown';
 
   /// Client-visible processing outcome. Null means the row disappeared or is
   /// still unresolved, and must not become a completion.

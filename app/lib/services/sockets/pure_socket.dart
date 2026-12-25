@@ -35,10 +35,6 @@ abstract class IPureSocket {
   void onError(Object err, StackTrace trace);
 }
 
-class PureSocketMessage {
-  String? raw;
-}
-
 typedef SocketHeadersProvider = Future<Map<String, String>> Function();
 
 class PureSocket implements IPureSocket {

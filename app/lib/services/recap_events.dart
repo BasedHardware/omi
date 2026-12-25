@@ -7,7 +7,6 @@ final _deleted = StreamController<String>.broadcast();
 final _arrived = StreamController<void>.broadcast();
 
 Stream<String> get recapDeletions => _deleted.stream;
-Stream<void> get recapArrivals => _arrived.stream;
 
 void announceRecapDeleted(String summaryId) => _deleted.add(summaryId);
 void announceRecapArrived() => _arrived.add(null);
