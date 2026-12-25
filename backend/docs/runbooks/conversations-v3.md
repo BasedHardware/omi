@@ -413,7 +413,8 @@ by id on narrow loads, and the link clears once the owner is deleted.
 
 If the reduced inline card still exceeds a hard limit and the final append cannot fit even with
 compact encoding, the live builder holds the account as `full_locked_held` before committing.
-A held retry skips planning and notes. The
+A held retry skips planning and notes. Opening an unrelated card leaves the hold and its backoff
+intact, including when the open encounters a conflict. The
 [full-card continuation switch](../listen_pusher_pipeline/conversations-v3.md#full-finished-cards)
 admits only explicit owners. Restart can publish old cards and generate notes. Obtain David's
 approval for the backlog before adding anyone. Removing membership stops new splits and keeps

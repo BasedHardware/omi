@@ -623,6 +623,9 @@ def record_blocked(
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
             return False
+        # Opening a single card shares the builder lease but cannot replace a backlog hold.
+        if on_open and row.get('v3_blocked_reason') == 'full_locked_held':
+            return False
         count = int(row.get('v3_blocked_count') or 0) + 1
         delay = min(BLOCKED_BACKOFF_MAX, timedelta(minutes=5) * (2 ** min(count - 1, 6)))
         update = {
@@ -2923,13 +2926,17 @@ def commit_projection(
                 outcome='recovered',
                 log=logger,
             )
+        # A successful on-open commit did not process pending work. Its follow-up wake
+        # must still see the restart hold, even when the backoff deadline has passed.
+        preserve_hold = not clear_pending and lease.get('v3_blocked_reason') == 'full_locked_held'
         lease_update = {
-            **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
             'outline_cache': encrypted_cache,
             'open_id': (
                 open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in existing else None)
             ),
         }
+        if final and not preserve_hold:
+            lease_update.update(v3_blocked_count=0, v3_backoff_until=None, v3_blocked_reason=None)
         if final and bounded_pending_limit is not None:
             remembered_limit = bounded_pending_limit if bounded_pending_limit < 32 else None
             if lease.get('v3_bounded_pending_limit') != remembered_limit:

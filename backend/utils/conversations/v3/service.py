@@ -1417,8 +1417,8 @@ async def _plan_projection(
                     # One unclaimed source reduces the whole owner detail to text only
                     # (media_disclosure.project_card). Keep playable speech on separate cards.
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
-                    windows.extend(locked_append.continuations(window, inside, owner=prior))
-                    windows.extend(locked_append.continuations(window, rest, owner=prior))
+                    windows.extend(locked_append.continuations(window, inside, owner=prior, full_kind='inside'))
+                    windows.extend(locked_append.continuations(window, rest, owner=prior, full_kind='outside'))
                     continue
                 excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
                 if excess:

@@ -827,7 +827,15 @@ def build(
             # Experiment end_open_conversation: speech from before the End that landed late is inside
             # this conversation, so its end follows that speech (it started before the stored cut).
             end = max(end, held_end)
-    cid = existing['id'] if existing else str(uuid5(NAMESPACE_URL, f'v3:{uid}:{start.isoformat()}'))
+    if existing:
+        cid = existing['id']
+    elif full_kind := window.get('_v3_full_continuation'):
+        # The original and both follow-ons can start together. Name each independently of
+        # planning order and of segment ids, which can change on a retry after deletion.
+        seed = [uid, window[HOME_OWNER_FIELD], full_kind, lines[0]['conversation_id'], start.isoformat()]
+        cid = str(uuid5(NAMESPACE_URL, 'v3:full:' + json.dumps(seed)))
+    else:
+        cid = str(uuid5(NAMESPACE_URL, f'v3:{uid}:{start.isoformat()}'))
     first = recordings[lines[0]['conversation_id']]
     retained = existing and not is_unlocked(existing)
     # A sync line whose words another capture already shows stays in the window (claims, pieces, ownership) but

@@ -199,7 +199,7 @@ def storable(uid, row, prior):
     return encoded is None or failed or size_check.storable(field, document)
 
 
-def continuations(window, late, owner=None):
+def continuations(window, late, owner=None, *, full_kind=None):
     """Finished windows of only the new lines, cut by main's estimate and the evidence budget, untitled. ``owner``:
     the locked row the hard limits split them from; they show its effective Home visibility from their first write
     (``OWNER_FIELD``, ``shown_as_owner``), whatever their own classification, as main's append to it would."""
@@ -226,6 +226,8 @@ def continuations(window, late, owner=None):
         }
         if owner is not None:
             continuation[OWNER_FIELD] = owner['id']
+        if full_kind:
+            continuation['_v3_full_continuation'] = full_kind
         continuation.pop('existing_id', None)
         result.append(continuation)
     return result
