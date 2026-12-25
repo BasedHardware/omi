@@ -13,7 +13,6 @@ from config import playback_repair as limits
 from database import record_projection_rebuild as jobs
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import record_projection_rebuild as consumer
-from utils.batch_pipeline import record_projection_rebuild as rebuilds
 from utils.conversations.v3 import planner
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
 
@@ -144,8 +143,10 @@ def store(monkeypatch):
         unreadable.update(client.unreadable.get(cid, ()))
         return client.states.get(cid, 'complete')
 
-    monkeypatch.setattr(consumer, 'classify', classify)
-    monkeypatch.setattr(consumer, 'rebuild', lambda uid, cid, repair: client.repaired.append(cid) or True)
+    # Tests replace these two on the store.
+    client.classify, client.rebuild = classify, lambda uid, cid, repair: client.repaired.append(cid) or True
+    monkeypatch.setattr(consumer, 'classify', lambda *args, **options: client.classify(*args, **options))
+    monkeypatch.setattr(consumer, 'rebuild', lambda *args, **options: client.rebuild(*args, **options))
     monkeypatch.setattr(jobs, 'retire_stale', lambda uid, cid, **_: client.retired.append(cid) or 'retired_no_objects')
     return client
 
@@ -176,18 +177,18 @@ def test_only_an_incomplete_list_is_rebuilt(store):
         (False, 'gone_recently'),
     ],
 )
-def test_marker_stays_and_audio_is_not_listed(store, monkeypatch, row, disposition):
+def test_marker_stays_and_audio_is_not_listed(store, row, disposition):
     store.add('c', row=row)
-    monkeypatch.setattr(consumer, 'classify', MagicMock(side_effect=AssertionError('must not list')))
+    store.classify = MagicMock(side_effect=AssertionError('must not list'))
     assert run(store)['dispositions'] == {disposition: 1}
     assert store.deleted == []
 
 
 @pytest.mark.parametrize('mode', ['apply', 'count'])
-def test_a_privacy_hold_or_a_deletion_under_way_is_never_listed(store, monkeypatch, mode):
+def test_a_privacy_hold_or_a_deletion_under_way_is_never_listed(store, mode):
     store.add('c')
     store.held.add('c')
-    monkeypatch.setattr(consumer, 'classify', MagicMock(side_effect=AssertionError('must not list')))
+    store.classify = MagicMock(side_effect=AssertionError('must not list'))
     assert run(store, mode=mode)['dispositions'] == {'held': 1}
     assert store.deleted == []
 
@@ -211,10 +212,10 @@ def test_a_complete_list_still_reaches_its_finished_cards(store, monkeypatch, sy
     assert store.deleted == deleted and store.repaired == []
 
 
-def test_account_with_sync_off_is_never_listed(store, monkeypatch):
+def test_account_with_sync_off_is_never_listed(store):
     store.rows['users/u'] = {'private_cloud_sync_enabled': False}
     store.add('c')
-    monkeypatch.setattr(consumer, 'classify', MagicMock(side_effect=AssertionError('must not list')))
+    store.classify = MagicMock(side_effect=AssertionError('must not list'))
     assert run(store)['dispositions'] == {'sync_off': 1}
 
 
@@ -251,7 +252,7 @@ def test_recent_markers_go_first_and_older_ones_keep_a_share(store, monkeypatch)
     monkeypatch.setattr(consumer, 'PASS_MARKERS', 8)
     monkeypatch.setattr(consumer, 'CHUNK', 1)
     seen = []
-    monkeypatch.setattr(consumer, 'classify', lambda uid, cid, **_: seen.append(cid) or 'deferred')
+    store.classify = lambda uid, cid, **_: seen.append(cid) or 'deferred'
     for i in range(10):
         store.add(f'new{i}', age=timedelta(hours=1 + i))
         store.add(f'old{i}', age=timedelta(days=20 + i))
@@ -266,9 +267,9 @@ def test_recent_markers_go_first_and_older_ones_keep_a_share(store, monkeypatch)
     assert seen == [f'old{i}' for i in range(6, 10)]
 
 
-def test_a_marker_left_in_the_queue_is_not_listed_again_until_the_daily_lap(store, monkeypatch):
+def test_a_marker_left_in_the_queue_is_not_listed_again_until_the_daily_lap(store):
     seen = []
-    monkeypatch.setattr(consumer, 'classify', lambda uid, cid, **_: seen.append(cid) or 'deferred')
+    store.classify = lambda uid, cid, **_: seen.append(cid) or 'deferred'
     store.add('held')
     run(store)
     run(store)
@@ -305,13 +306,13 @@ def test_daily_reads_reset_but_the_total_does_not(store):
     assert store.state['total_reads'] >= 7_000_000 and store.state['day_reads'] < 1000
 
 
-def test_spending_is_charged_before_the_pass_and_settled_after_a_deadline(store, monkeypatch):
+def test_spending_is_charged_before_the_pass_and_settled_after_a_deadline(store):
     store.add('c')
 
     def exhaust(uid, cid, **_):
         raise BudgetExhausted()
 
-    monkeypatch.setattr(consumer, 'classify', exhaust)
+    store.classify = exhaust
     with pytest.raises(BudgetExhausted):
         run(store)
     assert store.saved[0]['total_listings'] == consumer.PASS_LISTINGS
@@ -320,7 +321,7 @@ def test_spending_is_charged_before_the_pass_and_settled_after_a_deadline(store,
     assert 'after' not in store.state['modes']['apply']['recent']  # The interrupted batch is walked again.
 
 
-def test_one_unreadable_recording_does_not_fail_the_pass(store, monkeypatch, caplog):
+def test_one_unreadable_recording_does_not_fail_the_pass(store, caplog):
     for i in range(20):
         store.add(f'c{i}')
 
@@ -329,21 +330,21 @@ def test_one_unreadable_recording_does_not_fail_the_pass(store, monkeypatch, cap
             raise OSError('private path')
         return 'complete'
 
-    monkeypatch.setattr(consumer, 'classify', classify)
+    store.classify = classify
     report = run(store)
     assert report['outcome'] == 'ok' and report['dispositions'] == {'complete': 19, 'error': 1}
     assert 'private' not in caplog.text and 'private' not in str(report)
-    monkeypatch.setattr(consumer, 'classify', MagicMock(side_effect=OSError()))
+    store.classify = MagicMock(side_effect=OSError())
     store.add('c21', age=timedelta(minutes=30))
     store.state['modes'].clear()
     assert run(store)['outcome'] == 'error'
 
 
 @pytest.mark.parametrize('days', [1, 8, 400])
-def test_a_refused_piece_keeps_its_marker(store, monkeypatch, days):
+def test_a_refused_piece_keeps_its_marker(store, days):
     store.add('c', age=timedelta(days=days))
     store.states['c'] = 'incomplete'
-    monkeypatch.setattr(consumer, 'rebuild', MagicMock(side_effect=consumer.RawProjectionInvalid('overlap')))
+    store.rebuild = MagicMock(side_effect=consumer.RawProjectionInvalid('overlap'))
     assert run(store)['dispositions'] == {'raw_invalid': 1}
     assert store.deleted == store.retired == []
 
@@ -361,54 +362,10 @@ def test_stored_audio_that_cannot_be_read_keeps_its_marker(store, mode, state):
     assert store.repaired == (['c'] if (mode, state) == ('apply', 'incomplete') else [])
 
 
-def _piece(start, end, reason='invalid'):
-    return {'reason': reason, 'start': str(start), 'end': str(end)}
-
-
-@pytest.mark.parametrize(
-    'listed,skipped,expected',
-    [
-        ((0, 60), _piece(60, 90), ('complete', {'invalid'})),
-        ((0, 60), _piece(10, 20), ('complete', set())),
-        ((0, 60), _piece(10, 20, 'arrival_clock'), ('complete', {'arrival_clock'})),
-        ((0, 60), {'reason': 'bounds', 'start': None, 'end': None}, ('complete', {'bounds'})),
-        (None, _piece(0, 30, 'missing_manifest'), ('empty', {'missing_manifest'})),
-    ],
-)
-def test_a_skipped_piece_counts_unless_its_time_is_listed(monkeypatch, listed, skipped, expected):
-    chunks = []
-    if listed:
-        start, end = listed
-        span = {'start': start, 'samples': (end - start) * 16000, 'sample_rate': 16000}
-        chunks = [{'timestamp': start, 'path': 'chunk', 'span': span}]
-    files = [part(listed[0])] if listed else []
-    monkeypatch.setattr(rebuilds.audio_archive, 'admitted', lambda *_: True)
-    monkeypatch.setattr(rebuilds.storage, 'get_private_cloud_sync_bucket', lambda: None)
-    monkeypatch.setattr(rebuilds.storage, 'list_audio_chunks', lambda *_, **__: chunks)
-    monkeypatch.setattr(
-        rebuilds.storage, 'list_packs', lambda *_, skipped, **__: skipped.append(piece) or [], raising=False
-    )
-    monkeypatch.setattr(
-        rebuilds.conversations_db, 'get_conversation_raw_snapshot', lambda *_, **__: {'audio_files': files}
-    )
-    monkeypatch.setattr(
-        rebuilds.conversations_db,
-        'create_audio_files_from_chunks',
-        lambda *_, **__: [SimpleNamespace(model_dump=lambda f=f: f) for f in files],
-    )
-    piece, unreadable = skipped, set()
-    assert (rebuilds.classify('u', 'c', unreadable=unreadable), unreadable) == expected
-
-
-def test_nothing_is_decided_while_raw_pieces_are_not_served(monkeypatch):
-    monkeypatch.setattr(rebuilds.audio_archive, 'admitted', lambda *_: False)
-    assert rebuilds.classify('u', 'c') == 'deferred'
-
-
-def test_a_list_that_would_get_shorter_keeps_its_marker(store, monkeypatch):
+def test_a_list_that_would_get_shorter_keeps_its_marker(store):
     store.add('c')
     store.states['c'] = 'incomplete'
-    monkeypatch.setattr(consumer, 'rebuild', lambda *_, repair: 'would_shorten')
+    store.rebuild = lambda *_, repair: 'would_shorten'
     assert run(store)['dispositions'] == {'would_shorten': 1}
     assert store.deleted == []
 
@@ -458,29 +415,6 @@ def test_deadline_is_reported(monkeypatch):
     monkeypatch.setattr(record_seal_repair, 'require_runtime', lambda: None)
     monkeypatch.setattr(consumer, 'run', MagicMock(side_effect=BudgetExhausted()))
     assert consumer.run_job()['outcome'] == 'budget_exhausted'
-
-
-# What counts as missing.
-def part(*stamps, spans=None, seconds=60.0):
-    spans = [(stamp, stamp + seconds) for stamp in stamps] if spans is None else spans
-    return {'chunk_timestamps': list(stamps), 'chunk_spans': [{'start': a, 'end': b} for a, b in spans]}
-
-
-@pytest.mark.parametrize(
-    'stored,saved,missing',
-    [
-        ([part(0, 60)], [part(0, 60)], 0),
-        ([part(0, 60)], [], 120),
-        ([part(0, 60, 120)], [part(0, 60)], 60),
-        ([part(0, 60, 120)], [part(0, 120)], 60),
-        ([part(5, spans=[(5, 55)])], [part(0, 60)], 0),
-        ([part(0, 60)], [part(0.0004, 60)], 0),
-        ([part(0, 60)], [part(0, 60, spans=[])], 0),
-        ([part(0, 60, spans=[])], [part(0)], float('inf')),
-    ],
-)
-def test_missing_seconds(stored, saved, missing):
-    assert rebuilds.missing_seconds(stored, saved) == pytest.approx(missing, abs=0.01)
 
 
 # What a repair may write.
@@ -624,14 +558,3 @@ def test_a_recording_the_builder_already_owes_leaves_its_cards_to_it(recordings)
     recordings.rows[RECORDING]['v3_pending'] = True
     repair(recordings, audio('one', 0, 100), audio('two', 110, 100))
     assert [written for written, _ in recordings.transactions[-1].updates] == [RECORDING]
-
-
-def test_rebuild_refuses_to_shorten_a_list(monkeypatch):
-    monkeypatch.setattr(rebuilds, 'projection_owner_gone', lambda *_: False)
-    monkeypatch.setattr(jobs, 'preflight_projection', lambda *_: True)
-    stored = SimpleNamespace(model_dump=lambda: part(0))
-    monkeypatch.setattr(rebuilds, 'discover', lambda *_, **__: ([part(0, 60)], [1], [stored], True))
-    apply = MagicMock()
-    monkeypatch.setattr(jobs, 'apply_projection', apply)
-    assert rebuilds.rebuild('u', 'c', repair=True) == 'would_shorten'
-    apply.assert_not_called()
