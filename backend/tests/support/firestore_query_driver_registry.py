@@ -415,6 +415,7 @@ _PORT_MOVED = {
     'database.action_items.delete_action_item': 'database.action_items.FirestoreActionItems.delete_document',
     'database.action_items.delete_action_items_batch': 'database.action_items.FirestoreActionItems.delete_documents',
     'database.action_items.delete_action_items_for_conversation': 'database.action_items.FirestoreActionItems.delete_conversation_documents',
+    'database.action_items.move_action_items_to_conversation': 'database.action_items.FirestoreActionItems.move_conversation_documents',
     'database.action_items.retire_action_items_for_conversation': 'database.action_items.FirestoreActionItems.retire_conversation_documents',
     'database.action_items.batch_set_sync_requested': 'database.action_items.FirestoreActionItems.request_sync_documents',
     'database.action_items.batch_sync_update_action_items': 'database.action_items.FirestoreActionItems.sync_update_documents',
@@ -1007,6 +1008,12 @@ _add(
 _add(
     DriverEntry(
         'database.action_items.delete_action_items_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_items.move_action_items_to_conversation',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'target_id': 'conv-2'},
     )
 )
 _add(DriverEntry('database.action_items.get_action_item_ids', base={'uid': UID}, neutrals={'budget': _BUDGET}))
@@ -5482,6 +5489,7 @@ _add(
         'database.action_items.FirestoreActionItems._stream',
         covered_by=(
             'database.action_items.FirestoreActionItems.delete_conversation_documents',
+            'database.action_items.FirestoreActionItems.move_conversation_documents',
             'database.action_items.FirestoreActionItems.retire_conversation_documents',
         ),
         reason='Terminal for moved conversation task writers.',
