@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import logging
 import os
-from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, TypedDict, cast
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, TypeVar, TypedDict, cast
 
 from pydantic import BaseModel
 
@@ -568,6 +568,32 @@ def apply_direct_user_long_term_patch_firestore(
 
 
 _MAX_FIRESTORE_TRANSACTION_MUTATIONS = 500
+
+
+def retracted_lineage_target_ids(
+    items_by_id: Mapping[str, MemoryItem],
+    *,
+    excluded_root_ids: Iterable[str] = (),
+) -> set[str]:
+    excluded = set(excluded_root_ids)
+    reachable = {
+        item.memory_id
+        for item in items_by_id.values()
+        if item.status == MemoryItemStatus.active
+        and not (item.canonical_memory_id or item.superseded_by or "").strip()
+        and item.memory_id not in excluded
+    }
+    changed = True
+    while changed:
+        changed = False
+        for item in items_by_id.values():
+            if item.memory_id in reachable or item.status != MemoryItemStatus.superseded:
+                continue
+            target = (item.canonical_memory_id or item.superseded_by or "").strip()
+            if target in reachable:
+                reachable.add(item.memory_id)
+                changed = True
+    return reachable
 
 
 def replace_conversation_source_firestore(
@@ -1685,18 +1711,17 @@ def _replace_conversation_source_firestore_transaction(
                 evidence_snapshot,
                 payload_from_snapshot=_typed_doc,
             )
-            if evidence.source_id != embedded.source_id or evidence.conversation_id != embedded.conversation_id:
+            if writes:
+                if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
+                    raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
+            elif evidence.source_id != embedded.source_id or evidence.conversation_id != embedded.conversation_id:
                 raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
             item_evidence.append(evidence)
             if evidence.source_id == conversation_id or evidence.conversation_id == conversation_id:
                 old_evidence_ids.add(evidence.evidence_id)
         evidence_by_old_item[memory_id] = item_evidence
 
-    terminal_source_ids = {
-        item.memory_id
-        for item in authoritative_by_id.values()
-        if item.status == MemoryItemStatus.active and not (item.canonical_memory_id or item.superseded_by or "").strip()
-    }
+    terminal_source_ids = retracted_lineage_target_ids(authoritative_by_id)
     expected_reactivation_by_id = {item.memory_id: item for item in expected_reactivation_items}
     if len(expected_reactivation_by_id) != len(expected_reactivation_items):
         raise ConversationSourceReplacementConflict("duplicate expected lineage reactivation id")
@@ -1863,9 +1888,16 @@ def _replace_conversation_source_firestore_transaction(
     tombstoned_evidence: Dict[str, MemoryEvidence] = {}
     delete_events: List[MemoryOutboxEvent] = []
     scrub_source_identity = not writes
+    new_memory_id_set = set(new_memory_ids)
+    active_reactivation_target_ids = retracted_lineage_target_ids(
+        authoritative_by_id,
+        excluded_root_ids=new_memory_id_set,
+    )
     reactivated_evidence_ids = {
         ev.evidence_id
         for reactivated_item, _ in authoritative_reactivation_by_id.values()
+        if (reactivated_item.canonical_memory_id or reactivated_item.superseded_by or "").strip()
+        in active_reactivation_target_ids
         for ev in reactivated_item.evidence
     }
     for memory_id, item in authoritative_by_id.items():
@@ -1905,10 +1937,9 @@ def _replace_conversation_source_firestore_transaction(
     reactivated_items: List[MemoryItem] = []
     reactivated_assertions: List[MemoryGraphAssertion] = []
     reactivation_events: List[MemoryOutboxEvent] = []
-    new_memory_id_set = set(new_memory_ids)
     for item, item_snapshot in authoritative_reactivation_by_id.values():
         canonical_target = (item.canonical_memory_id or item.superseded_by or "").strip()
-        if canonical_target in new_memory_id_set:
+        if canonical_target not in active_reactivation_target_ids:
             continue
         reactivated, assertion = _reactivate_replacement_lineage_item(
             item=item,

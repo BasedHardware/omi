@@ -55,6 +55,7 @@ from database.memory_apply_store import (
     apply_direct_user_long_term_patch_firestore,
     apply_long_term_patch_firestore,
     replace_conversation_source_firestore,
+    retracted_lineage_target_ids,
     tombstone_memory_items_firestore,
     privacy_deletion_receipt_id,
 )
@@ -2601,12 +2602,9 @@ def replace_conversation_sourced_memories(
             )
             if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
         ]
-        terminal_source_ids = [
-            item.memory_id
-            for item in expected_source_items
-            if item.status == MemoryItemStatus.active
-            and not (item.canonical_memory_id or item.superseded_by or "").strip()
-        ]
+        terminal_source_ids = sorted(
+            retracted_lineage_target_ids({item.memory_id: item for item in expected_source_items})
+        )
         expected_reactivation_items = [
             item
             for item in fetch_authoritative_superseded_memory_items_for_targets(

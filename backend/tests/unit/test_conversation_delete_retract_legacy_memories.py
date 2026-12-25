@@ -144,6 +144,10 @@ class _FakeDb:
         parts = tuple(path.split("/"))
         return _DocRef(self, parts)
 
+    def get_all(self, references, field_paths=None, transaction=None, retry=None, timeout=None):
+        del retry, timeout
+        return [ref.get(transaction=transaction, field_paths=field_paths) for ref in references]
+
     @staticmethod
     def write_option(*, last_update_time):
         return SimpleNamespace(last_update_time=last_update_time)
@@ -414,7 +418,7 @@ def test_stale_unversioned_source_index_rebuilds_and_retracts_legacy_memory_id_r
     db.docs[("users", UID, "memories", "mem-target")] = _legacy_doc(
         "mem-target", "Old legacy memory", memory_id=CONV_ID
     )
-    # Pre-fix index has no schema_version and missed legacy memory_id keys.
+    # Pre-fix index only has v1 fields and missed legacy memory_id keys.
     db.docs[("users", UID, "memory_state", msi.DOC)] = {
         "epoch": 0,
         "indexed_epoch": 0,
@@ -446,10 +450,10 @@ def test_stale_unversioned_source_index_rebuilds_and_retracts_legacy_memory_id_r
     assert scans == 1
 
     rebuilt = db.docs[("users", UID, "memory_state", msi.DOC)]
-    assert rebuilt["schema_version"] == msi.SCHEMA_VERSION
-    assert msi.source_key(CONV_ID) in rebuilt["keys"].split(",")
+    assert rebuilt[msi.INDEXED_EPOCH_FIELD] == 0
+    assert msi.source_key(CONV_ID) in rebuilt[msi.KEYS_FIELD].split(",")
 
-    # Once rebuilt with the current schema version, unrelated deletes skip the scan.
+    # Once rebuilt under v2 fields, unrelated deletes skip the scan.
     assert (
         msi.retraction_historical_ids(
             UID,
@@ -1166,3 +1170,310 @@ def test_get_prompt_data_mid_read_clear_all_other_uid_and_error_cleanup(monkeypa
         assert UID not in llms_memory._prompt_data_cache_uid_epoch
     finally:
         llms_memory.clear_prompt_data_cache(UID)
+
+
+def _seed_two_step_merge_graph(db, *, user_correction_id: str | None = None):
+    third_conv = "conv-live-3"
+    ev_a = MemoryEvidence(
+        evidence_id="ev-2s-a",
+        source_type="conversation",
+        source_id=CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_b = MemoryEvidence(
+        evidence_id="ev-2s-b",
+        source_type="conversation",
+        source_id=OTHER_CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=OTHER_CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_c = MemoryEvidence(
+        evidence_id="ev-2s-c",
+        source_type="conversation",
+        source_id=third_conv,
+        source_version="source_generation:1",
+        conversation_id=third_conv,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_t1 = MemoryEvidence(
+        evidence_id="ev-2s-t1",
+        source_type="agent_conclusion",
+        source_id="mem-t1",
+        source_version="v1",
+        conversation_id=None,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_t2 = MemoryEvidence(
+        evidence_id="ev-2s-t2",
+        source_type="agent_conclusion",
+        source_id="mem-t2",
+        source_version="v1",
+        conversation_id=None,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+
+    def _item(
+        memory_id: str,
+        content: str,
+        evidence: list[MemoryEvidence],
+        *,
+        status: MemoryItemStatus,
+        superseded_by: str | None = None,
+        user_asserted: bool = False,
+        predicate: str = "fact",
+    ) -> MemoryItem:
+        plan = PromotionGraphPlan(subject_entity_id="user", predicate=predicate, arguments={"id": memory_id})
+        return MemoryItem(
+            memory_id=memory_id,
+            uid=UID,
+            version=1,
+            tier=MemoryTier.long_term,
+            status=status,
+            processing_state=ProcessingState.processed,
+            content=content,
+            evidence=evidence,
+            source_state=SourceState.active,
+            captured_at=NOW,
+            updated_at=NOW,
+            ledger_commit_id="commit_1",
+            ledger_sequence=1,
+            source_commit_id="commit_1",
+            source_commit_sequence=1,
+            content_hash=memory_content_hash(content=content, evidence_ids=[e.evidence_id for e in evidence]),
+            account_generation=1,
+            ledger_schema_version="knowledge_ledger.v1",
+            write_reason=LedgerWriteReason.agent_reusable_conclusion,
+            intent_backed=True,
+            canonical_memory_id=superseded_by,
+            superseded_by=superseded_by,
+            promotion={"graph_plan": plan.model_dump(mode="json")},
+            sensitivity_labels=[],
+            visibility="private",
+            user_asserted=user_asserted,
+        )
+
+    items = [
+        _item("mem-a", "fact a", [ev_a], status=MemoryItemStatus.superseded, superseded_by="mem-t1", predicate="a"),
+        _item("mem-b", "fact b", [ev_b], status=MemoryItemStatus.superseded, superseded_by="mem-t1", predicate="b"),
+        _item("mem-c", "fact c", [ev_c], status=MemoryItemStatus.superseded, superseded_by="mem-t2", predicate="c"),
+        _item(
+            "mem-t1",
+            "fact a and b",
+            [ev_t1, ev_a, ev_b],
+            status=MemoryItemStatus.superseded,
+            superseded_by="mem-t2",
+            predicate="t1",
+        ),
+        _item(
+            "mem-t2",
+            "fact a, b, and c",
+            [ev_t2, ev_a, ev_b, ev_c],
+            status=MemoryItemStatus.superseded if user_correction_id else MemoryItemStatus.active,
+            superseded_by=user_correction_id,
+            predicate="t2",
+        ),
+    ]
+    all_evidence = [ev_a, ev_b, ev_c, ev_t1, ev_t2]
+    if user_correction_id:
+        ev_u = MemoryEvidence(
+            evidence_id="ev-2s-u",
+            source_type="user_correction",
+            source_id=user_correction_id,
+            source_version="v1",
+            conversation_id=None,
+            artifact_preservation=ArtifactPreservationState.preserved,
+        )
+        all_evidence.append(ev_u)
+        items.append(
+            _item(
+                user_correction_id,
+                "user corrected fact",
+                [ev_u],
+                status=MemoryItemStatus.active,
+                user_asserted=True,
+                predicate="u",
+            )
+        )
+    for ev in all_evidence:
+        db.docs[f"users/{UID}/memory_evidence/{ev.evidence_id}"] = ev.model_dump(mode="json")
+    for item in items:
+        db.docs[f"users/{UID}/memory_items/{item.memory_id}"] = item.model_dump(mode="json")
+
+
+def test_two_step_merge_retraction_reactivates_intermediate_survivor_and_respects_user_correction(monkeypatch):
+    monkeypatch.setenv("MEMORY_MODE", "write")
+    _bind_attrs(
+        monkeypatch,
+        [
+            (canonical_adapter, "_RETRACT_CONFLICT_BACKOFF_SECONDS", (0.0,)),
+            (canonical_adapter.time, "sleep", lambda *_: None),
+        ],
+    )
+
+    # Deleting A tombstones T1/T2 and brings back both B and C.
+    db_a = _wire_canonical_store(monkeypatch)
+    _seed_ledger_control(db_a)
+    _seed_two_step_merge_graph(db_a)
+
+    res_a = canonical_adapter.retract_conversation_sourced_memories(UID, CONV_ID, db_client=db_a)
+    assert set(res_a["retracted_memory_ids"]) == {"mem-a", "mem-t1", "mem-t2"}
+    assert set(res_a["reactivated_memory_ids"]) == {"mem-b", "mem-c"}
+    assert db_a.docs[f"users/{UID}/memory_items/mem-b"]["status"] == "active"
+    assert db_a.docs[f"users/{UID}/memory_items/mem-c"]["status"] == "active"
+    assert db_a.docs[f"users/{UID}/memory_evidence/ev-2s-b"]["source_state"] == "active"
+    assert db_a.docs[f"users/{UID}/memory_evidence/ev-2s-c"]["source_state"] == "active"
+    assert {m.content for m in canonical_adapter.read_canonical_memories(UID, db_client=db_a)} == {
+        "fact b",
+        "fact c",
+    }
+
+    # Deleting B tombstones T1/T2 and brings back both A and C.
+    db_b = _wire_canonical_store(monkeypatch)
+    _seed_ledger_control(db_b)
+    _seed_two_step_merge_graph(db_b)
+
+    res_b = canonical_adapter.retract_conversation_sourced_memories(UID, OTHER_CONV_ID, db_client=db_b)
+    assert set(res_b["retracted_memory_ids"]) == {"mem-b", "mem-t1", "mem-t2"}
+    assert set(res_b["reactivated_memory_ids"]) == {"mem-a", "mem-c"}
+    assert {m.content for m in canonical_adapter.read_canonical_memories(UID, db_client=db_b)} == {
+        "fact a",
+        "fact c",
+    }
+
+    # If a surviving user correction superseded T2, B and C stay superseded.
+    db_u = _wire_canonical_store(monkeypatch)
+    _seed_ledger_control(db_u)
+    _seed_two_step_merge_graph(db_u, user_correction_id="mem-u")
+
+    res_u = canonical_adapter.retract_conversation_sourced_memories(UID, CONV_ID, db_client=db_u)
+    assert set(res_u["retracted_memory_ids"]) == {"mem-a", "mem-t1", "mem-t2"}
+    assert res_u["reactivated_memory_ids"] == []
+    assert db_u.docs[f"users/{UID}/memory_items/mem-u"]["status"] == "active"
+    assert db_u.docs[f"users/{UID}/memory_items/mem-b"]["status"] == "superseded"
+    assert db_u.docs[f"users/{UID}/memory_items/mem-c"]["status"] == "superseded"
+    assert [m.content for m in canonical_adapter.read_canonical_memories(UID, db_client=db_u)] == [
+        "user corrected fact"
+    ]
+
+
+def test_rolling_deploy_old_index_rebuild_does_not_skip_legacy_memory_id_scan(monkeypatch):
+    monkeypatch.delenv(msi.ENV, raising=False)
+    db = _FakeDb()
+    _wire_legacy_history(monkeypatch, db)
+    service = service_mod.MemoryService(db_client=db)
+    _stub_canonical_empty(monkeypatch, service)
+
+    # New code populates the v2 index at epoch 0.
+    service.retract_conversation_memories(UID, "fresh-donor", claim_destructive_gate=False)
+    index_path = ("users", UID, "memory_state", msi.DOC)
+    assert db.docs[index_path]["epoch"] == 0
+    assert db.docs[index_path]["indexed_epoch_v2"] == 0
+
+    # Write a legacy memory_id-only row under fence so shared epoch advances to 2.
+    with msi.fence(UID, db):
+        db.docs[("users", UID, "memories", "mem-legacy-conv")] = _legacy_doc(
+            "mem-legacy-conv", "Legacy row after deploy", memory_id=CONV_ID
+        )
+    assert db.docs[index_path]["epoch"] == 2
+    assert db.docs[index_path]["writers"] == 0
+
+    # Simulate an old revision rebuilding v1 fields via update() without memory_id links.
+    db.collection("users").document(UID).collection("memory_state").document(msi.DOC).update(
+        {"keys": "", "key_count": 0, "built_at": NOW, "indexed_epoch": 2}
+    )
+
+    # New code must ignore the v1 fields, scan again, and retract the legacy row.
+    service.retract_conversation_memories(UID, CONV_ID, claim_destructive_gate=False)
+    assert ("users", UID, "memories", "mem-legacy-conv") not in db.docs
+    assert db.docs[index_path]["indexed_epoch_v2"] == 2
+
+
+def test_malformed_legacy_memory_id_with_slash_does_not_break_memory_list(monkeypatch):
+    db = _FakeDb()
+    db.docs[("users", UID, "deleted_conversations", CONV_ID)] = {"id": CONV_ID}
+    db.docs[("users", UID, "memories", "mem-bad")] = _legacy_doc("mem-bad", "Bad legacy ref", memory_id="a/b")
+    db.docs[("users", UID, "memories", "mem-good")] = _legacy_doc("mem-good", "Live memory", memory_id=OTHER_CONV_ID)
+    db.docs[("users", UID, "memories", "mem-deleted")] = _legacy_doc("mem-deleted", "Deleted memory", memory_id=CONV_ID)
+    _wire_legacy_history(monkeypatch, db)
+    service = service_mod.MemoryService(db_client=db)
+    _stub_canonical_empty(monkeypatch, service)
+
+    rows = service.read(UID, limit=20)
+    ids = {row.id for row in rows}
+    assert ids == {"mem-bad", "mem-good"}
+
+
+def test_non_empty_reextraction_still_conflicts_on_merged_multi_conversation_row(monkeypatch):
+    from database.memory_apply_store import ConversationSourceReplacementConflict
+    from tests.unit.fixtures.canonical_memory_fakes import _sample_memory_payload
+
+    monkeypatch.setenv("MEMORY_MODE", "write")
+    _bind_attrs(
+        monkeypatch,
+        [
+            (canonical_adapter, "_REPLACEMENT_CONFLICT_BACKOFF_SECONDS", (0.0,)),
+            (canonical_adapter.time, "sleep", lambda *_: None),
+        ],
+    )
+    db = _wire_canonical_store(monkeypatch)
+    ev_a = MemoryEvidence(
+        evidence_id="ev-compat-a",
+        source_type="conversation",
+        source_id=CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_b = MemoryEvidence(
+        evidence_id="ev-compat-b",
+        source_type="conversation",
+        source_id=OTHER_CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=OTHER_CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    merged = MemoryItem(
+        memory_id="mem-merged-user",
+        uid=UID,
+        version=1,
+        tier=MemoryTier.long_term,
+        status=MemoryItemStatus.active,
+        processing_state=ProcessingState.processed,
+        content="User likes coffee and tea",
+        evidence=[ev_a, ev_b],
+        source_state=SourceState.active,
+        captured_at=NOW,
+        updated_at=NOW,
+        ledger_commit_id="commit_1",
+        ledger_sequence=1,
+        source_commit_id="commit_1",
+        source_commit_sequence=1,
+        content_hash=memory_content_hash(
+            content="User likes coffee and tea", evidence_ids=["ev-compat-a", "ev-compat-b"]
+        ),
+        account_generation=1,
+        ledger_schema_version=None,
+        sensitivity_labels=[],
+        visibility="private",
+        user_asserted=True,
+    )
+    db.docs[f"users/{UID}/memory_evidence/ev-compat-a"] = ev_a.model_dump(mode="json")
+    db.docs[f"users/{UID}/memory_evidence/ev-compat-b"] = ev_b.model_dump(mode="json")
+    db.docs[f"users/{UID}/memory_items/mem-merged-user"] = merged.model_dump(mode="json")
+
+    payload = _sample_memory_payload(uid=UID, conversation_id=CONV_ID, content="Updated A fact")
+    with pytest.raises(canonical_adapter.ConversationReplacementConflictError) as exc_info:
+        canonical_adapter.replace_conversation_sourced_memories(
+            UID,
+            CONV_ID,
+            [payload],
+            db_client=db,
+            empty_set_intent="extraction",
+        )
+    assert isinstance(exc_info.value.__cause__, ConversationSourceReplacementConflict)
+    assert "ev-compat-b" in str(exc_info.value.__cause__)
+
+    assert db.docs[f"users/{UID}/memory_items/mem-merged-user"]["status"] == "active"

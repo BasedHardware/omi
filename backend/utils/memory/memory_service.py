@@ -37,7 +37,7 @@ from pydantic import ValidationError
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
-from database.conversation_sources import memory_conversation_ids, visible_records
+from database.conversation_sources import _names_a_document, memory_conversation_ids, visible_records
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
@@ -915,13 +915,14 @@ class HistoricalMemoryAdapter:
         # normalizes ``memory_id`` back to ``id``.
         raw_conversation_id = payload.get("conversation_id")
         raw_memory_id = payload.get("memory_id")
+        candidate_conversation_id = raw_memory_id.strip() if isinstance(raw_memory_id, str) else ""
         if (
             (not isinstance(raw_conversation_id, str) or not raw_conversation_id.strip())
-            and isinstance(raw_memory_id, str)
-            and raw_memory_id.strip()
-            and raw_memory_id.strip() != payload.get("id")
+            and candidate_conversation_id
+            and candidate_conversation_id != payload.get("id")
+            and _names_a_document(candidate_conversation_id)
         ):
-            payload["conversation_id"] = raw_memory_id.strip()
+            payload["conversation_id"] = candidate_conversation_id
         memory = MemoryDB.model_validate(payload)
         # Historical rows are logically grandfathered Long-term records.  This
         # adapter classification is deliberately not a fabricated promotion
