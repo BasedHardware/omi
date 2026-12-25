@@ -74,11 +74,10 @@ def _owned_claims(rows, recordings):
     owners = {row['id'] for row in rows}
     claims = {}
     for row in rows:
-        source_ids = set(row.get('v3_recording_ids') or ())
-        if not source_ids or any(
-            piece['recording_id'] not in source_ids for piece in row.get('recording_pieces') or ()
-        ):
+        if not row.get('v3_recording_ids'):
             return None
+        # What it only plays (``card_sound``) it claims too, or the merge is refused below.
+        source_ids = {*row['v3_recording_ids'], *(p['recording_id'] for p in row.get('recording_pieces') or ())}
         for rid in sorted(source_ids):
             recording = recordings.get(rid)
             if not recording or recording.get('deleted') or recording.get('sync_merged_into'):
@@ -159,7 +158,7 @@ def _merged_row(rows, claims):
         transcript_segments=sorted(segments.values(), key=lambda segment: segment['start']),
         recording_pieces=planner.nonoverlapping_pieces(pieces),
         audio_files=list(files.values()),
-        v3_recording_ids=list(claims),
+        v3_recording_ids=[rid for rid in claims if any(rid in row['v3_recording_ids'] for row in rows)],
         sync_content_revision=int(winner.get('sync_content_revision') or 0) + 1,
         _v3_claims={rid: _union_claims(spans) for rid, spans in claims.items()},
         v3_refined=True,

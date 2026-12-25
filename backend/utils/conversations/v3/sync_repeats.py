@@ -315,6 +315,14 @@ def _shifts(streams: list[list[dict]], covering: list[Cover]) -> dict[str, Any]:
     return {key: sync_offset.shift(kept) for key, kept in found.items() if kept}
 
 
+def agreed_offsets(lines: list[dict], covering: Iterable[Cover]) -> list[tuple[float, float]]:
+    """(when ``lines`` say a phrase, how much later ``covering`` says it), where neighbouring phrases agree."""
+    index = sync_offset.covering_index(
+        (c.start.timestamp(), c.tokens, (c.end - c.start).total_seconds() / c.size) for c in covering if c.size
+    )
+    return sync_offset.agreeing(sync_offset.anchors([_timed_tokens(stream) for stream in _streams(lines)], index))
+
+
 def _repeated(
     stream: list[dict], index: _Index, quiet: bool, shift=None
 ) -> tuple[list[tuple[int, Any]], list[bool], list[int]]:

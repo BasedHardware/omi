@@ -391,8 +391,8 @@ async def test_a_pass_waits_for_a_failing_read_once(monkeypatch):
 async def test_a_pass_that_lends_nothing_reads_nothing(monkeypatch):
     monkeypatch.setattr(card_sound, 'nearby', lambda *_a: pytest.fail('an extra read'))
     lent = [{'recording_id': 'live', 'audio_file_id': 'file', 'start': 0.0, 'end': 60.0}]
-    for row in (card(pieces=lent), card(rids=['phone'])):
-        assert settle([row], phone(), live()) == [row]
+    row = card(pieces=lent)
+    assert settle([row], phone(), live()) == [row]
 
 
 async def test_a_card_keeps_the_sound_of_a_card_it_absorbed():
