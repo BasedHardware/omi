@@ -67,6 +67,17 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
             _assert_storable(item)
 
 
+_STT_DISPATCH_FIELDS = [
+    'wipe_status',
+    'deleted',
+    'sync_merged_into',
+    'v3_audio_purge_pending',
+    'v3_audio_erased',
+    'deleted_spans',
+    'claims',
+]
+
+
 _MOBILE_LATE_FIELDS = [
     'mobile_late_claim',
     'mobile_late_upload',
@@ -220,6 +231,7 @@ class StrictFirestoreDocument:
                 ['created_at', 'summary_blocked_reason'],
                 ['uid', 'recording_session_id', 'live_continuation'],
                 _MOBILE_LATE_FIELDS,
+                _STT_DISPATCH_FIELDS,
                 ["is_locked"],
                 ['v3_memory_pending'],
                 ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
@@ -769,6 +781,7 @@ class StrictFirestore:
         # pending-marker masks (a non-transactional read of one or two fields) are modelled.
         if field_paths is not None and field_paths not in (
             _MOBILE_LATE_FIELDS,
+            _STT_DISPATCH_FIELDS,
             ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],

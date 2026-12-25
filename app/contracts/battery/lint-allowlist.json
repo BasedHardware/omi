@@ -315,12 +315,6 @@
     },
     {
       "rule": "periodic-without-pause",
-      "path": "app/lib/services/devices/saved_pendant_reconnect.dart",
-      "count": 1,
-      "reason": "5 min reconnect-policy refresh; its AppLifecycleListener only handles resume. One wake per 5 min."
-    },
-    {
-      "rule": "periodic-without-pause",
       "path": "app/lib/services/devices/transports/watch_transport.dart",
       "count": 1,
       "reason": "5 min watch battery poll per connected watch."
@@ -348,12 +342,6 @@
       "path": "app/lib/services/on_device/sherpa_on_device_model.dart",
       "count": 2,
       "reason": "Download retry wait and charging-only power watch, only during an on-device model download."
-    },
-    {
-      "rule": "periodic-without-pause",
-      "path": "app/lib/services/pendant_journal/runtime.dart",
-      "count": 1,
-      "reason": "2 s journal drain pump on the enrolled journal route, even when idle (audit 2026-12-16 section 5). NOT lifecycle-gated; trigger it on eligible pages instead."
     },
     {
       "rule": "periodic-without-pause",
