@@ -61,12 +61,17 @@ class _Watch {
     _pieces = null;
     if (!sound || !records) return;
     _pieces = Timer.periodic(const Duration(milliseconds: 1500), (piece) {
-      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'dev.flutter.pigeon.omi_pigeon.WatchRecorderFlutterAPI.onAudioChunk',
-        WatchRecorderFlutterAPI.pigeonChannelCodec.encodeMessage(<Object?>[Uint8List(320), piece.tick, false, 16000.0]),
-        (_) {},
-      );
+      _say(tester, 'onAudioChunk', [Uint8List(320), piece.tick, false, 16000.0]);
     });
+  }
+
+  /// A message of the Watch, as the iPhone hands it to the app.
+  void _say(WidgetTester tester, String method, List<Object?>? args) {
+    unawaited(tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'dev.flutter.pigeon.omi_pigeon.WatchRecorderFlutterAPI.$method',
+      WatchRecorderFlutterAPI.pigeonChannelCodec.encodeMessage(args),
+      (_) {},
+    ));
   }
 
   void install(WidgetTester tester) {
@@ -89,6 +94,7 @@ class _Watch {
         calls.add(method);
         final failed = method == 'startRecording' && !starts;
         if (!failed && method.endsWith('Recording')) _record(tester);
+        if (!failed && method == 'startRecording') scheduleMicrotask(() => _say(tester, 'onRecordingStarted', null));
         return WatchRecorderHostAPI.pigeonChannelCodec
             .encodeMessage(failed ? <Object?>['failed', 'The Watch did not answer', null] : <Object?>[answer()]);
       });

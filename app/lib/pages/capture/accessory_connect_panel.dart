@@ -107,8 +107,6 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   /// Read up front: leaving the page releases a pick from [dispose], where the context is gone.
   OnboardingProvider? _onboarding;
 
-  /// The Apple Watch is being connected: one connect at a time.
-  bool _watchConnecting = false;
   bool _reportedSavedAuthorization = false;
 
   Future<List<BtDevice>> _loadAuthorizedDevices() {
@@ -215,6 +213,8 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // Also a connect of the Watch, or of a page that was left: one connect at a time.
+    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isClicked ?? false);
     final phase = _flow.phase;
     final connected = phase == AccessoryPairingPhase.connected;
     final listing = _flow.choices.isNotEmpty && !connected;
@@ -264,7 +264,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
           if (listing) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
-              child: AccessoryDeviceList(flow: _flow, enabled: !_watchConnecting),
+              child: AccessoryDeviceList(flow: _flow, enabled: !held),
             ),
             const SizedBox(height: OmiSpacing.lg),
           ],
@@ -290,7 +290,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       key: const Key('connect_accessory_try_again'),
                       label: l10n.tryAgain,
                       expand: true,
-                      onPressed: _watchConnecting ? null : () => unawaited(_flow.retrySame()),
+                      onPressed: held ? null : () => unawaited(_flow.retrySame()),
                     ),
                     const SizedBox(height: OmiSpacing.xxs),
                   ],
@@ -301,7 +301,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       label: l10n.pairingPairNewDevice,
                       icon: Icons.add,
                       expand: true,
-                      onPressed: _flow.isBusy || _watchConnecting ? null : () => unawaited(_flow.pairNew()),
+                      onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
                     )
                   else
                     OmiButton(
@@ -309,7 +309,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       label: phase == AccessoryPairingPhase.failed || closed ? l10n.tryAgain : l10n.pairingAddDevice,
                       expand: true,
                       // Fire and forget: the button must not spin for the flow it starts.
-                      onPressed: _flow.isBusy || _watchConnecting ? null : () => unawaited(_flow.pairNew()),
+                      onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
                     ),
                   if (listing && !_flow.isBusy)
                     Padding(
@@ -335,9 +335,6 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                   // Apple's sheet lists Bluetooth accessories only. Last, so nothing about pairing an Omi moves.
                   AppleWatchConnectRow(
                     enabled: !_flow.isBusy,
-                    onBusy: (busy) {
-                      if (mounted) setState(() => _watchConnecting = busy);
-                    },
                     onConnected: () {
                       if (_left) return;
                       _left = true;

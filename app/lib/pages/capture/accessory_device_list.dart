@@ -29,7 +29,7 @@ class AccessoryDeviceList extends StatefulWidget {
 
   final AccessoryPairingFlow flow;
 
-  /// False while a device outside this list (an Apple Watch) connects.
+  /// False while a connect outside this list (an Apple Watch, a page that was left) runs.
   final bool enabled;
 
   @override

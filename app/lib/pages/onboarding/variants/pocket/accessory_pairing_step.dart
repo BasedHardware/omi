@@ -95,9 +95,6 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   )..addListener(_onFlow);
   bool _left = false;
 
-  /// The Apple Watch is being connected: one connect at a time.
-  bool _watchConnecting = false;
-
   /// Read up front: leaving the step releases a pick from [dispose], where the context is gone.
   OnboardingProvider? _onboarding;
 
@@ -139,6 +136,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // Also a connect of the Watch, or of a page that was left: one connect at a time.
+    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isClicked ?? false);
     final phase = _flow.phase;
     final connected = phase == AccessoryPairingPhase.connected;
     final retry = phase == AccessoryPairingPhase.cancelled || phase == AccessoryPairingPhase.failed;
@@ -218,7 +217,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           )
         : null;
     // In the scrolling content, so a long list never pushes the actions off screen.
-    final list = listing ? AccessoryDeviceList(flow: _flow, enabled: !_watchConnecting) : null;
+    final list = listing ? AccessoryDeviceList(flow: _flow, enabled: !held) : null;
     final buttons = [
       const SizedBox(height: OmiSpacing.xl),
       if (empty) ...[
@@ -227,7 +226,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.pairingAddDevice,
           expand: true,
           maxLines: null,
-          onPressed: _watchConnecting ? null : () => unawaited(_flow.pairNew()),
+          onPressed: held ? null : () => unawaited(_flow.pairNew()),
         ),
         const SizedBox(height: OmiSpacing.xxs),
       ] else if (listing) ...[
@@ -249,7 +248,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           icon: Icons.add,
           expand: true,
           maxLines: null,
-          onPressed: _flow.isBusy || _watchConnecting ? null : () => unawaited(_flow.pairNew()),
+          onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
         ),
         // Apple's sheet never shows a device listed above: say so before it opens.
         if (!_flow.isBusy)
@@ -269,7 +268,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.pairingChooseDifferentDevice,
           expand: true,
           maxLines: null,
-          onPressed: _watchConnecting ? null : _flow.chooseDifferent,
+          onPressed: held ? null : _flow.chooseDifferent,
         ),
         const SizedBox(height: OmiSpacing.xxs),
         OmiButton.secondary(
@@ -277,7 +276,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.tryAgain,
           expand: true,
           maxLines: null,
-          onPressed: _watchConnecting ? null : () => unawaited(_flow.retrySame()),
+          onPressed: held ? null : () => unawaited(_flow.retrySame()),
         ),
         const SizedBox(height: OmiSpacing.xxs),
       ] else if (retry) ...[
@@ -286,7 +285,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.tryAgain,
           expand: true,
           maxLines: null,
-          onPressed: _watchConnecting ? null : _flow.start,
+          onPressed: held ? null : _flow.start,
         ),
         const SizedBox(height: OmiSpacing.xxs),
       ] else if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
@@ -302,9 +301,6 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       if (!connected) ...[
         AppleWatchConnectRow(
           enabled: !_flow.isBusy,
-          onBusy: (busy) {
-            if (mounted) setState(() => _watchConnecting = busy);
-          },
           onConnected: () => _leave(widget.onConnected),
         ),
         // Connect-first onboarding has Help in the top corner.
