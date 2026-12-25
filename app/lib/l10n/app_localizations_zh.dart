@@ -131,16 +131,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get people => '人员';
+  String get people => '人物';
 
   @override
-  String get addNewPerson => '添加新人员';
+  String get addNewPerson => '添加新人物';
 
   @override
-  String get editPerson => '编辑人员';
+  String get editPerson => '编辑人物';
 
   @override
-  String get createPersonHint => '创建一个新人员并训练 Omi 识别他们的声音！';
+  String get createPersonHint => '创建新人物，让 Omi 也能识别对方的声音！';
 
   @override
   String get speechProfile => '语音档案';
@@ -169,7 +169,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get failedToStartAuthentication => '无法启动身份验证';
 
   @override
-  String get importStarted => '导入已开始！完成后我们将通知您。';
+  String get importStarted => '导入已开始！完成后会通知你。';
 
   @override
   String get failedToStartImport => '无法启动导入。请重试。';
@@ -178,7 +178,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get couldNotAccessFile => '无法打开所选文件';
 
   @override
-  String get askOmi => '询问Omi';
+  String get askOmi => '询问 Omi';
 
   @override
   String get done => '完成';
@@ -226,7 +226,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tapSyncToStart => '点击同步以开始';
 
   @override
-  String get pendantStopQuestionTitle => '您为什么停止佩戴吊坠？';
+  String get pendantStopQuestionTitle => '你为什么停止佩戴吊坠？';
 
   @override
   String get pendantStopReasonUncomfortable => '佩戴不舒适';
@@ -253,7 +253,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pendantStopSendNote => '发送备注';
 
   @override
-  String get pendantStopQuestionThanks => '感谢您分享反馈';
+  String get pendantStopQuestionThanks => '感谢你分享反馈';
 
   @override
   String get pendantNotConnected => '设备未连接。连接以同步。';
@@ -262,7 +262,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get everythingSynced => '所有内容已同步。';
 
   @override
-  String get recordingsNotSynced => '您有尚未同步的录音。';
+  String get recordingsNotSynced => '你有尚未同步的录音。';
 
   @override
   String get syncingBackground => '我们将继续在后台同步您的录音。';
@@ -302,13 +302,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get failedToStartMerge => '无法开始合并';
 
   @override
-  String get askAnything => '随便问问';
+  String get askAnything => '问点什么吧';
 
   @override
   String get noMessagesYet => '还没有消息！\n为什么不开始一段对话呢？';
 
   @override
-  String get deletingMessages => '正在从 Omi 的内存中删除您的消息…';
+  String get deletingMessages => '正在从 Omi 的记忆中删除你的消息…';
 
   @override
   String get messageCopied => '✨ 消息已复制到剪贴板';
@@ -335,7 +335,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get clearChatConfirm => '此聊天中的所有消息都将被删除。此操作无法撤销。';
 
   @override
-  String get maxFilesLimit => '您一次只能上传 4 个文件';
+  String get maxFilesLimit => '你一次只能上传 4 个文件';
 
   @override
   String get chatWithOmi => '与 Omi 聊天';
@@ -347,10 +347,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noAppsFound => '未找到应用';
 
   @override
-  String get tryAdjustingSearch => '尝试调整您的搜索或筛选';
+  String get tryAdjustingSearch => '尝试调整你的搜索或筛选';
 
   @override
-  String get createYourOwnApp => '创建您自己的应用';
+  String get createYourOwnApp => '创建你自己的应用';
 
   @override
   String get searchApps => '搜索应用';
@@ -362,7 +362,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get installedApps => '已安装应用';
 
   @override
-  String get unableToFetchApps => '无法加载应用 :(\n\n请检查您的网络连接。';
+  String get unableToFetchApps => '无法加载应用 :(\n\n请检查网络连接后重试。';
 
   @override
   String get aboutOmi => '关于 Omi';
@@ -380,7 +380,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get joinCommunity => '加入社区！';
 
   @override
-  String get deleteAccountTitle => '删除账户';
+  String get deleteAccountTitle => '删除账号';
 
   @override
   String get deleteAccountConfirm => '您确定要删除您的账户吗？';
@@ -389,7 +389,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cannotBeUndone => '此操作无法撤消。';
 
   @override
-  String get allDataErased => '你的回忆和对话将被清除。';
+  String get allDataErased => '你的记忆和对话将被清除。';
 
   @override
   String get appsDisconnected => '你的应用和集成将被断开。';
@@ -572,13 +572,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unpairDialogTitle => '取消配对设备';
 
   @override
-  String get unpairDialogMessage => '这将取消配对设备，使其可以连接到其他手机。您必须前往 设置 > 蓝牙 并遗忘该设备以完成此过程。';
+  String get unpairDialogMessage => '这将取消配对设备，使其可以连接到其他手机。你必须前往 设置 > 蓝牙 并遗忘该设备以完成此过程。';
 
   @override
   String get deviceNotConnected => '设备未连接';
 
   @override
-  String get connectDeviceMessage => '连接您的 Omi 设备以访问设置和自定义。';
+  String get connectDeviceMessage => '连接你的 Omi 设备，\n即可使用设备设置和自定义功能';
 
   @override
   String get deviceInfoSection => '设备信息';
@@ -593,7 +593,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get v2Undetected => '离线同步不可用';
 
   @override
-  String get v2UndetectedMessage => '离线同步需要已连接且配备 SD 卡存储的 Omi 设备。您当前的设备不支持此功能。';
+  String get v2UndetectedMessage => '离线同步需要已连接且配备 SD 卡存储的 Omi 设备。你当前的设备不支持此功能。';
 
   @override
   String get endConversation => '结束对话';
@@ -719,7 +719,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noActivityYet => '暂无活动';
 
   @override
-  String get startConversationToSeeInsights => '与 Omi 开始一段对话\n以在此查看您的见解。';
+  String get startConversationToSeeInsights => '与 Omi 开始一段对话，\n即可在此查看使用情况。';
 
   @override
   String get listening => '聆听';
@@ -762,11 +762,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get upgrade => '升级';
 
   @override
-  String get upgradeToUnlimited => '升级至Omi Pro';
+  String get upgradeToUnlimited => '升级至 Omi Pro';
 
   @override
   String basicPlanDesc(int limit) {
-    return '您的套餐包含每月 $limit 分钟免费时长。';
+    return '你的套餐每月包含 $limit 分钟免费时长。升级即可无限使用。';
   }
 
   @override
@@ -876,7 +876,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get apiKeyAuth => 'API 密钥认证';
 
   @override
-  String get header => '头部';
+  String get header => '请求头';
 
   @override
   String get authorizationBearer => 'Authorization: Bearer <key>';
@@ -903,10 +903,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get newConversationCreated => '新对话已创建';
 
   @override
-  String get realtimeTranscript => '实时转录';
+  String get realtimeTranscript => '实时文字记录';
 
   @override
-  String get transcriptReceived => '收到转录';
+  String get transcriptReceived => '收到文字记录';
 
   @override
   String get audioBytes => '音频字节';
@@ -942,7 +942,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get insights => '见解';
 
   @override
-  String get memories => '回忆';
+  String get memories => '记忆';
 
   @override
   String minsUsedThisMonth(String used, int limit) {
@@ -1006,7 +1006,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get integrationsFooter => '连接您的应用以在聊天中查看数据和指标。';
 
   @override
-  String get completeAuthInBrowser => '请在浏览器中完成身份验证。';
+  String get completeAuthInBrowser => '请在浏览器中完成身份验证，然后返回应用。';
 
   @override
   String failedToStartAuth(String appName) {
@@ -1020,7 +1020,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String disconnectAppMessage(String appName) {
-    return '您可以随时重新连接 $appName。';
+    return '你可以随时重新连接 $appName。';
   }
 
   @override
@@ -1038,7 +1038,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String authAccessMessage(String appName) {
-    return '您需要授权 Omi 访问您的 $appName 数据。';
+    return '你需要授权 Omi 访问你的 $appName 数据。接下来会打开浏览器进行身份验证。';
   }
 
   @override
@@ -1126,10 +1126,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get editName => '编辑姓名';
 
   @override
-  String get howShouldOmiCallYou => 'Omi 应该怎么称呼您？';
+  String get howShouldOmiCallYou => 'Omi 应该怎么称呼你？';
 
   @override
-  String get enterYourName => '输入您的姓名';
+  String get enterYourName => '输入你的姓名';
 
   @override
   String get nameCannotBeEmpty => '姓名不能为空';
@@ -1252,13 +1252,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get tellUsPrimaryLanguage => '告诉我们您的主要语言';
+  String get tellUsPrimaryLanguage => '告诉我们你的主要语言';
 
   @override
-  String get languageForTranscription => 'Omi 将此语言用于转录、摘要和回忆。';
+  String get languageForTranscription => 'Omi 将此语言用于转录、摘要和记忆。';
 
   @override
-  String get singleLanguageModeInfo => '单一语言模式已开启。';
+  String get singleLanguageModeInfo => '单一语言模式已开启。为提高准确度，翻译功能已停用。';
 
   @override
   String get searchLanguageHint => '按名称或代码搜索语言';
@@ -1289,7 +1289,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String disconnectFromAppDesc(String appName) {
-    return '这将删除您的 $appName 认证。';
+    return '这将移除你的 $appName 授权。如需再次使用，请重新连接。';
   }
 
   @override
@@ -1298,11 +1298,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get account => '账户';
+  String get account => '账号';
 
   @override
   String actionItemsSyncedTo(String appName) {
-    return '您的任务将同步到您的 $appName 账户';
+    return '你的任务将同步到你的 $appName 账号';
   }
 
   @override
@@ -1312,7 +1312,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get selectSpaceInWorkspace => '选择工作区中的空间';
 
   @override
-  String get noSpacesInWorkspace => '未找到空间';
+  String get noSpacesInWorkspace => '此工作区中未找到空间';
 
   @override
   String get defaultList => '默认列表';
@@ -1321,7 +1321,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tasksAddedToList => '任务将添加到此列表';
 
   @override
-  String get noListsInSpace => '未找到列表';
+  String get noListsInSpace => '此空间中未找到列表';
 
   @override
   String failedToLoadRepos(String error) {
@@ -1385,7 +1385,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get configureSettings => '配置设置';
 
   @override
-  String get completeAuthBrowser => '请在浏览器中完成身份验证。完成后，返回应用程序。';
+  String get completeAuthBrowser => '请在浏览器中完成身份验证，然后返回应用。';
 
   @override
   String failedToStartAppAuth(String appName) {
@@ -1399,7 +1399,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String authorizeOmiForTasks(String appName) {
-    return '您需要授权 Omi 在您的 $appName 帐户中创建任务。这将打开您的浏览器进行身份验证。';
+    return '你需要授权 Omi 在你的 $appName 账号中创建任务。接下来会打开浏览器进行身份验证。';
   }
 
   @override
@@ -1466,10 +1466,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get configCopiedToClipboard => '配置已复制';
 
   @override
-  String get pasteJsonConfig => '粘贴您的 JSON 配置：';
+  String get pasteJsonConfig => '粘贴你的 JSON 配置：';
 
   @override
-  String get addApiKeyAfterImport => '导入后必须添加您自己的 API 密钥';
+  String get addApiKeyAfterImport => '导入后必须添加你自己的 API 密钥';
 
   @override
   String get paste => '粘贴';
@@ -1497,25 +1497,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get live => '实时';
 
   @override
-  String get onDevice => '设备端';
+  String get onDevice => '本机';
 
   @override
   String get apiUrl => 'API URL';
 
   @override
-  String get enterSttHttpEndpoint => '输入您的 STT HTTP 端点';
+  String get enterSttHttpEndpoint => '输入你的 STT HTTP 端点';
 
   @override
   String get websocketUrl => 'WebSocket URL';
 
   @override
-  String get enterLiveSttWebsocket => '输入您的实时 STT WebSocket 端点';
+  String get enterLiveSttWebsocket => '输入你的实时 STT WebSocket 端点';
 
   @override
   String get apiKey => 'API密钥';
 
   @override
-  String get enterApiKey => '输入您的 API 密钥';
+  String get enterApiKey => '输入你的 API 密钥';
 
   @override
   String get storedLocallyNeverShared => '保存在这部手机上。仅发送给你的转录服务商。';
@@ -1536,13 +1536,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get requestConfiguration => '请求配置';
 
   @override
-  String get responseSchema => '响应模式';
+  String get responseSchema => '响应结构';
 
   @override
   String get modified => '已修改';
 
   @override
-  String get resetRequestConfig => '重置请求配置';
+  String get resetRequestConfig => '将请求配置恢复为默认值';
 
   @override
   String get logs => '日志';
@@ -1586,10 +1586,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tryIt => '试一试';
 
   @override
-  String get creatingPlan => '创建计划';
+  String get creatingPlan => '制定方案';
 
   @override
-  String get developingLogic => '开发逻辑';
+  String get developingLogic => '设计逻辑';
 
   @override
   String get designingApp => '设计应用';
@@ -1607,16 +1607,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get features => '功能';
 
   @override
-  String get creatingYourApp => '正在创建您的应用…';
+  String get creatingYourApp => '正在创建你的应用…';
 
   @override
   String get generatingIcon => '正在生成图标…';
 
   @override
-  String get whatShouldWeMake => '我们应该做什么？';
+  String get whatShouldWeMake => '想做一个什么应用？';
 
   @override
-  String get appName => 'App Name';
+  String get appName => '应用名称';
 
   @override
   String get description => '描述';
@@ -1625,7 +1625,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get publicLabel => '公开';
 
   @override
-  String get privateLabel => '私有';
+  String get privateLabel => '私密';
 
   @override
   String get free => '免费';
@@ -1640,19 +1640,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get customChatbotPersonality => '自定义聊天机器人个性';
 
   @override
-  String get makePublic => '公开';
+  String get makePublic => '设为公开';
 
   @override
-  String get anyoneCanDiscover => '任何人都可以发现您的应用';
+  String get anyoneCanDiscover => '任何人都可以发现你的应用';
 
   @override
-  String get onlyYouCanUse => '只有您可以使用此应用';
+  String get onlyYouCanUse => '只有你可以使用此应用';
 
   @override
   String get paidApp => '付费应用';
 
   @override
-  String get usersPayToUse => '用户付费使用您的应用';
+  String get usersPayToUse => '用户付费使用你的应用';
 
   @override
   String get freeForEveryone => '对所有人免费';
@@ -1686,13 +1686,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dontShowAgain => '不再显示';
 
   @override
-  String get iUnderstand => '我理解';
+  String get iUnderstand => '我知道了';
 
   @override
   String get enableBluetooth => '启用蓝牙';
 
   @override
-  String get bluetoothNeeded => 'Omi 需要蓝牙来连接您的穿戴设备。';
+  String get bluetoothNeeded => 'Omi 需要通过蓝牙连接你的穿戴设备。请开启蓝牙后重试。';
 
   @override
   String get contactSupport => '联系支持？';
@@ -1758,7 +1758,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectionError => '连接错误';
 
   @override
-  String get connectionErrorDesc => '无法连接到服务器。';
+  String get connectionErrorDesc => '无法连接到服务器。请检查网络连接后重试。';
 
   @override
   String get invalidRecordingMultipleSpeakers => '无效录音';
@@ -1767,10 +1767,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get multipleSpeakersDesc => '似乎有多人说话。';
 
   @override
-  String get discardedOnlyRecording => 'That recording was too short or empty to keep.';
+  String get discardedOnlyRecording => '这段录音太短或没有内容，未予保留。';
 
   @override
-  String get tooShortDesc => '未检测到足够的语音。';
+  String get tooShortDesc => '语音内容太少，无法生成对话。请试着说 30 秒以上。';
 
   @override
   String get invalidRecordingDesc => '请确保说话时间至少 5 秒。';
@@ -1800,13 +1800,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get permissionsRequired => '需要权限';
 
   @override
-  String get permissionsRequiredDesc => '需要蓝牙和位置权限。';
+  String get permissionsRequiredDesc => '此应用需要蓝牙和位置权限才能正常工作。请在设置中开启。';
 
   @override
   String get openSettings => '打开设置';
 
   @override
-  String get whatsYourName => '您叫什么名字？';
+  String get whatsYourName => '你叫什么名字？';
 
   @override
   String get speakTranscribeSummarize => '开口说，自动转写，智能总结。';
@@ -1839,10 +1839,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get microphonePermission => '麦克风权限';
 
   @override
-  String get permissionGrantedNow => '权限已授予！';
+  String get permissionGrantedNow => '已获得权限！接下来：\n\n在手表上打开 Omi 应用，然后点击下方的“继续”';
 
   @override
-  String get needMicrophonePermission => '我们需要麦克风权限。';
+  String get needMicrophonePermission => '我们需要麦克风权限。\n\n1. 点击“授予权限”\n2. 在 iPhone 上选择允许\n3. 手表应用会关闭\n4. 重新打开后点击“继续”';
 
   @override
   String get grantPermissionButton => '授予权限';
@@ -1851,13 +1851,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get needHelp => '需要帮助？';
 
   @override
-  String get troubleshootingSteps => '故障排除步骤...';
+  String get troubleshootingSteps =>
+      '故障排除：\n\n1. 确认手表上已安装 Omi\n2. 在手表上打开 Omi 应用\n3. 留意权限弹窗\n4. 出现提示时点击“允许”\n5. 手表上的应用会关闭，请重新打开\n6. 回到 iPhone 点击“继续”';
 
   @override
   String get recordingStartedSuccessfully => '录音已成功开始！';
 
   @override
-  String get permissionNotGrantedYet => '权限尚未授予。';
+  String get permissionNotGrantedYet => '尚未获得权限。请确认你已允许使用麦克风，并在手表上重新打开了应用。';
 
   @override
   String errorRequestingPermission(String error) {
@@ -1873,13 +1874,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get selectPrimaryLanguage => '选择主要语言';
 
   @override
-  String get languageBenefits => 'Omi 将此语言用于转录、摘要和回忆。';
+  String get languageBenefits => 'Omi 将此语言用于转录、摘要和记忆。';
 
   @override
-  String get whatsYourPrimaryLanguage => '您的主要语言是什么？';
+  String get whatsYourPrimaryLanguage => '你的主要语言是什么？';
 
   @override
-  String get selectYourLanguage => '选择您的语言';
+  String get selectYourLanguage => '选择你的语言';
 
   @override
   String get actionItemsTitle => '任务';
@@ -1971,7 +1972,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteSelected => '删除选中';
 
   @override
-  String get searchMemories => '搜索回忆';
+  String get searchMemories => '搜索记忆';
 
   @override
   String get memoryDeleted => '记忆已删除';
@@ -1995,7 +1996,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get undo => '撤销';
 
   @override
-  String get noMemoriesYet => '还没有回忆';
+  String get noMemoriesYet => '还没有记忆';
 
   @override
   String get noAutoMemories => '暂无自动记忆';
@@ -2004,25 +2005,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noManualMemories => '暂无手动记忆';
 
   @override
-  String get noMemoriesInCategories => '此类目无记忆';
+  String get noMemoriesInCategories => '这些类别中没有记忆';
 
   @override
-  String get noMemoriesFound => '未找到回忆';
+  String get noMemoriesFound => '未找到记忆';
 
   @override
-  String get addFirstMemory => '添加您的第一条记忆';
+  String get addFirstMemory => '添加你的第一条记忆';
 
   @override
   String get clearMemoryTitle => '清除 Omi 记忆？';
 
   @override
-  String get clearMemoryMessage => '您的所有记忆都将被删除。此操作无法撤销。';
+  String get clearMemoryMessage => '你的所有记忆都将被删除。此操作无法撤销。';
 
   @override
   String get clearMemoryButton => '清除记忆';
 
   @override
-  String get memoryClearedSuccess => '记忆已清除';
+  String get memoryClearedSuccess => 'Omi 关于你的记忆已清除';
 
   @override
   String get noMemoriesToDelete => '没有要删除的记忆';
@@ -2041,26 +2042,26 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String totalMemoriesCount(int count) {
-    return '您共有 $count 条记忆';
+    return '你共有 $count 条记忆';
   }
 
   @override
   String get publicMemories => '公开记忆';
 
   @override
-  String get privateMemories => '私有记忆';
+  String get privateMemories => '私密记忆';
 
   @override
-  String get makeAllPrivate => '全部设为私有';
+  String get makeAllPrivate => '将所有记忆设为私密';
 
   @override
-  String get makeAllPublic => '全部设为公开';
+  String get makeAllPublic => '将所有记忆设为公开';
 
   @override
   String get deleteAllMemories => '删除所有记忆';
 
   @override
-  String get allMemoriesPrivateResult => '所有记忆现已私有';
+  String get allMemoriesPrivateResult => '所有记忆现已设为私密';
 
   @override
   String get allMemoriesPublicResult => '所有记忆现已公开';
@@ -2084,7 +2085,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get memoryContentHint => '我更喜欢在上午开会。';
 
   @override
-  String get failedToSaveMemory => '保存失败。';
+  String get failedToSaveMemory => '保存失败。请检查网络连接。';
 
   @override
   String get saveMemory => '保存记忆';
@@ -2099,7 +2100,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get editActionItem => '编辑任务';
 
   @override
-  String get actionItemDescriptionHint => '有什么需要做的？';
+  String get actionItemDescriptionHint => '需要做什么？';
 
   @override
   String get actionItemDescriptionEmpty => '任务描述不能为空。';
@@ -2174,19 +2175,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get languageSettingsHelperText => '应用语言更改菜单和按钮。主要语言影响录音的转录方式。';
 
   @override
-  String get translationNotice => '翻译通知';
+  String get translationNotice => '翻译说明';
 
   @override
-  String get translationNoticeMessage => 'Omi 将对话翻译成您的主要语言。您可以随时在设置→个人资料中更新。';
+  String get translationNoticeMessage => 'Omi 将对话翻译成你的主要语言。你可以随时在设置→个人资料中更新。';
 
   @override
-  String get pleaseCheckInternetConnection => '请检查您的互联网连接并重试';
+  String get pleaseCheckInternetConnection => '请检查你的互联网连接并重试';
 
   @override
   String get pleaseSelectReason => '请选择原因';
 
   @override
-  String get tellUsMoreWhatWentWrong => '告诉我们更多出了什么问题…';
+  String get tellUsMoreWhatWentWrong => '请详细说说哪里出了问题…';
 
   @override
   String get selectText => '选择文本';
@@ -2236,7 +2237,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get urlCopiedToClipboard => '网址已复制到剪贴板';
 
   @override
-  String get exportTranscript => '导出转录';
+  String get exportTranscript => '导出文字记录';
 
   @override
   String get exportSummary => '导出摘要';
@@ -2264,7 +2265,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String memoriesCount(int count) {
-    return '$count个回忆';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条记忆',
+      one: '1 条记忆',
+      zero: '0 条记忆',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -2277,19 +2285,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firmwareDisconnectUsb => '断开USB';
 
   @override
-  String get firmwareUsbWarning => '更新期间的USB连接可能会损坏您的设备。';
+  String get firmwareUsbWarning => '更新期间的USB连接可能会损坏你的设备。';
 
   @override
   String get firmwareBatteryRequirement => '电量高于30%';
 
   @override
-  String get firmwareEnsureBattery => '确保您的设备有30%的电量。';
+  String get firmwareEnsureBattery => '确保你的设备有30%的电量。';
 
   @override
   String get firmwareStableConnection => '稳定连接';
 
   @override
-  String get firmwareConnectWifi => '连接到WiFi或移动数据。';
+  String get firmwareConnectWifi => '连接到Wi-Fi或移动数据。';
 
   @override
   String failedToStartUpdate(String error) {
@@ -2303,7 +2311,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get confirmed => '已确认！';
 
   @override
-  String get release => '释放';
+  String get release => '松开';
 
   @override
   String get slideToUpdate => '滑动以更新';
@@ -2367,7 +2375,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get noApiKeysYet => '还没有API密钥。创建一个以与您的应用集成。';
+  String get noApiKeysYet => '还没有 API 密钥';
 
   @override
   String get createKeyToGetStarted => '创建密钥以开始';
@@ -2405,7 +2413,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectAiAssistantsToData => '将 AI 助手连接到您的数据';
 
   @override
-  String get realTimeTranscript => '实时转录';
+  String get realTimeTranscript => '实时文字记录';
 
   @override
   String get experimental => '实验性';
@@ -2574,7 +2582,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get useMobileAppToCapture => '使用您的移动应用程序捕获音频';
 
   @override
-  String get showAll => '显示全部 →';
+  String get showAll => '显示全部';
 
   @override
   String get noTasksForToday => '今天没有任务。\n向Omi询问更多任务或手动创建。';
@@ -2715,7 +2723,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get checkBackLaterForNewApps => '稍后查看新应用';
 
   @override
-  String get pleaseCheckInternetConnectionAndTryAgain => '请检查您的网络连接并重试';
+  String get pleaseCheckInternetConnectionAndTryAgain => '请检查你的网络连接并重试';
 
   @override
   String get createNewApp => '创建新应用';
@@ -2724,7 +2732,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get buildSubmitCustomOmiApp => '构建并提交您的自定义 Omi 应用';
 
   @override
-  String get submittingYourApp => '正在提交您的应用…';
+  String get submittingYourApp => '正在提交你的应用…';
 
   @override
   String get preparingFormForYou => '正在为您准备表单…';
@@ -2745,16 +2753,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aiPrompts => 'AI 提示';
 
   @override
-  String get chatPrompt => '聊天提示';
+  String get chatPrompt => '聊天提示词';
 
   @override
-  String get chatPromptPlaceholder => '您是一个很棒的应用程序，您的工作是回答用户查询并让他们感觉良好…';
+  String get chatPromptPlaceholder => '你是一个很棒的应用，你的任务是回答用户的问题，让他们感到愉快…';
 
   @override
-  String get conversationPrompt => '对话提示';
+  String get conversationPrompt => '对话提示词';
 
   @override
-  String get conversationPromptPlaceholder => '您是一个很棒的应用程序，您将获得对话的文字记录和摘要…';
+  String get conversationPromptPlaceholder => '你是一个很棒的应用，你会收到一段对话的文字记录和摘要…';
 
   @override
   String get notificationScopes => '通知范围';
@@ -2781,16 +2789,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get submitAppQuestion => '提交应用？';
 
   @override
-  String get submitAppPublicDescription => '您的应用将被审核并公开。即使在审核期间，您也可以立即开始使用它！';
+  String get submitAppPublicDescription => '你的应用将被审核并公开。即使在审核期间，你也可以立即开始使用它！';
 
   @override
-  String get submitAppPrivateDescription => '您的应用将被审核并私下提供给您。即使在审核期间，您也可以立即开始使用它！';
+  String get submitAppPrivateDescription => '你的应用将经过审核，并仅供你自己使用。审核期间也可以立即开始使用！';
 
   @override
   String get startEarning => '开始赚钱！💰';
 
   @override
-  String get connectStripeOrPayPal => '连接 Stripe 或 PayPal 以接收您的应用付款。';
+  String get connectStripeOrPayPal => '连接 Stripe 或 PayPal，接收应用的付款。';
 
   @override
   String get connectNow => '立即连接';
@@ -2945,7 +2953,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get popularApps => '热门应用';
 
   @override
-  String get pleaseProvidePrompt => '请提供提示';
+  String get pleaseProvidePrompt => '请填写提示词';
 
   @override
   String chatWithAppName(String appName) {
@@ -3098,7 +3106,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get user => '用户';
 
   @override
-  String get starred => '已收藏';
+  String get starred => '已加星标';
 
   @override
   String get date => '日期';
@@ -3139,10 +3147,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get help => '帮助';
 
   @override
-  String get pro => '专业版';
+  String get pro => 'Pro';
 
   @override
-  String get upgradeToPro => '升级至Omi Pro';
+  String get upgradeToPro => '升级至 Omi Pro';
 
   @override
   String get getOmiDevice => '获取 Omi 设备';
@@ -3151,7 +3159,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loadingMemories => '加载回忆中…';
 
   @override
-  String get allMemories => '所有回忆';
+  String get allMemories => '所有记忆';
 
   @override
   String get aboutYou => '关于你';
@@ -3166,7 +3174,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get createYourFirstMemory => '创建您的第一个回忆以开始';
 
   @override
-  String get tryAdjustingFilter => '尝试调整您的搜索或筛选条件';
+  String get tryAdjustingFilter => '尝试调整你的搜索或筛选条件';
 
   @override
   String get whatWouldYouLikeToRemember => '您想记住什么？';
@@ -3178,7 +3186,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get public => '公开';
 
   @override
-  String get failedToSaveCheckConnection => '保存失败。请检查您的连接。';
+  String get failedToSaveCheckConnection => '保存失败。请检查网络连接。';
 
   @override
   String get createMemory => '创建记忆';
@@ -3187,7 +3195,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteMemoryConfirmation => '删除此记忆？此操作无法撤销。';
 
   @override
-  String get makePrivate => '私密';
+  String get makePrivate => '设为私密';
 
   @override
   String get total => '总计';
@@ -3341,7 +3349,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceAndPeople => '语音与人物';
 
   @override
-  String get teachOmiYourVoice => '教 Omi 您的声音';
+  String get teachOmiYourVoice => '教 Omi 你的声音';
 
   @override
   String get tellOmiWhoSaidIt => '告诉 Omi 谁说的 🗣️';
@@ -3359,7 +3367,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get helpImproveOmiBySharing => '通过分享匿名分析数据帮助改进 Omi';
 
   @override
-  String get deleteAccount => '删除账户';
+  String get deleteAccount => '删除账号';
 
   @override
   String get deleteYourAccountAndAllData => '删除您的账户和所有数据';
@@ -3565,7 +3573,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get translated => '已翻译';
 
   @override
-  String get liveTranscript => '实时转录';
+  String get liveTranscript => '实时文字记录';
 
   @override
   String segmentsSingular(String count) {
@@ -3601,11 +3609,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get clickToBeginRecordingSystemAudio => '点击开始录制系统音频';
 
   @override
-  String get you => '您';
+  String get you => '你';
 
   @override
   String speakerWithId(String speakerId) {
-    return '发言者 $speakerId';
+    return '说话人 $speakerId';
   }
 
   @override
@@ -3640,13 +3648,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsHeader => '设置';
 
   @override
-  String get plansAndBilling => '计划与账单';
+  String get plansAndBilling => '套餐与账单';
 
   @override
   String get calendarIntegration => '日历集成';
 
   @override
-  String get dailySummary => '每日总结';
+  String get dailySummary => '每日摘要';
 
   @override
   String get developer => '开发者';
@@ -3769,7 +3777,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get previewScreenshots => '预览截图';
 
   @override
-  String get holdOnPreparingForm => '请稍候，我们正在为您准备表单';
+  String get holdOnPreparingForm => '请稍候，我们正在为你准备表单';
 
   @override
   String get bySubmittingYouAgreeToOmi => '提交即表示您同意Omi ';
@@ -3781,10 +3789,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get helpsDiagnoseIssuesAutoDeletes => '帮助诊断问题。3天后自动删除。';
 
   @override
-  String get manageYourApp => '管理您的应用';
+  String get manageYourApp => '管理你的应用';
 
   @override
-  String get updatingYourApp => '正在更新您的应用';
+  String get updatingYourApp => '正在更新你的应用';
 
   @override
   String get fetchingYourAppDetails => '正在获取应用详情';
@@ -3865,13 +3873,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelling => '正在取消…';
 
   @override
-  String get betaTesterMessage => '您是此应用的测试用户。目前尚未公开。批准后将公开。';
+  String get betaTesterMessage => '你是此应用的测试用户。应用尚未公开，审核通过后将会公开。';
 
   @override
-  String get appUnderReviewMessage => '您的应用正在审核中，仅对您可见。批准后将公开。';
+  String get appUnderReviewMessage => '你的应用正在审核中，仅对你可见。批准后将公开。';
 
   @override
-  String get appRejectedMessage => '您的应用已被拒绝。请更新应用详情并重新提交审核。';
+  String get appRejectedMessage => '你的应用已被拒绝。请更新应用详情并重新提交审核。';
 
   @override
   String get invalidIntegrationUrl => '无效的集成链接';
@@ -3886,7 +3894,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pushToTalk => '按键说话';
 
   @override
-  String get summaryPrompt => '摘要提示';
+  String get summaryPrompt => '摘要提示词';
 
   @override
   String get pleaseSelectARating => '请选择评分';
@@ -3901,10 +3909,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get failedToSubmitReview => '提交评论失败。请重试。';
 
   @override
-  String get addYourReview => '添加您的评论';
+  String get addYourReview => '添加你的评论';
 
   @override
-  String get editYourReview => '编辑您的评论';
+  String get editYourReview => '编辑你的评论';
 
   @override
   String get writeAReviewOptional => '写评论（可选）';
@@ -3916,7 +3924,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateReview => '更新评论';
 
   @override
-  String get yourReview => '您的评论';
+  String get yourReview => '你的评论';
 
   @override
   String get anonymousUser => '匿名用户';
@@ -4013,13 +4021,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get omiApiKeys => 'Omi API密钥';
 
   @override
-  String get apiKeysDescription => 'API密钥用于在您的应用程序与Omi服务器通信时进行身份验证。它们允许您的应用程序创建记忆并安全地访问其他Omi服务。';
+  String get apiKeysDescription => 'API密钥用于在你的应用程序与Omi服务器通信时进行身份验证。它们允许你的应用程序创建记忆并安全地访问其他Omi服务。';
 
   @override
   String get aboutOmiApiKeys => '关于Omi API密钥';
 
   @override
-  String get yourNewKey => '您的新密钥:';
+  String get yourNewKey => '你的新密钥:';
 
   @override
   String get copyToClipboard => '复制到剪贴板';
@@ -4028,7 +4036,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pleaseCopyKeyNow => '请立即复制并保存在安全的地方。';
 
   @override
-  String get willNotSeeAgain => '您将无法再次查看。';
+  String get willNotSeeAgain => '你将无法再次查看。';
 
   @override
   String get revokeKey => '撤销密钥';
@@ -4058,22 +4066,22 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String makeItemPublicQuestion(String item) {
-    return '公开$item？';
+    return '将$item设为公开？';
   }
 
   @override
   String makeItemPrivateQuestion(String item) {
-    return '设为私密$item？';
+    return '将$item设为私密？';
   }
 
   @override
   String makeItemPublicExplanation(String item) {
-    return '如果您将$item设为公开，所有人都可以使用';
+    return '如果你将$item设为公开，所有人都可以使用';
   }
 
   @override
   String makeItemPrivateExplanation(String item) {
-    return '如果您现在将$item设为私密，它将停止为所有人工作，只有您可以看到';
+    return '如果现在将$item设为私密，其他人将无法继续使用，仅你可见';
   }
 
   @override
@@ -4123,7 +4131,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get keyCreated => '密钥已创建';
 
   @override
-  String get keyCreatedMessage => '您的新密钥已创建。请立即复制。您将无法再次查看。';
+  String get keyCreatedMessage => '你的新密钥已创建。请立即复制。你将无法再次查看。';
 
   @override
   String get keyWord => '密钥';
@@ -4193,10 +4201,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get apiKeyCreated => 'API密钥已创建！';
 
   @override
-  String get saveKeyWarning => '立即保存此密钥！您将无法再次查看。';
+  String get saveKeyWarning => '立即保存此密钥！你将无法再次查看。';
 
   @override
-  String get yourApiKey => '您的API密钥';
+  String get yourApiKey => '你的API密钥';
 
   @override
   String get tapToCopy => '点击复制';
@@ -4208,7 +4216,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get createApiKey => '创建API密钥';
 
   @override
-  String get accessDataProgrammatically => '以编程方式访问您的数据';
+  String get accessDataProgrammatically => '以编程方式访问你的数据';
 
   @override
   String get keyNameLabel => '密钥名称';
@@ -4234,7 +4242,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get omiTraining => 'Omi 培训';
+  String get omiTraining => 'Omi 训练';
 
   @override
   String get trainingDataProgram => '训练数据计划';
@@ -4255,7 +4263,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get submitRequest => '提交请求';
 
   @override
-  String get thankYouRequestUnderReview => '谢谢！您的请求正在审核中。批准后我们将通知您。';
+  String get thankYouRequestUnderReview => '谢谢！你的请求正在审核中。批准后我们将通知你。';
 
   @override
   String planRemainsActiveUntil(String date) {
@@ -4272,19 +4280,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get subscriptionSetToCancel => '您的订阅将在期限结束时取消。';
 
   @override
-  String get switchedToOnDevice => '已切换到设备端转录';
+  String get switchedToOnDevice => '已切换到本机转录';
 
   @override
-  String get couldNotSwitchToFreePlan => '无法切换到免费计划。请重试。';
+  String get couldNotSwitchToFreePlan => '无法切换到免费套餐。请重试。';
 
   @override
-  String get couldNotLoadPlans => '无法加载可用计划。请重试。';
+  String get couldNotLoadPlans => '无法加载可用套餐。请重试。';
 
   @override
-  String get selectedPlanNotAvailable => '所选计划不可用。请重试。';
+  String get selectedPlanNotAvailable => '所选套餐不可用。请重试。';
 
   @override
-  String get upgradeToAnnualPlan => '升级到年度计划';
+  String get upgradeToAnnualPlan => '升级到年度套餐';
 
   @override
   String get importantBillingInfo => '重要计费信息：';
@@ -4305,7 +4313,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get confirmUpgrade => '确认升级';
 
   @override
-  String get confirmPlanChange => '确认计划变更';
+  String get confirmPlanChange => '确认更改套餐';
 
   @override
   String get confirmAndProceed => '确认并继续';
@@ -4314,10 +4322,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get upgradeScheduled => '升级已安排';
 
   @override
-  String get changePlan => '更改计划';
+  String get changePlan => '更改套餐';
 
   @override
-  String get upgradeAlreadyScheduled => '您升级到年度计划的安排已确定';
+  String get upgradeAlreadyScheduled => '你已预约升级到年度套餐';
 
   @override
   String get youAreOnUnlimitedPlan => '您正在使用无限版计划。';
@@ -4359,31 +4367,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unlimitedConversations => '无限对话';
 
   @override
-  String get askOmiAnything => '向Omi询问关于您生活的任何事情';
+  String get askOmiAnything => '关于你生活中的一切，都可以问 Omi';
 
   @override
-  String get unlockOmiInfiniteMemory => '无限回忆';
+  String get unlockOmiInfiniteMemory => '无限记忆';
 
   @override
-  String get youreOnAnnualPlan => '您正在使用年度计划';
+  String get youreOnAnnualPlan => '你正在使用年度套餐';
 
   @override
-  String get alreadyBestValuePlan => '您已经拥有最超值的计划。无需更改。';
+  String get alreadyBestValuePlan => '你已经在使用最超值的套餐，无需更改。';
 
   @override
-  String get unableToLoadPlans => '无法加载计划';
+  String get unableToLoadPlans => '无法加载套餐';
 
   @override
   String get checkConnectionTryAgain => '请检查网络连接后重试。';
 
   @override
-  String get useFreePlan => '使用免费计划';
+  String get useFreePlan => '使用免费套餐';
 
   @override
   String get continueText => '继续';
 
   @override
-  String get checkoutExistingSubscription => '您已有订阅。请管理现有订阅，而不要开始新的订阅。';
+  String get checkoutExistingSubscription => '你已有订阅。请管理现有订阅，而不要开始新的订阅。';
 
   @override
   String get resubscribeFirstToChangePlans => '请先重新订阅再更改套餐。';
@@ -4409,7 +4417,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get active => '活跃';
 
   @override
-  String get freePlan => '免费计划';
+  String get freePlan => '免费套餐';
 
   @override
   String get configure => '配置';
@@ -4453,7 +4461,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get summaryNotFound => '未找到摘要';
 
   @override
-  String get yourDaysJourney => '您的一天旅程';
+  String get yourDaysJourney => '你的一天';
 
   @override
   String get highlights => '亮点';
@@ -4509,17 +4517,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get omiHas => 'Omi 拥有：';
 
   @override
-  String get premiumMinutesUsed => '高级分钟已用完。';
+  String get premiumMinutesUsed => '高级时长已用完。';
 
   @override
-  String get setupOnDevice => '设置设备端';
+  String get setupOnDevice => '设置本机转录';
 
   @override
   String get forUnlimitedFreeTranscription => '享受无限免费转录。';
 
   @override
   String premiumMinsLeft(int count) {
-    return '剩余 $count 高级分钟。';
+    return '剩余 $count 分钟高级时长。';
   }
 
   @override
@@ -4650,7 +4658,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudStorageDialogMessage => '您的实时录音将在您说话时存储在私有云存储中。';
 
   @override
-  String get storeAudioCloudDescription => '在你说话时上传录音，以便之后回放。';
+  String get storeAudioCloudDescription => '在你说话的同时上传录音，方便之后回放。';
 
   @override
   String get downloadingFirmware => '正在下载固件';
@@ -4659,7 +4667,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get installingFirmware => '正在安装固件';
 
   @override
-  String get firmwareUpdateWarning => '请勿关闭应用或关闭设备。这可能会损坏您的设备。';
+  String get firmwareUpdateWarning => '请勿关闭应用或关闭设备。这可能会损坏你的设备。';
 
   @override
   String get firmwareUpdated => '固件已更新';
@@ -4670,7 +4678,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get yourDeviceIsUpToDate => '您的设备已是最新版本';
+  String get yourDeviceIsUpToDate => '你的设备已是最新版本';
 
   @override
   String get currentVersion => '当前版本';
@@ -4703,7 +4711,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get payments => '付款';
 
   @override
-  String get connectPaymentMethodInfo => '在下方连接付款方式，开始接收您应用的收入。';
+  String get connectPaymentMethodInfo => '在下方连接付款方式，开始接收你应用的收入。';
 
   @override
   String get selectedPaymentMethod => '已选付款方式';
@@ -4724,7 +4732,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get setActive => '设为活跃';
 
   @override
-  String get getPaidThroughStripe => '通过 Stripe 获取您的应用销售收入';
+  String get getPaidThroughStripe => '通过 Stripe 获取你的应用销售收入';
 
   @override
   String get monthlyPayouts => '月度付款';
@@ -4736,13 +4744,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get secureAndReliable => '安全可靠';
 
   @override
-  String get stripeSecureDescription => 'Stripe 确保您的应用收入安全及时转账';
+  String get stripeSecureDescription => 'Stripe 确保你的应用收入安全及时转账';
 
   @override
-  String get selectYourCountry => '选择您的国家';
+  String get selectYourCountry => '选择你的国家';
 
   @override
-  String get countrySelectionPermanent => '您的国家选择是永久性的，以后无法更改。';
+  String get countrySelectionPermanent => '国家选择后无法更改。';
 
   @override
   String get byClickingConnectNow => '点击「立即连接」即表示您同意';
@@ -4754,7 +4762,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorConnectingToStripe => '连接 Stripe 时出错！请稍后重试。';
 
   @override
-  String get connectingYourStripeAccount => '正在连接您的 Stripe 账户';
+  String get connectingYourStripeAccount => '正在连接你的 Stripe 账号';
 
   @override
   String get stripeOnboardingInstructions => '请在浏览器中完成 Stripe 注册流程。完成后此页面将自动更新。';
@@ -4769,7 +4777,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get successfullyConnected => '连接成功！';
 
   @override
-  String get stripeReadyForPayments => '您的 Stripe 账户已准备好接收付款。您可以立即开始从应用销售中获利。';
+  String get stripeReadyForPayments => '你的 Stripe 账号已准备好接收付款。你可以立即开始从应用销售中获利。';
 
   @override
   String get updateStripeDetails => '更新 Stripe 详细信息';
@@ -4870,10 +4878,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showLess => '收起 ↑';
 
   @override
-  String get loadingYourRecording => '正在加载您的录音…';
+  String get loadingYourRecording => '正在加载你的录音…';
 
   @override
-  String get photoDiscardedMessage => '此照片因不重要而被丢弃。';
+  String get photoDiscardedMessage => '这张照片没有重要内容，未予保留。';
 
   @override
   String get analyzing => '分析中…';
@@ -4885,16 +4893,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get checkingAppleWatch => '正在检查 Apple Watch…';
 
   @override
-  String get installOmiOnAppleWatch => '在您的 Apple Watch 上\n安装 Omi';
+  String get installOmiOnAppleWatch => '在你的 Apple Watch 上\n安装 Omi';
 
   @override
-  String get installOmiOnAppleWatchDescription => '要将 Apple Watch 与 Omi 配合使用，您需要先在手表上安装 Omi 应用。';
+  String get installOmiOnAppleWatchDescription => '要将 Apple Watch 与 Omi 配合使用，你需要先在手表上安装 Omi 应用。';
 
   @override
-  String get openOmiOnAppleWatch => '在您的 Apple Watch 上\n打开 Omi';
+  String get openOmiOnAppleWatch => '在你的 Apple Watch 上\n打开 Omi';
 
   @override
-  String get openOmiOnAppleWatchDescription => 'Omi 应用已安装在您的 Apple Watch 上。打开它并点击开始。';
+  String get openOmiOnAppleWatchDescription => 'Omi 应用已安装在你的 Apple Watch 上。打开它并点击开始。';
 
   @override
   String get openWatchApp => '打开 Watch 应用';
@@ -4940,7 +4948,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dontAskAgain => '不再询问';
 
   @override
-  String get waitingForTranscriptOrPhotos => '等待转录或照片…';
+  String get waitingForTranscriptOrPhotos => '等待文字记录或照片…';
 
   @override
   String get noSummaryYet => '暂无摘要';
@@ -4951,10 +4959,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get testConversationPrompt => '测试对话提示';
+  String get testConversationPrompt => '测试对话提示词';
 
   @override
-  String get prompt => '提示';
+  String get prompt => '提示词';
 
   @override
   String get result => '结果：';
@@ -4984,7 +4992,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noSummary => '无摘要';
 
   @override
-  String get updateOmiFirmware => '更新Omi固件';
+  String get updateOmiFirmware => '更新 Omi 固件';
 
   @override
   String get anErrorOccurredTryAgain => '发生错误，请重试。';
@@ -5103,7 +5111,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wrappedYouDidIt => '你做到了！🎉';
 
   @override
-  String get wrappedTopPhrases => '最常说的5句话';
+  String get wrappedTopPhrases => '最常说的 5 句话';
 
   @override
   String get wrappedMins => '分钟';
@@ -5214,13 +5222,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wrappedTasksCompleted => '任务已完成';
 
   @override
-  String get wrappedTopFivePhrases => '前 5 常用短语';
+  String get wrappedTopFivePhrases => '最常说的 5 句话';
 
   @override
   String get wrappedAGreatDay => '美好的一天';
 
   @override
-  String get wrappedGettingItDone => '完成任务';
+  String get wrappedGettingItDone => '高效达成';
 
   @override
   String get wrappedAChallenge => '一个挑战';
@@ -5247,7 +5255,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wrappedNotMentioned => '未提及';
 
   @override
-  String get wrappedTheHardPart => '困难部分';
+  String get wrappedTheHardPart => '最难的部分';
 
   @override
   String get wrappedPersonalGrowth => '个人成长';
@@ -5289,7 +5297,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wrappedWinLabelUpper => '胜利';
 
   @override
-  String get wrappedTopPhrasesLabelUpper => '热门短语';
+  String get wrappedTopPhrasesLabelUpper => '常说的话';
 
   @override
   String get wrappedYourHeader => '你的';
@@ -5418,7 +5426,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dailyScoreExplanation => '您的每日评分基于任务完成情况。完成任务以提高评分！';
 
   @override
-  String get notificationFrequencyDescription => '控制 Omi 向您发送主动通知和提醒的频率。';
+  String get notificationFrequencyDescription => '控制 Omi 向你发送主动通知和提醒的频率。';
 
   @override
   String get sliderOff => '关闭';
@@ -5520,7 +5528,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chooseFile => '选择文件';
 
   @override
-  String get connectAiAssistantsToYourData => '将 AI 助手连接到您的数据';
+  String get connectAiAssistantsToYourData => '将 AI 助手连接到你的数据';
 
   @override
   String get oAuth => 'OAuth';
@@ -5541,7 +5549,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fromSd => '来自 SD 卡';
 
   @override
-  String get limitless => '无限';
+  String get limitless => 'Limitless';
 
   @override
   String get syncingStatus => '同步中';
@@ -5561,7 +5569,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelSync => '取消同步';
 
   @override
-  String get cancelSyncMessage => '已下载的数据将被保存。您可以稍后继续。';
+  String get cancelSyncMessage => '已下载的数据将被保存。你可以稍后继续。';
 
   @override
   String get syncCancelled => '同步已取消';
@@ -5653,10 +5661,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get summarizingConversation => '正在总结对话…\n这可能需要几秒钟';
+  String get summarizingConversation => '正在生成对话摘要…\n这可能需要几秒钟';
 
   @override
-  String get resummarizingConversation => '正在重新总结对话…\n这可能需要几秒钟';
+  String get resummarizingConversation => '正在重新生成对话摘要…\n这可能需要几秒钟';
 
   @override
   String get nothingInterestingRetry => '没有发现有趣的内容，\n要重试吗？';
@@ -5692,7 +5700,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get debugModeDetected => '检测到调试模式';
 
   @override
-  String get performanceReduced => '性能可能会降低';
+  String get performanceReduced => '性能降低至 1/5 到 1/10。请使用 Release 模式。';
 
   @override
   String autoClosingInSeconds(int seconds) {
@@ -5703,7 +5711,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get modelRequired => '需要模型';
 
   @override
-  String get downloadWhisperModel => '下载whisper模型以使用设备端转录';
+  String get downloadWhisperModel => '保存前请先下载 Whisper 模型。';
 
   @override
   String get deviceNotCompatible => '您的设备不兼容设备端转录';
@@ -5727,7 +5735,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceSlower => '本地转录在此设备上可能较慢。';
 
   @override
-  String get batteryUsageHigher => '电池使用量将高于云端转录。';
+  String get batteryUsageHigher => '耗电量会高于云端转录。';
 
   @override
   String get considerOmiCloud => '考虑使用 Omi Cloud 以获得更好的性能。';
@@ -5814,16 +5822,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceNotCompatibleTitle => '设备不兼容';
 
   @override
-  String get deviceNotMeetRequirements => '您的设备不满足设备端转录的要求。';
+  String get deviceNotMeetRequirements => '你的设备不满足本机转录的要求。';
 
   @override
-  String get transcriptionSlowerOnDevice => '在此设备上，设备端转录可能会更慢。';
+  String get transcriptionSlowerOnDevice => '此设备上的本机转录速度可能较慢。';
 
   @override
-  String get computationallyIntensive => '设备端转录是计算密集型的。';
+  String get computationallyIntensive => '本机转录会占用较多计算资源。';
 
   @override
-  String get batteryDrainSignificantly => '电池消耗将显著增加。';
+  String get batteryDrainSignificantly => '耗电量会明显增加。';
 
   @override
   String get audioProcessedLocally => '音频在本地处理。可离线使用，更私密，但消耗更多电量。';
@@ -5880,16 +5888,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get reset => '重置';
 
   @override
-  String get useTemplateFrom => '使用模板来自';
+  String get useTemplateFrom => '使用以下模板';
 
   @override
   String get selectProviderTemplate => '选择提供商模板…';
 
   @override
-  String get quicklyPopulateResponse => '快速填充已知提供商响应格式';
+  String get quicklyPopulateResponse => '使用已知提供商的响应格式快速填充';
 
   @override
-  String get quicklyPopulateRequest => '快速填充已知提供商请求格式';
+  String get quicklyPopulateRequest => '使用已知提供商的请求格式快速填充';
 
   @override
   String get invalidJsonError => '无效的 JSON';
@@ -6094,7 +6102,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get buildingKnowledgeGraphFromMemories => '正在从记忆构建知识图谱…';
 
   @override
-  String get knowledgeGraphWillBuildAutomatically => '当您创建新记忆时，知识图谱将自动构建。';
+  String get knowledgeGraphWillBuildAutomatically => '当你创建新记忆时，知识图谱将自动构建。';
 
   @override
   String get buildGraphButton => '构建图谱';
@@ -6141,7 +6149,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get moneyEarned => '收入';
 
   @override
-  String get writeYourReply => '写下您的回复…';
+  String get writeYourReply => '写下你的回复…';
 
   @override
   String get replySentSuccessfully => '回复发送成功';
@@ -6226,7 +6234,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String setDefaultAppContent(String appName) {
-    return '将 $appName 设为您的默认摘要应用？\n\n此应用将自动用于所有未来的对话摘要。';
+    return '将 $appName 设为你的默认摘要应用？\n\n此应用将自动用于所有未来的对话摘要。';
   }
 
   @override
@@ -6255,31 +6263,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String tagSpeaker(int speakerId) {
-    return '标记说话者 $speakerId';
+    return '标记说话人 $speakerId';
   }
 
   @override
-  String get personNameAlreadyExists => '已存在同名的人员。';
+  String get personNameAlreadyExists => '已有同名人物。';
 
   @override
-  String get selectYouFromList => '要标记您自己，请从列表中选择\"您\"。';
+  String get selectYouFromList => '要标记你自己，请从列表中选择“你”。';
 
   @override
-  String get enterPersonsName => '输入人员姓名';
+  String get enterPersonsName => '输入对方姓名';
 
   @override
-  String get addPerson => '添加人员';
+  String get addPerson => '添加人物';
 
   @override
   String tagOtherSegmentsFromSpeaker(int selected, int total) {
-    return '标记此说话者的其他片段（$selected/$total）';
+    return '标记此说话人的其他片段（$selected/$total）';
   }
 
   @override
   String get tagOtherSegments => '标记其他片段';
 
   @override
-  String get managePeople => '管理人员';
+  String get managePeople => '管理人物';
 
   @override
   String get shareViaSms => '通过短信分享';
@@ -6296,7 +6304,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get clearAllSelection => '全部清除';
+  String get clearAllSelection => '清除所选';
 
   @override
   String get selectContactsToShare => '选择要分享的联系人';
@@ -6324,7 +6332,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noContactsWithPhoneNumbers => '未找到有电话号码的联系人';
 
   @override
-  String get noContactsMatchSearch => '没有联系人与您的搜索匹配';
+  String get noContactsMatchSearch => '没有联系人与你的搜索匹配';
 
   @override
   String get failedToLoadContacts => '无法加载联系人';
@@ -6362,7 +6370,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get storageLocationSdCard => 'SD 卡';
 
   @override
-  String get storageLocationLimitlessPendant => 'Limitless 挂件';
+  String get storageLocationLimitlessPendant => 'Limitless Pendant';
 
   @override
   String get storageLocationPhone => '手机';
@@ -6442,7 +6450,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get statusUnprocessed => '未处理';
 
   @override
-  String get transferCompleteMessage => '传输完成！您现在可以播放此录音了。';
+  String get transferCompleteMessage => '传输完成！你现在可以播放此录音了。';
 
   @override
   String transferFailedMessage(String error) {
@@ -6475,14 +6483,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String lowBatteryAlertBody(int level) {
-    return '您的电池电量为 $level%。是时候充电了！🔋';
+    return '你的电池电量为 $level%。是时候充电了！🔋';
   }
 
   @override
   String get batteryFullyChargedTitle => 'Omi已充满电';
 
   @override
-  String get batteryFullyChargedBody => '您的Omi设备已充满电，可以拔掉充电线了！';
+  String get batteryFullyChargedBody => '你的Omi设备已充满电，可以拔掉充电线了！';
 
   @override
   String get deviceDisconnectedNotificationTitle => '您的 Omi 设备已断开连接';
@@ -6495,7 +6503,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String firmwareUpdateAvailableDescription(String version) {
-    return '您的 Omi 设备有新的固件更新（$version）可用。您想现在更新吗？';
+    return '你的 Omi 设备有新的固件更新（$version）可用。你想现在更新吗？';
   }
 
   @override
@@ -6534,7 +6542,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get omiSays => 'Omi 说';
 
   @override
-  String get analyzingYourData => '正在分析您的数据…';
+  String get analyzingYourData => '正在分析你的数据…';
 
   @override
   String migratingToProtection(String level) {
@@ -6560,7 +6568,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String dataProtectedWithSettings(String level) {
-    return '您的数据现已受到新的 $level 设置保护。';
+    return '你的数据现已受到新的 $level 设置保护。';
   }
 
   @override
@@ -6573,13 +6581,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fallNotificationTitle => '哎呀';
 
   @override
-  String get fallNotificationBody => '您摔倒了吗？';
+  String get fallNotificationBody => '你摔倒了吗？';
 
   @override
   String get importantConversationTitle => '重要对话';
 
   @override
-  String get importantConversationBody => '您刚刚进行了一次重要对话。点击分享摘要。';
+  String get importantConversationBody => '你刚刚进行了一次重要对话。点击即可与他人分享摘要。';
 
   @override
   String get templateName => '模板名称';
@@ -6588,22 +6596,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get templateNameHint => '例如：会议任务提取器';
 
   @override
-  String get nameMustBeAtLeast3Characters => '名称必须至少3个字符';
+  String get nameMustBeAtLeast3Characters => '名称至少需要 3 个字符';
 
   @override
-  String get conversationPromptHint => '例如，从提供的对话中提取任务、决策和关键要点。';
+  String get conversationPromptHint => '例如：从这段对话中提取任务、已做的决定和关键要点。';
 
   @override
-  String get pleaseEnterAppPrompt => '请输入应用提示';
+  String get pleaseEnterAppPrompt => '请输入应用的提示词';
 
   @override
-  String get promptMustBeAtLeast10Characters => '提示必须至少10个字符';
+  String get promptMustBeAtLeast10Characters => '提示词至少需要 10 个字符';
 
   @override
-  String get anyoneCanDiscoverTemplate => '任何人都可以发现您的模板';
+  String get anyoneCanDiscoverTemplate => '任何人都可以发现你的模板';
 
   @override
-  String get onlyYouCanUseTemplate => '只有您可以使用此模板';
+  String get onlyYouCanUseTemplate => '只有你可以使用此模板';
 
   @override
   String get generatingDescription => '正在生成描述…';
@@ -6624,31 +6632,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get failedToCreateApp => '创建应用失败。请重试。';
 
   @override
-  String get addAppSelectCoreCapability => '请为您的应用选择一个核心功能';
+  String get addAppSelectCoreCapability => '请再为你的应用选择一个核心功能，以便继续';
 
   @override
-  String get addAppSelectPaymentPlan => '请选择付款计划并输入应用价格';
+  String get addAppSelectPaymentPlan => '请选择付费方式并输入应用价格';
 
   @override
-  String get addAppSelectCapability => '请为您的应用选择至少一项功能';
+  String get addAppSelectCapability => '请为你的应用选择至少一项功能';
 
   @override
-  String get addAppSelectLogo => '请为您的应用选择一个标志';
+  String get addAppSelectLogo => '请为你的应用选择一个图标';
 
   @override
-  String get addAppEnterChatPrompt => '请输入应用的聊天提示';
+  String get addAppEnterChatPrompt => '请输入应用的聊天提示词';
 
   @override
-  String get addAppEnterConversationPrompt => '请输入应用的对话提示';
+  String get addAppEnterConversationPrompt => '请输入应用的对话提示词';
 
   @override
-  String get addAppSelectTriggerEvent => '请为您的应用选择一个触发事件';
+  String get addAppSelectTriggerEvent => '请为你的应用选择一个触发事件';
 
   @override
   String get addAppEnterWebhookUrl => '请输入应用的Webhook URL';
 
   @override
-  String get addAppSelectCategory => '请为您的应用选择一个类别';
+  String get addAppSelectCategory => '请为你的应用选择一个类别';
 
   @override
   String get addAppFillRequiredFields => '请正确填写所有必填字段';
@@ -6657,7 +6665,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get addAppUpdatedSuccess => '应用更新成功 🚀';
 
   @override
-  String get addAppUpdateFailed => '更新失败，请稍后重试';
+  String get addAppUpdateFailed => '应用更新失败，请稍后重试';
 
   @override
   String get addAppSubmittedSuccess => '应用提交成功 🚀';
@@ -6673,7 +6681,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get addAppPhotosPermissionDenied => '照片权限被拒绝，请允许访问照片';
+  String get addAppPhotosPermissionDenied => '没有照片访问权限。请允许访问照片以选择图片';
 
   @override
   String get addAppErrorSelectingImageRetry => '选择图片时出错，请重试。';
@@ -6687,10 +6695,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get addAppErrorSelectingThumbnailRetry => '选择缩略图时出错，请重试。';
 
   @override
-  String get addAppCapabilityConflictWithPersona => '无法同时选择其他功能和角色';
+  String get addAppCapabilityConflictWithPersona => '选择 Persona 后，无法再选择其他功能';
 
   @override
-  String get addAppPersonaConflictWithCapabilities => '角色无法与其他功能一起选择';
+  String get addAppPersonaConflictWithCapabilities => 'Persona 不能与其他功能同时选择';
 
   @override
   String get paymentFailedToFetchCountries => '获取支持的国家失败，请稍后重试。';
@@ -6723,7 +6731,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paymentStatusNotConnected => '未连接';
 
   @override
-  String get paymentAppCost => '应用费用';
+  String get paymentAppCost => '应用价格';
 
   @override
   String get paymentEnterValidAmount => '请输入有效金额';
@@ -6732,7 +6740,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paymentEnterAmountGreaterThanZero => '请输入大于0的金额';
 
   @override
-  String get paymentPlan => '付款计划';
+  String get paymentPlan => '付费方式';
 
   @override
   String get paymentNoneSelected => '未选择';
@@ -6781,7 +6789,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get planUpgradeScheduledMessage => '升级已安排！您的月度计划将持续到计费周期结束，届时自动切换为年度计划。';
 
   @override
-  String get couldNotSchedulePlanChange => '无法安排计划变更。请重试。';
+  String get couldNotSchedulePlanChange => '无法预约更改套餐。请重试。';
 
   @override
   String get subscriptionReactivatedDefault => '您的订阅已重新激活！现在不收费 - 您将在当前周期结束时计费。';
@@ -6796,7 +6804,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get couldNotLaunchUpgradePage => '无法打开升级页面。请重试。';
 
   @override
-  String get transcriptionJsonPlaceholder => '在此粘贴您的 JSON 配置…';
+  String get transcriptionJsonPlaceholder => '在此粘贴你的 JSON 配置…';
 
   @override
   String get transcriptionSourceOmi => 'Omi';
@@ -6815,11 +6823,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get mergeConversationsSuccessTitle => '会话合并成功';
+  String get mergeConversationsSuccessTitle => '对话合并成功';
 
   @override
   String mergeConversationsSuccessBody(int count) {
-    return '$count个会话已成功合并';
+    return '已成功合并 $count 个对话';
   }
 
   @override
@@ -6860,10 +6868,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingYoureAllSet => '您已准备就绪';
 
   @override
-  String get searchTranscriptOrSummary => '搜索转录或摘要';
+  String get searchTranscriptOrSummary => '搜索文字记录或摘要';
 
   @override
-  String get appNotAvailable => '糟糕！您正在寻找的应用似乎不可用。';
+  String get appNotAvailable => '糟糕！你正在寻找的应用似乎不可用。';
 
   @override
   String get failedToConnectTodoist => '连接Todoist失败';
@@ -6958,13 +6966,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get accountAddSignInMethod => '添加登录方式';
 
   @override
-  String get accountAddSignInMethodDetails => '为此 Omi 账号添加一种登录方式。您的订阅套餐、录音和集成仍保留在此账号中。';
+  String get accountAddSignInMethodDetails => '为此 Omi 账号添加一种登录方式。你的套餐、录音和集成仍保留在此账号中。';
 
   @override
   String get accountSignInConflictTitle => '此登录方式属于另一个账号';
 
   @override
-  String get accountSignInConflictDetails => '您仍登录在当前账号。每个 Omi 账号都有各自的订阅套餐、录音和集成。';
+  String get accountSignInConflictDetails => '你仍登录在当前账号。每个 Omi 账号都有各自的套餐、录音和集成。';
 
   @override
   String get accountSignInMethodAdded => '已添加登录方式';
@@ -6976,7 +6984,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get authFailedToLinkApple => '与Apple关联失败，请重试。';
 
   @override
-  String get onboardingBluetoothRequired => '需要蓝牙权限才能连接到您的设备。';
+  String get onboardingBluetoothRequired => '需要蓝牙权限才能连接到你的设备。';
 
   @override
   String get onboardingBluetoothDeniedSystemPrefs => '蓝牙权限被拒绝。请在系统偏好设置中授予权限。';
@@ -7070,7 +7078,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get msgPhotoError => '拍照错误。请重试。';
 
   @override
-  String get msgMaxImagesLimit => '您最多只能选择4张图片';
+  String get msgMaxImagesLimit => '你最多只能选择4张图片';
 
   @override
   String msgFilePickerError(String error) {
@@ -7089,7 +7097,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get msgSelectImagesGenericError => '选择图片错误。请重试。';
 
   @override
-  String get msgMaxFilesLimit => '您最多只能选择4个文件';
+  String get msgMaxFilesLimit => '你最多只能选择4个文件';
 
   @override
   String msgSelectFilesError(String error) {
@@ -7163,7 +7171,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get conversationNewIndicator => '新的';
+  String get conversationNewIndicator => '新';
 
   @override
   String conversationPhotosCount(int count) {
@@ -7290,10 +7298,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get resumeRecording => '继续录音';
 
   @override
-  String get noDailyRecapsYet => '还没有每日总结';
+  String get noDailyRecapsYet => '还没有每日回顾';
 
   @override
-  String get dailyRecapsDescription => '您的每日总结生成后将显示在这里';
+  String get dailyRecapsDescription => '每日回顾生成后会显示在这里';
 
   @override
   String largeTimeGapDetected(String gap) {
@@ -7306,7 +7314,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get appleHealthNotAvailable => '此设备上不可用Apple Health';
+  String get appleHealthNotAvailable => '此设备不支持 Apple 健康';
 
   @override
   String get downloadAudio => '下载音频';
@@ -7369,7 +7377,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get categoryEmotionalSupport => '情感支持';
 
   @override
-  String get categoryProductivity => '生产力';
+  String get categoryProductivity => '效率';
 
   @override
   String get categoryEntertainment => '娱乐';
@@ -7408,7 +7416,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get capabilityExternalIntegration => '外部集成';
 
   @override
-  String get capabilityNotification => '通知';
+  String get capabilityNotification => '智能通知';
 
   @override
   String get triggerAudioBytes => '音频字节';
@@ -7417,7 +7425,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get triggerConversationCreation => '创建对话';
 
   @override
-  String get triggerTranscriptProcessed => '转录已处理';
+  String get triggerTranscriptProcessed => '文字记录已处理';
 
   @override
   String get actionCreateConversations => '创建对话';
@@ -7459,16 +7467,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get capabilityIntegrations => '集成';
 
   @override
-  String get categoryProductivityLifestyle => '生产力与生活方式';
+  String get categoryProductivityLifestyle => '效率与生活方式';
 
   @override
   String get categorySocialEntertainment => '社交与娱乐';
 
   @override
-  String get categoryProductivityTools => '生产力工具';
+  String get categoryProductivityTools => '效率与工具';
 
   @override
-  String get categoryPersonalWellness => '个人健康';
+  String get categoryPersonalWellness => '个人与生活方式';
 
   @override
   String get rating => '评分';
@@ -7516,7 +7524,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectExternalAiTools => '连接外部 AI 工具';
 
   @override
-  String get mcpServerUrl => 'MCP Server URL';
+  String get mcpServerUrl => 'MCP 服务器 URL';
 
   @override
   String mcpServerConnected(int count) {
@@ -7572,7 +7580,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appStore => 'App Store';
 
   @override
-  String get googleSearch => 'Google Search';
+  String get googleSearch => 'Google 搜索';
 
   @override
   String get audioPlaybackUnavailable => '音频文件无法播放';
@@ -7653,7 +7661,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingTitleNeoOne => '将Neo One设置为配对模式';
 
   @override
-  String get pairingDescNeoOne => '按住电源按钮直到LED闪烁。设备将变为可发现状态。';
+  String get pairingDescNeoOne => '按住电源按钮，直到 LED 闪烁。之后即可搜索到该设备。';
 
   @override
   String get downloadingFromDevice => '正在从设备下载';
@@ -7708,7 +7716,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get addToYourTaskList => '添加到您的任务列表？';
+  String get addToYourTaskList => '添加到你的任务列表？';
 
   @override
   String get failedToCreateShareLink => '无法创建分享链接';
@@ -7717,25 +7725,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteGoal => '删除目标';
 
   @override
-  String get deviceUpToDate => '您的设备已是最新版本';
+  String get deviceUpToDate => '你的设备已是最新版本';
 
   @override
-  String get wifiConfiguration => 'WiFi 配置';
+  String get wifiConfiguration => 'Wi-Fi 配置';
 
   @override
-  String get wifiConfigurationSubtitle => '输入您的WiFi凭据以允许设备下载固件。';
+  String get wifiConfigurationSubtitle => '输入你的Wi-Fi凭据以允许设备下载固件。';
 
   @override
   String get networkNameSsid => '网络名称 (SSID)';
 
   @override
-  String get enterWifiNetworkName => '输入WiFi网络名称';
+  String get enterWifiNetworkName => '输入Wi-Fi网络名称';
 
   @override
-  String get enterWifiPassword => '输入WiFi密码';
+  String get enterWifiPassword => '输入Wi-Fi密码';
 
   @override
-  String get appIconLabel => 'App Icon';
+  String get appIconLabel => '应用图标';
 
   @override
   String get onboardingWhatIKnowAboutYouTitle => '这是我了解到的关于你的信息';
@@ -7776,7 +7784,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shared => '已共享';
 
   @override
-  String get onlyYouCanSeeConversation => '只有您可以看到此对话';
+  String get onlyYouCanSeeConversation => '只有你可以看到此对话';
 
   @override
   String get anyoneWithLinkCanView => '任何拥有链接的人都可以查看';
@@ -7797,19 +7805,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneCallsSubtitle => '实时转录通话';
 
   @override
-  String get phoneSetupStep1Title => '验证您的电话号码';
+  String get phoneSetupStep1Title => '验证你的电话号码';
 
   @override
-  String get phoneSetupStep1Subtitle => '我们将致电您进行确认';
+  String get phoneSetupStep1Subtitle => '我们会致电给你，确认号码归你所有';
 
   @override
   String get phoneSetupStep2Title => '输入验证码';
 
   @override
-  String get phoneSetupStep2Subtitle => '通话中输入的短代码';
+  String get phoneSetupStep2Subtitle => '通话时需要输入的短验证码';
 
   @override
-  String get phoneSetupStep3Title => '开始拨打您的联系人';
+  String get phoneSetupStep3Title => '开始给联系人打电话';
 
   @override
   String get phoneSetupStep3Subtitle => '内置实时转录';
@@ -7821,10 +7829,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get callRecordingConsentDisclaimer => '通话录音可能需要在您的管辖区获得同意';
 
   @override
-  String get enterYourNumber => '输入您的号码';
+  String get enterYourNumber => '输入你的号码';
 
   @override
-  String get phoneNumberCallerIdHint => '验证后，这将成为您的来电显示';
+  String get phoneNumberCallerIdHint => '验证后，对方会看到此号码来电';
 
   @override
   String get phoneNumberHint => '电话号码';
@@ -7836,7 +7844,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneContinue => '继续';
 
   @override
-  String get verifyYourNumber => '验证您的号码';
+  String get verifyYourNumber => '验证你的号码';
 
   @override
   String get answerTheCallFrom => '接听来自以下号码的电话';
@@ -7905,7 +7913,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get callStateFailed => '通话失败';
 
   @override
-  String get transcriptPlaceholder => '转录将在此显示…';
+  String get transcriptPlaceholder => '文字记录将显示在这里…';
 
   @override
   String get phoneUnmute => '取消静音';
@@ -7929,10 +7937,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showPhoneCallButtonDesc => '在主屏幕上显示电话按钮';
 
   @override
-  String get yourVerifiedNumbers => '您已验证的号码';
+  String get yourVerifiedNumbers => '你已验证的号码';
 
   @override
-  String get verifiedNumbersDescription => '当您拨打电话时，对方将看到此号码';
+  String get verifiedNumbersDescription => '你拨打电话时，对方会看到此号码';
 
   @override
   String get noVerifiedNumbers => '没有已验证的号码';
@@ -7943,7 +7951,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get deletePhoneNumberWarning => '您需要重新验证才能拨打电话';
+  String get deletePhoneNumberWarning => '你需要重新验证才能拨打电话';
 
   @override
   String get phoneDeleteButton => '删除';
@@ -8037,10 +8045,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneHideKeypad => '隐藏键盘';
 
   @override
-  String get fairUsePolicy => '公平使用';
+  String get fairUsePolicy => '合理使用';
 
   @override
-  String get fairUseLoadError => '无法加载公平使用状态。请重试。';
+  String get fairUseLoadError => '无法加载合理使用状态。请重试。';
 
   @override
   String get fairUseStatusNormal => '您的使用量在正常范围内。';
@@ -8052,10 +8060,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fairUseStageWarning => '警告';
 
   @override
-  String get fairUseStageThrottle => '已限制';
+  String get fairUseStageThrottle => '已限速';
 
   @override
-  String get fairUseStageRestrict => '已封锁';
+  String get fairUseStageRestrict => '已限制';
 
   @override
   String get fairUseSpeechUsage => '语音使用量';
@@ -8064,13 +8072,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fairUseToday => '今天';
 
   @override
-  String get fairUse3Day => '3天滚动';
+  String get fairUse3Day => '近 3 天';
 
   @override
-  String get fairUseWeekly => '每周滚动';
+  String get fairUseWeekly => '近 7 天';
 
   @override
-  String get fairUseAboutTitle => '关于公平使用';
+  String get fairUseAboutTitle => '关于合理使用';
 
   @override
   String get fairUseAboutBody => 'Omi 专为个人对话、会议和实时互动而设计。用量按实际说话时长计算，而非连接时长。如果你的用量远高于正常个人使用，你会先收到提醒。持续的高强度使用可能会减慢或限制转录。';
@@ -8081,7 +8089,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get fairUseDailyTranscription => '每日转写';
+  String get fairUseDailyTranscription => '每日转录';
 
   @override
   String fairUseBudgetUsed(String used, String limit) {
@@ -8089,7 +8097,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get fairUseBudgetExhausted => '已达到每日转写限额';
+  String get fairUseBudgetExhausted => '已达到每日转录限额';
 
   @override
   String fairUseBudgetResetsAt(String time) {
@@ -8100,18 +8108,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transcriptionPaused => '录音中，正在重连';
 
   @override
-  String get transcriptionPausedReconnecting => '仍在录音 — 正在重新连接转录…';
+  String get transcriptionPausedReconnecting => '仍在录音 — 正在重新连接转录服务…';
 
   @override
   String fairUseBannerStatus(String status) {
-    return '公平使用：$status';
+    return '合理使用：$status';
   }
 
   @override
   String get improveConnectionTitle => '改善连接';
 
   @override
-  String get improveConnectionContent => '我们改进了 Omi 与您设备保持连接的方式。要激活此功能，请前往设备信息页面，点击\"断开设备\"，然后重新配对您的设备。';
+  String get improveConnectionContent => '我们改进了 Omi 与你的设备保持连接的方式。要启用此功能，请前往“设备信息”页面，点击“断开设备连接”，然后重新配对设备。';
 
   @override
   String get improveConnectionAction => '知道了';
@@ -8211,16 +8219,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get microphone => '麦克风';
 
   @override
-  String get whyAreYouCanceling => '您为什么要取消？';
+  String get whyAreYouCanceling => '你为什么要取消订阅？';
 
   @override
-  String get cancelReasonSubtitle => '能告诉我们您为什么要离开吗？';
+  String get cancelReasonSubtitle => '能告诉我们你为什么要离开吗？';
 
   @override
   String get cancelReasonTooExpensive => '太贵了';
 
   @override
-  String get cancelReasonNotUsing => '使用不够多';
+  String get cancelReasonNotUsing => '用得不多';
 
   @override
   String get cancelReasonMissingFeatures => '缺少功能';
@@ -8229,7 +8237,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelReasonAudioQuality => '音频/转录质量';
 
   @override
-  String get cancelReasonBatteryDrain => '电池消耗问题';
+  String get cancelReasonBatteryDrain => '耗电太快';
 
   @override
   String get cancelReasonFoundAlternative => '找到了替代品';
@@ -8241,13 +8249,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tellUsMore => '告诉我们更多（可选）';
 
   @override
-  String get cancelReasonDetailHint => '我们感谢任何反馈…';
+  String get cancelReasonDetailHint => '欢迎提供任何反馈…';
 
   @override
   String get justAMoment => '请稍等';
 
   @override
-  String get cancelConsequencesSubtitle => '我们强烈建议您探索其他选项而不是取消。';
+  String get cancelConsequencesSubtitle => '建议你先看看其他选项，再决定是否取消。';
 
   @override
   String cancelBillingPeriodInfo(String date) {
@@ -8266,7 +8274,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ifYouCancel => '如果您取消：';
 
   @override
-  String get cancelConsequenceNoAccess => '云端转录仅限免费方案的每月时长。';
+  String get cancelConsequenceNoAccess => '云端转录仅限免费套餐的每月时长。';
 
   @override
   String get cancelConsequenceBattery => '用完免费云端时长后，你可以在受支持的手机上转录。';
@@ -8278,43 +8286,43 @@ class AppLocalizationsZh extends AppLocalizations {
   String get confirmAndCancel => '确认并取消';
 
   @override
-  String get cancelConsequencePhoneCalls => '无实时电话转录';
+  String get cancelConsequencePhoneCalls => '无法使用实时通话转录';
 
   @override
-  String get feedbackTitleTooExpensive => '什么价格适合您？';
+  String get feedbackTitleTooExpensive => '你觉得什么价格合适？';
 
   @override
-  String get feedbackTitleMissingFeatures => '您缺少什么功能？';
+  String get feedbackTitleMissingFeatures => '你希望有哪些功能？';
 
   @override
-  String get feedbackTitleAudioQuality => '您遇到了什么问题？';
+  String get feedbackTitleAudioQuality => '你遇到了什么问题？';
 
   @override
-  String get feedbackTitleBatteryDrain => '告诉我们电池问题';
+  String get feedbackTitleBatteryDrain => '请说说电池方面的问题';
 
   @override
-  String get feedbackTitleFoundAlternative => '您要换成什么？';
+  String get feedbackTitleFoundAlternative => '你打算改用什么？';
 
   @override
-  String get feedbackTitleNotUsing => '什么会让您更多地使用 Omi？';
+  String get feedbackTitleNotUsing => '怎样才能让你更常使用 Omi？';
 
   @override
-  String get feedbackSubtitleTooExpensive => '您的反馈帮助我们找到正确的平衡。';
+  String get feedbackSubtitleTooExpensive => '你的反馈能帮助我们找到合适的平衡点。';
 
   @override
-  String get feedbackSubtitleMissingFeatures => '我们一直在构建——这有助于我们确定优先级。';
+  String get feedbackSubtitleMissingFeatures => '我们一直在改进，你的反馈能帮助我们确定优先级。';
 
   @override
-  String get feedbackSubtitleAudioQuality => '我们想了解出了什么问题。';
+  String get feedbackSubtitleAudioQuality => '我们想了解哪里出了问题。';
 
   @override
   String get feedbackSubtitleBatteryDrain => '这有助于我们的硬件团队改进。';
 
   @override
-  String get feedbackSubtitleFoundAlternative => '我们想了解什么吸引了您。';
+  String get feedbackSubtitleFoundAlternative => '我们想知道是什么吸引了你。';
 
   @override
-  String get feedbackSubtitleNotUsing => '我们想让 Omi 对您更有用。';
+  String get feedbackSubtitleNotUsing => '我们想让 Omi 对你更有帮助。';
 
   @override
   String get deviceDiagnostics => '设备诊断';
@@ -8431,13 +8439,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fetchingStableFirmware => '正在获取最新稳定固件…';
 
   @override
-  String get noStableFirmwareFound => '未找到适用于您设备的稳定固件版本。';
+  String get noStableFirmwareFound => '未找到适用于你设备的稳定固件版本。';
 
   @override
   String get installStableFirmware => '安装稳定固件';
 
   @override
-  String get alreadyOnStableFirmware => '您已在最新稳定版本上。';
+  String get alreadyOnStableFirmware => '你使用的已是最新稳定版本。';
 
   @override
   String audioSavedLocally(String duration) {
@@ -8474,10 +8482,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transcriptionUnavailableRecordingSaved => '转录不可用 — 录音仍在继续，你的音频已保存。';
 
   @override
-  String get captureNoAudioFromPendant => '挂件没有音频';
+  String get captureNoAudioFromPendant => '吊坠没有音频';
 
   @override
-  String get capturing => '正在捕获';
+  String get capturing => '正在录制';
 
   @override
   String get capturingPhotos => '正在拍摄照片';
@@ -8495,10 +8503,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceRecordingFound => '找到录音';
 
   @override
-  String get transcriptionConnecting => '正在连接转录…';
+  String get transcriptionConnecting => '正在连接转录服务…';
 
   @override
-  String get transcriptionReconnecting => '正在重新连接转录…';
+  String get transcriptionReconnecting => '正在重新连接转录服务…';
 
   @override
   String get transcriptionUnavailable => '转录不可用';
@@ -8511,7 +8519,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get firmwareFormatWarning =>
-      '此固件将格式化SD卡。请确保在升级前同步所有离线数据。\n\n如果安装此版本后看到红灯闪烁，请不要担心。只需将设备连接到应用程序，它应该会变成蓝色。红灯表示设备的时钟尚未同步。';
+      '此固件会格式化 SD 卡。升级前请确保所有离线数据均已同步。\n\n安装此版本后如果看到红灯闪烁，不必担心。只需将设备连接到应用，指示灯就会变蓝。红灯表示设备的时钟尚未同步。';
 
   @override
   String get continueAnyway => '继续';
@@ -8564,19 +8572,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appleHealthDeniedTitle => 'Apple Health 访问被拒绝';
 
   @override
-  String get appleHealthDeniedBody => 'Omi 没有读取您的 Apple Health 数据的权限。请在 iOS 设置 → 隐私与安全性 → 健康 → Omi 中启用。';
+  String get appleHealthDeniedBody => 'Omi 没有读取你的 Apple Health 数据的权限。请在 iOS 设置 → 隐私与安全性 → 健康 → Omi 中启用。';
 
   @override
-  String get deleteFlowReasonTitle => '您为何离开?';
+  String get deleteFlowReasonTitle => '你为什么要离开？';
 
   @override
-  String get deleteFlowReasonSubtitle => '您的反馈有助于我们为所有人改进 Omi。';
+  String get deleteFlowReasonSubtitle => '你的反馈有助于我们为所有人改进 Omi。';
 
   @override
   String get deleteReasonPrivacy => '隐私方面的顾虑';
 
   @override
-  String get deleteReasonNotUsing => '使用得不够多';
+  String get deleteReasonNotUsing => '用得不多';
 
   @override
   String get deleteReasonMissingFeatures => '缺少我需要的功能';
@@ -8597,13 +8605,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deletePauseInsteadTitle => '改为暂停 Omi？';
 
   @override
-  String get deletePauseInsteadSubtitle => '停止录音并保留所有内容。随时回来。';
+  String get deletePauseInsteadSubtitle => '停止录音，保留所有内容。随时可以回来。';
 
   @override
-  String get deletePauseRecordingLine => '录音将停止。您离开期间不会录制新内容。';
+  String get deletePauseRecordingLine => '录音将停止。你离开期间不会录制新内容。';
 
   @override
-  String get deletePauseKeepLine => '您的记忆、对话和应用都会保持原样。';
+  String get deletePauseKeepLine => '你的记忆、对话和应用都会保持原样。';
 
   @override
   String get deletePauseReturnLine => '您仍会保持登录。随时恢复录音。您的订阅不会改变。';
@@ -8618,13 +8626,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteFlowFeedbackTitle => '告诉我们更多';
 
   @override
-  String get deleteFlowFeedbackSubtitle => '怎样才能让 Omi 对您有用?';
+  String get deleteFlowFeedbackSubtitle => '怎样才能让 Omi 对你有用?';
 
   @override
-  String get deleteFlowFeedbackHint => '可选 — 您的想法有助于我们打造更好的产品。';
+  String get deleteFlowFeedbackHint => '可选 — 你的想法有助于我们打造更好的产品。';
 
   @override
-  String get deleteFlowConfirmTitle => '删除你的账户？';
+  String get deleteFlowConfirmTitle => '删除你的账号？';
 
   @override
   String get deleteFlowConfirmSubtitle => '此操作无法撤销，客服也无法恢复。';
@@ -8640,8 +8648,8 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '您有 $count 段录音仍在处理中。现在删除会丢失这些录音。',
-      one: '您有 1 段录音仍在处理中。现在删除会丢失这段录音。',
+      other: '你有 $count 段录音仍在处理中。现在删除会丢失这些录音。',
+      one: '你有 1 段录音仍在处理中。现在删除会丢失这段录音。',
     );
     return '$_temp0';
   }
@@ -8651,8 +8659,8 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       days,
       locale: localeName,
-      other: '请在 $days 天内重新登录以恢复账户。',
-      one: '请在 1 天内重新登录以恢复账户。',
+      other: '请在 $days 天内重新登录以恢复账号。',
+      one: '请在 1 天内重新登录以恢复账号。',
     );
     return '$_temp0';
   }
@@ -8667,19 +8675,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteAccountPermanently => '永久删除账户';
 
   @override
-  String get keepMyAccount => '保留我的账户';
+  String get keepMyAccount => '保留我的账号';
 
   @override
-  String get deleteAccountFailed => '无法删除您的账户。请重试。';
+  String get deleteAccountFailed => '无法删除你的账号。请重试。';
 
   @override
   String get planUpdate => '套餐更新';
 
   @override
-  String get upgradeYourPlan => '升级你的计划';
+  String get upgradeYourPlan => '升级你的套餐';
 
   @override
-  String get youAreOnAPaidPlan => '你正在使用付费计划。';
+  String get youAreOnAPaidPlan => '你正在使用付费套餐。';
 
   @override
   String get chatTitle => '聊天';
@@ -8706,7 +8714,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get chatLimitReachedUpgrade => '聊天限额已用完。升级以获取更多消息。';
+  String get chatLimitReachedUpgrade => '聊天额度已用完。升级即可发送更多消息。';
 
   @override
   String get chatLimitReachedTitle => '聊天限额已用完';
@@ -8730,7 +8738,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get resetsSoon => '即将重置';
 
   @override
-  String get upgradePlan => '升级计划';
+  String get upgradePlan => '升级套餐';
 
   @override
   String get billingMonthly => '月付';
@@ -8783,7 +8791,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatQuotaSubtitle => 'AI chat messages used with Omi this month.';
 
   @override
-  String get chatQuotaExceededReply => '您已达到每月限额。升级以无限制地继续与Omi聊天。';
+  String get chatQuotaExceededReply => '你已达到每月限额。升级后即可不受限制地继续与 Omi 聊天。';
 
   @override
   String get voiceResponseAudio => '朗读 Omi 的回复';
@@ -8798,7 +8806,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceResponseOff => '关闭';
 
   @override
-  String get voiceResponseHeadphonesOnly => '仅耳机';
+  String get voiceResponseHeadphonesOnly => '仅使用耳机时';
 
   @override
   String get voiceResponseAlways => '始终';
@@ -8807,7 +8815,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get agreeAndContinue => '同意并继续';
 
   @override
-  String get startVoiceRecording => '开始语音录音';
+  String get startVoiceRecording => '开始录音';
 
   @override
   String get startCallRecording => '开始通话录音';
@@ -8819,7 +8827,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceMode => '语音模式';
 
   @override
-  String get quickActionAskOmi => '向Omi询问任何事';
+  String get quickActionAskOmi => '问 Omi 任何问题';
 
   @override
   String get record => '录音';
@@ -8918,7 +8926,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncStatusAutoUploadOff => '自动上传已关闭';
 
   @override
-  String get autoUploadOffCustomStt => '由于您使用的是自己的转录服务，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
+  String get autoUploadOffCustomStt => '由于你使用的是自己的转录服务，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
 
   @override
   String get autoUploadOffAutoSync => '由于“自动同步”已关闭，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
@@ -8986,7 +8994,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncStepUploadDesc => '你的录音会发送到 Omi 的服务器';
 
   @override
-  String get syncStepProcess => '转写';
+  String get syncStepProcess => '转录';
 
   @override
   String get syncStepProcessDesc => 'Omi 将音频转为对话';
@@ -8995,10 +9003,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncStepBackedUp => '对话已就绪';
 
   @override
-  String get syncStepBackedUpDesc => '在对话中找到';
+  String get syncStepBackedUpDesc => '可在“对话”中找到';
 
   @override
-  String get syncFailureFootnote => '若处理失败,录音将在下次同步时自动重试。';
+  String get syncFailureFootnote => '如果处理失败，下次同步时会自动重试。';
 
   @override
   String get syncStatusConversationCreated => '对话已创建';
@@ -9035,7 +9043,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncProcessingBackgroundHint => '此过程会在后台继续 — 你可以离开此屏幕。';
 
   @override
-  String get syncCardRateLimited => '已达到合理使用上限 — 同步将自动恢复';
+  String get syncCardRateLimited => '已达到合理使用上限 — 同步稍后会自动恢复';
 
   @override
   String get syncCardThrottlePaused => '同步暂时暂停 — 将自动恢复';
@@ -9057,9 +9065,9 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.selectLogic(
       result,
       {
-        'applied': '代码已应用于您当前的套餐。',
+        'applied': '代码已应用于你当前的套餐。',
         'refused': '无法应用此代码。请检查代码及其适用套餐。',
-        'conflict': '代码已使用，或您的套餐已有折扣。',
+        'conflict': '代码已使用，或你的套餐已有折扣。',
         'rateLimited': '尝试次数过多。请稍后重试。',
         'other': '无法应用此代码。请重试。',
       },
@@ -9098,13 +9106,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recapRegenerateCooldown => '请等待几秒后再重新生成。';
 
   @override
-  String get recapRegenerateNoConversations => '这一天没有可以总结的对话。';
+  String get recapRegenerateNoConversations => '这一天没有可以生成回顾的对话。';
 
   @override
   String get syncCustomSttWarningTitle => '同步会使用 Omi 转录';
 
   @override
-  String get syncCustomSttWarningMessage => '您使用的是自己的转录服务。同步这些录音会改为在 Omi 的服务器上转录，并计入您套餐的转录额度。';
+  String get syncCustomSttWarningMessage => '你使用的是自己的转录服务。同步这些录音会改为在 Omi 的服务器上转录，并计入你套餐的转录额度。';
 
   @override
   String get transcribeLaterTitle => '稍后转写';
@@ -9236,13 +9244,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingMuteUnmuteDesc => '开启或关闭麦克风';
 
   @override
-  String get deviceOnboardingStarConversation => '收藏进行中的对话';
+  String get deviceOnboardingStarConversation => '星标进行中的对话';
 
   @override
   String get deviceOnboardingStarConversationDesc => '将对话标记为重要';
 
   @override
-  String get deviceOnboardingSingleTapHint => '那是单击——试着快速点击两次！';
+  String get deviceOnboardingSingleTapHint => '刚才是单击，请试着快速点击两次！';
 
   @override
   String get deviceOnboardingTryDoubleTap => '现在就试试！双击你的 Omi';
@@ -9300,7 +9308,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectRayBanMeta => '连接 Ray-Ban Meta';
 
   @override
-  String get raybanMetaSetupDescription => '将您的 Ray-Ban Meta 眼镜用作 Omi 采集设备，用于对话和视觉情境。Omi 将打开 Meta AI 应用以关联您的眼镜。';
+  String get raybanMetaSetupDescription => '将你的 Ray-Ban Meta 眼镜用作 Omi 采集设备，用于对话和视觉情境。Omi 将打开 Meta AI 应用以关联你的眼镜。';
 
   @override
   String get raybanMetaOpenMetaAI => '通过 Meta AI 连接';
@@ -9315,7 +9323,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get raybanMetaAllowCamera => '允许在眼镜上使用摄像头';
 
   @override
-  String get raybanMetaCameraExplanation => 'Omi 使用您眼镜的摄像头将照片添加到您的对话中。您可以跳过此步骤，仅使用音频。';
+  String get raybanMetaCameraExplanation => 'Omi 使用你眼镜的摄像头将照片添加到你的对话中。你可以跳过此步骤，仅使用音频。';
 
   @override
   String get raybanMetaSkipForNow => '暂时跳过';
@@ -9324,10 +9332,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get raybanMetaAudioOnlyTitle => 'Ray-Ban Meta 纯音频模式';
 
   @override
-  String get raybanMetaAudioOnlyExplanation => '此版本的 Omi 可以通过蓝牙使用您眼镜的麦克风。拍摄照片需要 Omi 的 Meta 开发者版本。';
+  String get raybanMetaAudioOnlyExplanation => '此版本的 Omi 可以通过蓝牙使用你眼镜的麦克风。拍摄照片需要 Omi 的 Meta 开发者版本。';
 
   @override
-  String get raybanMetaMusicPauseNote => '使用眼镜麦克风时，您手机上的音乐将暂停。';
+  String get raybanMetaMusicPauseNote => '使用眼镜麦克风时，你手机上的音乐将暂停。';
 
   @override
   String get raybanMetaContinue => '继续';
@@ -9336,7 +9344,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get raybanMetaCapturePhoto => '拍摄照片';
 
   @override
-  String get raybanMetaPhotoRequested => '已请求拍照 — 照片将显示在您的对话中。';
+  String get raybanMetaPhotoRequested => '已请求拍照 — 照片会显示在你的对话中。';
 
   @override
   String get raybanMetaMicrophoneReady => '麦克风已就绪';
@@ -9443,7 +9451,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sttNone => '无';
 
   @override
-  String get onDeviceTranscription => '设备端转录';
+  String get onDeviceTranscription => '本机转录';
 
   @override
   String get onDeviceTranscriptionDesc => '转录在您的设备上本地处理';
@@ -9485,13 +9493,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get whisperModelDesc => '选择设备端转录的模型';
 
   @override
-  String get downgradeToFreemiumTitle => '降级到免费计划？';
+  String get downgradeToFreemiumTitle => '降级到免费版？';
 
   @override
-  String get downgradeLimitationsHeading => '您将遇到以下限制：';
+  String get downgradeLimitationsHeading => '你将遇到以下限制：';
 
   @override
-  String get downgradeLimitBattery => '电池消耗增加 7 倍';
+  String get downgradeLimitBattery => '耗电量达到 7 倍';
 
   @override
   String get downgradeLimitQuality => '转录质量降低 30%';
@@ -9509,7 +9517,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get googleCalendarNotConnected => '未连接 Google 日历';
 
   @override
-  String get googleCalendarConnectPrompt => '连接您的 Google 日历，即可将对话关联到日历活动。';
+  String get googleCalendarConnectPrompt => '连接你的 Google 日历，即可将对话关联到日历活动。';
 
   @override
   String linkedToEvent(String title) {
@@ -9520,7 +9528,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get failedToLinkCalendarEvent => '关联日历活动失败';
 
   @override
-  String get thanksForYourFeedback => '感谢您的反馈！';
+  String get thanksForYourFeedback => '感谢你的反馈！';
 
   @override
   String get copyMessage => '复制消息';
@@ -9532,7 +9540,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorLoadingAudio => '音频加载失败';
 
   @override
-  String get rayBanMetaMicPickerTitle => '选择您的 Ray-Ban Meta 麦克风';
+  String get rayBanMetaMicPickerTitle => '选择你的 Ray-Ban Meta 麦克风';
 
   @override
   String get rayBanMetaMicPickerDescription => '选择眼镜的 Bluetooth 麦克风。Omi 使用麦克风时，音乐会暂停。';
@@ -9550,7 +9558,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncStatusTooOld => '太旧，无法同步 — Omi 无法接收';
 
   @override
-  String get planSheetChooseYourPlan => '选择适合你的方案。';
+  String get planSheetChooseYourPlan => '选择适合你的套餐。';
 
   @override
   String get availableOnMacMobileWeb => '支持 Mac、手机和网页';
@@ -9602,16 +9610,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get accountCutoverUpdateRequiredTitle => '需要更新';
 
   @override
-  String get accountCutoverUpdateRequiredMessage => '请安装最新的 Omi 应用，以便在账户迁移后继续使用。';
+  String get accountCutoverUpdateRequiredMessage => '请安装最新的 Omi 应用，以便在账号迁移后继续使用。';
 
   @override
   String get accountCutoverMigrationInProgressTitle => '正在迁移';
 
   @override
-  String get accountCutoverMigrationInProgressMessage => '您的账户正在迁移。产品功能将暂停，直到迁移完成。';
+  String get accountCutoverMigrationInProgressMessage => '你的账号正在迁移。产品功能将暂停，直到迁移完成。';
 
   @override
-  String get accountCutoverMigrationRollbackMessage => '账户迁移回滚后处于维护状态。部分较新的数据可能被隔离。';
+  String get accountCutoverMigrationRollbackMessage => '账号迁移回滚后处于维护状态。部分较新的数据可能被隔离。';
 
   @override
   String get accountCutoverOpenStore => '打开应用商店';
@@ -9671,10 +9679,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get prerecordedTranscript => '预录';
 
   @override
-  String get pendantRecordingSyncBlocked => 'Pendant 仍在录音，因此无法传输已存储的音频。请按下 Pendant 的按钮停止录音，然后重新同步。';
+  String get pendantRecordingSyncBlocked => '你的吊坠仍在录音，因此无法传输已存储的音频。请按下吊坠上的按钮停止录音，然后重新同步。';
 
   @override
-  String get pendantFullSyncBlocked => 'Pendant 的存储空间已满，且仍处于录音模式，因此无法传输已存储的音频。请按下 Pendant 的按钮停止录音，然后重新同步。';
+  String get pendantFullSyncBlocked => '你的吊坠存储空间已满，且仍处于录音模式，因此无法传输已存储的音频。请按下吊坠上的按钮停止录音，然后重新同步。';
 
   @override
   String speechProfileOwnerTitle(String name) {
@@ -9745,7 +9753,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatBlockRecommendedNextSteps => '建议的后续步骤';
 
   @override
-  String get couldNotLoadMemories => '无法加载回忆';
+  String get couldNotLoadMemories => '无法加载记忆';
 
   @override
   String get couldNotLoadKnowledgeGraph => '无法加载知识图谱';
@@ -9760,7 +9768,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get home => '首页';
 
   @override
-  String get failedToUpdateBaselineStatus => '无法更新此回忆。请重试。';
+  String get failedToUpdateBaselineStatus => '无法更新此记忆。请重试。';
 
   @override
   String get unstarConversation => '取消星标对话';
@@ -9962,7 +9970,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get memoryReviewConfirmed => '已确认。';
 
   @override
-  String get memoryReviewDropped => '已从你的回忆中移除。';
+  String get memoryReviewDropped => '已从你的记忆中移除。';
 
   @override
   String get memoryReviewUpdated => '已更新。';
@@ -9995,7 +10003,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deletePersonLabel => '删除此人';
 
   @override
-  String get noPeopleYet => '还没有人员';
+  String get noPeopleYet => '还没有人物';
 
   @override
   String deleteTasksTitle(int count) {
@@ -10194,13 +10202,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get sttLanguageFollowsPrimary => '跟随您的主要语言';
+  String get sttLanguageFollowsPrimary => '跟随你的主要语言';
 
   @override
   String get creatorPayouts => '创作者收款';
 
   @override
-  String get sttLanguageOverride => '覆盖';
+  String get sttLanguageOverride => '更改';
 
   @override
   String get sttUsePrimaryLanguage => '使用主要语言';
@@ -10217,7 +10225,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String olderIphoneModelDetected(String model) {
-    return '检测到的机型：$model（早于 iPhone XS）。设备端识别可能较慢。';
+    return '检测到的机型：$model（早于 iPhone XS）。本机识别可能较慢。';
   }
 
   @override
@@ -10454,10 +10462,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get startupFailedTitle => 'Omi 无法启动';
 
   @override
-  String get startupFailedMessage => 'Omi 启动时出了点问题。请检查您的网络连接，然后重试。';
+  String get startupFailedMessage => 'Omi 启动时出了点问题。请检查你的网络连接，然后重试。';
 
   @override
-  String get startupFailedConfigMessage => '此版本的 Omi 存在配置问题，这与您的设备无关。请联系支持团队并附上以下详细信息。';
+  String get startupFailedConfigMessage => '此版本的 Omi 存在配置问题，这与你的设备无关。请联系支持团队并附上以下详细信息。';
 
   @override
   String get discardRecordingTitle => '放弃录音？';
@@ -10570,7 +10578,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String daySummaryForDate(String date) {
-    return '每日总结 · $date';
+    return '每日摘要 · $date';
   }
 
   @override
@@ -10682,7 +10690,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get selectThumbnailImageTitle => '选择缩略图';
 
   @override
-  String get appIdNotFoundError => '未找到应用ID';
+  String get appIdNotFoundError => '未找到应用 ID';
 
   @override
   String get manifestRefreshedSuccess => '清单已成功刷新';
@@ -10694,10 +10702,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get captureRecordingsSheetTitle => '此对话的录音';
 
   @override
-  String get captureRecordingSeparate => '分离…';
+  String get captureRecordingSeparate => '拆分…';
 
   @override
-  String get captureRecordingSeparateTitle => '要分离此录音吗？';
+  String get captureRecordingSeparateTitle => '要拆分此录音吗？';
 
   @override
   String captureRecordingSeparateMessage(String recording) {
@@ -10705,10 +10713,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get captureRecordingSeparateConfirm => '分离';
+  String get captureRecordingSeparateConfirm => '拆分';
 
   @override
-  String get captureRecordingSeparateFailed => '无法分离，请重试。';
+  String get captureRecordingSeparateFailed => '无法拆分，请重试。';
 
   @override
   String get captureRecordingOpenFailed => '无法打开此录音。';
@@ -10752,10 +10760,10 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count人',
-      many: '$count人',
-      few: '$count人',
-      one: '1人',
+      other: '另外 $count 人',
+      many: '另外 $count 人',
+      few: '另外 $count 人',
+      one: '另外 1 人',
     );
     return '$name + $_temp0';
   }
@@ -10833,7 +10841,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mcpOAuthSetup =>
-      '在 claude.ai 上添加自定义连接器并粘贴服务器 URL。如果 Claude 要求提供高级 OAuth Client ID，请使用下方的值并将密钥留空——切勿将您的 MCP API 密钥用作 OAuth 密钥。';
+      '在 claude.ai 上添加自定义连接器并粘贴服务器 URL。如果 Claude 要求提供高级 OAuth Client ID，请使用下方的值并将密钥留空——切勿将你的 MCP API 密钥用作 OAuth 密钥。';
 
   @override
   String get claudeCode => 'Claude Code';
@@ -10843,7 +10851,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get claudeDesktopConnectorSetup =>
-      '在 Claude Desktop → Settings → Connectors 上添加自定义连接器并粘贴服务器 URL。如果 Claude 要求提供高级 OAuth Client ID，请使用下方的值并将密钥留空——切勿将您的 MCP API 密钥用作 OAuth 密钥。';
+      '在 Claude Desktop → Settings → Connectors 上添加自定义连接器并粘贴服务器 URL。如果 Claude 要求提供高级 OAuth Client ID，请使用下方的值并将密钥留空——切勿将你的 MCP API 密钥用作 OAuth 密钥。';
 
   @override
   String get transcriptionUnavailableRecordingContinues => '转录暂不可用，录音仍在设备上继续，稍后会进行处理';
@@ -10926,14 +10934,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get captureConnecting => '正在连接…';
 
   @override
-  String get captureNoAudioDetail => '挂件已连接，但没有音频传输到您的手机';
+  String get captureNoAudioDetail => '吊坠已连接，但没有音频传输到你的手机';
 
   @override
-  String get captureIngressNeedsReconnect => '音频未送达应用 — 请重新连接您的 Omi';
+  String get captureIngressNeedsReconnect => '音频未送达应用 — 请重新连接你的 Omi';
 
   @override
   String get captureIngressNeedsReconnectExplanation =>
-      '应用已无法再从 Omi 设备接收音频，且未能自动恢复连接。请断开并重新连接设备 — 在设备设置中操作，或将设备关机后重启。设备上已保存的音频稍后会同步。';
+      '应用已无法从你的 Omi 接收音频，且未能自动恢复连接。请断开并重新连接设备 — 在设备设置中操作，或将设备关机后重启。设备上已保存的音频稍后会同步。';
 
   @override
   String get captureStillRecording => '仍在录音';
@@ -10980,17 +10988,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingAllSetDoublePressBadge => '2×';
 
   @override
-  String get deviceOnboardingVoiceReplySubtitle => '当您使用按钮询问时，Omi 可以大声读出答案。';
+  String get deviceOnboardingVoiceReplySubtitle => '用按钮提问时，Omi 可以朗读回答。';
 
   @override
-  String get deviceOnboardingVoiceReplyPreviewIdle => '听听你最后的回答';
+  String get deviceOnboardingVoiceReplyPreviewIdle => '听听上一个回答';
 
   @override
-  String get deviceOnboardingVoiceReplyPreviewPlaying => '正在播放您的最后一个答案...';
+  String get deviceOnboardingVoiceReplyPreviewPlaying => '正在播放上一个回答...';
 
   @override
   String deviceOnboardingVoiceReplyPreviewThroughDevice(String device) {
-    return '通过$device';
+    return '通过 $device';
   }
 
   @override
@@ -11000,90 +11008,90 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingVoiceReplyPreviewThroughCurrentOutput => '通过当前音频输出';
 
   @override
-  String get deviceOnboardingVoiceReplyOffDescription => '答案保留在屏幕上。什么也没说。';
+  String get deviceOnboardingVoiceReplyOffDescription => '回答只显示在屏幕上，不会朗读。';
 
   @override
-  String get deviceOnboardingVoiceReplyHeadphonesDescription => '私人的。仅通过 AirPods、Bluetooth 或有线耳机通话。';
+  String get deviceOnboardingVoiceReplyHeadphonesDescription => '保护隐私。仅通过 AirPods、蓝牙或有线耳机朗读。';
 
   @override
   String get deviceOnboardingVoiceReplyAlwaysDescription => '未连接耳机时使用手机扬声器。';
 
   @override
-  String get deviceOnboardingVoiceReplyStatusOff => 'Omi将保持沉默。答案仍然出现在应用程序中。';
+  String get deviceOnboardingVoiceReplyStatusOff => 'Omi 将保持静默。回答仍会显示在应用中。';
 
   @override
   String deviceOnboardingVoiceReplyStatusHeadphonesConnected(String device) {
-    return '$device已连接。 Omi 在此发言。';
+    return '$device 已连接。Omi 会在这里朗读。';
   }
 
   @override
-  String get deviceOnboardingVoiceReplyStatusHeadphonesDisconnected => '未连接耳机。 Omi 保持沉默，直到您接通一些。';
+  String get deviceOnboardingVoiceReplyStatusHeadphonesDisconnected => '未连接耳机。连接耳机之前，Omi 会保持静默。';
 
   @override
   String deviceOnboardingVoiceReplyStatusAlwaysHeadphones(String device) {
-    return '播放至 $device。';
+    return '通过 $device 播放。';
   }
 
   @override
-  String get deviceOnboardingVoiceReplyStatusAlwaysSpeaker => '通过手机扬声器大声播放。';
+  String get deviceOnboardingVoiceReplyStatusAlwaysSpeaker => '通过手机扬声器外放。';
 
   @override
   String deviceOnboardingVoiceReplySettingsHint(String settings, String voiceResponse) {
-    return '您可以随时在 $settings › $voiceResponse 中更改此设置';
+    return '你可以随时在 $settings › $voiceResponse 中更改';
   }
 
   @override
   String deviceOnboardingAllSetReplayHint(String settings, String deviceSettings, String deviceTutorial) {
-    return '随时重播此导览 $settings › $deviceSettings › $deviceTutorial';
+    return '你可以随时在 $settings › $deviceSettings › $deviceTutorial 中重看此教程';
   }
 
   @override
   String get deviceOnboardingVoiceReplyGenericHeadphones => '耳机';
 
   @override
-  String get usageListened => 'Listened';
+  String get usageListened => '聆听时长';
 
   @override
-  String get usageWordsHeard => 'Words heard';
+  String get usageWordsHeard => '听到的字数';
 
   @override
-  String get usageTasksNotes => 'Tasks & notes';
+  String get usageTasksNotes => '任务和笔记';
 
   @override
-  String get usagePeakHour => 'Peak hour';
+  String get usagePeakHour => '高峰时段';
 
   @override
-  String get usageBestDay => 'Best day';
+  String get usageBestDay => '最佳单日';
 
   @override
-  String get usageBestMonth => 'Best month';
+  String get usageBestMonth => '最佳单月';
 
   @override
-  String get usageBestYear => 'Best year';
+  String get usageBestYear => '最佳年份';
 
   @override
   String get usageMinutes => '分钟';
 
   @override
-  String get usageWords => 'Words';
+  String get usageWords => '字数';
 
   @override
   String get usageTasks => '任务';
 
   @override
-  String get usageMonth => '本月';
+  String get usageMonth => '月';
 
   @override
-  String get usageYear => '今年';
+  String get usageYear => '年';
 
   @override
   String get usageAll => '全部时间';
 
   @override
-  String get usageNow => 'now';
+  String get usageNow => '现在';
 
   @override
-  String get usageChatThisMonth => 'Chat this month';
+  String get usageChatThisMonth => '本月聊天';
 
   @override
   String get appearance => '外观';
@@ -11104,24 +11112,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceQuestionNoSpeech => '没听清楚 — 请再试一次';
 
   @override
-  String get siriIndexSetting => 'Use Omi with Siri & Apple Intelligence';
+  String get siriIndexSetting => '将 Omi 与 Siri 和 Apple 智能搭配使用';
 
   @override
   String get siriIndexSettingDescription =>
       'Allow Siri to find your conversations, memories, and tasks on this device. Turning this off removes them from Apple search.';
 
   @override
-  String get sendToSupport => 'Send to support';
+  String get sendToSupport => '发送给支持团队';
 
   @override
   String get deviceDiagnosticsUploadDescription =>
       'Review the diagnostics JSON below. It includes your device identifier, connection history, battery readings, firmware diagnostics, and BLE events. No audio or transcripts are included.';
 
   @override
-  String get deviceDiagnosticsTicket => 'Support ticket code';
+  String get deviceDiagnosticsTicket => '支持工单代码';
 
   @override
-  String get deviceDiagnosticsUploadFailed => 'Could not send diagnostics to support. Please try again.';
+  String get deviceDiagnosticsUploadFailed => '无法将诊断信息发送给支持团队。请重试。';
 
   @override
   String get feedbackGiveFeedback => '提供反馈';
@@ -11151,7 +11159,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get feedbackReasonRecordingMissingAudio => '缺少音频';
 
   @override
-  String get feedbackReasonRecordingPoorTranscription => '转写质量差';
+  String get feedbackReasonRecordingPoorTranscription => '转录质量差';
 
   @override
   String get feedbackReasonRecordingWrongSpeaker => '说话人错误';
@@ -11166,11 +11174,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get feedbackReasonRecordingOther => '其他问题';
 
   @override
-  String get searchPeople => '搜索人员';
+  String get searchPeople => '搜索人物';
 
   @override
   String addQueryAsNewPerson(String query) {
-    return '将“$query”添加为新人员';
+    return '将“$query”添加为新人物';
   }
 
   @override
@@ -11412,7 +11420,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get confidenceReasonNeverConfirmed => '从未确认';
 
   @override
-  String get confidenceReasonCorrected => '你更正了它的匹配';
+  String get confidenceReasonCorrected => '你更正过匹配结果';
 
   @override
   String get confidenceReasonVoiceReady => '声音已保存';
@@ -11438,7 +11446,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String confidenceSummaryUnverified(String name) {
-    return '你还没有为 $name 添加标签或确认，因此 Omi 不确定它是否认识他们的声音。';
+    return '你还没有标记或确认过 $name，因此 Omi 不确定自己是否认识 TA 的声音。';
   }
 
   @override
@@ -11592,7 +11600,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String deletePinnedPersonMessage(String name) {
-    return '$name 已置顶。其声音样本将被删除，Omi 将不再识别此人，过往转录中也会显示为未命名的说话人。此操作无法撤销。';
+    return '$name 已置顶。其声音样本将被删除，Omi 将不再识别此人，过往文字记录中也会显示为未命名的说话人。此操作无法撤销。';
   }
 
   @override
@@ -11612,7 +11620,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get cleanUpBannerBody => '多数是听错的名字。查看并移除不真实的那些。';
+  String get cleanUpBannerBody => '多数是听错的名字。请查看并移除其实不存在的人。';
 
   @override
   String get reviewAction => '查看';
@@ -11625,7 +11633,7 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Omi 不确定这 $count 个人。多数是从转录中听错的名字。取消勾选你想保留的人。',
+      other: 'Omi 不确定这 $count 个人。多数是文字记录中听错的名字。取消勾选你想保留的人。',
       one: 'Omi 不确定这个人。取消勾选即可保留。',
     );
     return '$_temp0';
@@ -11696,7 +11704,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get speakerTagPromptThatsMeAction => '这是我';
 
   @override
-  String get speakerTagPromptClosestVoices => '最接近的声音';
+  String get speakerTagPromptClosestVoices => '最相似的声音';
 
   @override
   String get speakerTagPromptRecentPeople => '你最近交谈过的人';
@@ -11821,15 +11829,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateRequiredMessage => '此版本的 Omi 已不再受支持。请更新以继续录音和同步。';
 
   @override
-  String get exportingAllData => '正在导出您的数据… 请保持 Omi 打开；大型账户可能需要几分钟。';
+  String get exportingAllData => '正在导出你的数据… 请保持 Omi 打开；大型账号可能需要几分钟。';
 
   @override
   String transcriptSpeakerCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count 位发言人',
-      one: '1 位发言人',
+      other: '$count 位说话人',
+      one: '1 位说话人',
     );
     return '$_temp0';
   }
@@ -11941,7 +11949,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diagnosticsLast7Days => '过去 7 天';
 
   @override
-  String get diagnosticsConnectedFor => '已连接';
+  String get diagnosticsConnectedFor => '已连接时长';
 
   @override
   String get diagnosticsVerdictReconnects => '可自动重新连接';
@@ -11984,7 +11992,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get chatReplyOffline => '无法连接。请检查您的连接并重试。';
+  String get chatReplyOffline => '无法连接。请检查网络连接后重试。';
 
   @override
   String get chatReplyServerError => '我们这边出了点问题。请重试。';
@@ -12037,10 +12045,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get conversationReprocessed => '对话已更新';
 
   @override
-  String get loadingTranscript => '正在加载转录…';
+  String get loadingTranscript => '正在加载文字记录…';
 
   @override
-  String get transcriptLoadFailed => '无法加载转录。';
+  String get transcriptLoadFailed => '无法加载文字记录。';
 
   @override
   String get processingConversationProgress => '正在处理对话…';
@@ -12052,7 +12060,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get waitForReprocessing => '请等待重新处理完成。';
 
   @override
-  String get unnamedSpeakerLabel => '发言者';
+  String get unnamedSpeakerLabel => '说话人';
 
   @override
   String get unresolvedSpeakersNotice => '在本次对话的各段录音之间，说话人标签可能不一致。';
@@ -12064,7 +12072,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unresolvedSpeakersMessage => 'Omi 无法区分录音中的其他声音。请轻点说话人标签，为正在说话的人命名。';
 
   @override
-  String get nameSpeakerTitle => '命名说话者';
+  String get nameSpeakerTitle => '为说话人命名';
 
   @override
   String get playbackPreparingAudio => '正在准备音频…';
@@ -12121,13 +12129,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingRatingPromptNo => '否';
 
   @override
-  String get partialRecording => '部分录音';
+  String get partialRecording => '录音不完整';
 
   @override
-  String get importTranscriptFiles => '转录文件';
+  String get importTranscriptFiles => '文字记录文件';
 
   @override
-  String get importTranscriptFilesDescription => '选择 SRT、VTT 或 TXT 转录文件，或包含它们的 ZIP 文件';
+  String get importTranscriptFilesDescription => '选择 SRT、VTT 或 TXT 文字记录，或包含它们的 ZIP 文件';
 
   @override
   String get importTooManyAttempts => '当前导入次数过多，请稍后再试。';
@@ -12395,7 +12403,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dreamReportEmptyTitle => '还没有运行记录';
 
   @override
-  String get dreamReportEmptyBody => '当新活动累积到一定程度，或您点击“立即运行”时，Dream 就会在后台运行一轮。';
+  String get dreamReportEmptyBody => '当新活动累积到一定程度，或你点按“立即运行”时，Dream 就会在后台运行一次。';
 
   @override
   String get dreamReportScheduled => '定时';
@@ -12415,16 +12423,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dreamReportNothingFound => '没有需要修复的内容';
 
   @override
-  String get dreamReportWouldFix => '将会修复';
+  String get dreamReportWouldFix => '拟修复';
 
   @override
   String get dreamReportFixed => '已修复';
 
   @override
-  String get dreamReportWouldAsk => '将会询问你';
+  String get dreamReportWouldAsk => '拟询问你';
 
   @override
-  String get dreamReportWouldSuggestTasks => '将会建议任务';
+  String get dreamReportWouldSuggestTasks => '拟建议的任务';
 
   @override
   String get dreamReportLearnedWords => '学到的词语';
@@ -12464,7 +12472,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get speakerTagPromptExcerptSaved => '已保存此片段的回答。';
 
   @override
-  String get pinPersonDescription => '置顶的人员会保留在你的人员列表顶部，且不会被清理删除。';
+  String get pinPersonDescription => '置顶的人物会保留在人物列表顶部，且不会在清理时被移除。';
 
   @override
   String get chatAppsProblemFailed => '出了点问题。请重试。';
@@ -12525,7 +12533,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatAppsPrivateMemoriesSubtitle => '健康、财务以及你标记为私密的任何内容都不会进入聊天应用。';
 
   @override
-  String get chatAppsConnectIMessageMessage => '用你想使用的号码给 Omi 发一条消息。消息中的验证码会把该号码与你的账户关联。';
+  String get chatAppsConnectIMessageMessage => '用你想使用的号码给 Omi 发一条消息。消息中的验证码会把该号码与你的账号关联。';
 
   @override
   String get chatAppsWhatsAppMessage => '我们正在努力把 Omi 带到 WhatsApp。准备就绪后会显示在这里。';
@@ -12552,10 +12560,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatAppsAddToContacts => '将 Omi 添加到通讯录';
 
   @override
-  String get chatAppsProPerkContext => 'Omi 会在每个应用中记住上下文';
+  String get chatAppsProPerkContext => 'Omi 会在所有应用中记住上下文';
 
   @override
-  String get chatAppsWhatsAppMeantime => 'Telegram 和 iMessage 现在就能用，记忆和任务都与此相同。';
+  String get chatAppsWhatsAppMeantime => 'Telegram 和 iMessage 现在就能用，记忆和任务完全相同。';
 
   @override
   String get chatAppsComingLater => '即将推出';
@@ -12572,7 +12580,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get chatAppsTelegramSubtitle => '两步轻松设置';
+  String get chatAppsTelegramSubtitle => '点两下即可设置';
 
   @override
   String get chatAppsLoadFailedTitle => '无法加载聊天应用';
@@ -12589,10 +12597,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatAppsProPerkText => '在 Telegram 和 iMessage 里给 Omi 发消息';
 
   @override
-  String get chatAppsVoiceNotesSubtitle => '发送语音备忘，Omi 会回复。';
+  String get chatAppsVoiceNotesSubtitle => '发送语音消息，Omi 会回复。';
 
   @override
-  String get chatAppsPartOfPro => '聊天应用是 Omi Pro 的一部分';
+  String get chatAppsPartOfPro => '聊天应用包含在 Omi Pro 中';
 
   @override
   String get chatAppsMessagesApp => '信息';
@@ -12691,7 +12699,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatAppsNotConnectedMessage => '此聊天应用已断开连接。';
 
   @override
-  String get chatAppsRepliesOnlyNote => 'Omi 只会回复你，绝不会先发短信。';
+  String get chatAppsRepliesOnlyNote => 'Omi 只会回复你，绝不会主动发消息。';
 
   @override
   String chatAppsDisconnectFooter(String app) {
@@ -12710,7 +12718,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatAppsTelegramStepReturn => '回到这里，我们会确认是否成功。';
 
   @override
-  String get chatAppsDoesFiles => '发送和接收文件、照片和语音备忘';
+  String get chatAppsDoesFiles => '发送和接收文件、照片和语音消息';
 
   @override
   String get chatAppsTryWeek => '用三行总结我这一周';
@@ -12727,13 +12735,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatAppsCodeExpiredTitle => '此验证码已过期';
 
   @override
-  String get chatAppsProblemUnavailable => '你的账户暂时还不能使用聊天应用。';
+  String get chatAppsProblemUnavailable => '你的账号暂时还不能使用聊天应用。';
 
   @override
   String get chatAppsWhatOmiDoes => 'Omi 在聊天应用中能做什么';
 
   @override
-  String get chatAppsVoiceNotes => '语音备忘';
+  String get chatAppsVoiceNotes => '语音消息';
 
   @override
   String get chatAppsNotAvailableYet => '暂不可用';
@@ -12747,7 +12755,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get chatAppsWaitingTitle => '正在等待你的短信';
+  String get chatAppsWaitingTitle => '正在等待你的消息';
 
   @override
   String get chatAppsEntryTitle => '和 Omi 聊天';
@@ -12802,7 +12810,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String chatAppsTextThisTo(String address) {
-    return '没有打开？把这条短信发送到 $address';
+    return '没有打开？把这条消息发送到 $address';
   }
 
   @override
@@ -12873,13 +12881,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallRecommended => '推荐';
 
   @override
-  String get paywallNoPlans => 'Plans aren\'t available right now. Try again in a minute.';
+  String get paywallNoPlans => '套餐暂时不可用。请一分钟后重试。';
 
   @override
   String get paywallOtherPlans => '查看所有套餐';
 
   @override
-  String get paywallComparePlans => '查看方案';
+  String get paywallComparePlans => '查看套餐';
 
   @override
   String get paywallYourPlan => '你的套餐';
@@ -12888,16 +12896,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallNotNow => '以后再说';
 
   @override
-  String get paywallTryAgain => 'Try again';
+  String get paywallTryAgain => '重试';
 
   @override
-  String get paywallManageBilling => 'Manage billing';
+  String get paywallManageBilling => '管理账单';
 
   @override
-  String get paywallLoadError => 'Couldn\'t load plans. Check your connection and try again.';
+  String get paywallLoadError => '无法加载套餐。请检查网络连接后重试。';
 
   @override
-  String get paywallPlans => 'Plans';
+  String get paywallPlans => '套餐';
 
   @override
   String get firstCaptureTitle => 'How will you capture?';
@@ -12970,27 +12978,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get watchCaptureSync => 'Your recording syncs to Omi on this phone.';
 
   @override
-  String get pairingBluetoothOff => 'Turn on Bluetooth on your phone, then try again.';
+  String get pairingBluetoothOff => '请打开手机蓝牙，然后重试。';
 
   @override
-  String get pairingBluetoothPermission => 'Allow Bluetooth access for Omi in Settings, then try again.';
+  String get pairingBluetoothPermission => '请在“设置”中允许 Omi 使用蓝牙，然后重试。';
 
   @override
-  String get pairingNearbyPermission => 'Allow Nearby devices access for Omi in Settings, then try again.';
+  String get pairingNearbyPermission => '请在“设置”中允许 Omi 访问附近的设备，然后重试。';
 
   @override
-  String get pairingLocationPermission =>
-      'Allow location access for Omi in Settings so this phone can find your device, then try again.';
+  String get pairingLocationPermission => '请在“设置”中允许 Omi 访问位置信息，以便手机找到你的设备，然后重试。';
 
   @override
-  String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+  String get pairingNotFoundOrDropped => '无法连接到你的 Omi。请确认它已充电、靠近手机且指示灯在闪烁，然后重试。';
 
   @override
-  String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
+  String get pairingBondRecovery => '请在手机的蓝牙设置中忽略 Omi，然后重新配对。';
 
   @override
-  String get pairingHowTo => 'How to pair';
+  String get pairingHowTo => '如何配对';
 
   @override
   String get firstCaptureWatchInstructions =>
@@ -13062,37 +13068,37 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
-  String get paywallTrialHeadline => '您的免费试用这样运作。';
+  String get paywallTrialHeadline => '你的免费试用是这样的。';
 
   @override
   String get paywallTrialSlideSummariesTitle => '无限摘要，永久保存';
 
   @override
-  String get paywallTrialSlideSummariesBody => '每次对话都将生成清晰的摘要和后续步骤，确保万无一失。';
+  String get paywallTrialSlideSummariesBody => '每次对话都会变成清晰的摘要和后续步骤，不会遗漏任何事。';
 
   @override
-  String get paywallTrialSlideTranscriptionTitle => '顶尖转录技术';
+  String get paywallTrialSlideTranscriptionTitle => '一流的转录质量';
 
   @override
   String get paywallTrialChipDetails => '捕捉更多细节';
 
   @override
-  String get paywallTrialChipSpeakers => '区分不同发言人';
+  String get paywallTrialChipSpeakers => '区分不同说话人';
 
   @override
   String get paywallTrialChipNoise => '嘈杂环境中也能使用';
 
   @override
-  String get paywallTrialChipAccents => '处理各种口音';
+  String get paywallTrialChipAccents => '听得懂各种口音';
 
   @override
-  String get paywallTrialChipJargon => '了解您的术语和名称';
+  String get paywallTrialChipJargon => '懂你的术语和人名';
 
   @override
-  String get paywallTrialSlideSpeakersTitle => '自动识别发言人姓名';
+  String get paywallTrialSlideSpeakersTitle => '自动识别说话人姓名';
 
   @override
-  String get paywallTrialSlideAskTitle => '无限提问，贯穿每次对话';
+  String get paywallTrialSlideAskTitle => '无限提问，涵盖所有对话';
 
   @override
   String get paywallTrialBubbleFollowUp => '根据本次会议起草一封后续邮件。';
@@ -13101,10 +13107,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialBubbleConflicts => '与约翰周二所说有冲突吗？';
 
   @override
-  String get paywallTrialBubbleBlockers => '找出任何可能阻碍我们的因素。';
+  String get paywallTrialBubbleBlockers => '找出任何可能拖慢我们进度的问题。';
 
   @override
-  String get paywallTrialSlideAppsTitle => '与您喜爱的应用协同工作';
+  String get paywallTrialSlideAppsTitle => '与你喜爱的应用配合使用';
 
   @override
   String get paywallTrialTodayTitle => '今天';
@@ -13137,7 +13143,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialProofLabel => '用户评价';
 
   @override
-  String get paywallTrialFeatureAsk => '无限 Ask Omi';
+  String get paywallTrialFeatureAsk => '无限次向 Omi 提问';
 
   @override
   String get paywallTrialBilledMonthly => '按月计费';
@@ -13169,7 +13175,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String paywallTrialStarted(int days) {
-    return '您的 Omi Pro $days 天免费试用已开始。';
+    return '你的 Omi Pro $days 天免费试用已开始。';
   }
 
   @override
@@ -13405,7 +13411,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attentionRerunNotes => '重新生成笔记';
 
   @override
-  String get attentionSummaryFailed => '无法总结这段对话';
+  String get attentionSummaryFailed => '无法为这段对话生成摘要';
 
   @override
   String get activityAttentionSemantics => '活动，需要关注';
@@ -13464,7 +13470,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get disconnectChatGptQuestion => '要断开 ChatGPT 吗？';
 
   @override
-  String get disconnectChatGptMessage => 'ChatGPT 将无法再读取你在 Omi 中的回忆、对话和任务。';
+  String get disconnectChatGptMessage => 'ChatGPT 将无法再读取你在 Omi 中的记忆、对话和任务。';
 
   @override
   String connectAgentNamed(String name) {
@@ -13515,24 +13521,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get summaryEmptyStateBody => 'Omi 可以将这段对话整理为概览、要点和待办事项。';
 
   @override
-  String get summaryWithOmi => '用 Omi 总结';
+  String get summaryWithOmi => '用 Omi 生成摘要';
 
   @override
   String summaryWithTemplate(String name) {
-    return '用 $name 总结';
+    return '用 $name 生成摘要';
   }
 
   @override
   String get summaryUseDifferentTemplate => '使用其他模板';
 
   @override
-  String get summaryFromTheTranscript => '摘自转录';
+  String get summaryFromTheTranscript => '摘自文字记录';
 
   @override
-  String get summaryReadFullTranscript => '阅读完整转录';
+  String get summaryReadFullTranscript => '阅读完整文字记录';
 
   @override
-  String get summarySheetTitle => '总结方式';
+  String get summarySheetTitle => '摘要生成方式';
 
   @override
   String get summaryOmiTemplateSubtitle => '概览、要点和待办事项';
@@ -13560,7 +13566,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String summarySummarizingWith(String name) {
-    return '正在用 $name 总结…';
+    return '正在用 $name 生成摘要…';
   }
 
   @override
@@ -13572,7 +13578,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get summaryTemplateFailedBody => '该模板未为此对话返回摘要。';
 
   @override
-  String get summaryWithOmiInstead => '改用 Omi 总结';
+  String get summaryWithOmiInstead => '改用 Omi 生成摘要';
 
   @override
   String get summaryBusyTitle => '仍在处理中';
@@ -13584,7 +13590,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get summaryTranscriptionPendingTitle => '尚未转录';
 
   @override
-  String get summaryTranscriptionPendingBody => '转录完成后将显示摘要。';
+  String get summaryTranscriptionPendingBody => '文字记录准备好后，摘要就会显示。';
 
   @override
   String get summaryCheckAgain => '再次检查';
@@ -13599,16 +13605,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get summaryFailedTitle => '无法生成摘要';
 
   @override
-  String get summaryProviderQuota => '请为您的 AI 服务商账户充值，或查看使用配额。';
+  String get summaryProviderQuota => '请为你的 AI 服务商账号充值，或查看使用配额。';
 
   @override
-  String get summaryProviderRateLimit => '您的 AI 服务商正在限制请求频率。请稍后重试。';
+  String get summaryProviderRateLimit => '你的 AI 服务商正在限制请求频率。请稍后重试。';
 
   @override
   String get summaryProviderInvalidKey => '请在设置中更新 AI 服务商的 API 密钥。';
 
   @override
-  String get summaryFailedBody => '总结此对话时出了点问题。';
+  String get summaryFailedBody => '为此对话生成摘要时出了点问题。';
 
   @override
   String get noContentToDisplay => '没有可显示的内容';
@@ -13735,7 +13741,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceScheduleLive => '边说边转';
 
   @override
-  String get onDeviceScheduleLiveBody => 'Omi打开时定期转录。';
+  String get onDeviceScheduleLiveBody => 'Omi 打开时定期转录。';
 
   @override
   String onDeviceBatteryPerHour(int percent) {
@@ -13857,7 +13863,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceRemoveModelTitle => '要移除语音模型吗？';
 
   @override
-  String get onDeviceRemoveModelMessage => '录音会留在这台手机上，直到你再次下载，或用量重置。';
+  String get onDeviceRemoveModelMessage => '录音会留在这部手机上，直到你再次下载模型，或用量重置。';
 
   @override
   String get onDeviceRemove => '移除';
@@ -13874,7 +13880,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get onDeviceUnsupportedBody => '这台手机还不能运行语音模型。音频会一直保存，直到用量重置或你升级。';
+  String get onDeviceUnsupportedBody => '这部手机还不能运行语音模型。音频会一直保存，直到用量重置或你升级套餐。';
 
   @override
   String get onDeviceEntrySubtitle => '达到用量上限后，在本机转录';
@@ -13950,12 +13956,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String processingWaiting(String duration, String percent) {
-    return '$duration等待中 · 立即处理将使用本月约$percent%的额度';
+    return '$duration 等待中 · 立即处理将使用本月约 $percent% 的额度';
   }
 
   @override
   String processingEstimate(String hours, String percent) {
-    return '约$hours小时的处理 · 本月额度的$percent%。';
+    return '约 $hours 小时的处理 · 本月额度的 $percent%。';
   }
 
   @override
@@ -13978,8 +13984,8 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count段对话等待中',
-      one: '1段对话等待中',
+      other: '$count 段对话等待中',
+      one: '1 段对话等待中',
     );
     return '$_temp0';
   }
@@ -13997,7 +14003,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String episodeLiveFor(String duration) {
-    return '直播中 · $duration';
+    return '进行中 · $duration';
   }
 
   @override
@@ -14018,7 +14024,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get episodeFollowUps => '后续事项';
 
   @override
-  String get episodeOpenTranscript => '打开转写';
+  String get episodeOpenTranscript => '打开文字记录';
 
   @override
   String get episodeSoFar => '目前为止';
@@ -14032,7 +14038,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get episodeNotesUnavailable => '实时笔记未在更新。请暂时查看转录文本。';
+  String get episodeNotesUnavailable => '实时笔记暂未更新。请先查看文字记录。';
 
   @override
   String episodeCaptureFor(String duration) {
@@ -14080,7 +14086,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get episodeListeningNow => '正在聆听';
 
   @override
-  String get deviceHeardToday => '今日收听';
+  String get deviceHeardToday => '今日聆听';
 
   @override
   String get deviceToSync => '待同步';
@@ -14090,7 +14096,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String deviceLiveEpisode(String duration) {
-    return '直播片段 · $duration';
+    return '进行中的记录 · $duration';
   }
 
   @override
@@ -14102,7 +14108,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get deviceControls => '控制';
+  String get deviceControls => '控制选项';
 
   @override
   String homeBackgroundLine(String items) {
@@ -14113,7 +14119,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingPressButtonTitle => '按一下 Omi 上的按钮';
 
   @override
-  String get deviceOnboardingPressButtonSubtitle => '短按一下，然后随便问。';
+  String get deviceOnboardingPressButtonSubtitle => '短按一下，然后问什么都行。';
 
   @override
   String get deviceOnboardingAskNowTitle => '说出你的问题';
@@ -14151,7 +14157,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPowerOnTitle => '打开 Omi 电源';
 
   @override
-  String get pairingPowerOnSubtitle => '按一下按钮，并放在手机附近。';
+  String get pairingPowerOnSubtitle => '按一下按钮，并让它靠近手机。';
 
   @override
   String get walkthroughBackgroundRecordingNote => '就这样。Omi 会在后台继续记录你的对话。';
@@ -14160,7 +14166,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noThanks => '不用了，谢谢';
 
   @override
-  String get recapInTheBackground => '背景中';
+  String get recapInTheBackground => '后台对话';
 
   @override
   String retentionOfferAccept(int percent) {
@@ -14181,10 +14187,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get othersSpeakerLabel => '其他人';
 
   @override
-  String get livePreviewListening => 'Listening… words appear here as you speak.';
+  String get livePreviewListening => '正在聆听…你说的话会显示在这里。';
 
   @override
-  String get livePreviewStarting => 'Starting live preview…';
+  String get livePreviewStarting => '正在启动实时预览…';
 
   @override
   String get openLoopAnswerDone => '完成';
@@ -14193,7 +14199,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get openLoopAnswerRemind => '稍后提醒';
 
   @override
-  String get openLoopAnswerDrop => '放弃';
+  String get openLoopAnswerDrop => '不再跟进';
 
   @override
   String get syncRejectionInvalidDate => '录音日期无效';
@@ -14208,7 +14214,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncRejectionTooLarge => '过大';
 
   @override
-  String get syncCardUploadsPaused => '上传已暂停片刻。将自动恢复。';
+  String get syncCardUploadsPaused => '上传已暂时暂停，稍后会自动恢复。';
 
   @override
   String episodeContinues(Object title) {
@@ -14217,19 +14223,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String episodeLiveSince(Object time) {
-    return '· 始于$time';
+    return ' · 始于 $time';
   }
 
   @override
-  String get episodeNotesStartWithTranscript => '最终转写到达后即开始生成笔记。';
+  String get episodeNotesStartWithTranscript => '最终文字记录生成后即开始撰写笔记。';
 
   @override
   String livePreviewBehind(Object duration) {
-    return '最终转写滞后约$duration';
+    return '最终文字记录滞后约 $duration';
   }
 
   @override
-  String get livePreviewCatchingUp => '最终转写正在补齐';
+  String get livePreviewCatchingUp => '最终文字记录正在补齐';
 
   @override
   String get livePreviewNoEngineBody => '你说的话会在一到两分钟后显示在这里。';
@@ -14238,7 +14244,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get livePreviewOnPhoneDivider => '刚刚，在此手机上';
 
   @override
-  String get livePreviewTurnOnLiveText => '打开实况文本';
+  String get livePreviewTurnOnLiveText => '开启实时文字';
 
   @override
   String get onTheWayUploadsByItself => '自动上传。录音到达后，对话会自动补全。';
@@ -14273,10 +14279,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get deleteConfirmGraceSubtitle => '离开前，请查看您的数据会如何处理。';
+  String get deleteConfirmGraceSubtitle => '离开前，请查看你的数据会如何处理。';
 
   @override
-  String get deletePauseConfirmation => 'Omi 已暂停。随时恢复录音。';
+  String get deletePauseConfirmation => 'Omi 已暂停。你可以随时恢复录音。';
 
   @override
   String deleteProcessingKept(int count, int days) {
@@ -14313,13 +14319,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteSubscriptionImmediately => '您的订阅会立即取消。';
 
   @override
-  String get deleteRestoreTitle => '您的账户待删除';
+  String get deleteRestoreTitle => '你的账号正在等待删除';
 
   @override
-  String get deleteRestoreSubtitle => '改变主意了？请在账户被擦除前恢复账户。';
+  String get deleteRestoreSubtitle => '改变主意了？请在账号被清除前恢复。';
 
   @override
-  String get deleteRestoreKeepData => '恢复您的记忆和对话。';
+  String get deleteRestoreKeepData => '恢复你的记忆和对话。';
 
   @override
   String get deleteRestoreBillingNotice => '您的订阅仍会保持取消状态。恢复后，请重新连接应用和集成。';
@@ -14329,29 +14335,29 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       days,
       locale: localeName,
-      other: '您还剩 $days 天时间恢复您的账户。',
-      one: '您还剩 1 天时间恢复您的账户。',
+      other: '你还有 $days 天时间恢复账号。',
+      one: '你还有 1 天时间恢复账号。',
     );
     return '$_temp0';
   }
 
   @override
-  String get deleteRestoreButton => '恢复我的账户';
+  String get deleteRestoreButton => '恢复我的账号';
 
   @override
   String get deleteFinishButton => '完成删除';
 
   @override
-  String get deleteFinishNowButton => '立即擦除我的账户';
+  String get deleteFinishNowButton => '立即清除我的账号';
 
   @override
   String get deleteFinishNowWarning => '此操作会结束恢复期限。您的账户及其中的录音将被永久擦除。';
 
   @override
-  String get deleteRestoreLessThanDayRemaining => '您还剩不到 1 天时间恢复您的账户。';
+  String get deleteRestoreLessThanDayRemaining => '你还剩不到 1 天时间恢复账号。';
 
   @override
-  String get deleteFinishNowTitle => '删除您的账户？';
+  String get deleteFinishNowTitle => '要清除你的账号吗？';
 
   @override
   String get syncHealthAlerts => '同步状态提醒';
@@ -14402,7 +14408,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get yearlySwitchHomeSubtitle => '同一计划，每年付费一次';
 
   @override
-  String get yearlySwitchPlanLabel => '计划';
+  String get yearlySwitchPlanLabel => '套餐';
 
   @override
   String yearlySwitchPlanValue(String plan, String price) {
@@ -14634,7 +14640,7 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.selectLogic(
       reason,
       {
-        'limit': '录音太大。请在一个对话中选择更少的行。',
+        'limit': '录音太大。请在一段对话中选择更少的行。',
         'partial': '部分行已保存。请选择其余行并重试。',
         'other': '部分行已保存。请选择其余行并重试。',
       },
@@ -14897,7 +14903,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get addToTasks => '添加到任务';
 
   @override
-  String get showInTranscript => '在文字稿中显示';
+  String get showInTranscript => '在文字记录中显示';
 
   @override
   String tentativeTaskDueDate(String date) {
@@ -14913,7 +14919,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get openTask => '打开任务';
 
   @override
-  String get completeTask => '完成任务';
+  String get completeTask => '将任务标为完成';
 
   @override
   String get reopenTask => '重新打开任务';
@@ -14922,13 +14928,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get addingToTasks => '正在添加到任务…';
 
   @override
-  String get taskAddedToTasks => '任务已创建';
+  String get taskAddedToTasks => '已添加到任务';
 
   @override
   String get completedStatus => '已完成';
 
   @override
-  String get notCompletedStatus => '待处理';
+  String get notCompletedStatus => '未完成';
 
   @override
   String get referralAffiliate => '推广合作计划';
@@ -14980,7 +14986,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get referralClaimShort => '领取';
 
   @override
-  String get paymentDeclinedTitle => '您的银行卡被拒绝';
+  String get paymentDeclinedTitle => '你的银行卡被拒绝';
 
   @override
   String paymentDeclinedMonthlyMessage(String plan, String price) {
@@ -15016,7 +15022,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String firmwareUpdateNotInstalledMessage(String version) {
-    return 'The update didn\'t install. Your pendant is still on $version. Please try again.';
+    return '更新未能安装。你的吊坠仍是 $version 版本。请重试。';
   }
 
   @override
@@ -15025,14 +15031,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get firmwareUpdateUnconfirmedMessage =>
-      'Couldn\'t confirm the update. Your pendant hasn\'t reconnected yet. Keep it nearby and check its firmware version before trying again.';
+  String get firmwareUpdateUnconfirmedMessage => '无法确认更新是否成功。你的吊坠尚未重新连接。请将它放在附近，并在重试前检查其固件版本。';
 
   @override
-  String get firmwareUpdateUnconfirmedTitle => 'Update Not Confirmed';
+  String get firmwareUpdateUnconfirmedTitle => '更新未确认';
 
   @override
-  String get firmwareVerifyingInstallation => 'Confirming installation… This may take up to 3 minutes.';
+  String get firmwareVerifyingInstallation => '正在确认安装…最多可能需要 3 分钟。';
 
   @override
   String get monthlySwitchTitle => '改为按月付费';
@@ -15065,8 +15070,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get processingDeleteScopeChanged => '处理列表已更改。请检查列表后重试。';
 
   @override
-  String get syncTooOldExplanation =>
-      'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
+  String get syncTooOldExplanation => '这段录音已超出 Omi 的同步时限，因此 Omi 无法转录。请先下载音频保留一份，再在此处删除。';
 
   @override
   String freeMinutesUsedTitle(int used, int limit) {
@@ -15090,7 +15094,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => '免费云端转录已暂停。';
+  String get freeCapBody => '你的免费云端转录已暂停。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15114,7 +15118,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get freeCapPhoneSubtitle => '免费。在你切换回来之前保持开启。';
 
   @override
-  String get transcribingOnThisPhone => '正在此手机上转录';
+  String get transcribingOnThisPhone => '正在本机转录';
 
   @override
   String get getPro => '获取 Pro';
@@ -15129,7 +15133,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get omiCloud => 'Omi 云端';
 
   @override
-  String get thisPhone => '此手机';
+  String get thisPhone => '本机';
 
   @override
   String get onDeviceReady => '已就绪';
@@ -15148,7 +15152,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get switchBack => '切换回来';
 
   @override
-  String get setUpThisPhone => '设置此手机';
+  String get setUpThisPhone => '设置本机';
 
   @override
   String get speechRecognition => '语音识别';
@@ -15192,7 +15196,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncSectionUploaded => '已上传';
 
   @override
-  String get deviceUploadsWaitingOnServerSubtitle => '您的音频安全保存在您的设备或手机上';
+  String get deviceUploadsWaitingOnServerSubtitle => '你的音频已安全保存在设备或手机上';
 
   @override
   String conversationSummaryThrough(String time) {
@@ -15310,7 +15314,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get couldNotCheckOnIt => '无法查询进度，请重试。';
 
   @override
-  String get upgradeToOpenThisOne => '升级后才能打开这条对话。';
+  String get upgradeToOpenThisOne => '升级套餐后才能打开这条对话。';
 
   @override
   String get missingTargetConversationGone => '该对话已被删除。';
@@ -15375,10 +15379,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playRestoreSwitch => '切换账号';
 
   @override
-  String get playRestoreSupport => '联系支持';
+  String get playRestoreSupport => '联系支持团队';
 
   @override
-  String get playPurchaseOtherAccount => '此 Google Play 购买属于另一个 Omi 账户。';
+  String get playPurchaseOtherAccount => '此 Google Play 购买属于另一个 Omi 账号。';
 
   @override
   String get playPurchaseNotConfirmed => '暂时无法确认你的购买。我们会自动重试。';
@@ -15396,16 +15400,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '订单已提交。请查收确认邮件。';
 
   @override
-  String get prepaidCodeOnlyEntry => '兑换预付费代码';
+  String get prepaidCodeOnlyEntry => '兑换预付兑换码';
 
   @override
-  String get prepaidCodeOnlyDiscountError => '此处仅可兑换已全额预付的代码。';
+  String get prepaidCodeOnlyDiscountError => '此处仅可兑换已全额预付的兑换码。';
 
   @override
   String get prepaidCodeEntry => '有兑换码？';
 
   @override
-  String get prepaidCodeTitle => '兑换码';
+  String get prepaidCodeTitle => '使用兑换码';
 
   @override
   String get prepaidCodeFieldHint => '输入你的兑换码';
@@ -15426,7 +15430,7 @@ class AppLocalizationsZh extends AppLocalizations {
         'expired': '此兑换码已过期。',
         'hasPlan': '你已有套餐。你的兑换码未被使用。请在套餐结束后再兑换。',
         'notPrepaid': '此兑换码无法在这里使用。请在选择套餐时使用。',
-        'notEligible': '此兑换码无法用于此账户。',
+        'notEligible': '此兑换码无法用于此账号。',
         'rateLimited': '尝试次数过多。请稍后再试。',
         'other': '出了点问题。请重试。',
       },
@@ -15442,17 +15446,17 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String playStripePlanPaused(String plan) {
-    return '你的 $plan 方案已暂停。';
+    return '你的 $plan 套餐已暂停。';
   }
 
   @override
-  String get firmwareNewestSupportedForDevice => '您的设备已处于所支持的最新固件版本';
+  String get firmwareNewestSupportedForDevice => '你的设备已是所支持的最新固件版本';
 
   @override
-  String get firmwareSyncRecordingsFirstTitle => '请先同步录音';
+  String get firmwareSyncRecordingsFirstTitle => '请先同步你的录音';
 
   @override
-  String get firmwareSyncRecordingsFirstMessage => '部分录音仍存储在您的设备上。请等待它们同步到手机完成后，再开始更新。';
+  String get firmwareSyncRecordingsFirstMessage => '部分录音仍存储在你的设备上。请等它们全部同步到手机后，再开始更新。';
 
   @override
   String get deleteFromServerTitle => '要在所有位置删除吗？';
@@ -15461,7 +15465,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteFromServerMessage => '此录音已上传，但尚未转写。删除后，Omi 服务器上的副本也会被永久清除，因此它永远不会被转写。此操作无法撤销。';
 
   @override
-  String get deletedRecordingAlreadyTranscribed => '已转写。请删除其对话以将其移除。';
+  String get deletedRecordingAlreadyTranscribed => '已转录。如需移除，请删除对应的对话。';
 
   @override
   String get deletedRecordingWillBeProcessed => '系统仍会处理这段录音。对话出现后，你可以将其删除。';
@@ -15577,22 +15581,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get permissionPrimingBlocked => '此功能已在“设置”中关闭。请前往“设置”开启后使用。';
 
   @override
-  String get permissionPrimingNotificationsTitle => '后续事项准备好后立即通知您';
+  String get permissionPrimingNotificationsTitle => '后续事项一准备好就通知你';
 
   @override
-  String get permissionPrimingNotificationsBody => 'Omi 会发送对话摘要、任务提醒和来自您应用的回复。您可以随时在“设置”中更改此项。';
+  String get permissionPrimingNotificationsBody => 'Omi 会发送对话摘要、任务提醒和来自你的应用的回复。你可以随时在“设置”中更改。';
 
   @override
   String get permissionPrimingNotificationsCta => '允许通知';
 
   @override
-  String get permissionPrimingNotificationsSample => '您与 Sam 的聊天：有 3 条后续消息待发送';
+  String get permissionPrimingNotificationsSample => '你与 Sam 的对话：有 3 条后续消息待发送';
 
   @override
-  String get permissionPrimingLocationTitle => '记住事情发生的地点';
+  String get permissionPrimingLocationTitle => '记住事情发生在哪里';
 
   @override
-  String get permissionPrimingLocationBody => 'Omi 会记录每段对话发生的地点，方便您之后按地点查找。您可以随时在“设置”中更改此项。';
+  String get permissionPrimingLocationBody => 'Omi 会记录每段对话发生的地点，方便你之后按地点查找。你可以随时在“设置”中更改此项。';
 
   @override
   String get permissionPrimingLocationCta => '允许访问位置信息';
@@ -15610,7 +15614,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHoldCloseTitle => '将 Omi 靠近手机';
 
   @override
-  String get pairingLookingForOmi => '正在查找您的 Omi…';
+  String get pairingLookingForOmi => '正在查找你的 Omi…';
 
   @override
   String get pairingConnecting => '正在连接…';
@@ -15619,10 +15623,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingConnected => '已连接';
 
   @override
-  String get pairingClosedCheckLight => '没有灯？按一下按钮开机。';
+  String get pairingClosedCheckLight => '灯没亮？按一下按钮开机。';
 
   @override
-  String get pairingClosedCheckCharge => '还是没有灯？充电几分钟。';
+  String get pairingClosedCheckCharge => '灯还是不亮？先充电几分钟。';
 
   @override
   String get pairingClosedCheckNear => '将设备放在手机旁边，然后重试。';
@@ -15631,37 +15635,37 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPickerClosed => '配对窗口已关闭。';
 
   @override
-  String get pairingReadyTitle => '您的 Omi 已准备就绪';
+  String get pairingReadyTitle => '你的 Omi 已准备就绪';
 
   @override
-  String get firstMemoryListeningDevice => '正在通过 Omi 收听';
+  String get firstMemoryListeningDevice => '正在通过 Omi 聆听';
 
   @override
   String get firstMemoryListeningPhone => '正在通过手机收听';
 
   @override
-  String get firstMemoryMicrophoneNeeded => 'Omi 需要使用麦克风才能听到您的声音。';
+  String get firstMemoryMicrophoneNeeded => 'Omi 需要使用麦克风才能听到你的声音。';
 
   @override
   String get firstMemoryAllowMicrophone => '允许使用麦克风';
 
   @override
-  String get firstMemoryCouldNotStart => 'Omi 无法开始收听。您可以暂时跳过此步骤。';
+  String get firstMemoryCouldNotStart => 'Omi 无法开始聆听。你可以暂时跳过此步骤。';
 
   @override
-  String get firstMemoryFreeTalkTitle => '告诉 Omi 您这一周的情况';
+  String get firstMemoryFreeTalkTitle => '和 Omi 聊聊你这一周';
 
   @override
-  String get firstMemoryFreeTalkDevice => '直接说就好。您的 Omi 已在收听，无需按任何按钮。';
+  String get firstMemoryFreeTalkDevice => '直接说就好。你的 Omi 已经在听了，无需按任何按钮。';
 
   @override
   String get firstMemoryFreeTalkPhone => '直接说就好。目前 Omi 正通过手机收听。';
 
   @override
-  String get firstMemoryFreeTalkHints => '例如：您在忙什么、平时喜欢做什么，或这周要见谁。';
+  String get firstMemoryFreeTalkHints => '例如：你在忙什么、平时喜欢做什么，或这周要见谁。';
 
   @override
-  String get firstMemoryTranscriptPlaceholder => '您说的话会显示在这里。';
+  String get firstMemoryTranscriptPlaceholder => '你说的话会显示在这里。';
 
   @override
   String get pairingAddDevice => '添加设备';
@@ -15670,7 +15674,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingAddDeviceHint => '打开设备并将其靠近手机，然后轻点“添加设备”。';
 
   @override
-  String get pairingLookingForDevice => '正在查找您的设备…';
+  String get pairingLookingForDevice => '正在查找你的设备…';
 
   @override
   String get pairingConnectFailed => '无法连接。检查指示灯是否为红色、设备是否在手机旁边，或选择其他设备。';
@@ -15685,10 +15689,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingSkipStep => '跳过此步骤';
 
   @override
-  String get voiceProfileNotesOnTheWay => '您的笔记即将显示在首页';
+  String get voiceProfileNotesOnTheWay => '你的笔记即将显示在首页';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识您的声音。';
+  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识你的声音。';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -15702,7 +15706,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String speakerTalkTime(String duration) {
-    return '发言时长 $duration';
+    return '说话时长 $duration';
   }
 
   @override
@@ -15719,7 +15723,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get deviceCatchUpFromOmi => '来自您的 Omi';
+  String get deviceCatchUpFromOmi => '来自你的 Omi';
 
   @override
   String get deviceNotUploading => '未在上传';
@@ -15733,7 +15737,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get onTheWayMovingFromOmi => '正在将音频从您的 Omi 传输到这部手机。音频到达后，对话会陆续显示。';
+  String get onTheWayMovingFromOmi => '正在将音频从你的 Omi 传输到这部手机。音频到达后，对话会陆续显示。';
 
   @override
   String get uploadsNotGoingThrough => '上传未成功';
@@ -15768,7 +15772,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncCardNoNewRecordings => '没有需要同步的新录音';
 
   @override
-  String get deviceAlsoCatchingUp => '也在从您的 Omi 传输';
+  String get deviceAlsoCatchingUp => '正在从你的 Omi 补齐';
 
   @override
   String localAudioKeepDays(int days) {
@@ -15776,7 +15780,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get localAudioKeepUntilDeleted => '直到您删除';
+  String get localAudioKeepUntilDeleted => '直到你删除';
 
   @override
   String get localAudioKeepCurrentSubtitle => '当前设置。选择下方选项即可更改。';
@@ -15785,7 +15789,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localAudioKeepRecentConfirmTitle => '只保留最近 7 天的音频？';
 
   @override
-  String get localAudioKeepRecentConfirmMessage => '这部手机上超过 7 天的音频将被移除。您的对话仍会保留，Omi 保存在云端的音频也会保留。';
+  String get localAudioKeepRecentConfirmMessage => '这部手机上超过 7 天的音频将被移除。你的对话仍会保留，Omi 保存在云端的音频也会保留。';
 
   @override
   String get localAudioKeepRecentConfirmAction => '移除较早的音频';
@@ -15828,7 +15832,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get activityTranscribeAll => '全部转写';
+  String get activityTranscribeAll => '全部转录';
 
   @override
   String homeRowCouldNotFinish(String title) {
@@ -15836,7 +15840,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get homeRowCouldNotFinishUntitled => '一个对话未能完成';
+  String get homeRowCouldNotFinishUntitled => '一段对话未能完成';
 
   @override
   String get homeRecordingCouldNotSend => '一条录音未能发送';
@@ -15848,7 +15852,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firstMemoryKeepTalking => '继续说…';
 
   @override
-  String get firstMemoryGotYourVoice => '已识别你的声音';
+  String get firstMemoryGotYourVoice => '已记住你的声音';
 
   @override
   String paywallTrialPerMonth(String price) {
@@ -15870,7 +15874,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingWakeStepPress => '按住按钮，直到 Omi 振动。';
 
   @override
-  String get pairingWakeStepLight => '查看红灯是否常亮或闪烁。红灯表示设备已开启并准备好配对。已经亮红灯了？那就可以了。';
+  String get pairingWakeStepLight => '查看是否有红灯，常亮或闪烁都可以。红灯表示设备已开启并可以配对。已经亮红灯了？那就可以了。';
 
   @override
   String get pairingWakeStepClose => '将设备放在手机旁边，然后点按“继续”。';
@@ -15882,7 +15886,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingStillConnecting => '仍在连接…检查指示灯是否为红色，并确认设备就在手机旁边。';
 
   @override
-  String get pairingSwitchingDevice => '正在停止此设备…';
+  String get pairingSwitchingDevice => '正在断开此设备…';
 
   @override
   String get pairingHelpTitle => '配对帮助';
@@ -15891,25 +15895,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHelpLightTitle => '指示灯含义';
 
   @override
-  String get pairingHelpLightRed => '红色：已开启，准备配对';
+  String get pairingHelpLightRed => '红灯：已开启，可以配对';
 
   @override
-  String get pairingHelpLightBlinking => '红灯闪烁：已开启，正在等待手机设置时钟';
+  String get pairingHelpLightBlinking => '红灯闪烁：已开启，正在等待手机为它校准时间';
 
   @override
-  String get pairingHelpLightBlue => '蓝色：已连接到手机';
+  String get pairingHelpLightBlue => '蓝灯：已连接到手机';
 
   @override
-  String get pairingHelpLightOff => '没有灯光：设备已关闭或电量耗尽。请充电几分钟。';
+  String get pairingHelpLightOff => '灯不亮：设备已关闭或电量耗尽。请充电几分钟。';
 
   @override
-  String get pairingHelpPowerTitle => '开启和关闭设备';
+  String get pairingHelpPowerTitle => '开机和关机';
 
   @override
-  String get pairingHelpTurnOn => '开启：按住按钮，直到 Omi 振动。';
+  String get pairingHelpTurnOn => '开机：按住按钮，直到 Omi 振动。';
 
   @override
-  String get pairingHelpTurnOff => '关闭：按住按钮 3 秒。';
+  String get pairingHelpTurnOff => '关机：按住按钮 3 秒。';
 
   @override
   String get pairingHelpWaitAfterOff => '刚关闭设备？请等待几秒后再重新开启。';
@@ -15939,7 +15943,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectClaudeStepAdd => '将链接粘贴到自定义连接器中';
 
   @override
-  String get connectClaudeStepApprove => '点击 Add，再点击 Connect，然后登录 Omi';
+  String get connectClaudeStepApprove => '点按 Add，再点按 Connect，然后登录 Omi';
 
   @override
   String get connectClaudeOpen => '复制链接并打开 Claude';
@@ -15965,13 +15969,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recapNotifyTitle => '每日回顾已准备好';
 
   @override
-  String get recapNotifyBody => 'Omi 为你回顾一天：精彩时刻、决定和任务。开启通知，在每份回顾准备好时立即收到。';
+  String get recapNotifyBody => 'Omi 为你回顾一天：重点、决定和任务。开启通知，每份回顾准备好时你都能立即收到。';
 
   @override
   String get recapNotifyAllow => '开启通知';
 
   @override
-  String get livePreviewLiveTextReason => '说话时即可看到您的文字实时显示。';
+  String get livePreviewLiveTextReason => '边说边看到文字出现。';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
@@ -15982,7 +15986,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get storageDeleteFromPhone => '从此手机删除';
 
   @override
-  String get storageDeleteFromOmi => '从您的 Omi 删除';
+  String get storageDeleteFromOmi => '从你的 Omi 删除';
 
   @override
   String storageDeletePhoneTitle(String duration) {
@@ -15991,11 +15995,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String storageDeleteOmiTitle(String duration) {
-    return '从您的 Omi 删除 $duration？';
+    return '从你的 Omi 删除 $duration？';
   }
 
   @override
-  String get pairingYourDevices => '您的设备';
+  String get pairingYourDevices => '你的设备';
 
   @override
   String get pairingYourDevicesHint => '点按要连接的设备。';
@@ -16028,7 +16032,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPairNewDevice => '配对新设备';
 
   @override
-  String get pairingNewDeviceHint => '已在此手机上设置过的设备会列在上方，并且在您配对新设备时不会出现。列表中没有？请打开设备，将其靠近手机，然后进行配对。';
+  String get pairingNewDeviceHint => '已在此手机上设置过的设备会列在上方，配对新设备时不会出现。列表中没有？请打开设备，将其靠近手机，然后进行配对。';
 
   @override
   String get voiceSetupTitle => '教 Omi 识别声音';
@@ -16039,7 +16043,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get voiceSetupReadyTitle => '语音识别已开启';
+  String get voiceSetupReadyTitle => '声音识别已开启';
 
   @override
   String voiceSetupReadyCount(int count, int total) {
@@ -16065,13 +16069,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceSetupCloudAudioTodo => 'Omi 会从已保存的录音中学习每个人的声音';
 
   @override
-  String get voiceSetupRemember => '记住你提到的人的声音';
+  String get voiceSetupRemember => '记住你命名的声音';
 
   @override
-  String get voiceSetupRememberDone => 'Omi 会为你提到的每个人保存一段简短的声音样本';
+  String get voiceSetupRememberDone => 'Omi 会为你命名的每个人保存一段简短的声音样本';
 
   @override
-  String get voiceSetupRememberTodo => '你提到某人时，Omi 会保存一段简短的声音样本';
+  String get voiceSetupRememberTodo => '你为某人命名时，Omi 会保存一段简短的声音样本';
 
   @override
   String get voiceSetupTurnOn => '开启';
@@ -16118,7 +16122,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    return '再有约 $seconds s 的清晰语音，且来自 $name，就够了。';
+    return '再有约 $seconds 秒 $name 的清晰语音就够了。';
   }
 
   @override
@@ -16133,26 +16137,26 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String peopleDeletePartial(int deleted, int total) {
-    return '无法删除所有人：已删除 $deleted/$total。请重试以删除其余人员。';
+    return '无法删除所有人：已删除 $deleted/$total。请重试以删除其余的人。';
   }
 
   @override
   String get voiceProfileEndToTeach => 'Omi 正在录制一段对话。结束对话后，Omi 会照常保存，然后聆听你的声音。';
 
   @override
-  String get voiceProfileEndAndTeach => '结束对话并教学';
+  String get voiceProfileEndAndTeach => '结束对话并教 Omi';
 
   @override
-  String get voiceProfileOmiPaused => '你的 Omi 已暂停。请继续录音以教 Omi 认识你的声音。';
+  String get voiceProfileOmiPaused => '你的 Omi 已暂停。请恢复录音，以便教 Omi 认识你的声音。';
 
   @override
-  String get voiceProfileCouldNotResume => '无法继续录音。请重试。';
+  String get voiceProfileCouldNotResume => '无法恢复录音。请重试。';
 
   @override
   String get voiceProfileCouldNotEnd => '无法结束对话。请重试。';
 
   @override
-  String get voiceSetupReadyEmpty => '在对话中说出某个人的名字，Omi 就会学习对方的声音';
+  String get voiceSetupReadyEmpty => '在对话中为某位说话人命名，Omi 就会学习对方的声音';
 
   @override
   String get storageOnThisPhone => '在此手机上';
@@ -16176,22 +16180,22 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle => 'Omi 已将此音频保留在您的手机上。手机充电时会免费将其转写。';
+  String get phoneKeptAudioSubtitle => 'Omi 已将这段音频保留在你的手机上。手机充电时会免费转录。';
 
   @override
-  String get phoneKeptAudioTranscribing => '正在此手机上转录…';
+  String get phoneKeptAudioTranscribing => '正在本机转录…';
 
   @override
-  String get phoneKeptAudioSettingUp => '正在准备手机端转录';
+  String get phoneKeptAudioSettingUp => '正在准备本机转录';
 
   @override
-  String get phoneKeptAudioWaitingForWifi => '连接 Wi-Fi 以设置手机端转录';
+  String get phoneKeptAudioWaitingForWifi => '连接 Wi-Fi 以设置本机转录';
 
   @override
-  String get phoneKeptAudioUnsupported => '此手机无法在设备端进行转写。升级至 Omi Pro 即可使用云端转写。';
+  String get phoneKeptAudioUnsupported => '这部手机无法在本机转录。升级到 Omi Pro 即可使用云端转录。';
 
   @override
-  String get processOnPhoneNow => '在此手机上转写';
+  String get processOnPhoneNow => '在本机转录';
 
   @override
   String get useThisMonthsMinutes => '使用本月分钟数';
@@ -16201,7 +16205,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration 正在等待';
+    return '$duration 等待处理';
   }
 
   @override
@@ -16287,13 +16291,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceModelSwitch => '切换';
 
   @override
-  String get firmwareBatteryNeedsCharger => '请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。';
+  String get firmwareBatteryNeedsCharger => '请将 Omi 放到充电器上再更新。显示的电量可能不是最新的。';
 
   @override
   String get pairingDeviceStillConnecting => '仍在连接 · 请将设备放在手机旁边';
 
   @override
-  String get pairingDeviceTapToRetry => '点击重试';
+  String get pairingDeviceTapToRetry => '点按重试';
 
   @override
   String get pairingStopConnecting => '停止连接';
@@ -16304,10 +16308,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get recapRecordedTitle => '已录制';
+  String get recapRecordedTitle => '录音时长';
 
   @override
-  String get recapRecordedExplainer => '本总结的对话中录制的语音。';
+  String get recapRecordedExplainer => '本次回顾的对话中录制的语音。';
 
   @override
   String get recapScreenTimeTitle => '屏幕使用时间';
@@ -16316,10 +16320,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recapScreenTimeExplainer => '来自 Mac 版 Omi。超过 5 分钟的休息不计入。';
 
   @override
-  String get recapNoMemories => '本总结中没有新的记忆。';
+  String get recapNoMemories => '本次回顾中没有新的记忆。';
 
   @override
-  String get recapNoTasks => '本总结中没有新的任务。';
+  String get recapNoTasks => '本次回顾中没有新的任务。';
 
   @override
   String get newOwnerOfferTitle => '先别走';
@@ -16470,7 +16474,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceLinkNotNearbyHint => '请将设备靠近，或检查其是否已充电';
 
   @override
-  String get yourDaysTitle => '你的日子';
+  String get yourDaysTitle => '你的每一天';
 
   @override
   String get yourDaysPreviousWeek => '上一周';
@@ -16485,7 +16489,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get yourDaysNextMonth => '下个月';
 
   @override
-  String get yourDaysLoadFailed => '无法加载你的日子';
+  String get yourDaysLoadFailed => '无法加载你的每一天';
 
   @override
   String get yourDaysCountsPartial => '部分对话可能未计入这些统计';
@@ -16498,20 +16502,20 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String yourDaysRecapTonight(String time) {
-    return '今晚$time总结';
+    return '今晚 $time 生成回顾';
   }
 
   @override
-  String get yourDaysNoRecapYet => '尚无总结';
+  String get yourDaysNoRecapYet => '尚无回顾';
 
   @override
-  String get yourDaysWriteRecap => '写总结';
+  String get yourDaysWriteRecap => '撰写回顾';
 
   @override
   String get yourDaysWriting => '正在写…';
 
   @override
-  String get yourDaysNothingRecorded => '无任何记录';
+  String get yourDaysNothingRecorded => '没有录音';
 
   @override
   String get yourDaysLight => '少';
@@ -16531,17 +16535,17 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get yourDaysSummarize => '总结这些天';
+  String get yourDaysSummarize => '总结这几天';
 
   @override
-  String get yourDaysAsk => '询问这些天';
+  String get yourDaysAsk => '询问这几天';
 
   @override
   String get yourDaysSeeConversations => '查看对话';
 
   @override
   String yourDaysSummarizePrompt(String range) {
-    return '总结我的日子（$range）：发生了什么、我做了哪些决定，还有哪些悬而未决。';
+    return '总结我这些天（$range）：发生了什么、我做了哪些决定，还有什么没有了结。';
   }
 
   @override
@@ -16711,7 +16715,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneOnlySaveFailed => '无法保存音频。';
 
   @override
-  String get phoneOnlyTooOld => '录音过旧，无法转写';
+  String get phoneOnlyTooOld => '录音过旧，无法转录';
 
   @override
   String get yourDaysAskWeekDraft => '总结本周';
@@ -16960,7 +16964,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get captureCheckSttKey => '请检查 API 密钥';
 
   @override
-  String get captureSttAudioRefused => '部分音频未转写';
+  String get captureSttAudioRefused => '部分音频未转录';
 
   @override
   String get capturePhoneWarm => '手机发热，已暂停';
@@ -17058,7 +17062,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
 
   @override
-  String get syncWaitingAutoRetry => '您的音频已保存在此手机上。Omi 将继续尝试自动上传。';
+  String get syncWaitingAutoRetry => '你的音频已保存在这部手机上。Omi 会继续自动尝试上传。';
 
   @override
   String get syncBackupChecking => 'Omi 正在检查服务器是否已接收所有实时录制的音频。';
@@ -17070,7 +17074,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String syncPhonePending(String duration) {
-    return '$duration 在本手机上尚未确认转写';
+    return '本机上有 $duration 尚未确认转录';
   }
 
   @override
@@ -17078,7 +17082,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String syncPhoneReviewBody(String duration) {
-    return '将本手机上的 $duration 录音发送到 Omi 进行转写？这将使用云端分钟数。';
+    return '将本机上的 $duration 录音发送到 Omi 进行转录？这将使用云端分钟数。';
   }
 
   @override
@@ -17088,7 +17092,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncKeepOnPhone => '保留在手机上';
 
   @override
-  String get syncPhoneReviewFailed => '这些录音目前无法进行云端转写。请稍后再试。';
+  String get syncPhoneReviewFailed => '这些录音目前无法进行云端转录。请稍后再试。';
 
   @override
   String get checkingRecording => '正在检查录音…';
@@ -17200,23 +17204,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncDetailsWaitingToUpload => '等待上传';
 
   @override
-  String get syncDetailsOnDeviceOnly => '仅在设备上';
+  String get syncDetailsOnDeviceOnly => '仅在本机';
 
   @override
-  String get dreamReportExplainer => 'Dream 会在后台整理您的账户。它会修正对话中的错别字和听错的名字，合并重复项，并将您谈论的内容转化为记忆和建议的任务。';
+  String get dreamReportExplainer => 'Dream 会在后台整理你的账号。它会修正对话中的错别字和听错的名字，合并重复项，并把你谈到的内容变成记忆和建议的任务。';
 
   @override
-  String get dreamReportPassExplainer => '每次运行就是一轮：对自上一轮以来您账户中发生的变化进行一次检查。您可以在“最近更改”中撤销 Dream 所做的任何更改。';
+  String get dreamReportPassExplainer => '每次运行都会检查一遍自上次以来你的账号中有哪些变化。Dream 所做的任何更改，你都可以在“最近更改”中撤销。';
 
   @override
   String get googleTasksDueDateOnly =>
-      '您的任务会同步到您的 Google Tasks 账户。Google Tasks 只保留截止日期而不保留时间，因此 Omi 自身的提醒仍会在您设定的时间提醒您。';
+      '你的任务会同步到你的 Google Tasks 账号。Google Tasks 只保留截止日期，不保留时间，因此 Omi 自己的提醒仍会在你设定的时间通知你。';
 
   @override
-  String get phoneRecordingsPickerTitle => '设备上的录音';
+  String get phoneRecordingsPickerTitle => '本机上的录音';
 
   @override
-  String get phoneRecordingsPickerHint => '选择要在云端转写的录音。确认前不会发送任何内容。';
+  String get phoneRecordingsPickerHint => '选择要在云端转录的录音。确认前不会发送任何内容。';
 
   @override
   String get phoneRecordingsSearch => '按日期或时间搜索';
@@ -17255,7 +17259,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get storageSavedBackupsTitle => '已保存对话的备份';
 
   @override
-  String get storageSavedBackupsSubtitle => '您的对话已保存。删除这些手机副本可释放空间，但设备端转写遗漏的短暂片段将无法恢复。';
+  String get storageSavedBackupsSubtitle => '你的对话已经保存。删除这些手机副本可以释放空间，但本机转录漏掉的短暂片段将无法恢复。';
 
   @override
   String get storageDeleteBackups => '删除此手机上的备份';
@@ -17266,11 +17270,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get storageDeleteBackupsMessage => '您已保存的对话不会受影响。设备端转写遗漏的短暂片段此后将无法从这些副本恢复。删除期间同步将暂停。';
+  String get storageDeleteBackupsMessage => '你已保存的对话不会受影响。但本机转录漏掉的短暂片段，此后将无法再从这些副本中恢复。删除期间同步会暂停。';
 
   @override
   String storageDeleteAllBackupsNote(String duration) {
-    return '同时删除 $duration 的已保存对话备份。设备端转写遗漏的短暂片段此后将无法恢复。';
+    return '同时会删除 $duration 的已保存对话备份。本机转录漏掉的短暂片段此后将无法恢复。';
   }
 
   @override
@@ -17281,7 +17285,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get beeAudioKeyIntro =>
-      'Bee 固件 0.6.1 及更高版本会加密音频。Omi 会在这部手机上用您手环的密钥解密音频。已有密钥的手环不会接受新密钥，因此 Omi 需要它当前使用的密钥。请用您的 Bee 登录信息获取密钥，如果您已有密钥，也可以直接粘贴。密钥只需获取一次，之后会重复使用。';
+      'Bee 固件 0.6.1 及更高版本会加密音频。Omi 会在这部手机上用你手环的密钥解密音频。已有密钥的手环不会接受新密钥，因此 Omi 需要它当前使用的密钥。请用你的 Bee 账号登录信息获取密钥，如果你已有密钥，也可以直接粘贴。密钥只需获取一次，之后会重复使用。';
 
   @override
   String get beeAudioKeyStoredNone => '此手环未存储密钥';
@@ -17298,7 +17302,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get beeAudioKeyFetchTitle => '使用您的 Bee 登录信息获取密钥';
+  String get beeAudioKeyFetchTitle => '用你的 Bee 登录信息获取密钥';
 
   @override
   String get beeAudioKeyFetchBody =>
@@ -17329,7 +17333,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get beeAudioKeyFetching => '正在获取...';
 
   @override
-  String get beeAudioKeyPasteTitle => '粘贴您已有的密钥';
+  String get beeAudioKeyPasteTitle => '粘贴你已有的密钥';
 
   @override
   String get beeAudioKeyPasteBody => '粘贴 16 字节音频密钥或完整的 108 字节 Bee 密钥令牌，格式为 hex 或 base64。也可以粘贴完整的密钥安装帧，开头的 18 C0 会自动移除。';
@@ -17359,7 +17363,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get beeAudioKeyRemoveTitle => '要移除 Bee 音频密钥吗？';
 
   @override
-  String get beeAudioKeyRemoveBody => '在您重新添加密钥之前，Omi 将无法解密此手环的音频。手环上的密钥不会改变。如果想保留密钥，请先复制。';
+  String get beeAudioKeyRemoveBody => '在你重新添加密钥之前，Omi 将无法解密此手环的音频。手环上的密钥不会改变。如果想保留密钥，请先复制。';
 
   @override
   String get beeAudioKeySaved => '密钥已保存。请断开并重新连接手环以使用该密钥。';
@@ -17410,7 +17414,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get beeEncryptionSealedNoKey => '手环已有密钥。请在此处获取或粘贴该密钥，然后重新连接。';
 
   @override
-  String get beeEncryptionNeedsFullToken => '手环尚无密钥，需要完整的 108 字节 Bee 密钥令牌。请使用您的 Bee 登录信息获取。';
+  String get beeEncryptionNeedsFullToken => '手环尚无密钥，需要完整的 108 字节 Bee 密钥令牌。请使用你的 Bee 登录信息获取。';
 
   @override
   String get beeEncryptionInstallNoReply => '手环未响应密钥安装。';
@@ -17422,14 +17426,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get beeEncryptionNoSessionNonce => '手环未发送会话 nonce。';
 
   @override
-  String get beeEncryptionKeyDoesNotDecrypt => '已收到音频，但无法解密。存储的密钥可能不属于此手环。';
+  String get beeEncryptionKeyDoesNotDecrypt => '此密钥对这个手环无效，因此收不到音频。输入正确的密钥后，音频会自动恢复。';
 
   @override
   String get beeEncryptionSetupFailed => '加密音频设置失败。请重新连接以重试。';
 
   @override
   String beeFirmwareNeedsKey(String name, String version) {
-    return '您的 $name 正在运行固件 v$version，该固件会加密音频。\n\nOmi 获得手环的音频密钥后即可解码：打开设备设置，点按 Bee 音频密钥，使用您的 Bee 登录信息获取密钥或粘贴已有的密钥，然后重新连接。\n\n添加密钥之前，此固件将无法录制音频。';
+    return '你的 $name 正在运行固件 v$version，该固件会加密音频。\n\nOmi 获得手环的音频密钥后即可解码：打开设备设置，点按 Bee 音频密钥，使用你的 Bee 登录信息获取密钥或粘贴已有的密钥，然后重新连接。\n\n添加密钥之前，此固件将无法录制音频。';
   }
 
   @override
@@ -17439,7 +17443,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get beeAudioKeyCopyBody => '任何拥有此密钥的人都能解密您手环的音频，而且其他应用可以读取剪贴板。请立即将其粘贴到私密的地方。Omi 会在 1 分钟后清空剪贴板。';
 
   @override
-  String get restoreNoPlanHint => '未找到有效套餐。您的购买是否包含 Pro？请查看订单邮件，获取链接或兑换码。';
+  String get restoreNoPlanHint => '未找到生效中的套餐。你购买的商品包含 Pro 吗？请在订单邮件中查找链接或兑换码。';
 
   @override
   String get restoreEnterCode => '输入兑换码';
@@ -17448,7 +17452,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shopifyClaimUsed => '该优惠已被领取。';
 
   @override
-  String get shopifyClaimHasPlan => '您已有生效中的套餐。';
+  String get shopifyClaimHasPlan => '你已有生效中的套餐。';
 
   @override
   String get shopifyClaimRevoked => '该优惠已失效。';
@@ -17465,111 +17469,111 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get playRestoreOtherSignInTitle => '我们找到了您的 Omi Pro';
+  String get playRestoreOtherSignInTitle => '我们找到了你的 Omi Pro';
 
   @override
   String get playRestoreUnavailableTitle => '恢复未完成';
 
   @override
-  String get freePlanPhoneOnlyDesc => '免费计划将在您的手机上进行转写。升级即可在云端转写。';
+  String get freePlanPhoneOnlyDesc => '免费套餐会在你的手机上转录。升级后即可在云端转录。';
 
   @override
   String get cloudHeldAudioBodyFree => '每按一次都会使用本月的分钟数，将一条录音转成文字记录，不生成摘要。';
 
   @override
-  String get phoneKeptAudioLinkedSubtitle => '此音频属于已保存的对话，因此您的手机无法对其进行转写。升级至 Omi Pro 即可使用云端转写。';
+  String get phoneKeptAudioLinkedSubtitle => '这段音频属于已保存的对话，因此你的手机无法转录。升级到 Omi Pro 即可使用云端转录。';
 
   @override
   String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
-    return '手机充电时会免费转写$freeAmount。其余$linkedAmount属于已保存的对话，需要 Omi Pro。';
+    return '手机充电时会免费转录 $freeAmount。其余 $linkedAmount 属于已保存的对话，需要 Omi Pro。';
   }
 
   @override
-  String get continueOnThisPhone => '在此手机上继续';
+  String get continueOnThisPhone => '继续在本机转录';
 
   @override
   String cloudTranscriptionEndsOn(String date) {
-    return '云端转写将于$date结束';
+    return '云端转录将于 $date 结束';
   }
 
   @override
   String cloudTranscriptionThrough(String date) {
-    return '云端转写持续至$date';
+    return '云端转录可用至 $date';
   }
 
   @override
-  String get cloudWindowPaywallBody => '使用 Omi Pro 可继续获得即时云端文字记录。否则，Omi 将切换为无限量免费的设备端转写——手机充电时会在夜间自动进行，或随时按需转写（耗用电池）。';
+  String get cloudWindowPaywallBody => '使用 Omi Pro 可继续获得即时云端文字记录。否则，Omi 将改用不限量的免费本机转录——在夜间手机充电时自动进行，也可随时手动转录（会耗电）。';
 
   @override
   String cloudWindowPaywallUnsupportedBody(String date) {
-    return '此手机无法在设备端进行转写。升级至 Omi Pro，即可在$date之后继续转写。';
+    return '这部手机无法在本机转录。升级到 Omi Pro，即可在 $date 之后继续转录。';
   }
 
   @override
-  String get phoneHelpUnsupportedTitle => '为什么此手机无法转写';
+  String get phoneHelpUnsupportedTitle => '为什么这部手机无法转录';
 
   @override
-  String get phoneHelpAndroid17Body => '为避免崩溃，Android 17 上的离线转写已暂时暂停。您的录音仍安全地保存在手机上——或升级至 Omi Pro 以获得即时云端转写。';
+  String get phoneHelpAndroid17Body => '为避免崩溃，Android 17 上的离线转录已暂停。你的录音仍安全地保存在手机上——也可以升级到 Omi Pro，使用即时云端转录。';
 
   @override
-  String get phoneHelpProcessorBody => '设备端转写需要受支持的 64 位手机处理器。您的录音仍安全地保存在手机上——或升级至 Omi Pro 以获得即时云端转写。';
+  String get phoneHelpProcessorBody => '本机转录需要受支持的 64 位手机处理器。你的录音仍安全地保存在手机上——也可以升级到 Omi Pro，使用即时云端转录。';
 
   @override
-  String get phoneHelpUnavailableBody => '此手机或此语言尚不支持设备端转写。您的录音仍安全地保存在手机上——或升级至 Omi Pro 以获得即时云端转写。';
+  String get phoneHelpUnavailableBody => '这部手机或这种语言暂不支持本机转录。你的录音仍安全地保存在手机上——也可以升级到 Omi Pro，使用即时云端转录。';
 
   @override
-  String get phoneHelpLinkedTitle => '为什么您的手机无法转写此内容';
+  String get phoneHelpLinkedTitle => '为什么你的手机无法转录这段音频';
 
   @override
-  String get phoneHelpLinkedBody => '此音频是云端已保存对话的额外语音。在手机上转写会创建重复的对话。升级至 Omi Pro 即可自动将其合并到您已保存的对话中。';
+  String get phoneHelpLinkedBody => '这段音频是云端已保存对话中的额外语音。在手机上转录会产生重复的对话。升级到 Omi Pro 即可自动将其合并到你已保存的对话中。';
 
   @override
-  String get phoneHelpHowTitle => '手机转写的工作原理';
+  String get phoneHelpHowTitle => '本机转录的工作方式';
 
   @override
   String get phoneHelpChargingTitle => '夜间充电时免费';
 
   @override
-  String get phoneHelpChargingBody => '手机接通电源时，Omi 会自动转写保留的录音（需连接一次 Wi-Fi 以下载语音模型）。';
+  String get phoneHelpChargingBody => '手机接通电源时，Omi 会自动转录保留的录音（需连接一次 Wi-Fi 以下载语音模型）。';
 
   @override
-  String get phoneHelpOnDemandTitle => '随时按需转写';
+  String get phoneHelpOnDemandTitle => '随时手动转录';
 
   @override
   String phoneHelpOnDemandBody(String button) {
-    return '点按$button即可立即处理（耗用电池）。';
+    return '点按 $button 即可立即处理（会耗电）。';
   }
 
   @override
-  String get phoneHelpProTitle => '使用 Omi Pro 即时转写';
+  String get phoneHelpProTitle => '使用 Omi Pro 即时转录';
 
   @override
   String get phoneHelpProBody => '升级即可获得实时云端文字记录和说话人标签，无需等待充电。';
 
   @override
-  String get leadAgentTitle => '主导智能体';
+  String get leadAgentTitle => '首选智能体';
 
   @override
   String leadAgentDescription(String name) {
-    return '轻点您的吊坠即可说话。$name 会接收您说的话，并在自己的聊天中回复。';
+    return '轻点你的吊坠然后说话。$name 会收到你说的内容，并在自己的聊天中回复。';
   }
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name 尚未设置语音。请复制此提示词并粘贴给 $name。在此之前您说的话都会先等待它。';
+    return '$name 尚未设置语音。请复制此提示词并粘贴给 $name。在此之前你说的话会先排队等待。';
   }
 
   @override
   String get leadAgentCopySetupPrompt => '复制语音设置提示词';
 
   @override
-  String get leadAgentStatusListening => '主导 · 正在聆听';
+  String get leadAgentStatusListening => '首选 · 正在聆听';
 
   @override
-  String get leadAgentStatusWebhook => '主导 · Webhook';
+  String get leadAgentStatusWebhook => '首选 · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => '主导 · 离线排队中';
+  String get leadAgentStatusQueuing => '首选 · 离线排队中';
 
   @override
   String get leadAgentStatusVoiceReady => '语音已就绪';
