@@ -129,6 +129,7 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
     # Save
     store_notion_crm_api_key(uid, access_token)
     store_notion_database_id(uid, database_id)
+    clear_notion_refusals(uid)
     return templates.TemplateResponse("okpage.html", {"request": request, "uid": uid})
 
 
@@ -151,9 +152,16 @@ def notion_crm(request: Request, conversation: Conversation, uid: str):
     if not notion_api_key:
         return {'message': 'Your Notion CRM plugin is not setup properly. Check your plugin settings.'}
 
+    # Older payloads can lack the id; the delivery key names the conversation too.
+    delivery_key = request.headers.get('X-Omi-Idempotency-Key')
+    conversation_id = conversation.id or delivery_key or str(conversation.created_at)
+    if notion_saves_stopped(uid):
+        print('notion_crm outcome: skipped, in total', record_notion_skip(uid, conversation_id))
+        return {}
+
     outcome = save_delivery(
         uid,
-        request.headers.get('X-Omi-Idempotency-Key'),
+        delivery_key,
         notion_api_key,
         get_notion_database_id(uid),
         conversation,
@@ -163,6 +171,10 @@ def notion_crm(request: Request, conversation: Conversation, uid: str):
         raise HTTPException(status_code=503, detail='Notion is unavailable')
     if outcome == REFUSED:
         raise HTTPException(status_code=422, detail='Notion refused the request')
+    if outcome == SAVED:
+        clear_notion_refusals(uid)
+    elif count_notion_refusal(uid, conversation_id) == NOTION_REFUSALS_BEFORE_STOP:
+        print('notion_crm outcome: stopped')
     # One person's lost database answers 200: any other status counts against the app for
     # everybody who uses it, and trying again cannot help.
     return {}

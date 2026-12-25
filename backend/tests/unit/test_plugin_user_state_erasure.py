@@ -79,6 +79,7 @@ def _seed(redis, docs, uid):
         redis.strings[f'{field}:{uid}'] = b'value'
     redis.sets[f'zapier_subscribes:{uid}'] = {b'https://hooks.zapier.com/1'}
     redis.strings[f'plugin_credential_rev:{uid}'] = b'3:digest'
+    redis.sets[f'notion_crm_refused:{uid}'] = redis.sets[f'notion_crm_skipped:{uid}'] = {b'conversation-1'}
 
 
 def _wipe(monkeypatch, data_plane):

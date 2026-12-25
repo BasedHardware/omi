@@ -171,5 +171,68 @@ class SavedOnceTests(DeliveryTestCase):
         self.assertEqual(len(self.notion.pages), 1)
 
 
+class StopTests(DeliveryTestCase):
+    def reconnect(self):
+        with mock.patch.object(client.client, "consume_state_token", return_value=UID):
+            answer = self.http.get("/auth/notion/callback", params={"state": "s", "code": "c"})
+        self.assertEqual(answer.status_code, 200)
+
+    def lose_database(self, conversations, status=404):
+        self.notion.fail = {"database": [status] * 99}
+        for conversation in conversations:
+            self.assertEqual(self.deliver(conversation).status_code, 200)
+
+    def test_works_lost_stopped_reconnected_works(self):
+        self.deliver("before")
+        self.assertEqual(len(self.notion.pages), 1)
+
+        self.lose_database(["l1", "l2", "l3", "l4"])
+        self.assertFalse(db.notion_saves_stopped(UID))
+        self.lose_database(["l5"])
+        self.assertTrue(db.notion_saves_stopped(UID))
+
+        self.notion.calls.clear()
+        for conversation in ("s1", "s2", "s2"):
+            self.assertEqual(self.deliver(conversation).status_code, 200)
+        self.assertEqual(self.notion.calls, [])
+        self.assertEqual(self.redis.scard(f"notion_crm_skipped:{UID}"), 2)
+
+        self.notion.fail = {}
+        self.reconnect()
+        self.assertFalse(db.notion_saves_stopped(UID))
+        self.assertFalse(self.redis.exists(f"notion_crm_skipped:{UID}"))
+        self.deliver("after")
+        self.assertEqual(len(self.notion.pages), 2)
+
+    def test_every_refusal_that_needs_the_person_counts(self):
+        self.lose_database(["a", "b"], 401)
+        self.lose_database(["c", "d"], 403)
+        self.notion.fail = {"page": [404]}
+        self.deliver("e")
+        self.assertTrue(db.notion_saves_stopped(UID))
+
+    def test_one_conversation_delivered_many_times_counts_once(self):
+        self.lose_database(["same"] * 20)
+        self.assertFalse(db.notion_saves_stopped(UID))
+
+    def test_a_success_in_between_starts_the_count_again(self):
+        self.lose_database(["a", "b", "c", "d"])
+        self.notion.fail = {}
+        self.deliver("e")
+        self.lose_database(["f", "g", "h", "i"])
+        self.assertFalse(db.notion_saves_stopped(UID))
+
+    def test_temporary_errors_and_our_own_mistakes_never_count(self):
+        for number, failure in enumerate([429, 500, 503, requests.ReadTimeout(), 400] * 4):
+            self.notion.fail = {"database": [failure]}
+            self.deliver(f"c{number}")
+        self.assertFalse(db.notion_saves_stopped(UID))
+        self.assertFalse(self.redis.exists(f"notion_crm_refused:{UID}"))
+
+    def test_another_person_is_not_stopped(self):
+        self.lose_database("abcde")
+        self.assertFalse(db.notion_saves_stopped("user-2"))
+
+
 if __name__ == "__main__":
     unittest.main()

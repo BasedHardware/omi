@@ -38,7 +38,7 @@ def purge_plugin_user_state(uid: str, data_plane: Any) -> None:
     """Erase both copies. Errors propagate so the account wipe retries."""
     # Redis first: in dual mode the plugins service adopts Redis-only values
     # into a missing Firestore doc, which would resurrect it.
-    redis_db.r.delete(*legacy_redis_keys(uid))
+    redis_db.r.delete(*legacy_redis_keys(uid), f'notion_crm_refused:{uid}', f'notion_crm_skipped:{uid}')
     data_plane.collection(COLLECTION).document(uid).delete()
 
 

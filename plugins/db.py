@@ -592,6 +592,46 @@ def set_notion_delivery(uid: str, delivery_key: str, value: Optional[str]) -> No
         r.setex(key, NOTION_DELIVERY_TTL, value)
 
 
+# Different conversations refused in a row. One or two can be a short mistake (a page moved and
+# moved back) or a hiccup at Notion, and stopping then would lose saves until the person
+# reconnects; many more would only delay telling them.
+NOTION_REFUSALS_BEFORE_STOP = 5
+# An account that records nothing for this long is tried afresh.
+NOTION_REFUSALS_TTL = 30 * 24 * 60 * 60
+
+
+def _add_notion_conversation(key: str, conversation_id: str) -> int:
+    """Add to a set, so a conversation that is delivered again counts once. Returns its size."""
+    with r.pipeline() as pipe:
+        pipe.sadd(key, conversation_id)
+        pipe.expire(key, NOTION_REFUSALS_TTL)
+        pipe.scard(key)
+        return pipe.execute()[-1]
+
+
+@try_catch_decorator
+def count_notion_refusal(uid: str, conversation_id: str) -> int:
+    """Refused conversations in a row, this one included."""
+    return _add_notion_conversation(f'notion_crm_refused:{uid}', conversation_id)
+
+
+@try_catch_decorator
+def record_notion_skip(uid: str, conversation_id: str) -> int:
+    """Conversations not sent since the plugin stopped, this one included."""
+    r.expire(f'notion_crm_refused:{uid}', NOTION_REFUSALS_TTL)
+    return _add_notion_conversation(f'notion_crm_skipped:{uid}', conversation_id)
+
+
+@try_catch_decorator
+def notion_saves_stopped(uid: str) -> bool:
+    return r.scard(f'notion_crm_refused:{uid}') >= NOTION_REFUSALS_BEFORE_STOP
+
+
+@try_catch_decorator
+def clear_notion_refusals(uid: str) -> None:
+    r.delete(f'notion_crm_refused:{uid}', f'notion_crm_skipped:{uid}')
+
+
 # **********************************************************
 # ************ ZAPIER UTILS ************
 # **********************************************************
