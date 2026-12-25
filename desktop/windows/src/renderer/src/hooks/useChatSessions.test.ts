@@ -225,7 +225,9 @@ describe('useChatSessions — filter & search', () => {
 
     act(() => result.current.toggleStarredFilter())
     await waitFor(() => expect(result.current.showStarredOnly).toBe(true))
-    await waitFor(() => expect(fns.listSessions).toHaveBeenLastCalledWith({ limit: 500, starred: true }))
+    await waitFor(() =>
+      expect(fns.listSessions).toHaveBeenLastCalledWith({ limit: 500, starred: true })
+    )
     expect(result.current.sessions.map((s) => s.id)).toEqual(['2'])
   })
 
