@@ -49,6 +49,14 @@ revoked at admission, so a client may need to sign in again before restoring.
 - The worker still acquires the existing destructive-operation gate and
   rechecks legal-hold authority before provider cleanup, owner-prefix sweeps,
   vector removal, or recursive Firestore deletion. Those gates are unchanged.
+- Owner-prefix sweeps go page by page, 500 names at a time. Before each page the
+  worker renews its run lock and heartbeat and checks the gate and legal holds
+  again. A refused page ends the attempt, and nothing after it is erased. The next
+  attempt continues with the files that are left. A sweep counts as finished only
+  when a new listing is empty.
+- The Omi flag `account_purge_parallel` spreads a page over 16 workers shared by
+  all wipes in a process. Without a rule, or with an inactive one, files go one at
+  a time. A running wipe follows a change from its next page.
 
 ## Audio custody audit
 

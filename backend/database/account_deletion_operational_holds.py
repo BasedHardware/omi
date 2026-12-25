@@ -5,8 +5,10 @@ campaigns must supply a reviewed, exact-generation plan on the server-owned
 deletion marker. Legal holds, retention, and unknown metadata remain protected.
 """
 
+from concurrent.futures import FIRST_EXCEPTION, Future, wait
 from datetime import datetime, timezone
 import hashlib
+from itertools import groupby, islice
 import json
 from typing import Any, Callable, TypeGuard
 
@@ -16,6 +18,11 @@ from database import audio_purge
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.legal_holds import assert_account_deletion_permitted, assert_destructive_gate_still_ours
 
+# Names an account purge deletes between two checks of its right to continue. One worker clears
+# a page in under two minutes, inside the 180-second run lock that the check renews.
+ACCOUNT_PURGE_PAGE_NAMES = 500
+# Runs one call on a bounded pool; None deletes in the caller's thread.
+PurgeSubmit = Callable[..., Future[int]]
 OPERATIONAL_HOLD_RELEASE_PLAN_MAX_OBJECTS = 20_000
 OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS = 'operational_hold_release_plan_shards'
 _HASH_PREFIX_LAYOUT = 'sha256-prefix-v1'
@@ -95,15 +102,30 @@ def delete_owner_bucket_prefix(
     account_deletion_uid: str | None = None,
     tolerate_object_races: bool = True,
     object_name_allowed: Callable[[str], bool] | None = None,
+    before_page: Callable[[], None] | None = None,
+    purge_submit: Callable[[], PurgeSubmit | None] | None = None,
 ) -> int:
     """Purge and verify owner generations, honoring approved operational holds.
 
     ``object_name_allowed`` scopes both deletion and verification when a raw
     storage prefix can contain complete generated names owned by another UID.
     Every retained candidate still passes the same hold and generation gates.
+    An account purge calls ``before_page`` ahead of every page, which raises when
+    the wipe may not continue, and asks ``purge_submit`` how to run that page.
     """
     listing_kwargs = {'versions': True} if real_gcs else {}
-    if account_deletion_uid is None and tolerate_object_races:
+    if account_deletion_uid is not None:
+        return _delete_account_bucket_prefix(
+            bucket,
+            prefix,
+            account_deletion_uid,
+            real_gcs=real_gcs,
+            listing_kwargs=listing_kwargs,
+            object_name_allowed=object_name_allowed,
+            before_page=before_page,
+            purge_submit=purge_submit,
+        )
+    if tolerate_object_races:
         return _delete_conversation_bucket_prefix(
             bucket,
             prefix,
@@ -118,10 +140,6 @@ def delete_owner_bucket_prefix(
         if object_name_allowed is None or object_name_allowed(blob.name)
     ]
     for blob in blobs:
-        if account_deletion_uid is not None:
-            assert_no_protected_object_hold(blob)
-            if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
-                release_operational_hold_for_account_deletion(account_deletion_uid, blob)
         if real_gcs:
             audio_purge.delete_generation(blob)
         else:
@@ -132,6 +150,64 @@ def delete_owner_bucket_prefix(
     ):
         raise RuntimeError('owner storage purge left objects under the owner prefix')
     return len(blobs)
+
+
+def _delete_account_bucket_prefix(
+    bucket: Any,
+    prefix: str,
+    uid: str,
+    *,
+    real_gcs: bool,
+    listing_kwargs: dict[str, bool],
+    object_name_allowed: Callable[[str], bool] | None,
+    before_page: Callable[[], None] | None,
+    purge_submit: Callable[[], PurgeSubmit | None] | None,
+) -> int:
+    """Delete one owner prefix page by page. A later attempt lists, and continues with, what is left."""
+
+    def owned() -> Any:
+        for blob in bucket.list_blobs(prefix=prefix, **listing_kwargs):
+            if object_name_allowed is None or object_name_allowed(blob.name):
+                yield blob
+
+    def erase(versions: list[Any]) -> int:
+        for blob in versions:
+            if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
+                release_operational_hold_for_account_deletion(uid, blob)
+            try:
+                if real_gcs:
+                    audio_purge.delete_generation(blob)
+                else:
+                    blob.delete()
+            except NotFound:
+                pass  # Already gone, as after a retried DELETE. The closing listing proves it.
+        return len(versions)
+
+    # Versions of one name stay together: Cloud Storage limits how fast one name may change.
+    names = (list(versions) for _, versions in groupby(owned(), key=lambda blob: blob.name))
+    deleted = 0
+    while page := list(islice(names, ACCOUNT_PURGE_PAGE_NAMES)):
+        if before_page is not None:
+            before_page()
+        held = False
+        for blob in (blob for versions in page for blob in versions):
+            assert_no_protected_object_hold(blob)
+            held = held or getattr(blob, 'temporary_hold', None) is True
+        # A held object stops the purge there: in listing order nothing behind it goes first.
+        submit = purge_submit() if purge_submit is not None and not held else None
+        if submit is None:
+            deleted += sum(map(erase, page))
+            continue
+        futures = [submit(erase, versions) for versions in page]
+        _, unfinished = wait(futures, return_when=FIRST_EXCEPTION)
+        for future in unfinished:
+            future.cancel()
+        # No delete may outlive this attempt, or it would run beside the next one.
+        wait(futures)
+        deleted += sum(future.result() for future in futures if not future.cancelled())
+    if any(True for _ in owned()):
+        raise RuntimeError('owner storage purge left objects under the owner prefix')
+    return deleted
 
 
 def _storage_error_reason(error: GoogleAPICallError) -> str:
