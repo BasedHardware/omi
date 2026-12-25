@@ -10,9 +10,10 @@ import pytest
 from config import record_seal_repair as config
 from database import batch_pipeline_store, raw_live_routes
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from scripts.repair_record_audio_seals import read_job_ids
 from tests.unit.test_record_seal_cluster_repair import FakeProcess, proof
 from tests.unit.test_record_seal_nojob import source, SCOPE, SERVER
-from tests.unit.test_record_seal_repair import JOB_PATH, cli, source as pending
+from tests.unit.test_record_seal_repair import JOB_PATH, PATH, cli, source as pending
 from utils.batch_pipeline import artifact_policy, live, record_seal_profile, record_seal_repair, record_seal_sweeper
 from utils.batch_pipeline import record_seal_cluster_repair as cluster
 from utils.other import local_storage, storage
@@ -202,3 +203,100 @@ def test_private_diagnostic_cli_counts_jobs_and_discards_unknown_details(pending
     }
     cli.apply_seals.assert_not_called()
     assert all(not tx.updates and not tx.sets for tx in db.transactions)
+
+
+def test_exact_diagnostics_split_distinct_recordings_without_changing_plan(pending, cli, monkeypatch, capsys, tmp_path):
+    _, db, artifacts = pending
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    cli.read_job_ids.side_effect = read_job_ids
+    cli.get_firestore_client.return_value = db
+    cli.FirestoreStore.side_effect = batch_pipeline_store.FirestoreStore
+    cli.artifacts_for.return_value = artifacts
+    cli.plan_seals.side_effect = record_seal_repair.plan_seals
+    cli.plan_summary.side_effect = record_seal_repair.plan_summary
+    ids, cohort = tmp_path / 'private-jobs', tmp_path / 'private-cohort'
+    jobs = ['old', 'primary', 'retry', 'second-owner', 'third-owner', 'fourth-owner']
+    ids.write_text(json.dumps(jobs[::-1]))
+    cohort.write_text(json.dumps(['/'.join(PATH)] + [f'users/private/conversations/{i}' for i in range(117)]))
+    for job_id in jobs:
+        # The skipped first entry must not shift diagnostics. Two jobs share
+        # a recording, and four owners share the same conversation ID.
+        owner = 'synthetic' if job_id in jobs[:3] else job_id
+        db.rows[('users', owner, 'conversations', 'record')] = dict(db.rows[PATH])
+        db.rows[('batch_pipeline_prod_jobs', job_id)] = dict(
+            db.rows[JOB_PATH], owner_id=owner, state='dead' if job_id == 'old' else 'record_pending'
+        )
+
+    def authorize(item):
+        if item.owner_id == 'fourth-owner':
+            raise BatchPrivacyBlocked('private-exception')
+
+    artifacts.authorize.side_effect = authorize
+
+    def listing(owner, *args, **kwargs):
+        if owner == 'third-owner':
+            raise PermissionError('private-exception')
+        raise KeyError('private-exception')
+
+    monkeypatch.setattr(record_seal_repair, 'list_audio_chunks', listing)
+    args = ['repair', '--diagnostics', '--ids-file', str(ids)]
+
+    def run(extra):
+        monkeypatch.setattr(cli.sys, 'argv', args + extra)
+        cli.main()
+        captured = capsys.readouterr()
+        assert not captured.err
+        assert all(token not in captured.out for token in ('synthetic', 'private', '-owner'))
+        return json.loads(captured.out)
+
+    baseline = run([])
+    original_plan = cli.plan_summary.call_args.args[0]
+    reads = len(db.transactions)
+    report = run(['--cohort-file', str(cohort)])
+    assert cli.plan_summary.call_args.args[0] == original_plan
+    assert baseline.pop('plan_sha256') == original_plan['plan_sha256']
+    assert 'plan_sha256' not in report
+    assert len(db.transactions) == 2 * reads
+    assert report['diagnostics'].pop('exact_recordings') == {
+        'status': 'complete',
+        'scanned': {'inside': 1, 'outside': 3},
+        'affected': {'inside': 1, 'outside': 3},
+        'failures': [
+            {'operation': 'authorize', 'category': 'BatchPrivacyBlocked', 'inside': 0, 'outside': 1},
+            {'operation': 'list_audio_chunks', 'category': 'KeyError', 'inside': 1, 'outside': 1},
+            {'operation': 'list_audio_chunks', 'category': 'PermissionError', 'inside': 0, 'outside': 1},
+        ],
+    }
+    assert report == baseline
+    ids.write_text(json.dumps(jobs + ['missing']))
+    assert run(['--cohort-file', str(cohort)])['diagnostics']['exact_recordings'] == {'status': 'incomplete'}
+    cli.apply_seals.assert_not_called()
+    assert all(not tx.updates and not tx.sets for tx in db.transactions)
+
+
+@pytest.mark.parametrize('extra', [[], ['--apply', '--approve-plan-sha256', 'digest']])
+def test_exact_cohort_is_diagnostics_only(cli, extra, monkeypatch, capsys):
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setattr(cli.sys, 'argv', ['repair', '--ids-file', 'ids', '--cohort-file', 'private', *extra])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert '--cohort-file requires --diagnostics' in capsys.readouterr().err
+    cli.get_firestore_client.assert_not_called()
+    cli.apply_seals.assert_not_called()
+
+
+@pytest.mark.parametrize('contents', [None, 'private-bad-json', '[]', json.dumps(['users/u/conversations/c'] * 118)])
+def test_exact_cohort_unavailable_stops_before_cloud_access(cli, tmp_path, monkeypatch, capsys, contents):
+    path = tmp_path / 'private-cohort'
+    if contents is not None:
+        path.write_text(contents)
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
+    monkeypatch.setattr(cli.sys, 'argv', ['repair', '--ids-file', 'ids', '--diagnostics', '--cohort-file', str(path)])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    captured = capsys.readouterr()
+    assert error.value.code == 2 and 'cohort membership unavailable' in captured.err
+    assert not captured.out and 'private-cohort' not in captured.err and 'private-bad-json' not in captured.err
+    cli.get_firestore_client.assert_not_called()
+    cli.apply_seals.assert_not_called()

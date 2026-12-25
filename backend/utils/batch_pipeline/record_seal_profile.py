@@ -139,22 +139,23 @@ class ProofCounts:
     """One observation per attempted proof, kept entirely outside the approval plan."""
 
     def __init__(self):
-        self.failures = Counter()
+        self.failures_by_entry = {}
         self.decode = Counter()
 
     @contextmanager
-    def observe(self):
+    def observe(self, entry_index):
         with RowProfile(time.monotonic()).install() as profile:
             try:
                 yield
             finally:
                 self.decode[profile.decode_status] += 1
                 if profile.read_failure:
-                    failure = profile.read_failure
-                    self.failures[failure['read_operation'], failure['read_error_class']] += 1
+                    # Join only by position in this plan, including any earlier skipped rows.
+                    self.failures_by_entry[entry_index] = profile.read_failure
 
     def summary(self, plan):
         entries = plan['entries']
+        failures = Counter((f['read_operation'], f['read_error_class']) for f in self.failures_by_entry.values())
         reasons = Counter(entry['proof_reason'] for entry in entries if entry.get('proof_reason') in PROOF_REASONS)
         decode = dict.fromkeys(DECODE_STATES, 0)
         decode.update(self.decode)
@@ -165,7 +166,7 @@ class ProofCounts:
             'decode': decode,
             'read_failures': [
                 {'read_operation': op, 'read_error_class': kind, 'count': count}
-                for (op, kind), count in sorted(self.failures.items())
+                for (op, kind), count in sorted(failures.items())
             ],
         }
 

@@ -1,4 +1,4 @@
-"""Private, in-process distinct counts for one frozen pending-job backlog pass."""
+"""Private distinct counts for one exact input list or one frozen pending-job backlog pass."""
 
 from collections import defaultdict
 
@@ -61,11 +61,14 @@ class RecordingPass:
             self.incomplete = True
             return
         self._observed.add(path)
-        if disposition not in ('proof_refused', 'read_error'):
+        if disposition not in ('proof_refused', 'read_error', 'privacy_refused'):
             return
         fields = read_failure_fields(result)
         if 'read_operation' in fields:
             category = fields['read_operation'], fields['read_error_class']
+        elif disposition == 'privacy_refused':
+            # A row-level stop before the proof did not fail an instrumented read.
+            return
         else:
             # Refusals outside an instrumented call (e.g. tail validation)
             # have no evidence assigning them to listing or decoding.
@@ -75,6 +78,23 @@ class RecordingPass:
 
     def finish(self, shard):
         self._finished.add(shard)
+
+    def exact_summary(self, plan, failures_by_entry):
+        """One exact list is a separate scope. Use only identities already read by the planner."""
+        self.begin(0, 1)
+        for index, entry in enumerate(plan['entries']):
+            job = entry.get('job', {})
+            owner, conversation = job.get('owner_id'), job.get('conversation_id')
+            if not isinstance(owner, str) or not isinstance(conversation, str):
+                return {'status': 'incomplete'}
+            path = f'users/{owner}/conversations/{conversation}'
+            if not _canonical(path):
+                return {'status': 'incomplete'}
+            self.select(path, 0)
+            result = failures_by_entry.get(index, {'proof_reason': entry.get('proof_reason')})
+            self.observe(path, 0, entry['disposition'], result)
+        self.finish(0)
+        return self.summary()
 
     def summary(self):
         if self._members is None:

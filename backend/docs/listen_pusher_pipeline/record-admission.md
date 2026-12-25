@@ -496,6 +496,7 @@ outputs only counts, closed dispositions and `plan_sha256`. Apply requires a sep
 conversation/job state. Firestore emulator use is refused for both.
 
 Dry-run-only `--diagnostics` adds aggregate proof reasons, read failures and decode outcomes outside the digest.
+With `--cohort-file` it also splits distinct recordings in the exact list by private membership and omits the digest from output.
 See the [three-job operator procedure](changes/2026-12-25-seal-proof-diagnostics.md) for private inputs and read limits.
 
 The tool requires `record_pending`, a completed batch-owned retained conversation, no failed upload marker, no live/unknown producer, and

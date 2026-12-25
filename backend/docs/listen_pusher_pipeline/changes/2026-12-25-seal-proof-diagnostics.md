@@ -83,10 +83,26 @@ or reactivation. Cluster repair can take those other paths.
 
 Synthetic evidence lives in `tests/unit/test_record_seal_read_failures.py`.
 
+## Split one exact list by cohort
+
+For an approved mixed sample, add `--cohort-file "$COHORT"` to the same
+`--diagnostics` invocation above. Keep the exact job IDs in `IDS`. Have the
+custodian supply `COHORT` as a separate owner-only JSON array of the 118
+distinct canonical conversation paths. Verify provenance privately. The
+file is a membership check only and never expands the set of jobs read.
+Missing or invalid membership input stops the comparison before cloud access.
+
+Use `diagnostics.exact_recordings` for distinct totals inside and outside
+that cohort. Its scope is just this invocation. Several jobs for one recording
+count once per failure pair and once in the affected union. Job counts remain
+in the other diagnostic fields. If any job lacks a usable identity the split
+is `incomplete` and has no totals. The comparison omits the approval digest
+and cannot apply. Never sum overlapping samples to estimate a full pass.
+
 ## Distinct recordings in one pending backlog pass
 
-The three-job command and count-one events measure attempts. They cannot
-reconstruct unique recordings. For a separately authorized **existing**
+Neither a private sample nor count-one events establish a full backlog
+denominator. For a separately authorized **existing**
 coordinator pass, attach this optional observer in the trusted process. No
 new pass, query, cursor reset, proof, apply, or deployment is authorized here.
 

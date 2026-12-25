@@ -292,7 +292,7 @@ def plan_seals(
                     lease_metrics.EXPIRED_WOULD.inc()
                 observe_orphan_parked(job, row, refusal, seal_path='repair')
             else:
-                with proof_counts.observe() if proof_counts is not None else nullcontext():
+                with proof_counts.observe(len(entries)) if proof_counts is not None else nullcontext():
                     proof = retained_tail_proof(
                         {**job, 'segment_id': job_id},
                         row,
