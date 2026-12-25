@@ -178,30 +178,35 @@ def synthetic_merge_tree(root: Path, base: str, head: str) -> str:
     return tree
 
 
-def source_count_at_ref(root: Path, ref: str, relative: str) -> int | None:
-    exists = subprocess.run(
-        ["git", "cat-file", "-e", f"{ref}:{relative}"],
-        cwd=root,
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=clean_git_env(),
-    )
-    if exists.returncode:
-        return None
+def source_counts_at_refs(root: Path, wanted: list[tuple[str, str]]) -> dict[tuple[str, str], int | None]:
+    """Line count of each (ref, path), or None where the ref has no such file, from one git process for all of them."""
     result = subprocess.run(
-        ["git", "show", f"{ref}:{relative}"],
+        ["git", "cat-file", "--batch"],
         cwd=root,
         check=False,
+        input="".join(f"{ref}:{relative}\n" for ref, relative in wanted).encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
         env=clean_git_env(),
     )
     if result.returncode:
-        raise ValueError(f"cannot read {relative} at {ref}: {result.stderr.strip()}")
-    return line_count_text(result.stdout)
+        raise ValueError(f"cannot read source files: {result.stderr.decode('utf-8', 'replace').strip()}")
+    counts: dict[tuple[str, str], int | None] = {}
+    output, offset = result.stdout, 0
+    for ref, relative in wanted:
+        end = output.index(b"\n", offset)
+        header = output[offset:end]
+        offset = end + 1
+        if header.endswith(b" missing"):
+            counts[ref, relative] = None
+            continue
+        _, kind, size = header.rsplit(b" ", 2)
+        if kind != b"blob":
+            raise ValueError(f"cannot read {relative} at {ref}: it is a {kind.decode()}, not a file")
+        source = output[offset : offset + int(size)].decode("utf-8")
+        offset += int(size) + 1
+        counts[ref, relative] = line_count_text(source.replace("\r\n", "\n").replace("\r", "\n"))
+    return counts
 
 
 def read_changed_files(path: Path) -> set[str]:
@@ -262,13 +267,12 @@ def evaluate_changes(
 ) -> list[str]:
     failures: list[str] = []
     used: set[str] = set()
+    measured = {*changed_product_sources(changed), *(path for path in exceptions if path in changed)}
+    refs = [base] if candidate_ref is None else [base, candidate_ref]
+    at_refs = source_counts_at_refs(root, [(ref, path) for ref in refs for path in sorted(measured)])
     for relative in changed_product_sources(changed):
-        current = (
-            source_count_at_ref(root, candidate_ref, relative)
-            if candidate_ref is not None
-            else source_count(root, relative)
-        )
-        base_value = source_count_at_ref(root, base, relative)
+        current = at_refs[candidate_ref, relative] if candidate_ref is not None else source_count(root, relative)
+        base_value = at_refs[base, relative]
         if (
             base_value is None
             and current is not None
@@ -323,12 +327,8 @@ def evaluate_changes(
         if relative not in changed:
             print(f"WARN: PR body line {exception.line_number}: unused exception for unchanged source {relative}")
             continue
-        current = (
-            source_count_at_ref(root, candidate_ref, relative)
-            if candidate_ref is not None
-            else source_count(root, relative)
-        )
-        base_value = source_count_at_ref(root, base, relative)
+        current = at_refs[candidate_ref, relative] if candidate_ref is not None else source_count(root, relative)
+        base_value = at_refs[base, relative]
         print(
             f"WARN: PR body line {exception.line_number}: unused exception for {relative}; current/base counts "
             f"{current}/{base_value or 0} do not require approval"
