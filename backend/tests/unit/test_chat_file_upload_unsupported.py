@@ -154,22 +154,12 @@ def test_unsupported_archive_is_rejected_at_attach(chat_client, route, monkeypat
     'filename,mime,payload',
     [
         ('note.txt', 'text/plain', b'hello'),
-        ('readme.md', 'text/markdown', b'# hi'),
-        ('table.csv', 'text/csv', b'a,b\n1,2\n'),
-        (
-            'brief.docx',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            b'PK\x03\x04docx',
-        ),
-        (
-            'sheet.xlsx',
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            b'PK\x03\x04xlsx',
-        ),
+        ('readme.md', 'text/markdown', b'# hello'),
+        ('table.csv', 'text/csv', b'a,b\nhello,2\n'),
     ],
 )
 @pytest.mark.parametrize('route', ['/v2/files', '/v1/files'])
-def test_documented_documents_upload_as_user_data(chat_client, monkeypatch, route, filename, mime, payload):
+def test_document_text_is_kept_at_upload_and_not_returned(chat_client, monkeypatch, route, filename, mime, payload):
     client, module = chat_client
     chat_file = sys.modules['utils.other.chat_file']
     created: dict[str, object] = {}
@@ -179,13 +169,40 @@ def test_documented_documents_upload_as_user_data(chat_client, monkeypatch, rout
         return SimpleNamespace(id='file-doc', filename=filename)
 
     monkeypatch.setattr(chat_file.openai, 'files', SimpleNamespace(create=_create))
+    monkeypatch.setattr(
+        chat_file, 'encryption', SimpleNamespace(encrypt=lambda text, uid: f'encrypted for {uid}: {text}')
+    )
 
     response = client.post(route, files={'files': (filename, payload, mime)})
 
     assert response.status_code == 200
     assert response.json()[0]['openai_file_id'] == 'file-doc'
+    assert 'document_text' not in response.json()[0]
     assert created['purpose'] == 'user_data'
-    module.chat_db.add_multi_files.assert_called_once()
+    (_, rows), _ = module.chat_db.add_multi_files.call_args
+    assert rows[0]['document_text'].startswith('encrypted for ')
+    assert rows[0]['document_text'].endswith(payload.decode())
+
+
+@pytest.mark.parametrize(
+    'filename,payload',
+    [
+        ('letter.doc', b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\x00' * 32),
+        ('broken.docx', b'PK\x03\x04docx'),
+        ('empty.txt', b''),
+    ],
+)
+@pytest.mark.parametrize('route', ['/v2/files', '/v1/files'])
+def test_document_without_readable_text_is_rejected_at_attach(chat_client, monkeypatch, route, filename, payload):
+    client, module = chat_client
+    chat_file = sys.modules['utils.other.chat_file']
+    monkeypatch.setattr(chat_file.openai, 'files', SimpleNamespace(create=_unreachable))
+
+    response = client.post(route, files={'files': (filename, payload, 'application/octet-stream')})
+
+    assert response.status_code == 400
+    assert 'no text could be read' in response.json()['detail']
+    module.chat_db.add_multi_files.assert_not_called()
 
 
 def _unreachable(**_kwargs):

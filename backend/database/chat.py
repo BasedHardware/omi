@@ -520,6 +520,7 @@ def get_messages(
     for doc in doc_files:
         if doc.exists:
             file: Dict[str, Any] = typed_message_document(doc)
+            file.pop('document_text', None)  # read only when a question is asked about the file
             files[file['id']] = file
 
     # Attach files to messages

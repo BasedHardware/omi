@@ -6,7 +6,8 @@ import mimetypes
 import re
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
 
 import openai
 from openai import AsyncOpenAI
@@ -31,15 +32,14 @@ from utils.llm.gateway_client import (
 )
 from utils.llm.model_config import LUNA_MODEL
 from utils.observability.fallback import record_fallback
+from utils.media.document_text import UnreadableDocumentError, read_document_text
 
 logger = logging.getLogger(__name__)
 
-# Images stay on the live-verified vision lane (image_url). Document file parts stay
-# on a separate documents lane because the request shape differs ({type:file,file:{file_id}}).
-# Live probe 2026-08-28 confirmed gpt-5.6-luna accepts that file-part contract for PDF.
-# The attach allowlist now matches the provider's documented File inputs table
-# (models.chat.CHAT_FILE_DOCUMENT_EXTENSIONS / CHAT_FILE_DOCUMENT_MIME_TYPES); a
-# development documents-lane probe of .txt/.docx/.csv is still required before merge.
+# Images stay on the live-verified vision lane (image_url). Documents use a separate
+# documents lane: a PDF goes as a file part ({type:file,file:{file_id}}). Chat Completions
+# refuses every other type there (probe 2026-12-25, gpt-6-luna: "Expected a file with an
+# application/pdf MIME type"), so their text is read at upload and sent as a text part.
 # In gateway feature mode both are omi:auto:file-chat-* lanes, so the model call
 # lands in the gateway ledger; OpenAI Files upload/download stays direct
 # (file bytes/file_id lifecycle, no model tokens).
@@ -69,6 +69,23 @@ def _unsupported_chat_file_error(file_path: Union[str, Path]) -> UnsupportedChat
     suffix = Path(file_path).suffix.lstrip('.').lower()
     label = f"'{suffix}' files are" if suffix else "this file type is"
     return UnsupportedChatFileError(f"Unsupported attachment: {label} not supported in chat.")
+
+
+def _is_pdf(name: str, mime_type: str) -> bool:
+    suffix = Path(name).suffix.lower()
+    return suffix == '.pdf' or (not suffix and mime_type == 'application/pdf')
+
+
+def stored_file_row(file: FileChat, upload_result: Dict[str, Any], uid: str) -> Dict[str, Any]:
+    """The Firestore row for an uploaded file, with a document's text encrypted like chat text.
+
+    ``document_text`` is not a FileChat field on purpose: no client response can carry it.
+    """
+    row = file.model_dump()
+    text = upload_result.get('document_text')
+    if text:
+        row['document_text'] = encryption.encrypt(text, uid)
+    return row
 
 
 def safe_file_chats(files_data: List[Dict[str, Any]]) -> List[FileChat]:
@@ -247,6 +264,8 @@ def _requested_file_limit(file_ids: List[str]) -> int:
 
 
 class FileChatTool:
+    _document_texts: Mapping[str, str] = MappingProxyType({})
+
     def __init__(self, uid: str, chat_session_id: str) -> None:
         self.uid = uid
         self.chat_session_id = chat_session_id
@@ -276,10 +295,16 @@ class FileChatTool:
             file.purpose = "vision"
         elif file.is_document():
             file.purpose = "user_data"
+            if not _is_pdf(str(file_path), file.mime_type):
+                try:
+                    result["document_text"] = read_document_text(Path(file_path))
+                except UnreadableDocumentError as error:
+                    suffix = Path(file_path).suffix.lstrip('.').lower()
+                    raise UnsupportedChatFileError(
+                        f"Unsupported attachment: no text could be read from this '{suffix}' file."
+                    ) from error
         else:
-            # Chat Completions file parts accept the provider's documented document
-            # set (PDF, text/code, office docs, spreadsheets). Reject anything else
-            # at attach, never after the user sends the chat.
+            # Reject anything else at attach, never after the user sends the chat.
             raise _unsupported_chat_file_error(file_path)
 
         with open(file_path, 'rb') as f:
@@ -366,6 +391,7 @@ class FileChatTool:
         """
         files_data = chat_db.get_chat_files_desc(self.uid, files_id=file_ids, limit=_requested_file_limit(file_ids))
         files = safe_file_chats(files_data)
+        self._load_document_texts(files_data)
         return self._ask_files(question, files, video_window)
 
     async def process_chat_with_file_stream(
@@ -388,6 +414,7 @@ class FileChatTool:
                 limit=_requested_file_limit(file_ids),
             )
             files = safe_file_chats(files_data)
+            self._load_document_texts(files_data)
         except Exception:
             callback.end_nowait()
             raise
@@ -509,6 +536,23 @@ class FileChatTool:
             _record_gateway_file_chat_fallback('recovered')
         return content
 
+    def _load_document_texts(self, files_data: List[Dict[str, Any]]) -> None:
+        self._document_texts = {
+            row['id']: encryption.decrypt(row['document_text'], self.uid)
+            for row in files_data
+            if row.get('id') and row.get('document_text')
+        }
+
+    def _document_part(self, file: FileChat) -> ChatCompletionContentPartParam:
+        if _is_pdf(file.name, file.mime_type):
+            return cast(ChatCompletionContentPartParam, {"type": "file", "file": {"file_id": file.openai_file_id}})
+        text = self._document_texts.get(file.id)
+        if text is None:
+            # Uploaded before document_text existed. Say so instead of sending a part the
+            # provider refuses, which would also lose the answer about the other files.
+            return {"type": "text", "text": f"Attachment {file.name} cannot be read. It must be attached again."}
+        return {"type": "text", "text": f"Attachment {file.name}, its content:\n{text}"}
+
     async def _completion_messages(self, question: str, files: List[FileChat]) -> List[ChatCompletionMessageParam]:
         contents: List[ChatCompletionContentPartParam] = [{"type": "text", "text": question}]
         openai_client = _get_async_openai()
@@ -533,12 +577,7 @@ class FileChatTool:
                     )
                 )
             elif file.is_document():
-                contents.append(
-                    cast(
-                        ChatCompletionContentPartParam,
-                        {"type": "file", "file": {"file_id": file.openai_file_id}},
-                    )
-                )
+                contents.append(self._document_part(file))
             else:
                 raise UnsupportedChatFileError(
                     f"Unsupported attachment: '{Path(file.name).suffix.lstrip('.').lower() or 'this'}' "
@@ -579,12 +618,7 @@ class FileChatTool:
                     )
                 )
             elif file.is_document():
-                contents.append(
-                    cast(
-                        ChatCompletionContentPartParam,
-                        {"type": "file", "file": {"file_id": file.openai_file_id}},
-                    )
-                )
+                contents.append(self._document_part(file))
             else:
                 raise UnsupportedChatFileError(
                     f"Unsupported attachment: '{Path(file.name).suffix.lstrip('.').lower() or 'this'}' "

@@ -137,27 +137,72 @@ def test_upload_pdf_uses_user_data_and_rejects_unsupported(tmp_path, monkeypatch
         chat_file.FileChatTool.upload(zip_path)
 
 
-@pytest.mark.parametrize(
-    'name,mime_type',
-    [
-        ('note.txt', 'text/plain'),
-        (
-            'brief.docx',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        ),
-    ],
-)
-def test_completion_messages_send_file_part_for_documents(name, mime_type):
-    tool = object.__new__(chat_file.FileChatTool)
-    attached = FileChat(
-        id='file-1',
+def _stored_row(name: str, mime_type: str, text: str | None) -> dict:
+    file = FileChat(
+        id=name,
         name=name,
         mime_type=mime_type,
-        openai_file_id='openai-file-doc',
+        openai_file_id=f'openai-{name}',
         created_at=datetime.now(timezone.utc),
     )
-    messages = tool._completion_messages_sync('summarize', [attached])
-    assert messages[0]['content'][1] == {'type': 'file', 'file': {'file_id': 'openai-file-doc'}}
+    return chat_file.stored_file_row(file, {'document_text': text}, 'user-1')
+
+
+def _asked_content(monkeypatch, rows: list[dict]) -> list[dict]:
+    """The content parts the provider receives for a question about these stored files."""
+    request: dict[str, object] = {}
+
+    def create_completion(**kwargs):
+        request.update(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='answer'))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create_completion)))
+    monkeypatch.setattr(chat_file, '_get_sync_openai', lambda: client)
+    monkeypatch.setattr(chat_file, 'require_generated_compute', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(chat_file.chat_db, 'get_chat_files_desc', lambda *_args, **_kwargs: rows)
+    tool = object.__new__(chat_file.FileChatTool)
+    tool.uid = 'user-1'
+    assert tool.process_chat_with_file('What is the code word?', [row['id'] for row in rows]) == 'answer'
+    return request['messages'][0]['content']
+
+
+def test_only_a_pdf_is_sent_as_a_file_part(monkeypatch):
+    """Chat Completions answers 400 to a file part of any other type (probe 2026-12-25)."""
+    docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    content = _asked_content(
+        monkeypatch,
+        [
+            _stored_row('note.txt', 'text/plain', 'The code word is tangerine.'),
+            _stored_row('brief.docx', docx, 'A brief.'),
+            _stored_row('scan.pdf', 'application/pdf', None),
+        ],
+    )
+
+    assert content[1:] == [
+        {'type': 'text', 'text': 'Attachment note.txt, its content:\nThe code word is tangerine.'},
+        {'type': 'text', 'text': 'Attachment brief.docx, its content:\nA brief.'},
+        {'type': 'file', 'file': {'file_id': 'openai-scan.pdf'}},
+    ]
+
+
+def test_document_uploaded_before_the_fix_does_not_lose_the_other_files(monkeypatch):
+    content = _asked_content(
+        monkeypatch,
+        [_stored_row('old.txt', 'text/plain', None), _stored_row('scan.pdf', 'application/pdf', None)],
+    )
+
+    assert content[1] == {
+        'type': 'text',
+        'text': 'Attachment old.txt cannot be read. It must be attached again.',
+    }
+    assert content[2] == {'type': 'file', 'file': {'file_id': 'openai-scan.pdf'}}
+
+
+def test_document_text_is_encrypted_and_never_part_of_the_file_model():
+    row = _stored_row('note.txt', 'text/plain', 'The code word is tangerine.')
+
+    assert 'tangerine' not in row['document_text']
+    assert 'document_text' not in chat_file.safe_file_chats([row])[0].client_dump()
 
 
 def test_completion_messages_reject_legacy_unsupported_type():
