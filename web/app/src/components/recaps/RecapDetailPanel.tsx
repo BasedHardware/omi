@@ -710,25 +710,3 @@ function Section({ title, icon: Icon, children }: SectionProps) {
     </motion.div>
   );
 }
-
-// Skeleton for loading state
-export function RecapDetailPanelSkeleton() {
-  return (
-    <div className="flex h-full flex-col bg-bg-secondary">
-      <div className="border-b border-bg-tertiary p-6">
-        <div className="flex items-start gap-4">
-          <div className="h-14 w-14 animate-pulse rounded-2xl bg-bg-tertiary" />
-          <div className="flex-1 space-y-2">
-            <div className="h-6 w-64 animate-pulse rounded bg-bg-tertiary" />
-            <div className="h-4 w-40 animate-pulse rounded bg-bg-tertiary" />
-          </div>
-        </div>
-      </div>
-      <div className="flex-1 space-y-6 p-6">
-        <div className="h-24 animate-pulse rounded-xl bg-bg-tertiary" />
-        <div className="h-32 animate-pulse rounded-xl bg-bg-tertiary" />
-        <div className="h-48 animate-pulse rounded-xl bg-bg-tertiary" />
-      </div>
-    </div>
-  );
-}

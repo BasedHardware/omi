@@ -159,8 +159,3 @@ export function conversationSignals(conversation: Conversation): ConversationSig
 export function countTimelineItems(groups: TimelineDayGroup[]): number {
   return groups.reduce((total, group) => total + group.items.length, 0);
 }
-
-/** Flatten day groups back into a single newest-first item stream. */
-export function flattenTimelineItems(groups: TimelineDayGroup[]): TimelineItem[] {
-  return groups.flatMap((group) => group.items);
-}

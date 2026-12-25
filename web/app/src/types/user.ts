@@ -1,12 +1,5 @@
 // User Settings Types
 
-export interface UserProfile {
-  uid: string;
-  email: string;
-  name: string;
-  created_at?: string;
-}
-
 export interface DailySummarySettings {
   enabled: boolean;
   hour: number; // 0-23
@@ -31,10 +24,6 @@ export interface DeveloperWebhooks {
 }
 
 export interface RecordingPermission {
-  enabled: boolean;
-}
-
-export interface PrivateCloudSync {
   enabled: boolean;
 }
 
@@ -330,20 +319,6 @@ export interface DeveloperApiKey {
   last_used_at?: string;
   scopes?: string[];
 }
-
-// Available scopes for Developer API keys
-export const API_KEY_SCOPES = [
-  { id: 'conversations:read', label: 'Conversations', type: 'read' },
-  { id: 'conversations:write', label: 'Conversations', type: 'write' },
-  { id: 'memories:read', label: 'Memories', type: 'read' },
-  { id: 'memories:write', label: 'Memories', type: 'write' },
-  { id: 'action_items:read', label: 'Action Items', type: 'read' },
-  { id: 'action_items:write', label: 'Action Items', type: 'write' },
-  { id: 'goals:read', label: 'Goals', type: 'read' },
-  { id: 'goals:write', label: 'Goals', type: 'write' },
-] as const;
-
-export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]['id'];
 
 // MCP API Key types
 export interface McpApiKey {

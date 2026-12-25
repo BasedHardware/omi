@@ -153,23 +153,3 @@ export async function invalidateCache(scope: MemoryCacheScope): Promise<void> {
     console.error('[IndexedDB] Failed to invalidate cache:', error);
   }
 }
-
-export async function getCacheStats(
-  scope: MemoryCacheScope,
-): Promise<{ count: number; lastSync: number | null; isFresh: boolean }> {
-  try {
-    const db = await getDB();
-    const [cached, lastSync] = await Promise.all([
-      db.getAll('memories'),
-      db.get('metadata', metadataKey(scope)),
-    ]);
-    const scoped = cached.filter((memory) => belongsToScope(memory, scope));
-    return {
-      count: scoped.length,
-      lastSync: lastSync || null,
-      isFresh: Boolean(lastSync && Date.now() - lastSync <= CACHE_TTL),
-    };
-  } catch {
-    return { count: 0, lastSync: null, isFresh: false };
-  }
-}

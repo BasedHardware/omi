@@ -46,14 +46,6 @@ export function resolveIndexAfterRemoval(
   return Math.min(currentIndex, newLength - 1);
 }
 
-/** Locates a frame's index within the strip by id, or -1 if it's not there. */
-export function findFrameIndex(
-  strip: ConversationScreenFrame[],
-  frameId: string,
-): number {
-  return strip.findIndex((frame) => frame.id === frameId);
-}
-
 /** The lightbox index the banner always occupies when present. */
 export const BANNER_LIGHTBOX_INDEX = 0;
 
@@ -85,17 +77,6 @@ export function stripFrameLightboxIndex(
   stripIndex: number,
 ): number {
   return (set?.banner ? 1 : 0) + stripIndex;
-}
-
-/**
- * True when there is nothing to render at all: no banner and an empty strip.
- * Both the banner and carousel must render nothing (no empty state) in this
- * case — see contract §9.
- */
-export function isFrameSetEmpty(
-  set: ConversationScreenFrameSet | null | undefined,
-): boolean {
-  return !set || (!set.banner && (set.strip ?? []).length === 0);
 }
 
 /** Refetch this long before the earliest signed URL expires (they last 60 min). */

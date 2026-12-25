@@ -159,14 +159,6 @@ export function updateCache<T>(key: string, updater: (data: T) => T): void {
   }
 }
 
-/**
- * Delete specific cache entry
- */
-export function deleteCache(key: string): void {
-  cache.delete(key);
-  persistCache();
-}
-
 /** Delete entries for one data family without notifying active readers. */
 export function deleteCachePattern(pattern: string, scope?: MemoryCacheScope): void {
   const scopeKey = scope ? memoryCacheScopeKey(scope) : null;
@@ -196,35 +188,6 @@ export function invalidateCache(pattern: string): void {
 
   // Notify listeners
   invalidationListeners.forEach((listener) => listener(pattern));
-}
-
-/**
- * Invalidate a specific cache key (granular invalidation)
- * More efficient than pattern matching when you know the exact key
- * @param key - Exact cache key to invalidate
- */
-export function invalidateCacheKey(key: string): void {
-  if (cache.has(key)) {
-    cache.delete(key);
-    persistCache();
-  }
-}
-
-/**
- * Invalidate multiple specific cache keys (batch granular invalidation)
- * @param keys - Array of exact cache keys to invalidate
- */
-export function invalidateCacheKeys(keys: string[]): void {
-  let deleted = false;
-  for (const key of keys) {
-    if (cache.has(key)) {
-      cache.delete(key);
-      deleted = true;
-    }
-  }
-  if (deleted) {
-    persistCache();
-  }
 }
 
 /**
