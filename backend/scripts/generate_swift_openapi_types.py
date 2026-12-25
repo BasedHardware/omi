@@ -132,6 +132,11 @@ TARGET_SCHEMAS = (
     'ScreenActivitySyncResponse',
 )
 
+# operationIds to generate a request function for. The desktop sends nearly all
+# requests through APIClient, so add an operation here only when it calls the
+# generated function.
+CLIENT_OPERATIONS = ('store_calendar_meeting_v1_calendar_meetings_post',)
+
 PRESENCE_AWARE_PATCH_SCHEMAS = {
     'ActionItemUpdateRequest',
     'GoalUpdate',
@@ -694,8 +699,8 @@ def _swift_request_body(operation: dict[str, Any]) -> tuple[str | None, bool]:
     return type_expr, bool(req_body.get('required', False))
 
 
-def generate_swift_client_methods(spec: dict[str, Any]) -> str:
-    """Emit typed Swift async client funcs (URLRequest + JSONDecoder) for each JSON op.
+def generate_swift_client_methods(spec: dict[str, Any], operations: tuple[str, ...] = CLIENT_OPERATIONS) -> str:
+    """Emit typed Swift async client funcs (URLRequest + JSONDecoder) for the listed JSON ops.
 
     Each emitted func takes a shared `OmiApiClient` (baseURL + optional bearer
     token), the operation's path/query params, and an optional Codable body,
@@ -745,7 +750,7 @@ def generate_swift_client_methods(spec: dict[str, Any]) -> str:
             if not isinstance(operation, dict):
                 continue
             op_id = operation.get('operationId')
-            if not isinstance(op_id, str):
+            if not isinstance(op_id, str) or op_id not in operations:
                 continue
 
             raw_return = _swift_response_type(operation)
@@ -900,7 +905,7 @@ def generate(spec: dict[str, Any], spec_path: str) -> str:
         # Indent the block by 2 spaces to nest inside `enum OmiAPI`.
         indented = '\n'.join(('  ' + line) if line else line for line in block.split('\n'))
         out.append(indented + '\n')
-    # Typed async client funcs (URLRequest + JSONDecoder) for each JSON op,
+    # Typed async client funcs (URLRequest + JSONDecoder) for CLIENT_OPERATIONS,
     # appended inside the OmiAPI namespace so they resolve the DTOs directly.
     client_block = generate_swift_client_methods(spec)
     if client_block:
