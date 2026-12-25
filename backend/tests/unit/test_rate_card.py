@@ -348,6 +348,26 @@ def test_realtime_2_1_prices_as_its_same_rate_predecessor():
     assert rates[0] == rates[1]
 
 
+def test_realtime_2_1_event_without_modality_split_keeps_its_stored_cost_only_under_its_own_card():
+    from utils.llm.realtime_usage import REALTIME_RATE_CARDS
+
+    stored = event(
+        configured_model='gpt-realtime-2.1',
+        rate_card_id=REALTIME_RATE_CARDS['openai', 'gpt-realtime-2.1'].rate_card_id,
+        estimated_cost_micro_usd=6400,
+    )
+    predecessor = event(
+        configured_model='gpt-realtime-2',
+        rate_card_id=REALTIME_RATE_CARDS['openai', 'gpt-realtime-2'].rate_card_id,
+        estimated_cost_micro_usd=6400,
+    )
+    for version in ('v1', 'v2'):
+        priced = price_llm_attempt(stored, rate_card_version=version)
+        assert priced['status'] == 'estimated' and priced['micro_units'] > 0
+        assert priced == price_llm_attempt(predecessor, rate_card_version=version)
+        assert price_llm_attempt({**stored, 'rate_card_id': 'different'}, rate_card_version=version)['micro_units'] == 0
+
+
 def test_realtime_reasoning_already_in_text_output_is_not_duplicated():
     baseline = event(configured_model='gpt-realtime-2', modality_tokens={'output_text': 100})
     assert price_llm_attempt(

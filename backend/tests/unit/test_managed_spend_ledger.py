@@ -20,6 +20,7 @@ from starlette.requests import Request
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 import database._client as firestore_client_module
+from config.rate_card import price_llm_attempt
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
 from llm_gateway.gateway import accounting
 from llm_gateway.gateway.accounting import CostStatus, PricedUsage, ProviderResponseMetadata, ProviderUsage, UsageStatus
@@ -709,6 +710,21 @@ async def test_synthetic_relay_turn_lands_in_the_per_uid_per_feature_query(monke
     # cached 50 is a subset of the 100 text tokens: 50*4 + 50*0.4 + 200*32 + 20*24 + 100*64 = 13,500 micro-USD
     assert row['estimated_cost_micro_usd'] == 13_500
     assert row['rate_card_id'] == 'openai.gpt-realtime-2.1.modality.2026-12-25'
+    # The usage meter reads this row. It has no modality split, so the meter must keep the stored cost.
+    assert 'modality_tokens' not in row
+    metered = price_llm_attempt(row)
+    assert (metered['status'], metered['reasons']) == ('estimated', ['realtime_modality_counts_missing'])
+    assert (
+        metered['micro_units']
+        == price_llm_attempt(
+            {
+                **row,
+                'configured_model': 'gpt-realtime-2',
+                'rate_card_id': 'openai.gpt-realtime-2.modality.2026-09-01',
+            }
+        )['micro_units']
+    )
+    assert metered['micro_units'] >= 13_500_000
     assert row['attempt_id'] == f"{row['invocation_id']}:1"
     assert row['request_id'] == row['invocation_id']
 

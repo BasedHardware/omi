@@ -95,7 +95,10 @@ def _funding(funding: str, *, rate_card_version: str) -> dict[str, Any] | None:
 
 
 # Published cards are immutable, so a model that launched at an existing model's exact rates reuses that row.
-_SAME_RATE_REALTIME_MODELS = {'openai:gpt-realtime-2.1': 'openai:gpt-realtime-2'}
+# Each value is the row, then the rate card ID that the ledger stores for the new model.
+_SAME_RATE_REALTIME_MODELS = {
+    'openai:gpt-realtime-2.1': ('openai:gpt-realtime-2', 'openai.gpt-realtime-2.1.modality.2026-12-25')
+}
 
 
 def price_llm_attempt(event: Mapping[str, Any], *, rate_card_version: str | None = None) -> dict[str, Any]:
@@ -108,7 +111,8 @@ def price_llm_attempt(event: Mapping[str, Any], *, rate_card_version: str | None
         return _result(Decimal(0), 'missing', 'provider_usage_not_confirmed', rate_card_version=version)
     tool_reasons = ['tool_use_prompt_tokens_unpriced'] if _d(event.get('tool_use_prompt_tokens', 0)) else []
     key = f"{event.get('provider')}:{event.get('configured_model')}"
-    rt = _card(version)['realtime_models'].get(_SAME_RATE_REALTIME_MODELS.get(key, key))
+    row, stored_rate_card_id = _SAME_RATE_REALTIME_MODELS.get(key, (key, None))
+    rt = _card(version)['realtime_models'].get(row)
     if rt:
         modalities = event.get('modality_tokens')
         if isinstance(modalities, Mapping):
@@ -135,7 +139,7 @@ def price_llm_attempt(event: Mapping[str, Any], *, rate_card_version: str | None
             reason = 'realtime_modality_counts_missing'
         # Legacy realtime events may retain a caller-priced amount instead of usable splits.
         if (
-            event.get('rate_card_id') == rt['reference_rate_card_id']
+            event.get('rate_card_id') == (stored_rate_card_id or rt['reference_rate_card_id'])
             and event.get('estimated_cost_micro_usd') is not None
         ):
             return _result(
