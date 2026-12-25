@@ -141,7 +141,7 @@ class Friend : WearableDevice, BatteryInformation, AudioRecordingDevice {
         resetRecording()
         return audioURL
     }
-    
+
     func flushRecordingBuffer() {
         guard !packetsBuffer.isEmpty else { return }
         recording?.append(packets: packetsBuffer)

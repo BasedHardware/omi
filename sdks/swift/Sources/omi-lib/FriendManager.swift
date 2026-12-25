@@ -92,7 +92,7 @@ class FriendManager {
             self.transcribeRecording(of: device, completion: completion)
         })
     }
-    
+
     /// Transcribes what was recorded so far and goes on recording in a new file.
     private func transcribeRecording(of device: Friend, completion: @escaping (String?) -> Void) {
         guard let audioURL = device.takeRecordedAudio() else {

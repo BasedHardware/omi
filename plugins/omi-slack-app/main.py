@@ -183,7 +183,7 @@ async def monitor_session_timeouts():
                             outcome = "❌ Failed: Internal error sending message"
                             print(f"⏰ Error processing timeout: {e}", flush=True)
                             SimpleSessionStorage.reset_session(session_id)
-                        
+
                         # No webhook answer is left to carry the result, so notify the user.
                         await asyncio.to_thread(send_omi_notification, uid, outcome)
         

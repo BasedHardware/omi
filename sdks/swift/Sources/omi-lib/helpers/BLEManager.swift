@@ -111,7 +111,7 @@ extension BLEManager : CBCentralManagerDelegate {
         peripheral.discoverServices(nil)
         self.delegate?.connected()
     }
-    
+
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: (any Error)?) {
         log.info("Failed to connect to \(peripheral)")
         status = .disconnected
