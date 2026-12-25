@@ -2770,8 +2770,13 @@ extension OmiBleManager: CBPeripheralDelegate {
         guard let flutterApi else {
             if characteristic.uuid == Self.audioCharUuid {
                 OmiBluetoothLaunchDiagnostics.recordAudioDropBeforeFlutter()
-            } else if characteristic.uuid == Self.buttonCharUuid, OmiPendingVoiceQuestion.isSingleTap(data) {
-                voiceQuestionTapBeforeFlutter(uuid: uuid)
+            } else if characteristic.uuid == Self.buttonCharUuid {
+                if OmiPendingVoiceQuestion.isSingleTap(data) {
+                    voiceQuestionTapBeforeFlutter(uuid: uuid)
+                } else if data.count >= 4, data.prefix(4).elementsEqual([2, 0, 0, 0]) {
+                    // Finish, pause and star are run by Dart. Say that this one did nothing.
+                    buttonPulseBeforeFlutter(uuid, Self.failedPulse)
+                }
             }
             return
         }
@@ -2836,16 +2841,20 @@ extension OmiBleManager: CBPeripheralDelegate {
     }
 
     /// Dart's single-tap toggle, kept natively while no Flutter engine runs: the first tap starts a
-    /// question, the second (or 15 s) ends it. Each tap gets Dart's acknowledgement vibration at once.
+    /// question, the second (or 15 s) ends it. Each tap gets the vibration Dart gives for the same moment.
     private func voiceQuestionTapBeforeFlutter(uuid: String) {
         guard UserDefaults.standard.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true else { return }
-        writeCharacteristic(peripheralUuid: uuid, serviceUuid: Self.speakerServiceUuid,
-                            characteristicUuid: Self.speakerCharUuid,
-                            data: FlutterStandardTypedData(bytes: Data([1]))) { _ in }
         if pendingVoiceQuestion != nil {
-            finishVoiceQuestionBeforeFlutter()
+            if finishVoiceQuestionBeforeFlutter() { buttonPulseBeforeFlutter(uuid, 1) }
             return
         }
+        // A paused pendant sends no sound to ask with.
+        guard !CaptureAdmissionPolicy.load(from: .standard).muted else {
+            buttonPulseBeforeFlutter(uuid, Self.failedPulse)
+            OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter()
+            return
+        }
+        buttonPulseBeforeFlutter(uuid, 2)
         pendingVoiceQuestion = OmiPendingVoiceQuestion(peripheralUuid: uuid, startedAt: Date())
         pendingVoiceQuestionRevision &+= 1
         let revision = pendingVoiceQuestionRevision
@@ -2856,15 +2865,31 @@ extension OmiBleManager: CBPeripheralDelegate {
         }
     }
 
-    private func finishVoiceQuestionBeforeFlutter() {
-        guard let question = pendingVoiceQuestion else { return }
+    /// Dart's pulse for a question that failed (capture_voice_questions.dart).
+    private static let failedPulse: UInt8 = 3
+
+    private func buttonPulseBeforeFlutter(_ uuid: String, _ level: UInt8) {
+        guard UserDefaults.standard.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true else { return }
+        writeCharacteristic(peripheralUuid: uuid, serviceUuid: Self.speakerServiceUuid,
+                            characteristicUuid: Self.speakerCharUuid,
+                            data: FlutterStandardTypedData(bytes: Data([level]))) { _ in }
+    }
+
+    /// True when the question was kept for Dart to send.
+    @discardableResult
+    private func finishVoiceQuestionBeforeFlutter() -> Bool {
+        guard let question = pendingVoiceQuestion else { return false }
         pendingVoiceQuestion = nil
         pendingVoiceQuestionRevision &+= 1
         let saved = question.save(in: OmiPendingVoiceQuestion.directory())
         // Dart reports a tap it never received as a no_flutter_engine drop.
-        if !saved { OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter() }
+        if !saved {
+            buttonPulseBeforeFlutter(question.peripheralUuid, Self.failedPulse)
+            OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter()
+        }
         logBle(uuid: question.peripheralUuid, event: "voice_question_before_flutter",
                detail: saved ? "saved:\(question.frames.count)" : "not_saved:\(question.frames.count)")
+        return saved
     }
 
     private func beginPairingRecovery(for peripheral: CBPeripheral, uuid: String) {

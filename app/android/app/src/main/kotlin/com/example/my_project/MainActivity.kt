@@ -64,6 +64,7 @@ class MainActivity: FlutterActivity() {
             .putBoolean("flutter.nativeBleForegroundReady", false)
             .apply()
         OmiBleManager.isFlutterAlive = true
+        OmiBleManager.instance.handOverPendingVoiceQuestion()
         OmiBleManager.instance.flutterApi = BleFlutterApi(flutterEngine.dartExecutor.binaryMessenger)
         val hostApi = BleHostApiImpl { this }
         hostApi.initCompanionManager(this)
