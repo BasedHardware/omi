@@ -4,15 +4,17 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
 from database import memories
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.memories import MemoryDB
 from models.product_memory import MemoryItem
 from tests.unit.test_external_list_nested_budget import Store, budget
 from utils.memory import read_resilience
 from utils.memory.developer_memory_list import read_developer_memories
 from utils.memory.memory_service import MemoryService
+from utils.other.list_budget import ListReadBudget
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +68,7 @@ def read(service, monkeypatch, *, enabled, limit=26, offset=0, allowed=None, doc
     else:
         monkeypatch.setenv('OMI_DEV_MEMORY_REUSE_READ_WINDOWS_ENABLED', 'false')
     allowance = budget(documents)
+    allowance.route = 'developer-memories'
     page = read_developer_memories(
         service,
         'owner',
@@ -77,6 +80,109 @@ def read(service, monkeypatch, *, enabled, limit=26, offset=0, allowed=None, doc
         logger=logging.getLogger(__name__),
     )
     return [row.model_dump(mode='json') for row in page], allowance
+
+
+@pytest.mark.parametrize('offset,limit', [(0, 1000), (510, 5)])
+def test_linked_history_filters_tombstones_before_offset_and_refills(monkeypatch, offset, limit):
+    rows = legacy_rows(540)
+    for i, row in enumerate(rows.values()):
+        row.pop('invalid_at', None)
+        row.pop('user_review', None)
+        row.update(conversation_id=f'c-{i}', updated_at=row['created_at'])
+    rows['users/owner/deleted_conversations/c-0'] = {}
+    rows['users/owner/deleted_conversations/c-512'] = {}
+    store = Store(rows)
+    service = MemoryService(db_client=store)
+    monkeypatch.setattr(service._canonical, 'read', lambda *a, **k: [])
+    page, allowance = read(service, monkeypatch, enabled=True, limit=limit, offset=offset)
+    expected = [f'h-{i:04}' for i in range(540) if i not in (0, 512)]
+    assert [row['id'] for row in page] == expected[offset : offset + limit]
+    assert not allowance.truncated
+
+
+def linked_window(monkeypatch, store, sources):
+    service = MemoryService(db_client=store)
+    now = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    rows = [
+        MemoryDB(id=str(i), uid='owner', content='fact', created_at=now, updated_at=now, conversation_id=source)
+        for i, source in enumerate(sources)
+    ]
+    monkeypatch.setattr(service, '_read_merged_window', lambda uid, limit, offset, **kw: rows[offset : offset + limit])
+    return service
+
+
+@pytest.mark.parametrize('recovers', [True, False])
+def test_marker_retry_shares_deadline_and_never_replays_scan(monkeypatch, recovers):
+    store = Store({'users/owner/deleted_conversations/hidden': {}})
+    service = linked_window(monkeypatch, store, ['hidden', 'visible'])
+    clock = 23.0
+    allowance = ListReadBudget(deadline_monotonic=24, route='developer-memories', clock=lambda: clock)
+    timeouts = []
+    get_all = store.get_all
+
+    def timed_read(refs, *, timeout, **kwargs):
+        nonlocal clock
+        timeouts.append(timeout)
+        if recovers and len(timeouts) == 2:
+            return get_all(refs, **kwargs)
+        clock += timeout
+        raise DeadlineExceeded('timeout')
+
+    monkeypatch.setattr(store, 'get_all', timed_read)
+    if recovers:
+        page = service.read('owner', limit=2, budget=allowance)
+        assert [row.id for row in page] == ['1']
+        assert not allowance.truncated
+    else:
+        with pytest.raises(ConversationMarkersUnavailable):
+            service.read('owner', limit=2, budget=allowance)
+    assert timeouts == [0.5, 0.25]
+    assert allowance.docs_scanned == 4
+
+
+@pytest.mark.parametrize('offset', [0, 1])
+@pytest.mark.parametrize('failure', ['deadline', 'documents', 'timeout'])
+def test_verification_stops_at_first_unchecked_link(monkeypatch, offset, failure):
+    store = Store({})
+    service = linked_window(monkeypatch, store, [None, 'unchecked', None])
+    allowance = ListReadBudget(
+        deadline_monotonic=24,
+        route='developer-memories',
+        clock=lambda: 24 if failure == 'deadline' else 0,
+        max_documents=0 if failure == 'documents' else 100,
+    )
+    calls = []
+
+    def timeout(refs, **kwargs):
+        calls.append(kwargs['timeout'])
+        raise DeadlineExceeded('timeout')
+
+    monkeypatch.setattr(store, 'get_all', timeout)
+    if offset:
+        with pytest.raises(ConversationMarkersUnavailable):
+            service.read('owner', limit=2, offset=offset, budget=allowance)
+    else:
+        page = service.read('owner', limit=3, budget=allowance)
+        assert [row.id for row in page] == ['0']
+    assert allowance.truncated
+    assert calls == ([2.0, 2.0] if failure == 'timeout' else [])
+    assert store.streams == 0
+
+
+def test_failed_refill_keeps_verified_prefix_only(monkeypatch):
+    store = Store({'users/owner/deleted_conversations/hidden': {}})
+    service = linked_window(monkeypatch, store, ['hidden', 'visible', 'unchecked', None])
+    get_all = store.get_all
+
+    def read_markers(refs, **kwargs):
+        if any(ref.path.endswith('/unchecked') for ref in refs):
+            raise DeadlineExceeded('timeout')
+        return get_all(refs, **kwargs)
+
+    monkeypatch.setattr(store, 'get_all', read_markers)
+    page, allowance = read(service, monkeypatch, enabled=True, limit=2)
+    assert [row['id'] for row in page] == ['1']
+    assert allowance.truncated
 
 
 @pytest.mark.parametrize('allowed,offset', [(None, 0), (None, 180), ({'system'}, 0), ({'system'}, 6)])
