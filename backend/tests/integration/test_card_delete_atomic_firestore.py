@@ -393,6 +393,62 @@ def test_a_resumed_merge_leaves_the_claims_of_a_card_of_another_merge(monkeypatc
     assert _rows(cards).document('kept').get().exists
 
 
+@pytest.mark.parametrize('gone', [False, True], ids=['row still there', 'row erased'])
+def test_deleting_the_merged_card_takes_the_sources_a_lost_worker_left(monkeypatch, cards, route, gone):
+    """The merged card held the speech of both, so none of it may stay behind."""
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    _busy(monkeypatch, route)
+    assert _delete(route, 'merged').status_code == 204
+    if gone:
+        _rows(cards).document('merged').delete()
+
+    assert resume()
+    for cid in ('gone', 'kept'):
+        assert _mark(cards, cid).exists and _rows(cards).document(cid).get().to_dict()['deleted']
+    assert resume(), 'a repeat changes nothing'
+
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    row = _recording(cards).to_dict()
+    assert row['claims'] == [] and not row.get(cuts.SEND_BLOCKED)
+    assert _claim('gone', 0, 60) in row['deleted_spans'] and _claim('kept', 90, 150) in row['deleted_spans']
+    assert not any(_rows(cards).document(cid).get().exists for cid in ('gone', 'kept', 'merged'))
+
+
+def test_a_held_account_keeps_but_hides_the_sources_of_a_deleted_merged_card(monkeypatch, cards, route):
+    resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    _hold(cards)
+    assert _delete(route, 'merged').status_code == 204
+    assert resume()
+    for cid in ('gone', 'kept'):
+        assert _mark(cards, cid).to_dict()['legal_hold_deferred'] is True
+        assert _rows(cards).document(cid).get().to_dict()['deleted'] is True
+    row = _recording(cards).to_dict()
+    assert len(row['claims']) == 2 and 'deleted_spans' not in row
+
+
+@pytest.mark.parametrize('resumed', [False, True])
+def test_a_merge_follows_speech_that_sync_moved_after_the_card_was_read(monkeypatch, cards, route, resumed):
+    read = _card('gone', 0, 60)
+    _rows(cards).document('merged').set(_card('merged', 0, 60))
+    _rows(cards).document('synced').set({'id': 'synced', 'recording': True, 'claims': [_claim('gone', 0, 60)]})
+    _rows(cards).document('rec').update({'claims': [_claim('kept', 90, 150)]})
+    _rows(cards).document('gone').update({'v3_recording_ids': ['synced']})
+
+    v3.transfer_claims(cards.uid, [read], {'id': 'merged'}, resumed=resumed, firestore_client=cards.client)
+    assert _recording(cards, 'synced').to_dict()['claims'] == [_claim('merged', 0, 60)]
+    assert _rows(cards).document('merged').get().to_dict()['v3_recording_ids'] == ['rec', 'synced']
+
+    # The merged card's own delete finds the speech there too.
+    assert _delete(route, 'merged').status_code == 204
+    assert _recording(cards, 'synced').to_dict()['deleted_spans'] == [_claim('merged', 0, 60)]
+
+
+def test_a_claim_without_times_does_not_stop_a_resumed_merge(monkeypatch, cards):
+    _rows(cards).document('rec').update({'claims': [{'conversation_id': 'gone'}, _claim('kept', 90, 150)]})
+    assert _sealed_merge(monkeypatch, cards, 'gone')()
+    assert _recording(cards).to_dict()['claims'] == [_claim('kept', 90, 150), {'conversation_id': 'merged'}]
+
+
 def test_a_merge_leaves_the_block_when_the_merged_card_is_deleted_too(monkeypatch, cards, route):
     _busy(monkeypatch, route)
     _rows(cards).document('merged').set(_card('merged', 0, 60))

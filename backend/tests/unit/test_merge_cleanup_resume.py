@@ -1,11 +1,27 @@
 """Sealed manual merge cleanup retries do not rerun transcription or discard targets."""
 
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 import pytest
 from utils.conversations import merge_conversations_job as coordinator
 from utils.conversations import merge_conversations as merge
-from database import conversations
+from database import conversation_tombstones, conversations
+from database.legal_holds import LegalHoldActive
 from utils import notification_dispatch
+
+JOB = {
+    'uid': 'owner',
+    'job_id': 'job',
+    'lease_epoch': 2,
+    'merge_target_id': 'target',
+    'conversation_ids': ['a', 'b'],
+}
+
+
+@pytest.fixture(autouse=True)
+def deleted_by_owner(monkeypatch):
+    marks = set()
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda _owner, cid: cid in marks)
+    return marks
 
 
 @pytest.mark.parametrize('failed_source', ['a', 'b'])
@@ -75,3 +91,57 @@ def test_cleanup_refuses_to_delete_a_rebound_source(monkeypatch):
     with pytest.raises(coordinator.MergeLeaseLost):
         coordinator.resume_source_cleanup(job)
     delete.assert_not_called()
+
+
+@pytest.fixture
+def merged_card_deleted(monkeypatch, deleted_by_owner):
+    """The owner deleted the merged card after its merge was sealed; both sources are still there."""
+    deleted_by_owner.add('target')
+    rows = {cid: {'id': cid, 'merge_job_id': 'job', 'transcript_corrections_moved_to': 'target'} for cid in ['a', 'b']}
+    accept, notify = Mock(), Mock()
+    monkeypatch.setattr(coordinator, 'checkpoint', lambda *_args: None)
+    monkeypatch.setattr(conversations, 'get_conversation', lambda _owner, cid: rows.get(cid))
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', accept)
+    monkeypatch.setattr(
+        merge, 'delete_merged_source', Mock(side_effect=AssertionError('no merged card holds this now'))
+    )
+    monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', notify)
+    yield rows, accept
+    notify.assert_not_called()
+
+
+def test_the_sources_of_a_deleted_merged_card_are_deleted_with_it(merged_card_deleted):
+    _rows, accept = merged_card_deleted
+    assert coordinator.resume_source_cleanup(JOB)
+    assert accept.call_args_list == [call('owner', 'a'), call('owner', 'b')]
+
+
+def test_under_a_legal_hold_the_sources_are_hidden_and_kept(merged_card_deleted):
+    _rows, accept = merged_card_deleted
+
+    def held(_owner, _cid, legal_hold_deferred=False):
+        if not legal_hold_deferred:
+            raise LegalHoldActive('held')
+
+    accept.side_effect = held
+    assert coordinator.resume_source_cleanup(JOB)
+    assert accept.call_args_list[-1] == call('owner', 'b', legal_hold_deferred=True)
+
+
+def test_a_source_of_another_merge_survives_the_deleted_merged_card(merged_card_deleted):
+    rows, accept = merged_card_deleted
+    rows['a']['merge_job_id'] = 'new-job'
+    with pytest.raises(coordinator.MergeLeaseLost):
+        coordinator.resume_source_cleanup(JOB)
+    accept.assert_not_called()
+
+
+@pytest.mark.parametrize('target', [None, {'id': 'target', 'deleted': True}])
+def test_a_merged_card_that_is_gone_without_a_mark_keeps_its_sources(monkeypatch, target):
+    monkeypatch.setattr(coordinator, 'checkpoint', lambda *_args: None)
+    monkeypatch.setattr(conversations, 'get_conversation', lambda _owner, cid: target if cid == 'target' else {})
+    accept = Mock()
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', accept)
+    with pytest.raises(coordinator.MergeLeaseLost, match='survivor'):
+        coordinator.resume_source_cleanup(JOB)
+    accept.assert_not_called()

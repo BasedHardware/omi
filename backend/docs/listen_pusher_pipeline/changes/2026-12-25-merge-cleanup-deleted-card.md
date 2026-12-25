@@ -1,0 +1,13 @@
+# A resumed merge follows what its owner and sync did meanwhile
+
+A manual merge first seals the merged card, then removes its sources. If its worker is lost in between, a later
+run finishes the cleanup (`resume_source_cleanup`). Three cases used to go wrong there:
+
+- **The owner deleted the merged card.** The cleanup gave up, and the sources stayed in the state `merging` with their
+  speech. A delete mark on the merged card now means its sources are deleted too, the way a delete from the app is
+  accepted: hidden at once, then cut from their recordings and erased by the runner. Under a legal hold they are hidden
+  and kept. No "merge completed" message goes out. A merged card that is gone without a mark still keeps its sources.
+- **Sync moved a card's speech to another recording after the merge had read the card.** `transfer_claims` now also takes
+  the recordings from the stored source row, inside its transaction, and adds them to the merged card. Before, the claim
+  could stay with a source that no longer exists, and a delete of the merged card did not reach that speech.
+- **A claim without a start or an end** no longer stops the cleanup.

@@ -167,22 +167,39 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
     )
 
 
+def _accept_owner_delete(owner: str, cid: str) -> None:
+    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner."""
+    from database import conversation_tombstones
+    from database.legal_holds import LegalHoldActive
+
+    try:
+        conversation_tombstones.accept_deletion(owner, cid)
+    except LegalHoldActive:
+        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True)
+
+
 def resume_source_cleanup(job: dict) -> bool:
-    """Replay only sealed source cleanup: no transcription or paid notes call."""
-    from database import conversations, conversations_v3
+    """Replay only sealed source cleanup: no transcription or paid notes call.
+
+    If the owner deleted the merged card meanwhile, its sources hold the same speech and go with it.
+    """
+    from database import conversation_tombstones, conversations, conversations_v3
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
-    survivor = conversations.get_conversation(owner, target)
-    if not survivor or survivor.get('deleted'):
-        raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
-    rows = [conversations.get_conversation(owner, cid) or {} for cid in job['conversation_ids']]
-    cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
-    if cards:
-        # The lost worker may have stopped before this. A repeat changes nothing.
-        conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
+    # A merge itself never marks its target, so a mark is the owner's own delete.
+    owner_deleted = conversation_tombstones.is_deleted(owner, target)
+    if not owner_deleted:
+        survivor = conversations.get_conversation(owner, target)
+        if not survivor or survivor.get('deleted'):
+            raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
+        rows = [conversations.get_conversation(owner, cid) or {} for cid in job['conversation_ids']]
+        cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
+        if cards:
+            # The lost worker may have stopped before this. A repeat changes nothing.
+            conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation(owner, cid)
@@ -193,10 +210,13 @@ def resume_source_cleanup(job: dict) -> bool:
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
             # The prior delivery already replaced this Go-bound source with its redirect.
             continue
-        if enforces_audio(job):
+        if owner_deleted:
+            _accept_owner_delete(owner, cid)
+        elif enforces_audio(job):
             claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
             merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
         else:
             merge_conversations.delete_merged_source(owner, cid, target)
-    dispatch_merge_completed(owner, target, job['conversation_ids'])
+    if not owner_deleted:
+        dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True
