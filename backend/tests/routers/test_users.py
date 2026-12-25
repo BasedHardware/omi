@@ -873,6 +873,8 @@ def test_subscription_snapshot_carries_the_one_transcription_allowance_answer(re
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': 'plan_allowance_exhausted',
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
 
     assert response.cloud_screen_vectors is False
@@ -1031,6 +1033,8 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': 'allowance_unavailable',
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
 
 
@@ -1124,6 +1128,8 @@ def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': 'plan_allowance_exhausted',
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
 
 
@@ -1294,6 +1300,8 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': reason,
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
     assert response.transcription_seconds_limit == cap
     assert response.subscription.limits.transcription_seconds == cap

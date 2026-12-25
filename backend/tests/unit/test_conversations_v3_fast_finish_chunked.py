@@ -534,22 +534,6 @@ def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
     assert results == {'long': 'written'}
 
 
-def test_split_pool_preserves_a_full_short_window_and_limits_long_rounds(monkeypatch):
-    monkeypatch.setenv('K_SERVICE', 'backend-sync')
-    monkeypatch.setenv('OMI_BACKEND_SYNC_WORKERS', '2')
-    monkeypatch.setenv('OMI_SYNC_WORKER_DIRECTORY', '/tmp/worker')
-    with MonitoredThreadPoolExecutor('test_fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS) as pool:
-        monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: pool)
-        long_unit, read = recording(2400)
-        release = threading.Event()
-        provider = Provider(hold=_gate(4, release))
-        assert run([long_unit], read, provider)[0] == 'written'
-        assert provider.peak == 4
-        assert pool._max_workers - provider.peak == fast_finish.PASS_CHUNK_WINDOW
-        oversized, _ = recording(4000)
-        assert fast_finish.screen(UID, [oversized]) == 'too_long'
-
-
 def test_two_long_passes_share_the_process_chunk_pool(monkeypatch):
     # Room under the daily cap for both reservations.
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS', '20000')

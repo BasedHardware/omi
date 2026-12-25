@@ -9070,7 +9070,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncStatusRetrying => 'Käsittely epäonnistui — yritetään uudelleen';
 
   @override
-  String get syncStatusFailed => 'Epäonnistui — napauta Yritä uudelleen';
+  String get syncStatusFailed => 'Lähetys epäonnistui';
 
   @override
   String get syncStatusFileUnavailable => 'Tiedosto ei ole käytettävissä';
@@ -14437,7 +14437,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncRejectionTooLarge => 'Liian suuri';
 
   @override
-  String get syncCardUploadsPaused => 'Lataukset on pysäytetty hetkeksi — ne jatkuvat automaattisesti';
+  String get syncCardUploadsPaused => 'Lataukset on pysäytetty hetkeksi. Ne jatkuvat automaattisesti.';
 
   @override
   String episodeContinues(Object title) {
@@ -15344,7 +15344,7 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi tallentaa yhä.';
+  String get freeCapBody => 'Maksuton litterointi pilvessä on tauolla.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15359,10 +15359,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get freeCapProWaiting => 'Litteroi odottavat tallenteesi';
 
   @override
-  String get planChoiceRowTitle => 'Omi tallentaa yhä';
+  String get planChoiceRowTitle => 'Valitse, miten litterointi jatkuu';
 
   @override
-  String get planChoiceRowSubtitle => 'Valitse, miten litterointi jatkuu';
+  String get planChoiceRowSubtitle => 'Omi Pro tai tällä puhelimella';
 
   @override
   String get freeCapPhoneSubtitle => 'Ilmainen. Pysyy päällä, kunnes vaihdat takaisin.';
@@ -16080,7 +16080,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get homeLockedSubtitle => 'Turvassa · avaa lukeaksesi';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Turvallisesti tallessa · päivitä tilauksesi käsittelyä varten';
+  String get homeLockedSubtitleNoPlans => 'Turvassa · käsittely tauolla';
 
   @override
   String get homeTakingLonger => 'Kestää tavallista kauemmin';
@@ -16459,7 +16459,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Tämän kuun pilviminuutit ylittyvät. Puhelimesi litteroi sen ilmaiseksi latauksen aikana.';
+      'Omi piti tämän puhelimellasi. Puhelimesi litteroi sen ilmaiseksi latauksen aikana.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Litteroidaan tällä puhelimella…';
@@ -16472,10 +16472,10 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Tämä puhelin ei voi litteroida sitä. Käytä tämän kuun minuutteja tai päivitä tilauksesi.';
+      'Tämä puhelin ei pysty litteroimaan laitteessa. Päivitä Omi Pro -tilaukseen, jotta voit litteroida pilvessä.';
 
   @override
-  String get processOnPhoneNow => 'Litteroi nyt puhelimessa';
+  String get processOnPhoneNow => 'Litteroi tällä puhelimella';
 
   @override
   String get useThisMonthsMinutes => 'Käytä tämän kuun minuutit';
@@ -17792,6 +17792,92 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'Ilmainen tilisi litteroi puhelimellasi. Päivitä, jotta voit litteroida pilvessä.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Jokainen painallus muuttaa yhden tallenteen litteroinniksi ilman tiivistelmää ja käyttää tämän kuukauden minuutteja.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Tämä ääni kuuluu tallennettuihin keskusteluihin, joten puhelimesi ei voi litteroida sitä. Päivitä Omi Pro -tilaukseen, jotta voit litteroida pilvessä.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Puhelimesi litteroi $freeAmount ilmaiseksi latauksen aikana. Loput $linkedAmount kuuluvat tallennettuihin keskusteluihin ja vaativat Omi Pron.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Jatka tällä puhelimella';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Pilvilitterointi päättyy $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Pilvilitterointi voimassa $date asti';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Säilytä välittömät pilvilitteroinnit Omi Pro:lla. Muuten Omi siirtyy rajattomaan ilmaiseen litterointiin laitteella — automaattisesti yöllä puhelimen latautuessa tai milloin tahansa pyynnöstä (kuluttaa akkua).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Tämä puhelin ei pysty litteroimaan laitteessa. Päivitä Omi Pro -tilaukseen, jotta voit jatkaa litterointia $date jälkeen.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Miksi tämä puhelin ei voi litteroida';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Offline-litterointi on väliaikaisesti keskeytetty Android 17:ssä kaatumisten estämiseksi. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Laitteessa tapahtuva litterointi vaatii tuetun 64-bittisen puhelinprosessorin. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Litterointi laitteessa ei ole vielä käytettävissä tällä puhelimella tai tällä kielellä. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Miksi puhelimesi ei voi litteroida tätä';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Tämä ääni on lisäpuhetta keskusteluille, jotka on jo tallennettu pilveen. Sen litteroiminen puhelimellasi loisi keskusteluista kaksoiskappaleita. Päivitä Omi Pro -tilaukseen, jotta se yhdistetään automaattisesti tallennettuihin keskusteluihisi.';
+
+  @override
+  String get phoneHelpHowTitle => 'Miten puhelinlitterointi toimii';
+
+  @override
+  String get phoneHelpChargingTitle => 'Ilmainen yöllä latauksen aikana';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi litteroi säilytetyt tallenteet automaattisesti latauksen aikana (Wi-Fi-yhteys tarvitaan kerran äänimallin lataamiseen).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Pyynnöstä milloin tahansa';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Napauta $button käsitelläksesi heti (kuluttaa akkua).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Välitön Omi Pro:lla';
+
+  @override
+  String get phoneHelpProBody =>
+      'Päivitä saadaksesi reaaliaikaisia pilvilitterointeja ja puhujien tunnisteita ilman latauksen odottamista.';
+
+  @override
   String get leadAgentTitle => 'Pääagentti';
 
   @override
@@ -17833,4 +17919,65 @@ class AppLocalizationsFi extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Lähetetty: $name · Jonossa';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

@@ -58,7 +58,15 @@ func TestReservedSonioxDoesNotResubmitAfterLostPaidReply(t *testing.T) {
 
 // memoryStaging stands in for the Postgres ledger, which
 // TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten covers.
+func (m *memoryStaging) CheckSonioxPost(context.Context, queue.Admitting, string) error {
+	if m.check != nil {
+		return m.check()
+	}
+	return nil
+}
+
 type memoryStaging struct {
+	check     func() error
 	mu        sync.Mutex
 	paths     map[string]bool
 	recordErr func(path string) error
@@ -400,5 +408,46 @@ func TestReservedSonioxResumesASavedJob(t *testing.T) {
 	out.Release()
 	if removed.Load() != 1 {
 		t.Fatalf("%d removed", removed.Load())
+	}
+}
+
+func TestSonioxChecksEveryPostAndStillDeletes(t *testing.T) {
+	for stop := 1; stop <= 3; stop++ {
+		var files, creates, deletes atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "POST /files":
+				files.Add(1)
+				if _, err := w.Write([]byte(`{"id":"6d644ac2-4406-4c0c-9216-f42c460f3138"}`)); err != nil {
+					t.Error(err)
+				}
+			case "POST /transcriptions":
+				creates.Add(1)
+				w.WriteHeader(http.StatusTooManyRequests)
+				if _, err := w.Write([]byte(`{"error":"rate_limited"}`)); err != nil {
+					t.Error(err)
+				}
+			case "DELETE /files/6d644ac2-4406-4c0c-9216-f42c460f3138":
+				deletes.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			}
+		}))
+		transport := &ReservedSoniox{origin: server.URL, key: "synthetic", http: server.Client(), clock: &sonioxPollClock{}, staging: &memoryStaging{}}
+		checks := 0
+		blocked := errors.New("blocked")
+		transport.staging = &memoryStaging{check: func() error {
+			checks++
+			if checks >= stop {
+				return blocked
+			}
+			return nil
+		}}
+		_, err := transport.SendReserved(t.Context(), queuetest.Admitting(t, "owner"), Request{Audio: []byte("fixture")})
+		server.Close()
+		if !errors.Is(err, blocked) || ReservedSendMayBePaid(err) || checks != stop || int(files.Load()) != min(stop-1, 1) || int(creates.Load()) != max(stop-2, 0) || deletes.Load() != files.Load() {
+			t.Fatalf("stop=%d checks=%d files=%d creates=%d deletes=%d err=%v", stop, checks, files.Load(), creates.Load(), deletes.Load(), err)
+		}
 	}
 }

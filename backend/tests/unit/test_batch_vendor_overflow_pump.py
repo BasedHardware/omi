@@ -819,6 +819,7 @@ async def test_fetch_privacy_exit_releases_acquired_slot(
     def quarantine(*_):
         if quarantine_fails:
             raise RuntimeError('synthetic quarantine failure')
+        return True
 
     monkeypatch.setattr(store, 'quarantine_fenced', quarantine)
     h, stage = overflow_stage(store, Clock(), vh.MemoryStore(), FencedAudio(), stt=lambda *a, **k: calls.append(a))

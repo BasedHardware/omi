@@ -1,6 +1,6 @@
 {
   "name": "account_deletion_overdue",
-  "description": "An unfinished account deletion was requested more than 20 days ago. kind=active, blocked (waits on a storage hold), billing_failed or undated.",
+  "description": "A stuck account deletion. kind=active (72 hours past due, hold release or re-wipe, or 20 days after the request), blocked (waits on a storage hold), billing_failed or undated.",
   "filter": "resource.type=(\"cloud_run_revision\" OR \"k8s_container\") AND (textPayload =~ \"event=account_deletion_overdue \" OR jsonPayload.message =~ \"event=account_deletion_overdue \")",
   "metricDescriptor": {
     "metricKind": "DELTA",

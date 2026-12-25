@@ -8,6 +8,7 @@
    "duration_seconds": 117.77,
    "final_job": {
     "attempt": 0,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "conversation_id": "conv-1",
     "duration_seconds": 117.77,
@@ -90,6 +91,7 @@
    "duration_seconds": 217.61,
    "final_job": {
     "attempt": 0,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "conversation_id": "conv-2",
     "duration_seconds": 217.61,
@@ -172,6 +174,7 @@
    "duration_seconds": 329.81,
    "final_job": {
     "attempt": 0,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "conversation_id": "conv-3",
     "duration_seconds": 329.81,
@@ -254,6 +257,7 @@
    "duration_seconds": 559.77,
    "final_job": {
     "attempt": 0,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "conversation_id": "conv-4",
     "duration_seconds": 559.77,
@@ -336,6 +340,7 @@
    "duration_seconds": 552.98,
    "final_job": {
     "attempt": 0,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "conversation_id": "conv-5",
     "duration_seconds": 552.98,
@@ -418,6 +423,7 @@
    "duration_seconds": 447.66,
    "final_job": {
     "attempt": 0,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "conversation_id": "conv-6",
     "duration_seconds": 447.66,
@@ -500,6 +506,7 @@
    "duration_seconds": 525.29,
    "final_job": {
     "attempt": 0,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "conversation_id": "conv-7",
     "duration_seconds": 525.29,

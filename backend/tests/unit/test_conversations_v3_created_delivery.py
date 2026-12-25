@@ -722,3 +722,76 @@ def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monke
             'synthetic', 'c', token, 1, {'title': 'Plan', 'overview': 'Details'}, AT, firestore_client=strict
         )
     assert events == ['stored', 'on_open']
+
+
+@pytest.mark.asyncio
+async def test_quiet_repair_drops_pending_app_retry_and_rewrite(strict, delivery):
+    strict.rows[C] = derived(v3_quiet_repair=True, v3_created_pending=True, v3_notes_written=True)
+    assert await created.deliver('synthetic') == 0
+    assert not settle(strict)
+    assert await created.deliver('synthetic') == 0
+    assert not delivery.sent
+
+
+@pytest.mark.parametrize('quiet, notes', [(True, True), (True, False), (False, True)])
+def test_only_a_quiet_repair_with_notes_owes_its_memories(strict, quiet, notes):
+    strict.rows[C] = derived(v3_process_pending=True, **({'v3_quiet_repair': True} if quiet else {}))
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    writers.settle_processing('synthetic', 'c', token, 1, AT, notes=notes, content_hash='h1', firestore_client=strict)
+    armed = {key: strict.rows[C].get(key) for key in writers.memory_patch('h1')}
+    assert (armed == writers.memory_patch('h1')) is (quiet and notes)
+    assert strict.rows[C]['v3_process_pending'] is False and not (quiet and strict.rows[C].get('v3_created_pending'))
+
+
+@pytest.mark.parametrize('quiet, wakes', [(True, 1), (False, 0)])
+def test_a_settled_quiet_repair_wakes_the_memory_stage(monkeypatch, quiet, wakes):
+    from utils.conversations import process_conversation as processor
+    from utils.conversations.v3 import summary_wake
+
+    def notes(uid, language, conversation, **kw):
+        kw['persistence_observer'](True)
+        return SimpleNamespace(status='completed', structured=None)
+
+    order = []
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: order.append('settle'))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *a: None)
+    monkeypatch.setattr(service, 'process_conversation', notes, raising=False)
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+
+    def wake(uid):
+        order.append('wake')
+        raise RuntimeError  # The redrive sweep finds the mark, so a lost wake must not fail the settled pass.
+
+    monkeypatch.setattr(service, 'enqueue_memory', wake)
+    row = derived(
+        id='w',
+        kind='conversation',
+        language='en',
+        started_at=AT - timedelta(minutes=5),
+        created_at=AT - timedelta(minutes=5),
+        finished_at=AT,
+        transcript_segments=[
+            dict(text='word ' * 60, start=0.0, end=50.0, speaker='SPEAKER_00', speaker_id=0, is_user=True)
+        ],
+        v3_quiet_repair=quiet,
+    )
+    service._process('u', row, 'token')
+    assert order == ['settle'] + ['wake'] * wakes
+
+
+def test_failed_transcription_retry_runs_from_stored_words_without_live_audio(strict):
+    row = derived(v3_process_failed=True, v3_process_failure_reason='transcription', tile_state='failed')
+    strict.rows[C] = dict(row)
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    assert writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+    assert not strict.rows[C]['v3_process_failed']
+    writers.settle_processing('synthetic', 'c', token, 1, AT, notes=True, firestore_client=strict)
+    assert strict.rows[C]['v3_notes_written'] and strict.rows[C]['tile_state'] == 'done'
+
+
+def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
+    row = derived()
+    strict.rows[C] = dict(row, v3_quiet_repair=True)
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)

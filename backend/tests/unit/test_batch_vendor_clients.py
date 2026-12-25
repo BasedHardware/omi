@@ -328,3 +328,53 @@ def test_declared_language_never_probes(monkeypatch):
     decision = lid.resolve_language('ja', wav(6), surface='batch')
     assert (decision.language, decision.evidence) == ('ja', 'declared')
     detect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'flag',
+    ['deleted', 'v3_audio_purge_pending', 'v3_audio_erased', 'marker', 'missing', 'timeout', 'clear'],
+)
+def test_dispatch_reads_source_and_target_even_inside_fresh_permit(flag, monkeypatch):
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud.firestore import Client
+    from database.batch_provider_dispatch import check_dispatch
+    from utils.batch_pipeline import vendor_admission
+
+    client = Client(project='synthetic', credentials=AnonymousCredentials())
+    work = WorkItem(
+        's', 'owner', 1, 'memory', 5, Priority.FRESH, conversation_id='target', capture_source_conversation_id='source'
+    )
+    calls = []
+
+    def snapshots(refs, **kwargs):
+        assert len(refs) == 5
+        if flag == 'timeout':
+            raise TimeoutError()
+        for ref in reversed(refs):
+            if flag == 'missing' and ref.id == 'target':
+                continue
+            card = ref.parent.id == 'conversations'
+            marker = flag == 'marker' and ref.parent.id == 'deleted_conversations' and ref.id == 'source'
+            row = {flag: True} if card and ref.id == 'source' else {}
+            yield Mock(reference=ref, exists=card or marker, to_dict=lambda: row)
+
+    monkeypatch.setattr(client, 'get_all', snapshots)
+
+    def post(request):
+        calls.append(request.method)
+        return httpx.Response(200, json=UTTERANCES)
+
+    with vendor_admission.attempt(
+        't',
+        dispatch_check=lambda billable: check_dispatch(
+            client, work, {'projection_binding': {'target_conversation_id': 'target', 'native_record': True}}
+        ),
+    ):
+        if flag == 'clear':
+            modulate(post)
+            assert calls == ['POST']
+        else:
+            with pytest.raises(modulate_batch.ModulateBatchError) as error:
+                modulate(post)
+            assert error.value.kind == 'admission_refused' and not error.value.posted
+            assert calls == []

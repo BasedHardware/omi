@@ -89,6 +89,14 @@ enum ComputerAgent {
   /// Analytics label, the same one the backend reports for this agent's key.
   final String label;
 
+  /// Whether this agent can receive pendant voice: it must keep a listener running or take a
+  /// webhook. Instinct's hosted sandbox does neither. The backend refuses the same agents
+  /// (`VOICE_INBOX_UNSUPPORTED_AGENTS` in `backend/config/mcp_agents.py`).
+  bool get supportsLeadAgent => switch (this) {
+        instinct => false,
+        grokBot || hermes || openClaw => true,
+      };
+
   /// The listed agent called [name], ignoring case and surrounding space.
   static ComputerAgent? byName(String name) {
     final wanted = name.trim().toLowerCase();
@@ -101,10 +109,11 @@ enum ComputerAgent {
 
 /// An agent that reaches Omi with its own MCP key: a listed [ComputerAgent], or one the person
 /// named. Two agents are the same agent when their names match ignoring case, because the key
-/// name is the only record of which agent holds a key.
+/// name is the only record of which agent holds a key. A key made anywhere else is its own agent
+/// ([KeyAgent.manual]).
 @immutable
 class KeyAgent {
-  const KeyAgent._(this.name, this.listed);
+  const KeyAgent._(this.name, this.listed, {this.manualKeyId});
 
   KeyAgent.listed(ComputerAgent agent) : this._(agent.brandName, agent);
 
@@ -114,6 +123,10 @@ class KeyAgent {
     final listed = ComputerAgent.byName(trimmed);
     return listed == null ? KeyAgent._(trimmed, null) : KeyAgent.listed(listed);
   }
+
+  /// The agent holding a key this screen did not make (Settings, web, desktop). It keeps the key's
+  /// exact name, and never joins another agent's keys, whatever either is called.
+  KeyAgent.manual(McpApiKey key) : this._(key.name, null, manualKeyId: key.id);
 
   /// The agent a key made by this screen belongs to, or null for a key named anywhere else.
   static KeyAgent? fromKeyName(String keyName) {
@@ -128,7 +141,15 @@ class KeyAgent {
   /// Null for an agent the person named.
   final ComputerAgent? listed;
 
+  /// The one key of an agent this screen did not connect; null for every other agent.
+  final String? manualKeyId;
+
+  bool get isManual => manualKeyId != null;
+
   bool get isCustom => listed == null;
+
+  /// See [ComputerAgent.supportsLeadAgent]. An agent the person named may lead.
+  bool get supportsLeadAgent => listed?.supportsLeadAgent ?? true;
 
   /// The key's name, which is also how this agent finds its keys again.
   String get keyName => '$name$appKeySuffix';
@@ -137,7 +158,7 @@ class KeyAgent {
   /// device; the backend labels well-known names (Codex, Cursor, ...) from the key name itself.
   String get label => listed?.label ?? 'custom';
 
-  String get _identity => name.toLowerCase();
+  Object get _identity => manualKeyId == null ? name.toLowerCase() : (manualKeyId,);
 
   @override
   bool operator ==(Object other) => other is KeyAgent && other._identity == _identity;
@@ -214,8 +235,7 @@ class AgentConnections {
 
   final List<String> chatGptGrantIds;
 
-  /// The key pendant voice questions go to, or null when Omi answers them. May belong to a key made
-  /// on the web or desktop, which has no row here.
+  /// The key pendant voice questions go to, or null when Omi answers them.
   final String? leadAgentKeyId;
 
   /// The agent on this screen that holds [leadAgentKeyId], through any of its keys.
@@ -244,7 +264,7 @@ class AgentConnections {
   /// asks for it.
   bool get chatGptNeedsReconnect => chatGptConnected && chatGptMissingScopes.isNotEmpty;
 
-  /// Agents the person named themselves, alphabetically.
+  /// Agents the person named themselves, and keys made elsewhere that take voice, alphabetically.
   List<KeyAgent> get customAgents => agentKeys.keys.where((agent) => agent.isCustom).toList()
     ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
@@ -275,6 +295,8 @@ class AgentConnections {
 
   AgentConnections withoutAgentKey(KeyAgent agent) => _copy(agentKeys: {...agentKeys}..remove(agent));
 
+  /// [includeManualVoiceKeys] also lists keys made outside this screen that set up pendant voice or
+  /// lead, so an agent that configured its own key can be chosen. Other such keys stay hidden.
   static AgentConnections from({
     required List<Map<String, dynamic>> grants,
     required List<McpApiKey> keys,
@@ -282,6 +304,7 @@ class AgentConnections {
     ConnectorAccess? claudeAccess,
     ConnectorAccess? museAccess,
     String? leadAgentKeyId,
+    bool includeManualVoiceKeys = false,
   }) {
     final clientIds = chatGptAccess?.clientIds ?? chatGptClientIds;
     final claudeIds = claudeAccess?.clientIds ?? claudeClientIds;
@@ -301,7 +324,8 @@ class AgentConnections {
     };
     final byAgent = <KeyAgent, List<McpApiKey>>{};
     for (final key in keys) {
-      final agent = KeyAgent.fromKeyName(key.name);
+      final showManual = includeManualVoiceKeys && (key.voiceInbox != null || key.id == leadAgentKeyId);
+      final agent = KeyAgent.fromKeyName(key.name) ?? (showManual ? KeyAgent.manual(key) : null);
       if (agent != null) byAgent.putIfAbsent(agent, () => []).add(key);
     }
     return AgentConnections(
@@ -419,6 +443,7 @@ class AgentConnectService {
           if (!gone.contains(key.id)) key
       ],
       leadAgentKeyId: leadKeyId,
+      includeManualVoiceKeys: leadAgentEnabled,
     );
   }
 
@@ -441,8 +466,10 @@ class AgentConnectService {
     LeadAgentState.instance.record(await _saveLeadAgent(keyId), uid: uid);
   }
 
-  /// For an agent that already has a key but has not set up voice.
-  String voiceSetupPrompt(KeyAgent agent) => buildVoiceControlAddonPrompt(mcpServerUrl, agentName: agent.name);
+  /// For an agent that already has a key but has not set up voice. [keyPrefix] names that key, so an
+  /// agent holding several sets up the one the person is choosing.
+  String voiceSetupPrompt(KeyAgent agent, {String? keyPrefix}) =>
+      buildVoiceControlAddonPrompt(mcpServerUrl, agentName: agent.name, keyPrefix: keyPrefix);
 
   /// Whether anything at all reaches Omi over MCP: a live OAuth grant from any app, or any MCP key
   /// (including keys made on the web or desktop). Throws when either list cannot load, so a caller
@@ -465,10 +492,12 @@ class AgentConnectService {
   /// The hosted MCP server URL a custom connector (Claude, Muse) is pointed at.
   String get mcpServerUrl => hostedMcpUrl(_base);
 
-  /// The prompt an agent receives, with a placeholder where the one-time link goes. Shown before
+  bool _includesVoice(KeyAgent agent) => leadAgentEnabled && agent.supportsLeadAgent;
+
+  /// The prompt [agent] receives, with a placeholder where the one-time link goes. Shown before
   /// any key exists, so opening the sheet never creates one.
-  String previewPrompt() =>
-      buildMcpKeyPrompt(_base, '<one-time secure link — made when you copy>', includeVoiceControl: leadAgentEnabled);
+  String previewPrompt(KeyAgent agent) => buildMcpKeyPrompt(_base, '<one-time secure link — made when you copy>',
+      includeVoiceControl: _includesVoice(agent));
 
   /// Creates a key named for [agent], seals it in a one-time link, and returns the prompt that
   /// carries the link. If the link cannot be made, the new key is deleted again. Older keys stay:
@@ -478,7 +507,7 @@ class AgentConnectService {
     try {
       final share = await _share(created.key);
       return PreparedAgentPrompt(
-        prompt: buildMcpKeyPrompt(_base, share.agentLink, includeVoiceControl: leadAgentEnabled),
+        prompt: buildMcpKeyPrompt(_base, share.agentLink, includeVoiceControl: _includesVoice(agent)),
         keyId: created.id,
       );
     } catch (_) {
@@ -503,6 +532,7 @@ class AgentConnectService {
   /// If the list itself cannot load, the shown key is still revoked and the call throws, so the
   /// sheet says it failed and a retry (with a working list) sweeps the rest.
   Future<void> revokeAgent(KeyAgent agent, {required String shownKeyId}) async {
+    if (agent.isManual) return _deleteKey(shownKeyId);
     final List<McpApiKey> listed;
     try {
       listed = await _loadKeys();
