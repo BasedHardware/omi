@@ -432,11 +432,3 @@ function hookPowerChanges(coordinator: AssistantCoordinator): void {
   powerMonitor.on('on-battery', restart)
   powerMonitor.on('on-ac', restart)
 }
-
-/** Test-only: drop the singleton (and its power hook) between suites. */
-export function _resetCoordinatorForTests(): void {
-  singleton?.stop()
-  singleton = null
-  powerHooked = false
-  settingsHooked = false
-}

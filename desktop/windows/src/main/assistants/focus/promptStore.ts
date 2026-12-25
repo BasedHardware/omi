@@ -64,8 +64,3 @@ export function migrateFocusPromptIfNeeded(): void {
 export function getFocusSystemPrompt(): string {
   return read().customPrompt ?? DEFAULT_SYSTEM_PROMPT
 }
-
-/** Test/teardown: drop the cache. */
-export function _resetFocusPromptCache(): void {
-  cache = null
-}

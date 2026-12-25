@@ -313,8 +313,3 @@ export function getTaskAssistant(): TaskAssistant {
   if (!singleton) singleton = new TaskAssistant()
   return singleton
 }
-
-/** Test-only: drop the singleton. */
-export function _resetTaskAssistant(): void {
-  singleton = null
-}

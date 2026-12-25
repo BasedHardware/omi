@@ -141,10 +141,6 @@ export function adapterIsActivated(
   return adapterConfiguredCommand(adapterId, overrides, env) !== undefined
 }
 
-export function adapterProfile(adapterId: ProductionAdapterId): AdapterProfile {
-  return ADAPTER_PROFILES[adapterId]
-}
-
 /** User-facing hint shown when a named agent isn't connected yet. Rendered as
  *  markdown in chat, so the env var is backtick-escaped (bare underscores
  *  would be eaten as italics). */

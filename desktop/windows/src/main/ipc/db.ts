@@ -82,7 +82,6 @@ import {
 import {
   LIVE_NOTES_SCHEMA,
   createTranscriptionSessionOn,
-  endTranscriptionSessionOn,
   createLiveNoteOn,
   updateLiveNoteOn,
   deleteLiveNoteOn,
@@ -882,10 +881,6 @@ export function createTranscriptionSession(session: {
   createTranscriptionSessionOn(liveNotesDb(), session)
 }
 
-export function endTranscriptionSession(id: string, endedAt: number): void {
-  endTranscriptionSessionOn(liveNotesDb(), id, endedAt)
-}
-
 export function createLiveNote(note: LiveNote): void {
   createLiveNoteOn(liveNotesDb(), note)
 }
@@ -1114,44 +1109,6 @@ export function pruneAppUsage(cutoff: number): number {
 }
 
 // --- Local knowledge graph (M2) ---
-
-// replaceLocalGraph — superseded by KgWriteQueue + kgWorker.ts (off-thread WAL
-// replace). Retained here so the schema initialisation path in get() and any
-// future rollback of the worker approach does not require re-adding this.
-export function replaceLocalGraph(graph: LocalKnowledgeGraph): void {
-  const d = get()
-  const insertNode = cachedStmt(
-    d,
-    `INSERT OR REPLACE INTO local_kg_nodes (id, label, node_type, summary, source, created_at, aliases_json, source_refs)
-     VALUES (@id, @label, @nodeType, @summary, @source, @createdAt, @aliasesJson, @sourceRefs)`
-  )
-  const insertEdge = cachedStmt(
-    d,
-    `INSERT OR REPLACE INTO local_kg_edges (id, source_id, target_id, label, created_at)
-     VALUES (@id, @sourceId, @targetId, @label, @createdAt)`
-  )
-  const write = d.transaction((g: LocalKnowledgeGraph) => {
-    cachedStmt(d, 'DELETE FROM local_kg_edges').run()
-    cachedStmt(d, 'DELETE FROM local_kg_nodes').run()
-    // Map each node to bind params: aliases/sourceRefs are arrays (not bindable),
-    // so JSON-encode them (or null). Avoids passing extra object keys too, which
-    // better-sqlite3 rejects.
-    for (const n of g.nodes) {
-      insertNode.run({
-        id: n.id,
-        label: n.label,
-        nodeType: n.nodeType,
-        summary: n.summary,
-        source: n.source,
-        createdAt: n.createdAt,
-        aliasesJson: n.aliases?.length ? JSON.stringify(n.aliases) : null,
-        sourceRefs: n.sourceRefs?.length ? JSON.stringify(n.sourceRefs) : null
-      })
-    }
-    for (const e of g.edges) insertEdge.run(e)
-  })
-  write(graph)
-}
 
 export function getLocalKGStatus(): LocalKGStatus {
   const d = get()

@@ -51,13 +51,6 @@ export type CaptureSource = {
   thumbnailDataUrl: string
 }
 
-export type TranscriptSegment = {
-  text: string
-  isFinal: boolean
-  start: number
-  end: number
-}
-
 /** One transcript segment as returned by Omi v4/listen. Snake_case to match
  * the wire format verbatim; the renderer maps these into TranscriptLine. */
 export type BackendSegment = {
@@ -88,13 +81,6 @@ export type TranscriptLine = {
   speaker?: string
   text: string
   interim?: boolean
-}
-
-export type ConversationPayload = {
-  startedAt: number
-  endedAt: number
-  transcript: string
-  source: 'omi-windows'
 }
 
 /** A conversation the assistant's answer cited. Comes from the backend `done:`
@@ -2092,25 +2078,6 @@ export type RewindCaptureDirective = {
 // (OcrLine — per-line OCR box, persisted as rewind_frames.ocr_lines_json — is
 // already defined above with the OCR helper types.)
 
-/** Maps a rewind frame to the hash of its OCR content (rewind_embeddings row).
- *  Many frames share one hash — consecutive screenshots of a static screen have
- *  byte-identical text — and the vector is stored once per hash, not per frame. */
-export type RewindEmbeddingRow = {
-  frameId: number
-  hash: string
-}
-
-/** The stored vector for one unique piece of content (rewind_embedding_vectors
- *  row). `vec` is the raw BLOB — a Uint8Array from better-sqlite3 (Buffer is a
- *  subclass) — holding L2-normalized Float32s. */
-export type RewindEmbeddingVectorRow = {
-  hash: string
-  dim: number
-  model: string
-  vec: Uint8Array
-  createdAt: number
-}
-
 /** A user/system conversation folder (conversation_folders row; mirrors the Mac
  *  Folder DTO). */
 export type ConversationFolder = {
@@ -2124,15 +2091,6 @@ export type ConversationFolder = {
   updatedAt?: number | null
 }
 
-/** Per-conversation speaker naming (conversation_speaker_names row). */
-export type ConversationSpeakerName = {
-  conversationId: string
-  speakerId: number
-  name?: string | null
-  personId?: string | null
-  isUser: boolean
-}
-
 /** A live meeting note (live_notes row) — AI-generated or manually authored. */
 export type LiveNote = {
   id: string
@@ -2143,15 +2101,6 @@ export type LiveNote = {
   segEnd?: number | null
   createdAt: number
   updatedAt: number
-}
-
-/** A buffered live transcript segment persisted for crash recovery
- *  (rescue_segments row). `segmentJson` is a serialized wire-shape segment. */
-export type RescueSegment = {
-  sessionId: string
-  seq: number
-  segmentJson: string
-  ts: number
 }
 
 // --- Proactive Insights (Rewind OCR → Gemini → acrylic toast) ---
@@ -2295,21 +2244,6 @@ export type FocusSessionInput = {
 // `manual` is for the manual-add path, which Windows does not have here).
 export type MemoryCategory = 'system' | 'interesting'
 
-export type MemoryRecord = {
-  id: number
-  content: string
-  category: MemoryCategory
-  sourceApp: string
-  windowTitle: string
-  contextSummary: string
-  confidence: number | null
-  /** rewind_frames.id the memory was extracted from (null if the frame is gone). */
-  screenshotId: number | null
-  backendId: string | null
-  backendSynced: boolean
-  createdAt: number // epoch ms
-}
-
 // Insert input: id is assigned by SQLite; optional fields default to ''/null/false.
 export type MemoryInput = {
   content: string
@@ -2336,9 +2270,6 @@ export type TaskEmbeddingSource = 'action_item' | 'staged_task'
 // (Windows convention; Mac stores DATETIME). `relevanceScore` is lower = more
 // important (1 = top). The 3072-dim Float32 embedding BLOB is NOT surfaced on the
 // record — it is read only via the dedicated getAll*Embeddings accessors.
-
-/** Who deleted a task. Mac stores free text; these are the values it emits. */
-export type TaskDeletedBy = 'user' | 'ai_dedup' | 'staged'
 
 /** One local action item (to-do/task). Every column except `embedding` is mapped. */
 export type ActionItemRecord = {

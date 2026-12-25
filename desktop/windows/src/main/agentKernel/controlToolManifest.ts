@@ -959,8 +959,6 @@ Pill dismissal writes here; it never deletes canonical run state.`,
   }
 ] as const satisfies readonly AgentControlManifestTool[]
 
-export type AgentControlManifestToolName = (typeof agentControlCapabilityManifest)[number]['name']
-
 export function agentControlInputSchema(tool: AgentControlManifestTool): Record<string, unknown> {
   const properties = Object.fromEntries(
     Object.entries(tool.properties).map(([name, property]) => {

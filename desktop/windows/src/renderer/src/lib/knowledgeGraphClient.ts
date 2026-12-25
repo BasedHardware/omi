@@ -13,8 +13,3 @@ export async function rebuildKnowledgeGraph(): Promise<RebuildResult> {
   const r = await omiApi.post('/v1/knowledge-graph/rebuild')
   return mapRebuildResponse(r.data)
 }
-
-// Exported for a later milestone (delete-graph UI); intentionally unused in Milestone A.
-export async function deleteKnowledgeGraph(): Promise<void> {
-  await omiApi.delete('/v1/knowledge-graph')
-}

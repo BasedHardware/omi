@@ -142,9 +142,3 @@ export function routeDesktopIntent(input: DesktopIntentRouteInput): DesktopInten
     explanation: 'No reusable session or blocking dispatch matched the request.'
   }
 }
-
-export const desktopIntentRouterInternals = {
-  isExternalSendAmbiguous,
-  isQuickAnswer,
-  isLongRunning
-}

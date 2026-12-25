@@ -181,11 +181,3 @@ export function startGoalScheduler(): void {
     timer.unref?.()
   }
 }
-
-/** Test/teardown: stop the recurring timer. */
-export function stopGoalScheduler(): void {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
-  }
-}

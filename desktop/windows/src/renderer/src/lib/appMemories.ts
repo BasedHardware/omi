@@ -9,11 +9,6 @@ import type { Memory } from '../hooks/useMemories'
 // delete the legacy memories earlier builds created.
 export const APP_MEMORY_TAG = 'omi-app-index'
 
-// Content prefix the pipeline used ("Uses <App>"). Retained because the
-// onboarding brain-map model still references it to recognize app-derived
-// memories; kept here so that (untouched) file keeps compiling.
-export const APP_MEMORY_PREFIX = 'Uses '
-
 // Pure: ids of memories created by the app-index pipeline, matched STRICTLY by
 // provenance tag — so legitimate user memories, even ones that happen to start
 // with "Uses …", are never deleted.

@@ -44,16 +44,10 @@ export function decodePlan(raw: unknown): DecodedPlan | undefined {
   return { kind: 'unknown', raw }
 }
 
-/** Alias for call sites that describe this boundary as parsing. */
-export const parsePlan = decodePlan
-
 /** Re-encode without losing an alias or an unrecognised future value. */
 export function encodePlan(plan: DecodedPlan | undefined): string | undefined {
   return plan?.raw
 }
-
-/** Alias for wire-facing call sites. */
-export const serializePlan = encodePlan
 
 function asDecodedPlan(value: unknown): DecodedPlan | undefined {
   if (

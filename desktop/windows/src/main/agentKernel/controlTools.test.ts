@@ -277,8 +277,7 @@ describe('trusted-direct-control-only tools', () => {
   })
 
   it('the published 17-name model-callable contract excludes spawn_background_agent', () => {
-    // AGENT_CONTROL_TOOL_NAMES is the full 18-tool manifest; the shared contract
-    // in src/shared/agentControlTools.ts is the 17 model-callable ones.
+    // AGENT_CONTROL_TOOL_NAMES is the full 18-tool manifest, 17 of them model-callable.
     expect(AGENT_CONTROL_TOOL_NAMES).toHaveLength(18)
     expect(AGENT_CONTROL_TOOL_NAMES).toContain('spawn_background_agent')
     expect(

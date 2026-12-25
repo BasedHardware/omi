@@ -213,8 +213,3 @@ export function getMemoryAssistant(): MemoryAssistant {
   if (!singleton) singleton = new MemoryAssistant()
   return singleton
 }
-
-/** Test-only: drop the singleton. */
-export function _resetMemoryAssistant(): void {
-  singleton = null
-}

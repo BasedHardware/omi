@@ -304,8 +304,3 @@ export function getFocusAssistant(): FocusAssistant {
   if (!singleton) singleton = new FocusAssistant()
   return singleton
 }
-
-/** Test-only: drop the singleton. */
-export function _resetFocusAssistant(): void {
-  singleton = null
-}

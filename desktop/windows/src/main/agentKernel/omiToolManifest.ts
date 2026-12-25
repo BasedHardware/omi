@@ -1691,28 +1691,6 @@ export function productManifestEntry(name: string): OmiToolManifestEntry | undef
   return omiToolManifest.find((tool) => tool.name === name || tool.aliases?.includes(name))
 }
 
-export function normalizeOmiToolName(
-  adapterId: OmiToolAdapterId,
-  name: string
-): { canonicalName: string; wasAlias: boolean } {
-  const mcpMatch = /^mcp__(?:omi-tools|omi_tools)__(.+)$/.exec(name)
-  const dotMatch = /^omi-tools\.(.+)$/.exec(name)
-  const unprefixed = mcpMatch?.[1] ?? dotMatch?.[1] ?? name
-
-  for (const tool of omiToolManifest) {
-    const availability = tool.adapters[adapterId]
-    const adapterName = availability?.adapterName ?? tool.name
-    const aliases = new Set([...(tool.aliases ?? []), ...(availability?.aliases ?? [])])
-    if (adapterName === unprefixed || tool.name === unprefixed) {
-      return { canonicalName: tool.name, wasAlias: unprefixed !== tool.name || name !== unprefixed }
-    }
-    if (aliases.has(unprefixed)) {
-      return { canonicalName: tool.name, wasAlias: true }
-    }
-  }
-  return { canonicalName: unprefixed, wasAlias: name !== unprefixed }
-}
-
 export function buildToolAvailabilitySnapshot(
   adapterId: OmiToolAdapterId,
   context: OmiToolProjectionContext = {}
