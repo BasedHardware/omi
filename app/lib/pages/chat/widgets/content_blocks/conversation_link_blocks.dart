@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/conversation_open.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart' show resolveChatCitationConversation;
@@ -17,22 +17,36 @@ import 'chat_block_chrome.dart';
 ///
 /// Reuses the citation preamble already shipped in chat: resolve from the
 /// grouped provider map, fall back to a fetch by id, then push
-/// [ConversationDetailPage]. Returns false when the conversation is gone so the
-/// caller can show the unavailable state instead of a dead end.
-Future<bool> openChatBlockConversation(
+/// [ConversationDetailPage]. The answer tells a deleted conversation from one that
+/// needs a plan or could not be read just now.
+Future<ChatBlockLookup> openChatBlockConversation(
   BuildContext context, {
   required String conversationId,
   Future<ServerConversation?> Function(String id)? fetchConversation,
+  Future<ConversationOpen> Function(String id) openConversation = openConversationById,
 }) async {
   final conversations = Provider.of<ConversationProvider>(context, listen: false);
-  final fetch = fetchConversation ?? getConversationById;
+  var lookup = ChatBlockLookup.failed;
+  Future<ServerConversation?> read(String id) async {
+    switch (await openConversation(id)) {
+      case ConversationOpenFound(:final conversation):
+        return conversation;
+      case ConversationOpenGone():
+        lookup = ChatBlockLookup.gone;
+      case ConversationOpenLocked():
+        lookup = ChatBlockLookup.locked;
+      case ConversationOpenUnreachable():
+        break;
+    }
+    return null;
+  }
+
   final conversation = await resolveChatCitationConversation(
     conversations: conversations,
     conversationId: conversationId,
-    fetchConversation: fetch,
+    fetchConversation: fetchConversation ?? read,
   );
-  if (!context.mounted) return false;
-  if (conversation == null) return false;
+  if (!context.mounted || conversation == null) return lookup;
 
   var located = conversations.getConversationDateAndIndexById(conversation.id);
   var date = located?.$1;
@@ -42,16 +56,22 @@ Future<bool> openChatBlockConversation(
 
   context.read<ConversationDetailProvider>().updateConversation(conversation.id, date);
   await routeToPage(context, ConversationDetailPage(conversation: conversation));
-  return true;
+  return ChatBlockLookup.found;
 }
 
 /// Renders a `captureLink` block: a pointer back to the capture that produced
 /// the answer.
 class CaptureLinkBlock extends StatefulWidget {
-  const CaptureLinkBlock({super.key, required this.block, this.fetchConversation});
+  const CaptureLinkBlock({
+    super.key,
+    required this.block,
+    this.fetchConversation,
+    this.openConversation = openConversationById,
+  });
 
   final CaptureLinkContentBlock block;
   final Future<ServerConversation?> Function(String id)? fetchConversation;
+  final Future<ConversationOpen> Function(String id) openConversation;
 
   @override
   State<CaptureLinkBlock> createState() => _CaptureLinkBlockState();
@@ -64,16 +84,22 @@ class _CaptureLinkBlockState extends State<CaptureLinkBlock> {
   Future<void> _open() async {
     if (_isOpening) return;
     setState(() => _isOpening = true);
-    final opened = await openChatBlockConversation(
+    final lookup = await openChatBlockConversation(
       context,
       conversationId: widget.block.conversationId,
       fetchConversation: widget.fetchConversation,
+      openConversation: widget.openConversation,
     );
     if (!mounted) return;
     setState(() {
       _isOpening = false;
-      _isUnavailable = !opened;
+      _isUnavailable = lookup == ChatBlockLookup.gone;
     });
+    if (!_isUnavailable) {
+      lookup.show(context, onRetry: () {
+        if (mounted) _open();
+      });
+    }
   }
 
   @override
@@ -104,10 +130,16 @@ class _CaptureLinkBlockState extends State<CaptureLinkBlock> {
 /// it recommends. Recommended items are plain rows — mobile creates tasks from
 /// the tasks surface, so this block never mutates anything.
 class ConversationLinkBlock extends StatefulWidget {
-  const ConversationLinkBlock({super.key, required this.block, this.fetchConversation});
+  const ConversationLinkBlock({
+    super.key,
+    required this.block,
+    this.fetchConversation,
+    this.openConversation = openConversationById,
+  });
 
   final ConversationLinkContentBlock block;
   final Future<ServerConversation?> Function(String id)? fetchConversation;
+  final Future<ConversationOpen> Function(String id) openConversation;
 
   @override
   State<ConversationLinkBlock> createState() => _ConversationLinkBlockState();
@@ -120,16 +152,22 @@ class _ConversationLinkBlockState extends State<ConversationLinkBlock> {
   Future<void> _open() async {
     if (_isOpening) return;
     setState(() => _isOpening = true);
-    final opened = await openChatBlockConversation(
+    final lookup = await openChatBlockConversation(
       context,
       conversationId: widget.block.conversationId,
       fetchConversation: widget.fetchConversation,
+      openConversation: widget.openConversation,
     );
     if (!mounted) return;
     setState(() {
       _isOpening = false;
-      _isUnavailable = !opened;
+      _isUnavailable = lookup == ChatBlockLookup.gone;
     });
+    if (!_isUnavailable) {
+      lookup.show(context, onRetry: () {
+        if (mounted) _open();
+      });
+    }
   }
 
   @override
