@@ -420,7 +420,11 @@ switch (2026-11-17-drop-hold-regate.md).
 
 `listen_batch_producer` is server-owned metadata: version, producer token, origin, session binding, phase, lease expiry, hard boundary,
 drain proof, and optional fixed deadline. It contains no audio/transcript. Claim, renewal, drain release, quiet expiry and normal
-finalization conflict on the same parent document. Only the current token may publish audio bounds, close the archive, or release its lease.
+finalization conflict on the same parent document. Only the current token may close the archive or release its lease. A window that
+another socket of the same recording has already stored (a replaced connection, or a phone's native background socket) is accepted and
+receipted while the recording is open and not deleted. It moves the audio bounds only over a pause of at most 120 s with no other
+recording of the device and nothing deleted in between
+([2026-12-25-late-window-from-another-socket.md](changes/2026-12-25-late-window-from-another-socket.md)).
 A new socket never clears `server_batch_audio_closed`, a batch job ID, revision, generation or terminal status. Archive capture-session IDs
 keep each socket's packs immutable; custody ACKs still require their committed receipts.
 
