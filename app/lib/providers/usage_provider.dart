@@ -696,6 +696,7 @@ class UsageProvider with ChangeNotifier {
     _usageFetchInFlight = null;
     _availablePlans = null;
     _playOffers = null;
+    _newOwnerOffer = null;
     _playPendingSent = false;
     _error = null;
     _subscriptionReadFailed = false;

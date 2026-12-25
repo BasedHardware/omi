@@ -175,12 +175,13 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
 /// Reasons a device check might fix; only these offer Check My Omi on the feedback step.
 const _deviceCheckReasons = {'not_using_enough', 'audio_quality'};
 
-/// A connected or remembered Omi. Uses the provider's capability-normalized identity (an OmiGlass that
-/// advertises as Omi resolves as OpenGlass) and falls back to the saved pairing before the provider
-/// hydrates it. Without an Omi, Device Settings has nothing to check.
+/// A connected Omi, or one this account saved. A connected one uses the provider's capability-normalized
+/// identity (an OmiGlass that advertises as Omi resolves as OpenGlass). Without an Omi, Device Settings
+/// has nothing to check.
 bool cancelFlowHasOmi(DeviceProvider? device) {
-  final normalized = device?.capabilityNormalizedDevice;
-  final identity = normalized != null && normalized.id.isNotEmpty ? normalized : SharedPreferencesUtil().btDevice;
+  final connected = device?.connectedDevice == null ? null : device?.capabilityNormalizedDevice;
+  final identity =
+      connected != null && connected.id.isNotEmpty ? connected : SharedPreferencesUtil().accountSavedDevice;
   return identity.id.isNotEmpty && DeviceConnectionFactory.resolveDeviceType(identity) == DeviceType.omi;
 }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
@@ -178,6 +179,7 @@ void main() {
   Future<void> seed({int elapsed = 0, bool agentEligible = false}) async {
     SharedPreferences.setMockInitialValues({
       'uid': _uid,
+      'btDevice': jsonEncode(sampleRenderPendant.toJson()),
       'homeDiscovery/firstDay/$_uid': homeDiscoveryLocalDay(_today) - elapsed,
       'agentCard/v1/dismissed/$_uid': !agentEligible,
     });
@@ -390,6 +392,7 @@ void main() {
     await mount(tester);
     expect(card, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+    await SharedPreferencesUtil().btDeviceForget(sampleRenderPendant.id);
     await mount(
       tester,
       wrap: (slot) => ChangeNotifierProvider<DeviceProvider>(
@@ -398,6 +401,11 @@ void main() {
       ),
       readFlags: () => fail('No rule read without a pendant'),
     );
+    expect(card, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await SharedPreferencesUtil().btDeviceSet(sampleRenderPendant);
+    await SharedPreferencesUtil().saveStringList('pairedDeviceIds:last-owner', [sampleRenderPendant.id]);
+    await mount(tester, readFlags: () => fail('No rule read for a pendant only another account connected'));
     expect(card, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

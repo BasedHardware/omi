@@ -16,6 +16,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
@@ -84,8 +85,6 @@ class _FakeDevice extends ChangeNotifier implements DeviceProvider {
 
   @override
   BtDevice? connectedDevice;
-  @override
-  BtDevice? pairedDevice;
   @override
   bool isConnecting = false;
 
@@ -203,7 +202,6 @@ Future<_World> _pump(
   bool? monthly = true,
   List<ServerConversation>? conversations,
   BtDevice? paired,
-  BtDevice? remembered,
   BtDevice? connected,
   DateTime? Function()? lastConnection,
   double textScale = 1,
@@ -216,7 +214,7 @@ Future<_World> _pump(
   addTearDown(world.usage.dispose);
   if (planRead) await world.usage.fetchSubscription();
   world.conversations.conversations = conversations ?? [_conversation('old', const Duration(days: 6))];
-  world.device.pairedDevice = paired ?? _omi;
+  await SharedPreferencesUtil().btDeviceSet(paired ?? _omi);
   world.device.connectedDevice = connected;
   before?.call(world);
   final row = QuietPayerRow(
@@ -224,7 +222,6 @@ Future<_World> _pump(
       world.monthlyReads++;
       return monthly;
     },
-    rememberedDevice: () => remembered ?? _none,
     lastPendantConnection: lastConnection,
     devicePage: () => const Scaffold(body: Text('device page')),
     readOwnerFlag: () async {
@@ -273,7 +270,7 @@ void main() {
   setUp(() async {
     QuietPayerRow.resetSession();
     AnalyticsManager.resetForTesting();
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'reader'});
     PackageInfo.setMockInitialValues(
       appName: 'Omi Test',
       packageName: 'com.omi.test',
@@ -364,10 +361,17 @@ void main() {
     expect(_row, findsNothing);
   });
 
-  testWidgets('a pairing remembered before the device is read still counts as a paired Omi', (tester) async {
-    await _pump(tester, paired: _none, remembered: _omi);
-    expect(_row, findsOneWidget);
-  });
+  for (final (uid, shows) in [('next', false), ('reader', true)]) {
+    testWidgets('after Sign Out the Omi $uid sees is ${shows ? 'their own' : 'not theirs, so no row'}', (tester) async {
+      await SharedPreferencesUtil().saveStringList('pairedDeviceIds:reader', [_omi.id]);
+      await SharedPreferencesUtil().btDeviceSet(_omi);
+      await clearPreferencesForSignOut();
+      SharedPreferencesUtil().uid = uid;
+      await _pump(tester);
+      expect(SharedPreferencesUtil().btDevice.id, _omi.id);
+      expect(_row, shows ? findsOneWidget : findsNothing);
+    });
+  }
 
   testWidgets('largest text keeps the row on screen', (tester) async {
     tester.view.physicalSize = const Size(402, 874);
@@ -440,7 +444,7 @@ void main() {
       'with a conversation in the last 5 days': (t) =>
           _pump(t, conversations: [_conversation('recent', const Duration(days: 4, hours: 23))]),
       'before the conversation list has anything': (t) => _pump(t, conversations: []),
-      'for a phone-mic-only user with no Omi paired': (t) => _pump(t, paired: _none, remembered: _none),
+      'for a phone-mic-only user with no Omi paired': (t) => _pump(t, paired: _none),
       'for another brand of device': (t) =>
           _pump(t, paired: BtDevice(name: 'Plaud', id: 'CC:DD', type: DeviceType.plaud, rssi: 0)),
       'while the Omi is connected': (t) => _pump(t, connected: _omi),
@@ -588,7 +592,7 @@ void main() {
           response: _free,
           ownerFlag: true,
           conversations: [_conversation('recent', const Duration(days: 4, hours: 23))]),
-      'with no Omi paired': (t) => _pump(t, response: _free, ownerFlag: true, paired: _none, remembered: _none),
+      'with no Omi paired': (t) => _pump(t, response: _free, ownerFlag: true, paired: _none),
       'while a conversation is processing': (t) => _pump(t,
           response: _free,
           ownerFlag: true,
