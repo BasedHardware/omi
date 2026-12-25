@@ -17,7 +17,7 @@ import numpy as np
 from google.api_core.exceptions import DeadlineExceeded
 
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
-from utils.batch_pipeline import voice_centroids
+from utils.batch_pipeline import go_units, voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
@@ -72,6 +72,7 @@ def check_all(checks, waited=None):
     ``waited`` receives how long the last check of this pass waited to start, so
     a slow pass can be told apart from a saturated shared executor.
     """
+    checks = go_units.joined(checks)
     if len(checks) <= 1:
         return all(check() for check in checks)
     submitted = time.monotonic()
@@ -193,7 +194,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         while True:
             # Reads, embedding and the next decode all stop at the work
             # deadline; the remainder belongs to revalidation.
-            work_deadline = deadline - revalidation_reserve(len(checks), check_seconds, budget_seconds)
+            work_deadline = deadline - revalidation_reserve(len(go_units.joined(checks)), check_seconds, budget_seconds)
             budget.deadline = work_deadline
             if time.monotonic() >= work_deadline:
                 raise ArtifactReadLimit('artifact read deadline')

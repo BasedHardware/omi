@@ -1,0 +1,18 @@
+# 2026-12-25: the speaker step finds pieces that Go Batch transcribed
+
+- **What broke.** Since Dec 23 every account is on Go Batch. Its lines carry the same `final:batch:<key>` scope as
+  Python's, but their jobs live in `workerd`, not in Firestore. The speaker step found `no_job` and named nobody.
+  Go also created conversations without `private_cloud_sync_enabled`, which this step reads as off.
+- **Now** `read_unit_references` asks `workerd` (`POST /internal/batch/session-evidence`) for the units Firestore has no
+  job for, once per conversation. `utils/batch_pipeline/go_units.py` turns the answer into the same reference that a
+  Python unit has, so matching, thresholds and the five-second floor do not change.
+- **Checks kept.** Owner, published conversation, deletion, privacy generation, cloud sync and expiry are checked before
+  audio is read, before it goes to the voice model and before a name is written. Those re-checks ask for all Go pieces
+  in one call. No answer on a re-check counts as a refusal.
+- **`workerd` down or too old:** the units count as `no_job`, as before, and notes do not wait.
+- **The flag.** Go writes `private_cloud_sync_enabled: true` when it creates a conversation. The same transaction refuses
+  an owner whose sync is off. As for Python Batch conversations, the flag also permits voice learning.
+- **Metric.** `omi_go_unit_evidence_total{outcome}`.
+- **Order.** `workerd` first. Python alone behaves as before.
+
+Older conversations are not changed. Their repair is separate work.
