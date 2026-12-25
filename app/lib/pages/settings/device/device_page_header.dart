@@ -15,6 +15,7 @@ class DevicePageHeader extends StatelessWidget {
     required this.connectedDevice,
     this.listening = false,
     this.paused = false,
+    this.pausePending = false,
   });
 
   final BtDevice? pairedDevice;
@@ -23,6 +24,9 @@ class DevicePageHeader extends StatelessWidget {
   /// The device is capturing right now ("Listening"), or capture is paused on it ("Paused").
   final bool listening;
   final bool paused;
+
+  /// The device has not confirmed the pause and may still be recording.
+  final bool pausePending;
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +38,7 @@ class DevicePageHeader extends StatelessWidget {
         : listening
             ? '${l10n.listening} · ${l10n.connected}'
             : paused
-                ? '${l10n.paused} · ${l10n.connected}'
+                ? '${pausePending ? l10n.captureStillRecording : l10n.paused} · ${l10n.connected}'
                 : l10n.connected;
     return Column(
       children: [

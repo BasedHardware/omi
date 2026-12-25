@@ -715,6 +715,9 @@ class SharedPreferencesUtil {
   /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
   static const pairedDeviceReceiptsKey = 'paired_device_receipts';
 
+  /// The pendant that has not confirmed a pause, and a digest of who paused it.
+  static const undeliveredPauseKey = 'undeliveredPause';
+
   Iterable<String> _pairedHistory(String uid) =>
       _storedStrings('$_pairedHistoryPrefix$uid').map((e) => e.toUpperCase());
 
