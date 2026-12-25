@@ -23,6 +23,7 @@ from utils.subscription import RELEASE_PROBE_UID
 
 EMBED_ACTIONS = frozenset({'embedContent', 'batchEmbedContents'})
 DOCUMENT_TASK_TYPE = 'RETRIEVAL_DOCUMENT'
+QUERY_TASK_TYPE = 'RETRIEVAL_QUERY'
 OCR_EMBEDDING_DISABLED = 'cloud_ocr_embedding_disabled'
 GATED_PLATFORMS = frozenset({'macos', 'windows'})
 GATED_CLIENT_KINDS = frozenset({'desktop_macos', 'desktop_windows'})
@@ -50,19 +51,22 @@ def _task_types(item: dict[str, object]) -> list[object]:
     return [value.strip().upper() if isinstance(value, str) else value for value in types]
 
 
-def contains_document_embedding(action: str, body: bytes, *, untyped: bool = False) -> bool:
+def contains_document_embedding(action: str, body: bytes) -> bool:
     """Whether any embedding in the request may index a document, in every spelling the proxy forwards.
 
     The gateway splits a mixed batch by type, so one document is enough. A type that is not text (the
-    provider also takes enum numbers) counts as a document. With ``untyped``, so does an item without a type.
+    provider also takes enum numbers) counts as a document.
     """
-    for item in _embedding_items(action, body):
-        types = _task_types(item)
-        if any(value == DOCUMENT_TASK_TYPE or not isinstance(value, str) for value in types):
-            return True
-        if untyped and not any(types):
-            return True
-    return False
+    return any(
+        value == DOCUMENT_TASK_TYPE or not isinstance(value, str)
+        for item in _embedding_items(action, body)
+        for value in _task_types(item)
+    )
+
+
+def only_search_queries(action: str, body: bytes) -> bool:
+    """Whether every embedding in the request says it is a search query. One without a type does not."""
+    return all(set(_task_types(item)) == {QUERY_TASK_TYPE} for item in _embedding_items(action, body))
 
 
 def _from_gated_desktop(headers: Mapping[str, str]) -> bool:

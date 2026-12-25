@@ -165,8 +165,10 @@ async def test_document_embedding_needs_the_capability_without_any_client_header
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('body', [{'content': {}}, {'requests': [{'content': {}}]}])
-async def test_an_embedding_without_a_type_needs_the_capability(state, body):
+@pytest.mark.parametrize(
+    'body', [{'content': {}}, {'requests': [{'content': {}}]}, {'content': {}, 'taskType': 'SEMANTIC_SIMILARITY'}]
+)
+async def test_an_embedding_that_is_not_a_typed_query_needs_the_capability(state, body):
     """Released Macs send task titles and the paid task search phrase without a type."""
     action = 'batchEmbedContents' if 'requests' in body else 'embedContent'
     state.billed = billed(LEGACY)

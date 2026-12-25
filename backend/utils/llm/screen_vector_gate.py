@@ -9,7 +9,7 @@ import os
 from fastapi import HTTPException
 
 from utils.byok import get_byok_key, get_byok_uid, has_validated_byok_keys
-from utils.llm.desktop_ocr_embedding import contains_document_embedding
+from utils.llm.desktop_ocr_embedding import only_search_queries
 from utils.screen_vector_entitlements import resolve_for_uid
 from utils.subscription import RELEASE_PROBE_UID
 
@@ -46,13 +46,13 @@ async def require_cloud_screen_vectors(uid: str) -> None:
 
 
 async def refuse_unentitled_document_embedding(uid: str, action: str, body: bytes) -> None:
-    """Keep document embeddings from plans without the capability, whatever headers the client sent.
+    """Keep every embedding but a search query from plans without the capability, whatever headers the client sent.
 
-    Nothing says what an embedding without a type is for, so it needs the capability too.
+    Any other type, and none at all, can index a document as well as the document type does.
     """
     if not refusal_enabled() or uid == RELEASE_PROBE_UID:
         return
-    if not contains_document_embedding(action, body, untyped=True):
+    if only_search_queries(action, body):
         return
     if get_byok_key('gemini') and has_validated_byok_keys() and get_byok_uid() == uid:
         return

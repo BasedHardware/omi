@@ -44,15 +44,28 @@ QUERY_ITEM = {"content": {}, "taskType": "RETRIEVAL_QUERY"}
 )
 def test_only_embedding_requests_can_hold_a_document(action, body, document):
     assert ocr.contains_document_embedding(action, json.dumps(body).encode()) is document
-    assert ocr.contains_document_embedding(action, b"not json", untyped=True) is False
+    assert ocr.contains_document_embedding(action, b"not json") is False
 
 
-@pytest.mark.parametrize("item", [{"content": {}}, {"taskType": None}, {"task_type": " "}])
-def test_an_embedding_without_a_type_counts_only_when_asked(item):
+@pytest.mark.parametrize(
+    ("item", "search"),
+    [
+        (QUERY_ITEM, True),
+        ({"task_type": " retrieval_query "}, True),
+        ({"content": {}}, False),
+        ({"taskType": None}, False),
+        ({"task_type": " "}, False),
+        ({"taskType": "RETRIEVAL_DOCUMENT"}, False),
+        ({"taskType": "SEMANTIC_SIMILARITY"}, False),
+        ({"taskType": "TASK_TYPE_UNSPECIFIED"}, False),
+        ({"taskType": 1}, False),
+        ({"taskType": "RETRIEVAL_QUERY", "task_type": "CLUSTERING"}, False),
+    ],
+)
+def test_only_a_typed_query_is_a_search(item, search):
     for action, body in (("embedContent", item), ("batchEmbedContents", {"requests": [QUERY_ITEM, item]})):
-        raw = json.dumps(body).encode()
-        assert ocr.contains_document_embedding(action, raw) is False
-        assert ocr.contains_document_embedding(action, raw, untyped=True) is True
+        assert ocr.only_search_queries(action, json.dumps(body).encode()) is search
+    assert ocr.only_search_queries("generateContent", b"{}") is True
 
 
 @pytest.mark.parametrize(
