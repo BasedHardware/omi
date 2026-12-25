@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Asking Omi about tasks due or created in a date range now looks at all your tasks, not only the first 50."
+  ]
+}

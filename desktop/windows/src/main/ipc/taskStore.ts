@@ -495,11 +495,22 @@ export function insertLocalActionItemOn(d: TaskStoreDb, input: ActionItemInput):
   return rec
 }
 
+export type ActionItemListOpts = {
+  limit?: number
+  offset?: number
+  completed?: boolean
+  /** Inclusive epoch-ms bounds; a due bound leaves out tasks with no due date. */
+  createdFrom?: number | null
+  createdTo?: number | null
+  dueFrom?: number | null
+  dueTo?: number | null
+}
+
 /** Read local action items for display. WHERE deleted = 0 [AND completed = ?],
  *  ordered by sortOrder → dueAt → createdAt DESC, with LIMIT/OFFSET. */
 export function getLocalActionItemsOn(
   d: TaskStoreDb,
-  opts: { limit?: number; offset?: number; completed?: boolean } = {}
+  opts: ActionItemListOpts = {}
 ): ActionItemRecord[] {
   const { limit = 50, offset = 0, completed } = opts
   const params: unknown[] = []
@@ -507,6 +518,17 @@ export function getLocalActionItemsOn(
   if (completed !== undefined) {
     where += ' AND completed = ?'
     params.push(completed ? 1 : 0)
+  }
+  // In the query, not over the page it returns: the limit must count matching rows.
+  for (const [clause, bound] of [
+    ['created_at >= ?', opts.createdFrom],
+    ['created_at <= ?', opts.createdTo],
+    ['due_at >= ?', opts.dueFrom],
+    ['due_at <= ?', opts.dueTo]
+  ] as const) {
+    if (bound == null) continue
+    where += ` AND ${clause}`
+    params.push(bound)
   }
   params.push(limit, offset)
   const rows = d
