@@ -4081,7 +4081,7 @@
     "billingTrialPrice": "{days} दिन मुफ़्त, फिर {price}{interval, select, year{/वर्ष} other{/माह}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "आपका मुफ़्त ट्रायल ऐसे काम करता है।",
-    "paywallTrialSlideSummariesTitle": "असीमित सारांश, हमेशा के लिए सहेजे गए",
+    "paywallTrialSlideSummariesTitle": "असीमित सारांश, Pro पर हमेशा खुले",
     "paywallTrialSlideSummariesBody": "हर बातचीत अगले कदमों के साथ एक साफ़ सारांश बन जाती है, ताकि कुछ भी छूटे नहीं।",
     "paywallTrialSlideTranscriptionTitle": "सर्वोत्तम ट्रांसक्रिप्शन",
     "paywallTrialChipDetails": "अधिक विवरण कैप्चर करता है",

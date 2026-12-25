@@ -13213,7 +13213,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get paywallTrialHeadline => 'นี่คือวิธีการทำงานของการทดลองใช้ฟรีของคุณ';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'สรุปไม่จำกัด เก็บไว้ตลอดไป';
+  String get paywallTrialSlideSummariesTitle => 'สรุปไม่จำกัด เปิดดูได้เสมอบน Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'ทุกการสนทนาจะถูกสรุปอย่างชัดเจนพร้อมขั้นตอนต่อไป เพื่อไม่ให้พลาดสิ่งใด';

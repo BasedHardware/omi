@@ -13322,7 +13322,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialHeadline => 'Ето как работи вашият безплатен пробен период.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, запазени завинаги';
+  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, винаги отворени с Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

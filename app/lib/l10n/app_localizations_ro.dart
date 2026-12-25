@@ -13333,7 +13333,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialHeadline => 'Iată cum funcționează perioada ta de probă gratuită.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rezumat nelimitat, salvat permanent';
+  String get paywallTrialSlideSummariesTitle => 'Rezumat nelimitat, mereu deschis cu Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

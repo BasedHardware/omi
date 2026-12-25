@@ -4116,7 +4116,7 @@
     "billingTrialPrice": "{days} дней бесплатно, затем {price}{interval, select, year{/год} other{/месяц}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Вот как работает ваша бесплатная пробная версия.",
-    "paywallTrialSlideSummariesTitle": "Безлимитные сводки, хранятся вечно",
+    "paywallTrialSlideSummariesTitle": "Безлимитные сводки, всегда открыты в Pro",
     "paywallTrialSlideSummariesBody": "Каждый разговор превращается в четкую сводку с дальнейшими шагами, чтобы ничего не упустить.",
     "paywallTrialSlideTranscriptionTitle": "Лучшая в своем классе транскрипция",
     "paywallTrialChipDetails": "Улавливает больше деталей",

@@ -11418,7 +11418,7 @@
     "billingTrialPrice": "{days} ימים בחינם, לאחר מכן {price}{interval, select, year{/שנה} other{/חודש}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "כך עובד הניסיון החינמי שלך.",
-    "paywallTrialSlideSummariesTitle": "סיכומים ללא הגבלה, נשמרים לנצח",
+    "paywallTrialSlideSummariesTitle": "סיכומים ללא הגבלה, תמיד פתוחים ב-Pro",
     "paywallTrialSlideSummariesBody": "כל שיחה הופכת לסיכום ברור עם צעדים הבאים, כך ששום דבר לא יתפספס.",
     "paywallTrialSlideTranscriptionTitle": "תמלול מהשורה הראשונה",
     "paywallTrialChipDetails": "קולט יותר פרטים",

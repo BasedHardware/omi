@@ -4081,7 +4081,7 @@
     "billingTrialPrice": "{days} dagen gratis, daarna {price}{interval, select, year{/jaar} other{/maand}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Zo werkt je gratis proefperiode.",
-    "paywallTrialSlideSummariesTitle": "Unlimited samenvattingen, voor altijd bewaard",
+    "paywallTrialSlideSummariesTitle": "Unlimited samenvattingen, altijd open met Pro",
     "paywallTrialSlideSummariesBody": "Elk gesprek wordt een duidelijke samenvatting met vervolgstappen, zodat niets je ontgaat.",
     "paywallTrialSlideTranscriptionTitle": "Beste transcriptie in zijn klasse",
     "paywallTrialChipDetails": "Vangt meer details op",

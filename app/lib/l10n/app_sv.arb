@@ -4081,7 +4081,7 @@
     "billingTrialPrice": "{days} dagar gratis, sedan {price}{interval, select, year{/år} other{/månad}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Så fungerar din gratis provperiod.",
-    "paywallTrialSlideSummariesTitle": "Obegränsade sammanfattningar, sparade för alltid",
+    "paywallTrialSlideSummariesTitle": "Obegränsade sammanfattningar, alltid öppna med Pro",
     "paywallTrialSlideSummariesBody": "Varje konversation blir en tydlig sammanfattning med nästa steg, så inget missas.",
     "paywallTrialSlideTranscriptionTitle": "Transkribering i toppklass",
     "paywallTrialChipDetails": "Fångar fler detaljer",

@@ -4116,7 +4116,7 @@
     "billingTrialPrice": "Gratis {days} hari, lalu {price}{interval, select, year{/tahun} other{/bulan}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Begini cara kerja uji coba gratis Anda.",
-    "paywallTrialSlideSummariesTitle": "Unlimited ringkasan, disimpan selamanya",
+    "paywallTrialSlideSummariesTitle": "Unlimited ringkasan, selalu terbuka di Pro",
     "paywallTrialSlideSummariesBody": "Setiap percakapan menjadi ringkasan yang rapi dengan langkah selanjutnya, agar tidak ada yang terlewat.",
     "paywallTrialSlideTranscriptionTitle": "Transkripsi terbaik di kelasnya",
     "paywallTrialChipDetails": "Menangkap lebih banyak detail",

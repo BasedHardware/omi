@@ -13065,7 +13065,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialHeadline => '您的免费试用这样运作。';
 
   @override
-  String get paywallTrialSlideSummariesTitle => '无限摘要，永久保存';
+  String get paywallTrialSlideSummariesTitle => '无限摘要，使用 Pro 随时查看';
 
   @override
   String get paywallTrialSlideSummariesBody => '每次对话都将生成清晰的摘要和后续步骤，确保万无一失。';

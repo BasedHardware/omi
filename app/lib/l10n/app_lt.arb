@@ -4081,7 +4081,7 @@
     "billingTrialPrice": "{days} dienų nemokamai, tada {price}{interval, select, year{/metus} other{/mėn.}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Štai kaip veikia jūsų nemokama bandomoji versija.",
-    "paywallTrialSlideSummariesTitle": "Neribotos santraukos, saugomos amžinai",
+    "paywallTrialSlideSummariesTitle": "Neribotos santraukos, visada atviros su Pro",
     "paywallTrialSlideSummariesBody": "Kiekvienas pokalbis tampa aiškia santrauka su tolesniais veiksmais, kad niekas nepasimestų.",
     "paywallTrialSlideTranscriptionTitle": "Geriausia transkripcija",
     "paywallTrialChipDetails": "Užfiksuoja daugiau detalių",

@@ -11418,7 +11418,7 @@
     "billingTrialPrice": "{days} araw na libre, pagkatapos ay {price}{interval, select, year{/taon} other{/buwan}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Ganito gumagana ang iyong libreng trial.",
-    "paywallTrialSlideSummariesTitle": "Walang limitasyong buod, mananatili magpakailanman",
+    "paywallTrialSlideSummariesTitle": "Walang limitasyong buod, laging bukas sa Pro",
     "paywallTrialSlideSummariesBody": "Bawat pag-uusap ay nagiging malinis na buod na may mga susunod na hakbang, para walang makaligtaan.",
     "paywallTrialSlideTranscriptionTitle": "Pinakamahusay na transkripsyon",
     "paywallTrialChipDetails": "Nakakakuha ng mas maraming detalye",

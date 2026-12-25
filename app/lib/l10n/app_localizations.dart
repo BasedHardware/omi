@@ -23736,7 +23736,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited summaries, kept forever'**
+  /// **'Unlimited summaries, always open on Pro'**
   String get paywallTrialSlideSummariesTitle;
 
   /// Paywall carousel card body

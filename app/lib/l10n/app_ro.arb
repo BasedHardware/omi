@@ -4081,7 +4081,7 @@
     "billingTrialPrice": "{days} zile gratuite, apoi {price}{interval, select, year{/an} other{/lună}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Iată cum funcționează perioada ta de probă gratuită.",
-    "paywallTrialSlideSummariesTitle": "Rezumat nelimitat, salvat permanent",
+    "paywallTrialSlideSummariesTitle": "Rezumat nelimitat, mereu deschis cu Pro",
     "paywallTrialSlideSummariesBody": "Fiecare conversație devine un rezumat clar cu pași următori, astfel încât nimic să nu-ți scape.",
     "paywallTrialSlideTranscriptionTitle": "Transcrierea de top",
     "paywallTrialChipDetails": "Captează mai multe detalii",

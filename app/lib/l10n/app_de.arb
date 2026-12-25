@@ -4081,7 +4081,7 @@
     "billingTrialPrice": "{days} Tage kostenlos, danach {price}{interval, select, year{/Jahr} other{/Monat}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "So funktioniert Ihre kostenlose Testphase.",
-    "paywallTrialSlideSummariesTitle": "Unbegrenzte Zusammenfassungen, für immer gespeichert",
+    "paywallTrialSlideSummariesTitle": "Unbegrenzte Zusammenfassungen, mit Pro immer zugänglich",
     "paywallTrialSlideSummariesBody": "Jedes Gespräch wird zu einer übersichtlichen Zusammenfassung mit nächsten Schritten, damit nichts vergessen wird.",
     "paywallTrialSlideTranscriptionTitle": "Erstklassige Transkription",
     "paywallTrialChipDetails": "Erfasst mehr Details",

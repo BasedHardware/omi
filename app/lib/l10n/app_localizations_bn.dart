@@ -13274,7 +13274,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialHeadline => 'আপনার বিনামূল্যে ট্রায়াল যেভাবে কাজ করে।';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'সীমাহীন সারাংশ, চিরকালের জন্য সংরক্ষিত';
+  String get paywallTrialSlideSummariesTitle => 'সীমাহীন সারাংশ, Pro-তে সবসময় খোলা';
 
   @override
   String get paywallTrialSlideSummariesBody =>

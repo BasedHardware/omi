@@ -4081,7 +4081,7 @@
     "billingTrialPrice": "{days} ημέρες δωρεάν, μετά {price}{interval, select, year{/έτος} other{/μήνα}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Δείτε πώς λειτουργεί η δωρεάν δοκιμή σας.",
-    "paywallTrialSlideSummariesTitle": "Unlimited περιλήψεις, για πάντα",
+    "paywallTrialSlideSummariesTitle": "Unlimited περιλήψεις, πάντα ανοιχτές με το Pro",
     "paywallTrialSlideSummariesBody": "Κάθε συζήτηση γίνεται μια καθαρή περίληψη με επόμενα βήματα, ώστε τίποτα να μην ξεφεύγει.",
     "paywallTrialSlideTranscriptionTitle": "Κορυφαία μεταγραφή",
     "paywallTrialChipDetails": "Πιάνει περισσότερες λεπτομέρειες",

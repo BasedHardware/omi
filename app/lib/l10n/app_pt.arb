@@ -4116,7 +4116,7 @@
     "billingTrialPrice": "{days} dias grátis, depois {price}{interval, select, year{/ano} other{/mês}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Veja como funciona seu teste gratuito.",
-    "paywallTrialSlideSummariesTitle": "Resumos Unlimited, guardados para sempre",
+    "paywallTrialSlideSummariesTitle": "Resumos Unlimited, sempre abertos no Pro",
     "paywallTrialSlideSummariesBody": "Cada conversa vira um resumo claro com os próximos passos, para que nada escape.",
     "paywallTrialSlideTranscriptionTitle": "Transcrições de alta qualidade",
     "paywallTrialChipDetails": "Captura mais detalhes",

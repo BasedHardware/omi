@@ -11418,7 +11418,7 @@
     "billingTrialPrice": "{days} dni brezplačno, nato {price}{interval, select, year{/leto} other{/mesec}}",
     "paywallTrialBrand": "Omi Pro",
     "paywallTrialHeadline": "Tako deluje vaša brezplačna preizkusna doba.",
-    "paywallTrialSlideSummariesTitle": "Neomejeni povzetki, shranjeni za vedno",
+    "paywallTrialSlideSummariesTitle": "Neomejeni povzetki, vedno odprti s Pro",
     "paywallTrialSlideSummariesBody": "Vsak pogovor postane jasen povzetek z naslednjimi koraki, da nič ne uide.",
     "paywallTrialSlideTranscriptionTitle": "Najboljša transkripcija v svojem razredu",
     "paywallTrialChipDetails": "Zajame več podrobnosti",

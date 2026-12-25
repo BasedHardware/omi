@@ -13307,7 +13307,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get paywallTrialHeadline => 'Begini cara percubaan percuma anda berfungsi.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Ringkasan Unlimited, disimpan selamanya';
+  String get paywallTrialSlideSummariesTitle => 'Ringkasan Unlimited, sentiasa terbuka di Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

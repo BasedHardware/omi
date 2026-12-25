@@ -16025,7 +16025,7 @@
     "@paywallTrialHeadline": {
         "description": "Paywall headline"
     },
-    "paywallTrialSlideSummariesTitle": "Unlimited summaries, kept forever",
+    "paywallTrialSlideSummariesTitle": "Unlimited summaries, always open on Pro",
     "@paywallTrialSlideSummariesTitle": {
         "description": "Paywall carousel caption"
     },
