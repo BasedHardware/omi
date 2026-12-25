@@ -1401,6 +1401,39 @@ void main() {
       expect(find.byType(PocketOnboardingFlow), findsOneWidget);
     });
 
+    /// What signing out and a finished deletion do: the auth screen replaces every page.
+    Future<void> leaveAccount(WidgetTester tester) async {
+      unawaited(globalNavigatorKey.currentState!
+          .pushAndRemoveUntil(MaterialPageRoute<void>(builder: (_) => const Text('sign in')), (_) => false));
+      await _settle(tester);
+      expect(find.text('sign in'), findsOneWidget);
+    }
+
+    testWidgets('Account is on a held paywall only, and leaving the account from it ends the run', (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      expect(find.byKey(const Key('held_account')), findsOneWidget);
+      await leaveAccount(tester);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsNothing);
+      expect(world.stored(_paywallKey), 'presented'); // not an answer: the same account comes back to it
+      expect(world.count('Paywall Opened'), 1);
+    });
+
+    testWidgets('leaving the account from the end paywall does not finish onboarding', (tester) async {
+      final world = await _launch(tester, step: _lastStep, stored: planned(_hardEnd));
+      await leaveLastStep(tester);
+      expect(find.byKey(const Key('held_account')), findsOneWidget);
+      await leaveAccount(tester);
+      expect(SharedPreferencesUtil().onboardingCompleted, isFalse);
+      expect(world.stored(_paywallKey), 'presented');
+    });
+
+    testWidgets('a paywall that can be closed has no Account', (tester) async {
+      await _launch(tester, stored: planned(_softStart));
+      expect(find.byKey(const Key('held_account')), findsNothing);
+    });
+
     testWidgets('a held paywall that keeps closing at once stops holding instead of looping', (tester) async {
       await _launch(tester, stored: planned(_hardStart));
       // The first one had been open for a while; the next three close within a moment of opening.

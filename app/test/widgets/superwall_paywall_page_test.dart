@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -89,6 +91,7 @@ Future<_Harness> _pump(
   bool injectOffer = true,
   Future<bool> Function(BuildContext context, String source)? decline,
   ValueListenable<bool>? hold,
+  Future<void> Function()? onSignOut,
 }) async {
   final harness = _Harness();
   usage ??= UsageProvider();
@@ -108,6 +111,7 @@ Future<_Harness> _pump(
                   placement: placement,
                   offer: injectOffer ? _offer : null,
                   hold: hold,
+                  onSignOut: onSignOut,
                   checkout: checkout.call,
                   loadTimeout: loadTimeout,
                   onPresented: () => harness.presented++,
@@ -360,6 +364,57 @@ void main() {
       await tester.tap(releasedClose);
       await tester.pumpAndSettle();
       expect(harness.popped, isFalse);
+    });
+
+    group('Account', () {
+      final account = find.byKey(const Key('held_account'));
+
+      testWidgets('is there only while the paywall holds the reader', (tester) async {
+        final hold = ValueNotifier<bool>(true);
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async {});
+        expect(account, findsOneWidget);
+        hold.value = false;
+        await tester.pump();
+        expect(account, findsNothing);
+        expect(releasedClose, findsOneWidget);
+      });
+
+      testWidgets('opens signing out and deletion; only a confirmed sign-out signs out', (tester) async {
+        var signOuts = 0;
+        final done = Completer<void>();
+        final checkout = _Checkout();
+        final harness = await _pump(tester, checkout, hold: ValueNotifier<bool>(true), onSignOut: () {
+          signOuts++;
+          return done.future;
+        });
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('held_account_delete')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(signOuts, 0);
+        expect(harness.popped, 'not popped');
+
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sign Out'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(signOuts, 1);
+        // Leaving: nothing can be bought, and Superwall closing its paywall does not answer it.
+        expect(account, findsNothing);
+        await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+        expect(checkout.calls, isEmpty);
+        harness.callbacks.onFinished(SuperwallPaywallFinish.declined);
+        await tester.pump(const Duration(seconds: 1));
+        expect(harness.popped, 'not popped');
+        done.complete();
+        await tester.pumpAndSettle();
+      });
     });
 
     testWidgets('opened soft, it is today\'s paywall: back closes it and the page adds no close', (tester) async {

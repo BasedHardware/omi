@@ -172,7 +172,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     _finishing = true;
     if (plan != null && plan.atEnd) {
       await _showPlannedPaywall(plan);
-      if (!mounted || !context.mounted) {
+      if (_left || !context.mounted) {
         _finishing = false;
         return false;
       }
@@ -220,6 +220,23 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   /// while its paywall may not be closed.
   bool _signupPaywallPurchased = false;
 
+  bool _signingOut = false;
+
+  /// The reader left this account from the paywall (signed out, or deleted it): its page is gone
+  /// before this one is disposed, and nothing here may answer, reopen or finish for them any more.
+  bool get _left => !mounted || _signingOut || ModalRoute.of(context)?.isActive == false;
+
+  /// "Sign Out" on a paywall that holds the reader.
+  Future<void> _signOutWhileHeld() async {
+    _signingOut = true;
+    try {
+      await _useDifferentAccount();
+    } catch (_) {
+      _signingOut = false;
+      rethrow;
+    }
+  }
+
   /// The reader left a paywall that still held them (a hard arm): not an answer, nothing was stored.
   bool _leftWhileHeld = false;
 
@@ -261,7 +278,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         onOfferPresented: () => offered = true,
         onResult: (result) => purchased = result == true,
         hold: hold,
+        onSignOut: _signOutWhileHeld,
       );
+      if (!purchased && _left) return null;
       final answer = enrolledPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
       if (answer == false && hold?.value == true) {
         _leftWhileHeld = true;
@@ -297,7 +316,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         final open = clock.stopwatch()..start();
         _signupPaywallShown = false;
         await _maybeShowSignupPaywall(plan: plan, hold: hold?.held);
-        if (!mounted || !_leftWhileHeld) break;
+        if (_left || !_leftWhileHeld) break;
         // A held paywall that keeps closing at once is broken, not declined: stop holding.
         quickReturns = open.elapsed < const Duration(seconds: 2) ? quickReturns + 1 : 0;
         if (quickReturns >= 3) break;
@@ -306,7 +325,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       hold?.dispose();
       _hold = null;
     }
-    if (!mounted) return;
+    if (_left) return;
     if (_signupPaywallShown && !_signupPaywallPurchased) await _showDownsell(enrolled: true);
   }
 
@@ -481,10 +500,10 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       if (plan != null) {
         if (!plan.atEnd) {
           await _showPlannedPaywall(plan);
-          if (!mounted) return;
+          if (!mounted || _left) return;
         } else if (SignupOffers.paywallUnanswered(uid)) {
           // The app was closed on the end paywall: back to it and then Home, not the last step again.
-          if (await _finishOnboarding(plan: plan) || !mounted) return;
+          if (await _finishOnboarding(plan: plan) || !mounted || _left) return;
         }
       } else if (!afterConnect) {
         await _maybeShowSignupPaywall(placement: placement);

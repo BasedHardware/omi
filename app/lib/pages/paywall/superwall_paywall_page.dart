@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
+import 'package:omi/pages/paywall/held_account_button.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -41,6 +42,7 @@ class SuperwallPaywallPage extends StatefulWidget {
     this.prepare,
     this.decline,
     this.hold,
+    this.onSignOut,
     this.loadTimeout = const Duration(seconds: 8),
   });
 
@@ -84,6 +86,9 @@ class SuperwallPaywallPage extends StatefulWidget {
   /// rule was switched off, or the server cannot be read), the page draws its own close control over
   /// the paywall, whose own one stays hidden for this presentation.
   final ValueListenable<bool>? hold;
+
+  /// Signs the reader out from a held paywall, whose "Account" control ([HeldAccountButton]) needs it.
+  final Future<void> Function()? onSignOut;
 
   /// Test seam: replaces [showDecline] for the yearly checkout the reader left.
   final Future<bool> Function(BuildContext context, String source)? decline;
@@ -388,6 +393,17 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     }
   }
 
+  /// Busy meanwhile: no purchase starts on an account that is leaving.
+  Future<void> _signOut() async {
+    if (_busy || _closed) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onSignOut!();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _embedded(SuperwallPaywallCallbacks callbacks) {
     final custom = widget.paywall;
     if (custom != null) return custom(callbacks);
@@ -454,6 +470,12 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
                     icon: const Icon(Icons.close, color: Colors.black, size: 20),
                   ),
                 ),
+              ),
+            if (_presented && _held && !_busy && widget.onSignOut != null)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 8,
+                right: 12,
+                child: HeldAccountButton(onSignOut: _signOut),
               ),
             if (!_presented || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),
           ],
