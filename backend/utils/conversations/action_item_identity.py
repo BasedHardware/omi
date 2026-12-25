@@ -56,7 +56,16 @@ logger = logging.getLogger(__name__)
 
 # The cloud export marker written by task delivery (utils/task_sync.py). Nothing else
 # on the prior row is carried forward; Apple-linked rows are never matched (_apple_linked).
-CARRIED_FIELDS = ('exported', 'export_platform', 'export_date')
+# external_omi_state is left behind on purpose: a rewrite from the transcript is not the person's
+# edit, so the to-do app's values win the next comparison.
+CARRIED_FIELDS = (
+    'exported',
+    'export_platform',
+    'export_date',
+    'external_task_id',
+    'external_list_id',
+    'external_app_state',
+)
 
 REUSED = 'reused_identity'
 NEW = 'new'

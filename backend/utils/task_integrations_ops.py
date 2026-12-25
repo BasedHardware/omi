@@ -245,6 +245,7 @@ async def create_task_internal(
 
     Returns:
         dict: {"success": bool, "external_task_id": str, "error": str, "error_code": str}
+        Todoist and Google Tasks also return "task", the created task as the app shows it.
     """
     if app_key in ['google_tasks', 'asana']:
         integration = await ensure_valid_oauth_token(
@@ -289,7 +290,7 @@ async def create_task_internal(
 
             if response.status_code in [200, 201]:
                 task_data = response.json()
-                return {"success": True, "external_task_id": str(task_data.get('id'))}
+                return {"success": True, "external_task_id": str(task_data.get('id')), "task": task_data}
             else:
                 if response.status_code == 401:
                     await run_blocking(
@@ -380,7 +381,12 @@ async def create_task_internal(
 
             if response.status_code in [200, 201]:
                 result = response.json()
-                return {"success": True, "external_task_id": result.get('id')}
+                return {
+                    "success": True,
+                    "external_task_id": result.get('id'),
+                    "task": result,
+                    "list_id": list_id,
+                }
             else:
                 return {
                     "success": False,

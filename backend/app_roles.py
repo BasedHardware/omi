@@ -97,6 +97,7 @@ from routers import (
     chat_first,
     chat_first_e2e,
     daily_summary_e2e,
+    task_app_sync,
     task_integrations,
     integrations,
     x_connector,
@@ -226,6 +227,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(chat_first_e2e, harness_only=True),
     Mount(daily_summary_e2e, harness_only=True),
     Mount(task_integrations),
+    Mount(task_app_sync, roles=API_WORKERS),  # Scheduler: /v2/task-integrations/sync; Todoist webhook
     Mount(integrations),
     Mount(x_connector),
     Mount(memories),

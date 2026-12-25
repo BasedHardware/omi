@@ -3983,6 +3983,27 @@ _add(
         base={'uid': UID, 'data': {'id': 'person-1', 'name': 'shape-name'}},
     )
 )
+_add(
+    DriverEntry(
+        'database.task_app_sync.list_due',
+        base={'now': datetime(2026, 1, 1, tzinfo=timezone.utc)},
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(DriverEntry('database.task_app_sync.find_people', base={'app_key': 'todoist', 'external_user_id': 'ext-1'}))
+_add(DriverEntry('database.task_app_sync.linked_tasks', base={'uid': UID, 'app_key': 'todoist'}))
+_add(
+    DriverEntry(
+        'database.task_app_sync.linked_tasks_by_external_id',
+        base={'uid': UID, 'app_key': 'todoist', 'external_ids': ['task-1']},
+    )
+)
+_add(
+    DriverEntry(
+        'database.task_app_sync.linked_tasks_changed_since',
+        base={'uid': UID, 'app_key': 'todoist', 'since': datetime(2026, 1, 1, tzinfo=timezone.utc)},
+    )
+)
 _add(DriverEntry('database.users.get_task_integrations', base={'uid': UID}))
 _add(DriverEntry('database.users.get_user_by_stripe_customer_id', base={'customer_id': 'cus_1'}))
 _add(DriverEntry('database.users.resolve_deletion_wipe_job_id', base={'wipe_job_id': 'job-1'}))

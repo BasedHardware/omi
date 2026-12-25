@@ -29,7 +29,7 @@ from datetime import datetime, timezone, timedelta, tzinfo
 import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, cast, overload
-from database import chat_edits
+from database import chat_edits, task_app_sync
 from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
@@ -1080,18 +1080,23 @@ def _purge_proactivity_source(uid: str, item_id: str) -> None:
     purge_source_items(uid=uid, source_kind='action_item', source_id=item_id, firestore_client=db)
 
 
-def delete_action_item(uid: str, action_item_id: str) -> bool:
+def delete_action_item(uid: str, action_item_id: str, *, delete_outside: bool = True) -> bool:
     """
-    Delete an action item.
+    Delete an action item the person asked to delete, and its copy in their to-do app.
 
     Args:
         uid: User ID
         action_item_id: Action item ID
+        delete_outside: False when the to-do app is where it was deleted
 
     Returns:
         True if deleted successfully, False otherwise
     """
-    return FirestoreActionItems(uid, firestore_client=db).delete_document(action_item_id)
+    linked = task_app_sync.linked_among(uid, [action_item_id]) if delete_outside else []
+    deleted = FirestoreActionItems(uid, firestore_client=db).delete_document(action_item_id)
+    if deleted:
+        task_app_sync.note_deleted(uid, linked)
+    return deleted
 
 
 def delete_action_items_batch(uid: str, action_item_ids: List[str]) -> List[str]:
@@ -1102,7 +1107,10 @@ def delete_action_items_batch(uid: str, action_item_ids: List[str]) -> List[str]
     docs, and downstream vector + FCM cleanup are both idempotent for
     unknown ids.
     """
-    return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+    linked = task_app_sync.linked_among(uid, action_item_ids)
+    deleted = FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+    task_app_sync.note_deleted(uid, linked)
+    return deleted
 
 
 def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
@@ -1678,6 +1686,7 @@ class FirestoreActionItems:
                 uid, action_item_id, update_data.get('completed'), {**existing_data, 'id': action_item_id}
             )
         )
+        self._post_commit(lambda: task_app_sync.note_edit(uid, existing_data, update_data))
         return True
 
     def restore_channel_document(

@@ -49,7 +49,7 @@ async def test_create_task_todoist_success(monkeypatch):
         client=client,
     )
 
-    assert result == {"success": True, "external_task_id": "todoist-task-42"}
+    assert result == {"success": True, "external_task_id": "todoist-task-42", "task": {"id": "todoist-task-42"}}
     client.post.assert_awaited_once()
     call_kwargs = client.post.call_args.kwargs
     assert call_kwargs["json"]["content"] == "Buy groceries"

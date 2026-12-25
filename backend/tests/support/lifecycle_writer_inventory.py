@@ -4773,6 +4773,9 @@ FIELD_SITES = {
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),
         ('PusherRecordBarrier.hold_recording', 'record_upload_failed', 'True', ('record_upload_failed',)),
     ],
+    'utils/task_app_feeds.py': [
+        ('GoogleTasks._body', 'status', "'completed' if fields['done'] else 'needsAction'", ('status',)),
+    ],
     'utils/social.py': [
         (
             '_create_or_update_persona',

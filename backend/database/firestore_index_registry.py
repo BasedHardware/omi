@@ -2270,6 +2270,10 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement(
         'task_recurrence_inbox_status_group_ascending', 'task_recurrence_inbox', 'status', ('ASCENDING',)
     ),
+    FieldIndexRequirement('task_integrations_pull_at_group_ascending', 'task_integrations', 'pull_at', ('ASCENDING',)),
+    FieldIndexRequirement(
+        'task_integrations_external_user_group_ascending', 'task_integrations', 'external_user_id', ('ASCENDING',)
+    ),
     *BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 

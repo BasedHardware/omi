@@ -5,9 +5,11 @@ import httpx
 
 import database.users as users_db
 import database.action_items as action_items_db
+import database.task_app_sync as task_app_sync_db
 from utils.executors import db_executor, run_blocking
 from utils.notifications import send_apple_reminders_sync_push_async
 from utils.observability.fallback import record_fallback
+from utils.task_app_compare import created_link
 from utils.task_integrations_ops import create_task_internal
 import logging
 from utils.observability.delivery import observe_action_export, record_task_app_failure, task_app_status_reason
@@ -181,6 +183,7 @@ async def _sync_to_cloud_service(
     # persisted export state and skip the external call when the item was already exported, so a
     # retry does not create a second task in the user's Todoist/Asana/ClickUp/Google Tasks.
     item_id = action_item.get("id")
+    existing: Optional[Dict[str, Any]] = None
     if item_id:
         existing = await run_blocking(db_executor, action_items_db.get_action_item, uid, item_id)
         if existing and existing.get("exported"):
@@ -210,6 +213,7 @@ async def _sync_to_cloud_service(
         }
         if external_id is not None:
             exported["external_task_id"] = external_id
+            exported.update(created_link(app_key, result, {**(existing or {}), **action_item}))
         # The provider may already have the task. If the local write fails, the
         # candidate path must keep in_doubt plus the provider id.
         if attempt is not None:
@@ -227,6 +231,8 @@ async def _sync_to_cloud_service(
             raise
         if attempt is not None:
             attempt.note("accepted", external_id)
+        if not integration.get("pull_at"):
+            await run_blocking(db_executor, task_app_sync_db.start_following, uid, app_key)
         return {"synced": True, "platform": app_key, "external_task_id": result.get("external_task_id")}
 
     record_task_app_failure(app_key, _create_failure_reason(result))

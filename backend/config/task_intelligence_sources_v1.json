@@ -325,6 +325,7 @@
       "policy_class": "direct_command",
       "owner_paths": [
         "backend/routers/task_integrations.py",
+        "backend/utils/task_app_sync.py",
         "backend/utils/task_sync.py",
         "app/lib/providers/task_integration_provider.dart",
         "app/lib/services/integrations/automatic_apple_reminders_export.dart",
@@ -337,6 +338,16 @@
         {
           "path": "app/lib/services/integrations/automatic_apple_reminders_export.dart",
           "symbol": "client.updateActionItem",
+          "discover": true
+        },
+        {
+          "path": "backend/utils/task_app_sync.py",
+          "symbol": "action_items_db.delete_action_item",
+          "discover": true
+        },
+        {
+          "path": "backend/utils/task_app_sync.py",
+          "symbol": "action_items_db.update_action_item",
           "discover": true
         },
         {
