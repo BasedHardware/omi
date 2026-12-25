@@ -40,6 +40,7 @@ from utils.conversations.v3.word_floor import text_word_count
 
 import json
 import logging
+import re
 
 from collections.abc import Iterator, Mapping
 from copy import deepcopy
@@ -182,6 +183,14 @@ class _Evidence:
         return True
 
 
+# The fewest words in a row that make a line a piece of a stored one. Shorter runs can be a second person's reply.
+QUOTED_WORDS = 4
+
+
+def _bare_words(segment):
+    return re.findall(r"[\w']+", (segment.get('text') or '').casefold())
+
+
 def present_in(old_segments, *, recordings=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
     keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
@@ -201,6 +210,16 @@ def present_in(old_segments, *, recordings=None):
     stored_sync_ids = {
         s.get('id') for s in old_segments if s.get('id') and (sync_repeats.is_sync(s) or s.get('id') in sync_ids)
     }
+
+    def quotes(segment, old):
+        """Whether the segment is a piece of a stored line: the same words in a row, inside that line's time."""
+        words = _bare_words(segment)
+        return (
+            len(words) >= QUOTED_WORDS
+            and segment['start'] >= old['start'] - 2
+            and segment.get('end', segment['start']) <= old.get('end', old['start']) + 2
+            and f" {' '.join(words)} " in f" {' '.join(_bare_words(old))} "
+        )
 
     def already_present(segment, *, compare_text=True, fuzzy=True):
         if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
@@ -222,6 +241,7 @@ def present_in(old_segments, *, recordings=None):
                     and len(text.split()) >= 6
                     and SequenceMatcher(None, text, ' '.join(old.get('text', '').casefold().split())).ratio() >= 0.92
                 )
+                or (fuzzy and quotes(segment, old))
             )
             for old in comparable
         )

@@ -1055,3 +1055,19 @@ def test_kill_switch_off_restores_batch_sync_and_unspaced_repeats_across_planner
         },
     )
     assert [s['text'] for s in rebuilt['transcript_segments']] == [ja_live, ja_part_1, ja_part_2]
+
+
+@pytest.mark.parametrize(
+    'text,start,end,present',
+    [
+        ('We leave at noon.', 40, 44, True),  # the batch pass split the line; its wording is the same
+        ('We leave at noon.', 60, 64, False),  # said again after the stored line ended
+        ('We leave at one.', 40, 44, False),  # other words
+        ('At noon.', 42, 44, False),  # too short to tell from a second person's reply
+    ],
+)
+def test_a_piece_of_a_stored_line_is_not_shown_twice(text, start, end, present):
+    stored = {'id': 'live', 'text': 'so we packed the car and we leave at noon', 'start': 10, 'end': 44}
+    piece = {'id': 'batch', 'text': text, 'start': start, 'end': end}
+
+    assert planner.present_in([stored])(piece) is present
