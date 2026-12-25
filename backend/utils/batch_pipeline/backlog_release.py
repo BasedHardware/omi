@@ -283,12 +283,15 @@ def _transcript_only(job: dict, now: float) -> bool:
 def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> None:
     """Stamp speech the closed gate held, which gets a transcript and no model work.
 
-    Held means queued before the owner's release first started; a later upload is a new recording. A
-    recent one committed behind a released head keeps its summary. The gate itself never releases one.
+    Everything the gate releases is marked: ``read`` refused the rest. Of the pieces that commit without a
+    token behind a released head, only those queued before the owner's release first started are, and a
+    recent one keeps its summary.
     """
     if gate is not None:
         owner.setdefault('backlog_release_started_at', now)
-    elif job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
+        entry['backlog_release'] = True
+        return
+    if job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
         return
     if job.get('enqueued_at', 0) >= owner.get('backlog_release_started_at', 0):
         return

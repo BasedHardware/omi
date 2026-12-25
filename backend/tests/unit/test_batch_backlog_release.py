@@ -653,8 +653,8 @@ RECENT, OLD = NOW - 3600, 1100
         (dict(capture=OLD, trust=None, enqueued=NOW - 10), True),
         # A fresh one with no trusted clock keeps its summary.
         (dict(capture=RECENT, trust='untrusted', enqueued=NOW - 10, fresh=True), False),
-        # A late upload queued while the backlog drains is a new recording.
-        (dict(capture=OLD, trust='untrusted', enqueued=NOW + 1), False),
+        # A late upload queued while the backlog drains is a new recording, unless the gate had to release it.
+        (dict(capture=OLD, trust='untrusted', enqueued=NOW + 1), None),
     ],
 )
 @pytest.mark.parametrize('metered', [True, False])
@@ -667,6 +667,7 @@ def test_only_pieces_the_closed_gate_held_are_marked(fields, marked, metered):
     opened(store)
     committed = [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']]
     assert sorted(committed) == ['behind', 'head']  # A fresh piece may pass the held head.
+    marked = metered if marked is None else marked
     assert store.rows['results', 'behind'].get('backlog_release', False) is marked
     assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] in (NOW, NOW + 2)
 
@@ -704,6 +705,40 @@ def test_an_ordinary_piece_behind_a_released_head_keeps_its_summary(fields):
     opened(store)
     assert [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']] == ['head', 'recent']
     assert 'backlog_release' not in store.rows['results', 'recent']
+
+
+@pytest.mark.parametrize('trust', [None, 'trusted', 'untrusted'])
+@pytest.mark.parametrize('fresh', [None, False])
+@pytest.mark.parametrize('age', [0, 3600, 72 * 3600 - 1, 72 * 3600, 72 * 3600 + 1, 30 * 86400])
+@pytest.mark.parametrize('enqueued', [None, NOW - 10, NOW + 1])
+def test_nothing_unmarked_commits_through_the_gate(trust, fresh, age, enqueued, monkeypatch):
+    """The gate reads its clock after the commit's ``now``, so a piece can turn 72 h old between the two."""
+    capture = 1_000_000.0 - age
+    now = NOW + 0.0
+    store = MemoryStore()
+    ready(store, 'a', fresh=fresh, capture=capture)
+    store.rows['jobs', 'a'].update(capture_time_trust=trust, enqueued_at=enqueued)
+    if enqueued is None:
+        del store.rows['jobs', 'a']['enqueued_at']
+    opened(store)
+    clock = iter(range(0, 10_000, 1))
+    monkeypatch.setattr('utils.batch_pipeline.merge.time', Mock(monotonic=lambda: float(next(clock)), time=lambda: now))
+    entry = merge(store, now)
+    if entry is None:
+        assert tokens(store) == 0 and ('results', 'a') not in store.rows
+    else:
+        assert entry['backlog_release'] is True and tokens(store) == 1
+
+
+@pytest.mark.parametrize('fields', NOT_TRANSCRIPT_ONLY)
+def test_a_refused_head_does_not_block_a_newer_upload(fields):
+    store = MemoryStore()
+    recent_piece(store, fields)
+    opened(store)
+    assert merge(store) is None
+    ready(store, 'upload', fresh=True, capture=NOW - 60)
+    assert merge(store)['segment_id'] == 'upload'
+    assert merge(store) is None and store.rows['jobs', 'recent']['merge_pending'] and tokens(store) == 0
 
 
 def test_a_recent_piece_is_released_without_a_summary_once_the_age_rule_covers_it():
