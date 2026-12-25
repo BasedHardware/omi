@@ -192,13 +192,23 @@ describe('transport ownership ratchet', () => {
       ['renderer/src/lib/screenSynthesis.ts', 'GeminiLane.screenSynthesis'],
       ['renderer/src/lib/liveNotes/liveNotesMonitor.ts', 'GeminiLane.liveNotes']
     ]
+    // These go through the one call in core/gemini.ts, which takes the lane from them.
+    const sharedCallers = [
+      'main/assistants/focus/gemini.ts',
+      'main/assistants/memory/gemini.ts',
+      'main/assistants/goals/generate.ts'
+    ]
     for (const [rel, lane] of owners) {
       const src = readFileSync(join(SRC, rel), 'utf8')
       expect(src, `${rel} must declare ${lane}`).toContain(lane)
-      if (!rel.startsWith('renderer/')) {
+      if (sharedCallers.includes(rel)) {
+        expect(src, `${rel} must use generateStructured`).toContain('generateStructured(')
+      } else if (!rel.startsWith('renderer/')) {
         expect(src, `${rel} must use geminiProxyFetch`).toContain('geminiProxyFetch(')
       }
     }
+    const sharedCall = readFileSync(join(SRC, 'main/assistants/core/gemini.ts'), 'utf8')
+    expect(sharedCall).toContain('geminiProxyFetch(')
     const rendererClient = readFileSync(join(SRC, 'renderer/src/lib/geminiClient.ts'), 'utf8')
     expect(rendererClient).toContain('geminiProxyFetch(')
   })
