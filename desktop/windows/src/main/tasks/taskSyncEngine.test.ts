@@ -10,17 +10,27 @@ import type { ActionItemRecord } from '../../shared/types'
 
 // --- Hoisted mocks -----------------------------------------------------------
 const h = vi.hoisted(() => {
-  const jsonResponse = (data: unknown, ok = true, status = 200): unknown => ({
+  const jsonResponse = (
+    data: unknown,
+    ok = true,
+    status = 200,
+    headers: Record<string, string> = {}
+  ): unknown => ({
     ok,
     status,
+    headers: new Headers(headers),
     json: async () => data
   })
+  // One bucket of the ID census, as the backend answers the requested URL.
+  const censusResponse = (url: string, ids: unknown, headers?: Record<string, string>): unknown =>
+    jsonResponse({ ids, completed_scope: url.includes('completed=true') }, true, 200, headers)
   // Mutable app_meta store keyed by flag name. A holder object (not a reassigned
   // binding) so the getAppMeta implementation below always reads the current
   // values across tests.
   const appMeta = { values: { tasksFullSyncCompleted_v2_u1: '1' } as Record<string, string> }
   return {
     jsonResponse,
+    censusResponse,
     // Routed by HTTP method; individual tests override for failures/echoes.
     serverItems: [] as unknown[],
     // The ID census (GET /v1/action-items/ids?completed=…) per bucket.
@@ -37,11 +47,9 @@ const h = vi.hoisted(() => {
     insertLocalActionItem: vi.fn(),
     updateCompletionStatus: vi.fn(),
     updateActionItemFields: vi.fn(),
-    deleteActionItemByBackendId: vi.fn((): number[] => []),
+    deleteActionItemByBackendId: vi.fn((_backendId: string): number[] => []),
     markSyncedActionItem: vi.fn(() => ({ merged: false, keptId: 0 })),
     syncTaskActionItems: vi.fn(() => ({ skipped: 0, adopted: 0, inserted: 0, updated: 0 })),
-    hardDeleteAbsentTasks: vi.fn((): number[] => []),
-    hardDeleteAbsentCompletedTasks: vi.fn((): number[] => []),
     appMeta,
     getAppMeta: vi.fn((key: string): string | null => appMeta.values[key] ?? null),
     setAppMeta: vi.fn(),
@@ -73,8 +81,6 @@ vi.mock('../ipc/db', () => ({
   deleteActionItemByBackendId: h.deleteActionItemByBackendId,
   markSyncedActionItem: h.markSyncedActionItem,
   syncTaskActionItems: h.syncTaskActionItems,
-  hardDeleteAbsentTasks: h.hardDeleteAbsentTasks,
-  hardDeleteAbsentCompletedTasks: h.hardDeleteAbsentCompletedTasks,
   getAppMeta: h.getAppMeta,
   setAppMeta: h.setAppMeta
 }))
@@ -95,6 +101,9 @@ const SESSION = {
   desktopApiBase: 'https://desktop.example',
   token: TOKEN
 }
+
+// The backend's own answer for a task that does not exist.
+const NOT_FOUND = { detail: 'Action item not found' }
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
@@ -117,14 +126,15 @@ function defaultRoute(): void {
     const u = String(url)
     if (method === 'GET') {
       if (u.includes('/v1/action-items/ids')) {
-        return h.jsonResponse({
-          ids: u.includes('completed=true') ? h.censusCompleted : h.censusIncomplete
-        })
+        return h.censusResponse(
+          u,
+          u.includes('completed=true') ? h.censusCompleted : h.censusIncomplete
+        )
       }
       const byId = u.match(/\/v1\/action-items\/([^/?]+)$/)
       if (byId) {
         const item = h.itemsById[byId[1]]
-        return item ? h.jsonResponse(item) : h.jsonResponse({ detail: 'nf' }, false, 404)
+        return item ? h.jsonResponse(item) : h.jsonResponse(NOT_FOUND, false, 404)
       }
       return h.jsonResponse({ action_items: h.serverItems, has_more: false })
     }
@@ -175,8 +185,7 @@ beforeEach(() => {
   h.appMeta.values = { tasksFullSyncCompleted_v2_u1: '1' } // full-sync flag set by default
   h.getLocalActionItems.mockReturnValue([])
   h.getSyncedActionItemIds.mockReturnValue([])
-  h.hardDeleteAbsentTasks.mockReturnValue([])
-  h.hardDeleteAbsentCompletedTasks.mockReturnValue([])
+  h.deleteActionItemByBackendId.mockReturnValue([])
   h.isBackendDegraded.mockReturnValue(false)
   defaultRoute()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -281,119 +290,167 @@ describe('reads + throttled background sync (local-first)', () => {
   })
 })
 
-describe('reconcile (hardDeleteAbsentTasks, census-driven)', () => {
-  it('hard-deletes tasks absent from the census and evicts them (FIX ii)', async () => {
+describe('local tasks missing from the census', () => {
+  const local = (...ids: string[]): void => {
+    h.getSyncedActionItemIds.mockReturnValue(ids.map((id) => ({ backendId: id, completed: false })))
+  }
+  const deletedIds = (): string[] => h.deleteActionItemByBackendId.mock.calls.map((c) => c[0])
+  /** Answer the census with `census` and every other request as usual. */
+  const routeCensus = (census: (url: string) => unknown): void => {
+    const usual = h.netFetch.getMockImplementation()!
+    h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) =>
+      String(url).includes('/v1/action-items/ids') ? census(String(url)) : usual(url, init)
+    )
+  }
+
+  it('deletes a task the backend confirms is gone, in either bucket, and evicts it (FIX ii)', async () => {
     h.censusIncomplete = ['b1']
     h.getSyncedActionItemIds.mockReturnValue([
       { backendId: 'b1', completed: false },
-      { backendId: 'gone', completed: false }
+      { backendId: 'gone', completed: false },
+      { backendId: 'gone-done', completed: true }
     ])
-    h.hardDeleteAbsentTasks.mockReturnValue([42])
+    h.deleteActionItemByBackendId.mockImplementation((id) => (id === 'gone' ? [42] : [77]))
     const { engine } = await freshEngine()
     const evicted: unknown[] = []
     engine.setTaskDeletionListener((d) => evicted.push(...d))
 
     await engine.scheduleBackgroundSync()
 
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['b1'])
-    expect(evicted).toEqual([{ source: 'action_item', id: 42 }])
-  })
-
-  it('empty-guard: when the store deletes nothing, the deletion listener is not called', async () => {
-    h.censusIncomplete = ['b1']
-    h.hardDeleteAbsentTasks.mockReturnValue([])
-    const { engine } = await freshEngine()
-    const listener = vi.fn()
-    engine.setTaskDeletionListener(listener)
-
-    await engine.scheduleBackgroundSync()
-
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['b1'])
-    expect(listener).not.toHaveBeenCalled()
-  })
-
-  it('empty census never wipes local rows (the storage empty-guard holds)', async () => {
-    // Local rows exist; both census buckets come back empty. The reconcile must
-    // not hand storage an empty sweep that could drop everything.
-    h.getSyncedActionItemIds.mockReturnValue([{ backendId: 'b1', completed: false }])
-    const { engine } = await freshEngine()
-
-    await engine.scheduleBackgroundSync()
-
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith([]) // storage no-ops on []
-    expect(h.hardDeleteAbsentCompletedTasks).toHaveBeenCalledWith([], expect.any(Number))
-    expect(h.deleteActionItemByBackendId).not.toHaveBeenCalled()
-  })
-})
-
-describe('completed-phantom reconcile (hardDeleteAbsentCompletedTasks, census-driven)', () => {
-  it('reconciles a completed row absent from the completed census + evicts it', async () => {
-    h.censusCompleted = ['b1']
-    h.hardDeleteAbsentCompletedTasks.mockReturnValue([77])
-    const { engine } = await freshEngine()
-    const evicted: unknown[] = []
-    engine.setTaskDeletionListener((d) => evicted.push(...d))
-
-    await engine.scheduleBackgroundSync()
-
-    // Called with the census's completed ids; its deletions are evicted from
-    // the embedding index + broadcast.
-    expect(h.hardDeleteAbsentCompletedTasks).toHaveBeenCalledWith(['b1'], expect.any(Number))
-    expect(evicted).toEqual([{ source: 'action_item', id: 77 }])
+    expect(deletedIds()).toEqual(['gone', 'gone-done'])
+    expect(evicted).toEqual([
+      { source: 'action_item', id: 42 },
+      { source: 'action_item', id: 77 }
+    ])
     expect(h.send).toHaveBeenCalledWith('tasks:changed')
   })
 
-  it('empty-guard: a deletion of nothing does not fire the listener or broadcast', async () => {
-    h.censusCompleted = ['b1']
-    h.hardDeleteAbsentCompletedTasks.mockReturnValue([])
+  it('an empty census deletes only what the backend confirms is gone', async () => {
+    local('live', 'gone')
+    h.itemsById = { live: backendItem({ id: 'live' }) }
     const { engine } = await freshEngine()
-    const listener = vi.fn()
-    engine.setTaskDeletionListener(listener)
+    await engine.scheduleBackgroundSync()
+    expect(deletedIds()).toEqual(['gone'])
+  })
+
+  it('keeps and updates a task another device reopened between the two reads', async () => {
+    // Completed when the open bucket was read, open again when the completed one was.
+    h.getSyncedActionItemIds.mockReturnValue([{ backendId: 'reopened', completed: true }])
+    h.itemsById = { reopened: backendItem({ id: 'reopened', completed: false }) }
+    h.syncTaskActionItems.mockReturnValue({ skipped: 0, adopted: 0, inserted: 0, updated: 1 })
+    const { engine } = await freshEngine()
 
     await engine.scheduleBackgroundSync()
 
-    expect(h.hardDeleteAbsentCompletedTasks).toHaveBeenCalledWith(['b1'], expect.any(Number))
-    expect(listener).not.toHaveBeenCalled()
-    expect(h.send).not.toHaveBeenCalledWith('tasks:changed')
+    expect(deletedIds()).toEqual([])
+    expect((h.syncTaskActionItems.mock.calls[0] as unknown[])[0]).toEqual([
+      expect.objectContaining({ backendId: 'reopened', completed: false })
+    ])
+    expect(h.send).toHaveBeenCalledWith('tasks:changed')
   })
 
-  // The mass-flip guard: a 429 storm can return a thin/partial list, so the
-  // delete-by-absence sweep MUST be skipped entirely while degraded.
-  it('SKIPS the completed reconcile in the 429-degraded state', async () => {
-    h.censusCompleted = ['b1']
-    h.isBackendDegraded.mockReturnValue(true)
-    h.hardDeleteAbsentCompletedTasks.mockReturnValue([77]) // would delete if it ran
+  it.each([
+    ['a server error', async () => h.jsonResponse({}, false, 503)],
+    ['a locked task', async () => h.jsonResponse({ detail: 'paid plan required' }, false, 402)],
+    [
+      'a 404 that is not about the task',
+      async () => h.jsonResponse({ detail: 'Not Found' }, false, 404)
+    ],
+    ['a 404 with no readable body', async () => h.jsonResponse(null, false, 404)],
+    ['no connection', async () => Promise.reject(new TypeError('net offline'))]
+  ])('keeps a missing task when its check ends in %s', async (_name, answer) => {
+    local('unknown')
+    const usual = h.netFetch.getMockImplementation()!
+    h.netFetch.mockImplementation((url: string, init?: { method?: string }) =>
+      String(url).endsWith('/unknown') ? answer() : usual(url, init)
+    )
     const { engine } = await freshEngine()
-    const listener = vi.fn()
-    engine.setTaskDeletionListener(listener)
-
     await engine.scheduleBackgroundSync()
-
-    expect(h.hardDeleteAbsentCompletedTasks).not.toHaveBeenCalled()
-    expect(listener).not.toHaveBeenCalled()
+    expect(byIdCalls().length).toBeGreaterThan(0)
+    expect(deletedIds()).toEqual([])
   })
 
-  // THE fail-closed regression: the sweep must NEVER run off an incomplete
-  // picture of the backend. A census request that fails (500/429) makes the
-  // whole round abort — no sync, no delete-by-absence off a partial census.
-  it('fail-closed: a failed census aborts the round (no sync, no reconcile, no wipe)', async () => {
-    h.hardDeleteAbsentCompletedTasks.mockReturnValue([99]) // would delete a real row if ever called
-    h.hardDeleteAbsentTasks.mockReturnValue([98])
-    h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
-      if ((init?.method ?? 'GET') !== 'GET') return h.jsonResponse({})
-      if (String(url).includes('/v1/action-items/ids')) return h.jsonResponse({}, false, 500)
-      return h.jsonResponse({ action_items: [backendItem()], has_more: false })
+  it('checks at most 50 missing tasks per sync and the rest on the next one', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    let rows = Array.from({ length: 51 }, (_, i) => `gone${i}`)
+    h.getSyncedActionItemIds.mockImplementation(() =>
+      rows.map((id) => ({ backendId: id, completed: false }))
+    )
+    h.deleteActionItemByBackendId.mockImplementation((id) => {
+      rows = rows.filter((row) => row !== id)
+      return [1]
     })
     const { engine } = await freshEngine()
-    const listener = vi.fn()
-    engine.setTaskDeletionListener(listener)
+    await engine.scheduleBackgroundSync()
+    expect(byIdCalls()).toHaveLength(50)
+    expect(rows).toEqual(['gone50'])
 
-    await engine.scheduleBackgroundSync() // swallows the census error
+    nowSpy.mockReturnValue(1_700_000_000_000 + 5 * 60_000 + 1)
+    await engine.scheduleBackgroundSync()
+    expect(rows).toEqual([])
+  })
 
-    expect(h.hardDeleteAbsentTasks).not.toHaveBeenCalled()
-    expect(h.hardDeleteAbsentCompletedTasks).not.toHaveBeenCalled()
-    expect(h.syncTaskActionItems).not.toHaveBeenCalled()
-    expect(listener).not.toHaveBeenCalled()
+  it('does not check a live task again on the next sync', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    local('live')
+    h.itemsById = { live: backendItem({ id: 'live' }) }
+    const { engine } = await freshEngine()
+    await engine.scheduleBackgroundSync()
+    nowSpy.mockReturnValue(1_700_000_000_000 + 5 * 60_000 + 1)
+    await engine.scheduleBackgroundSync()
+    expect(byIdCalls()).toHaveLength(1)
+  })
+
+  it('checks nothing in the 429-degraded state', async () => {
+    local('gone')
+    h.isBackendDegraded.mockReturnValue(true)
+    const { engine } = await freshEngine()
+    await engine.scheduleBackgroundSync()
+    expect(deletedIds()).toEqual([])
+  })
+
+  it('stops when the account changes during a check', async () => {
+    local('gone')
+    const { engine, session } = await freshEngine()
+    h.netFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('/v1/action-items/ids')) return h.censusResponse(String(url), [])
+      session.setBackendSession(null)
+      return h.jsonResponse(NOT_FOUND, false, 404)
+    })
+    await engine.scheduleBackgroundSync()
+    expect(deletedIds()).toEqual([])
+  })
+
+  // A census that may not list every task aborts the round: no sync, no checks, no deletes.
+  it.each([
+    ['failed', (): unknown => h.jsonResponse({}, false, 503)],
+    [
+      'partial',
+      (u: string): unknown => h.censusResponse(u, ['b1'], { 'X-Omi-List-Truncated': 'true' })
+    ],
+    ['without a list', (u: string): unknown => h.censusResponse(u, undefined)],
+    ['not an object', (): unknown => h.jsonResponse(null)],
+    ['with an id that is not text', (u: string): unknown => h.censusResponse(u, ['b1', 7])],
+    ['with an empty id', (u: string): unknown => h.censusResponse(u, ['b1', ''])],
+    [
+      'for the other bucket',
+      (u: string): unknown =>
+        h.jsonResponse({ ids: ['b1'], completed_scope: !u.includes('completed=true') })
+    ],
+    ['for no bucket', (): unknown => h.jsonResponse({ ids: ['b1'] })]
+  ])('refuses a census that is %s', async (_name, census) => {
+    for (const run of ['scheduleBackgroundSync', 'reconcile'] as const) {
+      h.netFetch.mockClear()
+      h.syncTaskActionItems.mockClear()
+      defaultRoute()
+      routeCensus(census)
+      local('b1', 'gone')
+      const { engine } = await freshEngine()
+      await engine[run]()
+      expect(censusCalls()).toHaveLength(1)
+      expect(byIdCalls()).toHaveLength(0)
+      expect(deletedIds()).toEqual([])
+    }
   })
 })
 
@@ -495,7 +552,7 @@ describe('optimistic delete', () => {
       const method = init?.method ?? 'GET'
       const u = String(url)
       if (method === 'DELETE') return new Promise(() => {}) // hang forever
-      if (u.includes('/v1/action-items/ids')) return h.jsonResponse({ ids: ['b1'] })
+      if (u.includes('/v1/action-items/ids')) return h.censusResponse(String(url), ['b1'])
       return h.jsonResponse(backendItem({ id: 'b1' })) // the per-id census fetch
     })
     const { engine } = await freshEngine()
@@ -723,23 +780,26 @@ describe('one-time full sync (versioned flag)', () => {
     expect(urls.some((u) => u.includes('completed=false'))).toBe(true)
     expect(urls.every((u) => u.includes('limit=100'))).toBe(true)
     expect(urls.some((u) => u.includes('limit=500'))).toBe(false)
-    // …and the forced sweeps took their keep-set from the (uncapped) census.
+    // …and missing tasks were judged from the (uncapped) census.
     expect(censusCalls()).toHaveLength(2)
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['b1'])
   })
 
-  it('full-sync sweeps keep listing-capped tail rows (census is the uncapped authority)', async () => {
+  it('full sync keeps listing-capped tail rows (census is the uncapped authority)', async () => {
     // A >2000-doc account: the listing is hard-capped server-side and reports
-    // has_more=false, so the listing ids must NEVER drive the forced sweeps.
+    // has_more=false, so the listing ids must NEVER decide what is missing.
     h.appMeta.values = {}
     h.censusIncomplete = ['tail1', 'tail2'] // census sees past the cap
     h.censusCompleted = []
     h.serverItems = [] // the (capped) listing delivered nothing
+    h.getSyncedActionItemIds.mockReturnValue([
+      { backendId: 'tail1', completed: false },
+      { backendId: 'tail2', completed: false }
+    ])
     const { engine } = await freshEngine()
 
     await engine.scheduleBackgroundSync()
 
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['tail1', 'tail2'])
+    expect(byIdCalls()).toHaveLength(0) // neither tail row counts as missing
     expect(h.deleteActionItemByBackendId).not.toHaveBeenCalled()
   })
 
@@ -798,10 +858,9 @@ describe('census diff (the steady-state cut)', () => {
       completed: boolean
     }[]
     expect(synced).toEqual([expect.objectContaining({ backendId: 'b1', completed: true })])
-    // …and BOTH sweeps ran against the census UNION, so the (now flipped) row is
-    // in the keep-set either way — never delete-by-absence'd by its old bucket.
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['b1'])
-    expect(h.hardDeleteAbsentCompletedTasks).toHaveBeenCalledWith(['b1'], expect.any(Number))
+    // …and the row is in one of the buckets, so it does not count as missing.
+    expect(byIdCalls()).toHaveLength(1)
+    expect(h.deleteActionItemByBackendId).not.toHaveBeenCalled()
   })
 
   // Swarm must-fix regression: a mover whose per-id GET failed (or was cut by
@@ -818,8 +877,9 @@ describe('census diff (the steady-state cut)', () => {
     h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
       const u = String(url)
       if ((init?.method ?? 'GET') === 'GET') {
-        if (u.includes('completed=true')) return h.jsonResponse({ ids: h.censusCompleted })
-        if (u.includes('/v1/action-items/ids')) return h.jsonResponse({ ids: h.censusIncomplete })
+        if (u.includes('completed=true')) return h.censusResponse(String(url), h.censusCompleted)
+        if (u.includes('/v1/action-items/ids'))
+          return h.censusResponse(String(url), h.censusIncomplete)
         if (u.endsWith('/b1')) return h.jsonResponse({}, false, 503) // the flip fails
         return h.jsonResponse(backendItem({ id: 'x' }))
       }
@@ -829,10 +889,9 @@ describe('census diff (the steady-state cut)', () => {
 
     await engine.scheduleBackgroundSync()
 
-    // The sweep keep-set is the UNION: b1 is present in the completed census, so
-    // the active-row sweep must NOT see it as absent.
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['x', 'b1'])
-    expect(h.hardDeleteAbsentCompletedTasks).toHaveBeenCalledWith(['x', 'b1'], expect.any(Number))
+    // b1 is present in the completed census, so it is not missing.
+    expect(byIdCalls()).toHaveLength(1)
+    expect(h.deleteActionItemByBackendId).not.toHaveBeenCalled()
   })
 
   it('a mover cut by MAX_CENSUS_LOOKUPS is kept the same way (no delete past the cap)', async () => {
@@ -849,12 +908,11 @@ describe('census diff (the steady-state cut)', () => {
     await engine.scheduleBackgroundSync()
 
     expect(byIdCalls()).toHaveLength(200) // the cap
-    // …but the sweep keep-set still carries every mover id (union), so the one
-    // un-flipped row survives to the next tick.
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(expect.arrayContaining(movers))
+    // …and the one un-flipped row survives to the next tick.
+    expect(h.deleteActionItemByBackendId).not.toHaveBeenCalled()
   })
 
-  it('a 404 on a census-fetched id is skipped (the reconciles handle absence)', async () => {
+  it('a 404 on a census-fetched id is skipped', async () => {
     h.censusIncomplete = ['gone']
     // No itemsById entry → per-id GET 404s.
     const { engine } = await freshEngine()
@@ -862,7 +920,6 @@ describe('census diff (the steady-state cut)', () => {
     await engine.scheduleBackgroundSync()
 
     expect(h.syncTaskActionItems).not.toHaveBeenCalled()
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['gone']) // absent → sweep decides
   })
 
   // Swarm should-fix regression: a LOCKED item (backend 402 'paid plan required'
@@ -877,8 +934,9 @@ describe('census diff (the steady-state cut)', () => {
     h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
       const u = String(url)
       if ((init?.method ?? 'GET') === 'GET') {
-        if (u.includes('completed=true')) return h.jsonResponse({ ids: [] })
-        if (u.includes('/v1/action-items/ids')) return h.jsonResponse({ ids: h.censusIncomplete })
+        if (u.includes('completed=true')) return h.censusResponse(String(url), [])
+        if (u.includes('/v1/action-items/ids'))
+          return h.censusResponse(String(url), h.censusIncomplete)
         if (u.endsWith('/locked')) {
           lockedGets++
           return h.jsonResponse({ detail: 'paid plan required' }, false, 402)
@@ -907,8 +965,9 @@ describe('census diff (the steady-state cut)', () => {
     h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
       const u = String(url)
       if ((init?.method ?? 'GET') === 'GET') {
-        if (u.includes('completed=true')) return h.jsonResponse({ ids: [] })
-        if (u.includes('/v1/action-items/ids')) return h.jsonResponse({ ids: h.censusIncomplete })
+        if (u.includes('completed=true')) return h.censusResponse(String(url), [])
+        if (u.includes('/v1/action-items/ids'))
+          return h.censusResponse(String(url), h.censusIncomplete)
         if (u.endsWith('/bad')) return h.jsonResponse({}, false, 500)
         return h.jsonResponse(backendItem({ id: 'ok' }))
       }
@@ -957,7 +1016,7 @@ describe('failure retry floor + timer', () => {
         throw new TypeError('net offline') // NO response — nothing billed
       }
       if ((init?.method ?? 'GET') === 'GET' && u.includes('/v1/action-items/ids')) {
-        return h.jsonResponse({ ids: [] })
+        return h.censusResponse(String(url), [])
       }
       return h.jsonResponse({ action_items: [], has_more: false })
     })
@@ -979,7 +1038,7 @@ describe('failure retry floor + timer', () => {
         if (u.includes('completed=true') && secondCensusFails) {
           return h.jsonResponse({}, false, 500) // a RESPONSE — billed
         }
-        return h.jsonResponse({ ids: [] })
+        return h.censusResponse(String(url), [])
       }
       return h.jsonResponse({ action_items: [], has_more: false })
     })
@@ -1021,7 +1080,7 @@ describe('failure retry floor + timer', () => {
     session.setBackendSession(SESSION)
     h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
       if ((init?.method ?? 'GET') === 'GET' && String(url).includes('/v1/action-items/ids')) {
-        return h.jsonResponse({ ids: [] })
+        return h.censusResponse(String(url), [])
       }
       return h.jsonResponse({ action_items: [], has_more: false })
     })
@@ -1064,12 +1123,13 @@ describe('explicit reconcile (strong path, tasks:reconcile)', () => {
 
     // The strong path pages both full listings for content…
     expect(listingCalls().length).toBeGreaterThanOrEqual(2)
-    expect(listingCalls().map(urlOf).every((u) => u.includes('limit=100'))).toBe(true)
-    // …censuses for the sweep keep-set (uncapped, unlike the 2000-doc listing
-    // cap), and its reconciles are forced (run even at t0, where a throttled
-    // call would have skipped).
+    expect(
+      listingCalls()
+        .map(urlOf)
+        .every((u) => u.includes('limit=100'))
+    ).toBe(true)
+    // …and censuses for missing tasks (uncapped, unlike the 2000-doc listing cap).
     expect(censusCalls()).toHaveLength(2)
-    expect(h.hardDeleteAbsentTasks).toHaveBeenCalledWith(['b1'])
 
     // Fresh data just landed: the background window restarts, so an immediate
     // scheduleBackgroundSync is throttled away instead of censusing over it.
@@ -1092,9 +1152,7 @@ describe('explicit reconcile (strong path, tasks:reconcile)', () => {
       const method = init?.method ?? 'GET'
       const u = String(url)
       if (method === 'GET' && u.includes('/v1/action-items/ids')) {
-        return h.jsonResponse({
-          ids: u.includes('completed=true') ? [] : ['i0', 'i1']
-        })
+        return h.censusResponse(u, u.includes('completed=true') ? [] : ['i0', 'i1'])
       }
       if (method === 'GET' && u.includes('/v1/action-items?')) {
         if (u.includes('completed=false') && u.includes('offset=0')) {
@@ -1141,7 +1199,7 @@ describe('explicit reconcile (strong path, tasks:reconcile)', () => {
         throw err
       }
       if ((init?.method ?? 'GET') === 'GET' && u.includes('/v1/action-items/ids')) {
-        return h.jsonResponse({ ids: [] })
+        return h.censusResponse(String(url), [])
       }
       return h.jsonResponse({ action_items: [], has_more: false })
     })
