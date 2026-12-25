@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/option"
 
@@ -127,10 +126,10 @@ func TestLateSpeechIsSummarizedAgain(t *testing.T) {
 			t.Fatal(pollErr)
 		}
 		for _, target := range targets {
-			if err := q.Tenant(ctx, target.UID, func(sc *queue.Scope) error {
+			if tenantErr := q.Tenant(ctx, target.UID, func(sc *queue.Scope) error {
 				return s.Summarize(ctx, sc.Admitting(), target, idle, out)
-			}); err != nil {
-				t.Fatal(err)
+			}); tenantErr != nil {
+				t.Fatal(tenantErr)
 			}
 		}
 		if wakes.Load() != want {
@@ -141,13 +140,19 @@ func TestLateSpeechIsSummarizedAgain(t *testing.T) {
 	summarizeDue(1)
 	ref := db.Raw.Collection("sync_reprocess_outbox").Doc(fmt.Sprintf("%x", sha256.Sum256([]byte("owner\x00cid"))))
 	// Python finished the first notes and settled the row.
-	if _, err := ref.Set(ctx, map[string]any{"dormant": true, "summary_seen": true}, firestore.MergeAll); err != nil {
+	first, err := ref.Get(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE sessions SET revision=2,dirty_since=now()-interval '1 hour',last_result_at=now()-interval '1 hour'`); err != nil {
+	row := first.Data()
+	row["dormant"], row["summary_seen"] = true, true
+	if _, err = ref.Set(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+	if _, err = pool.Exec(ctx, `UPDATE sessions SET revision=2,dirty_since=now()-interval '1 hour',last_result_at=now()-interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		return s.Publish(ctx, sc.Admitting(), "sid", idle, acceptingWriter{})
 	}); err != nil {
 		t.Fatal(err)
