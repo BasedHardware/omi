@@ -222,11 +222,13 @@ def calendar_api_request(uid: str, method: str, endpoint: str, params: dict = No
         return {"error": str(e)}
 
 
-def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
+def parse_datetime(dt_str: str, as_written: bool = False) -> tuple[datetime, bool]:
     """
     Parse a datetime string into a datetime object.
     Returns (datetime, is_all_day).
     Handles various formats including natural language.
+    as_written keeps the date the text names, for all-day events, instead of
+    converting an explicit offset to UTC, which can land on another day.
     """
     if not isinstance(dt_str, str):
         raise ValueError(f"Could not parse datetime: {dt_str}")
@@ -287,7 +289,8 @@ def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
             # Normalize any explicit offset to UTC wall time before callers
             # attach timeZone: UTC.
             if parsed.tzinfo is not None:
-                parsed = parsed.astimezone(timezone.utc)
+                if not as_written:
+                    parsed = parsed.astimezone(timezone.utc)
                 parsed = parsed.replace(tzinfo=None)
             # If no time in format, it's an all-day event
             is_all_day = "%H" not in fmt and "%I" not in fmt
@@ -298,7 +301,7 @@ def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
     # Default: try to parse as ISO format
     try:
         parsed = datetime.fromisoformat(dt_str.replace("z", "+00:00"))
-        if parsed.tzinfo is not None:
+        if parsed.tzinfo is not None and not as_written:
             # Convert the instant to UTC wall time before dropping tzinfo so
             # callers that attach timeZone: UTC do not shift the event.
             parsed = parsed.astimezone(timezone.utc)
@@ -307,6 +310,15 @@ def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
         pass
 
     raise ValueError(f"Could not parse datetime: {dt_str}")
+
+
+def _all_day_end(start: datetime, end: datetime, end_is_date: bool) -> datetime:
+    """Google's end date is the day after the last one; the caller names the last day."""
+    start, day = (moment.replace(hour=0, minute=0, second=0, microsecond=0) for moment in (start, end))
+    # A midnight written with its time is already the moment after the last day.
+    if not end_is_date and end == day and day > start:
+        return day
+    return day + timedelta(days=1)
 
 
 def get_user_calendars(uid: str) -> Optional[list]:
@@ -440,7 +452,7 @@ async def get_omi_tools_manifest():
                         },
                         "end": {
                             "type": "string",
-                            "description": "Event end time. If not provided, defaults to 1 hour after start for timed events."
+                            "description": "Event end time. If not provided, defaults to 1 hour after start for timed events. For all-day events, the last day as a date, such as '2026-01-27'."
                         },
                         "description": {
                             "type": "string",
@@ -511,7 +523,7 @@ async def get_omi_tools_manifest():
                         },
                         "end": {
                             "type": "string",
-                            "description": "New end time."
+                            "description": "New end time. For all-day events, the last day as a date, such as '2026-01-27'."
                         },
                         "description": {
                             "type": "string",
@@ -680,7 +692,7 @@ async def tool_create_event(request: Request):
 
         # Parse start time
         try:
-            start_dt, is_all_day = parse_datetime(start_str)
+            start_dt, is_all_day = parse_datetime(start_str, as_written=all_day)
             if all_day:
                 is_all_day = True
         except ValueError as e:
@@ -689,9 +701,11 @@ async def tool_create_event(request: Request):
         # Parse or calculate end time
         if end_str:
             try:
-                end_dt, _ = parse_datetime(end_str)
+                end_dt, end_is_date = parse_datetime(end_str, as_written=is_all_day)
             except ValueError as e:
                 return ChatToolResponse(error=f"Invalid end time: {e}")
+            if is_all_day:
+                end_dt = _all_day_end(start_dt, end_dt, end_is_date)
             if end_dt <= start_dt:
                 return ChatToolResponse(error="End time must be after start time")
         else:
@@ -892,6 +906,7 @@ async def tool_update_event(request: Request):
             try:
                 end_dt, is_all_day = parse_datetime(end_str)
                 if is_all_day:
+                    end_dt += timedelta(days=1)  # Google's end date is the day after the last one
                     update_data["end"] = {"date": end_dt.strftime("%Y-%m-%d")}
                 else:
                     update_data["end"] = {"dateTime": end_dt.isoformat(), "timeZone": "UTC"}
