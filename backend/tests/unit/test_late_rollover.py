@@ -21,7 +21,7 @@ from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
 import yaml
 
-from database import audio_purge, redis_db, sync_record_wait_cache
+from database import _client, audio_purge, redis_db, sync_record_wait_cache
 from database.late_rollover_reads import DELETION_PAGE
 from database.legal_holds import (
     LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION,
@@ -1182,8 +1182,33 @@ def test_nothing_runs_unless_go_says_that_its_deletions_erase_audio(late, answer
     refused(late, 'go_deletions')
     assert not {'conversations', 'deleted_conversations'}.intersection(query.name for query in late.queried)
     assert not late.go.asked and not late.originals() and not late.claims and not late.seconds
-    late.go.settings = said  # and goes on by itself
+    late.go.settings = said  # without a stop it goes on by itself
     assert late.send() == 'sent'
+
+
+STOP = ('ops_kill_switches', 'late_rollover_upload')
+
+
+@pytest.mark.parametrize('stop', [{'disabled': True}, {'disabled': 'false'}, {'disabled': None}, {}])
+def test_a_stop_stays_until_a_person_clears_it(late, stop):
+    late.rows[STOP] = stop
+    late.queried.clear()
+    refused(late, 'stopped')
+    late.clock.skip(7200)  # and Go says all along that its deletions erase audio
+    refused(late, 'stopped')
+    assert not {'conversations', 'deleted_conversations'}.intersection(query.name for query in late.queried)
+    assert not late.go.asked and not late.originals() and not late.claims and not late.seconds
+    assert late.rows[STOP] == stop
+    late.rows[STOP] = {'disabled': False}
+    assert late.send() == 'sent'
+
+
+def test_nothing_runs_while_the_stop_cannot_be_read(late, monkeypatch):
+    monkeypatch.setattr(
+        _client, '_data_plane_firestore_client', MagicMock(collection=MagicMock(side_effect=TimeoutError))
+    )
+    refused(late, 'failed')
+    assert not late.go.asked and not late.originals() and not late.claims
 
 
 def test_go_is_asked_once_a_minute_while_its_deletions_erase_audio(late):
@@ -1196,30 +1221,39 @@ def test_go_is_asked_once_a_minute_while_its_deletions_erase_audio(late):
     assert late.go.settings_asked == 2
 
 
-def test_a_setting_of_go_that_changes_before_sending_sends_nothing(late):
+def halt(case, by_the_stop):
+    if by_the_stop:
+        case.rows[STOP] = {'disabled': True}
+    else:
+        case.go.settings = UNSAID[0]
+
+
+@pytest.mark.parametrize('by_the_stop', [False, True])
+def test_a_setting_of_go_that_changes_before_sending_sends_nothing(late, by_the_stop):
     late.place(7200, unit=(-5.0, 40.0))
     assert late.send() == 'covered'
     late.place(7200)
     late.go.receipts.clear(), late.claims.clear()
-    late.go.settings = UNSAID[0]
+    halt(late, by_the_stop)
     late.clock.skip(50)
     late.once_stored(lambda: late.clock.skip(15))
     refused(late, 'changed')
 
 
+@pytest.mark.parametrize('by_the_stop', [False, True])
 @pytest.mark.parametrize('named', [False, True])
-def test_what_go_only_marks_as_deleted_erases_no_original(late, named):
+def test_what_go_only_marks_as_deleted_erases_no_original(late, named, by_the_stop):
     late.place(7200, unit=(-5.0, 90.0))
     neighbour = made_by_go(late, 10, 60)
     assert late.send() == 'covered'
     late.claims.clear(), late.clock.skip(70)
-    late.go.settings = UNSAID[0]
+    halt(late, by_the_stop)
     if named:
         named_conversation_goes(late)
         assert late.post().status_code == 409 and not late.outcome()
     else:
         deleted(late, neighbour, 10)
-        refused(late, 'go_deletions')
+        refused(late, 'stopped' if by_the_stop else 'go_deletions')
     stored(late)
 
 

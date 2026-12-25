@@ -5,7 +5,20 @@ from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from database._client import get_data_plane_firestore_client
+
 DELETION_PAGE = 64
+
+
+def stopped() -> bool:
+    """Whether late uploads are stopped until a person clears it, with ``disabled: false``.
+
+    workerd writes the stop when it starts with a setting under which it marks conversations as deleted and leaves their
+    audio (backend-go/cmd/workerd/finalization_runtime.go stopLateUploads). No code clears it.
+    """
+    stop = get_data_plane_firestore_client().collection('ops_kill_switches').document('late_rollover_upload')
+    row = stop.get(timeout=3)
+    return row.exists and (row.to_dict() or {}).get('disabled') is not False
 
 
 def deletions_since(client: Any, uid: str, since: datetime) -> list[dict] | None:

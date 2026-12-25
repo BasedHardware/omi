@@ -41,7 +41,7 @@ from config.record_audio import record_identity
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
 from database.batch_engine_pin import EnginePin, read_pin
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
-from database.late_rollover_reads import deletions_since
+from database.late_rollover_reads import deletions_since, stopped
 from database.missing_target_placement_reads import rows_touching
 from database.record_wal_duplicate import AuthorityReads, PointReads
 from database.sync_record_wait_cache import (
@@ -162,6 +162,7 @@ OUTCOMES = (
     'process_busy',
     'restricted',
     'slow',
+    'stopped',
     'too_large',
     'unfinished',
     'unit_holes',
@@ -228,20 +229,22 @@ def enabled(uid: str) -> bool:
     return reliability_experiments.enabled(reliability_experiments.LATE_ROLLOVER_UPLOAD_FLAG_KEY, uid)
 
 
-_go_erases_until = float('-inf')
+_runs_until = float('-inf')
 
 
-def _go_erases(uid: str) -> bool:
-    """Whether Go erases the audio of whatever it marks as deleted. If not, nothing here may run.
+def _halt(uid: str) -> str | None:
+    """The outcome that keeps every late upload away, or None: the stop, or Go does not erase what it marks as deleted.
 
-    A repeat would take an accepted upload for a deleted one and erase its original. A yes counts for a minute.
+    A repeat would take an accepted upload for a deleted one and erase its original. A None counts for a minute.
     """
-    global _go_erases_until
-    if time.monotonic() >= _go_erases_until:
+    global _runs_until
+    if time.monotonic() >= _runs_until:
+        if stopped():
+            return 'stopped'
         if not go_session.deletions_erase_audio(uid):
-            return False
-        _go_erases_until = time.monotonic() + GO_ASKED_SECONDS
-    return True
+            return 'go_deletions'
+        _runs_until = time.monotonic() + GO_ASKED_SECONDS
+    return None
 
 
 def _at(value: float) -> datetime:
@@ -601,7 +604,7 @@ def _compare_again(upload: Upload, files: list[Span], found: Found, created: lis
     """The files are stored now. Everything must still hold, and they must be linked to every conversation there is."""
     now = compare(upload, files)
     before, after = (each.neighbours if wide else each.holding for each in (found, now))
-    if not enabled(upload.uid) or not _go_erases(upload.uid) or now != found or not set(after) <= set(before):
+    if not enabled(upload.uid) or _halt(upload.uid) or now != found or not set(after) <= set(before):
         raise Refused('changed')
     # A deletion that ended before the files were linked has missed them, and an earlier try may have linked them.
     links = linked_conversations(upload.uid, list(upload.paths))
@@ -675,8 +678,8 @@ async def accept(
             return None
         outcome = 'failed'
         async with _turn(uid):
-            if not await run_blocking(sync_executor, _go_erases, uid):
-                raise Refused('go_deletions')
+            if halt := await run_blocking(sync_executor, _halt, uid):
+                raise Refused(halt)
             try:
                 response, outcome = await _accept(upload, content_id, clock, paths, admit)
             except (Refused, BatchPrivacyBlocked, go_session.AdmissionPrivacyBlocked) as error:
@@ -706,7 +709,7 @@ async def erase_left_behind(uid: str, paths: list[str], response: JSONResponse) 
             return
         if not str(json.loads(bytes(response.body)).get('code')).endswith('_privacy_blocked'):
             return
-        if await run_blocking(db_executor, enabled, uid) and await run_blocking(sync_executor, _go_erases, uid):
+        if await run_blocking(db_executor, enabled, uid) and not await run_blocking(sync_executor, _halt, uid):
             await run_blocking(storage_executor, erase_deleted_originals, uid, paths)
     except Exception as error:
         logger.warning('event=late_rollover outcome=not_erased exception_type=%s', type(error).__name__)

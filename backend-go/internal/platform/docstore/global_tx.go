@@ -128,6 +128,8 @@ func (t *GlobalTx) doc(ref Ref) (*firestore.DocumentRef, error) {
 //     backend/utils/support_api_auth.py. The operator audit belongs to the pinned plane.
 //   - llm_gateway_attempts: backend/database/llm_gateway_accounting.py. Only an attempt with
 //     no account is created here; an attempt for an account is written through Fenced.
+//   - ops_kill_switches: read by backend/database/late_rollover_reads.py and
+//     backend/database/privacy_ttl_cache.py. Operators write it; workerd writes one stop of its own.
 //
 // users and account_deletions can never be added: an account's data is written through
 // Fenced, which reads the owner's deletion marker in the same transaction.
@@ -146,7 +148,8 @@ func globalTransactional(collection string) bool {
 		"client_telemetry_channel_roster",
 		"support_actions",
 		"support_audit_log",
-		"llm_gateway_attempts":
+		"llm_gateway_attempts",
+		"ops_kill_switches":
 		return true
 	default:
 		return false

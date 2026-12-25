@@ -344,7 +344,7 @@ def connect(world, client, monkeypatch, request):
     monkeypatch.setattr(_client, '_data_plane_firestore_client', database)
     monkeypatch.setattr(sync_record_wait_cache, '_marker_redis', case.redis)
     monkeypatch.setattr(late_rollover, 'time', case.clock)
-    monkeypatch.setattr(late_rollover, '_go_erases_until', float('-inf'))
+    monkeypatch.setattr(late_rollover, '_runs_until', float('-inf'))
     monkeypatch.setattr(late_rollover, 'offline_pcm_speech_segments', loud)
     # The synthetic rows are those of the dev namespace, and only production sends recordings to Go.
     monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)

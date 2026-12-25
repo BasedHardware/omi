@@ -87,6 +87,11 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 		ObserveSummaryLedgerFailure: func() { logger.Warn("could not observe finalization summary ledger") },
 	}
 	runtime := finalizationRuntime{docs: docs, family: &finalization.Service{Queue: q}}
+	if !cfg.deletionsErase() {
+		if stopErr := stopLateUploads(startup, docs, clk.Now()); stopErr != nil {
+			return finalizationRuntime{}, errors.Join(errors.New("could not stop late uploads"), runtime.close())
+		}
+	}
 	if bindErr := runtime.bindMaintenanceAdapters(ctx, startup, cfg, &store); bindErr != nil {
 		return finalizationRuntime{}, errors.Join(bindErr, runtime.close())
 	}
@@ -115,6 +120,23 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 		return finalizationRuntime{}, errors.Join(registerErr, runtime.close())
 	}
 	return runtime, nil
+}
+
+// stopLateUploads closes the backend's late uploads (backend/utils/batch_pipeline/late_rollover.py) before this process
+// can mark a conversation as deleted and leave its audio. Nothing in the code opens them again: a person does, after
+// checking what was marked since disabled_at (backend/docs/runbooks/late-rollover-upload.md).
+func stopLateUploads(ctx context.Context, docs *docstore.Store, now time.Time) error {
+	ref, err := docstore.Doc("ops_kill_switches", "late_rollover_upload")
+	if err != nil {
+		return err
+	}
+	return docs.Global(ctx, func(tx *docstore.GlobalTx) error {
+		var stop map[string]any
+		if _, readErr := tx.Get(ref, &stop); readErr != nil || stop["disabled"] == true {
+			return readErr
+		}
+		return tx.Set(ref, map[string]any{"disabled": true, "disabled_at": now, "disabled_by": "workerd"})
+	})
 }
 
 func (m *finalizationRuntime) registerQuietRecovery(enabled, hasArchive bool, clk clock.Clock) error {

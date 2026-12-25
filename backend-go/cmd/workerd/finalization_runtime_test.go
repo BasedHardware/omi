@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,10 +13,13 @@ import (
 	"time"
 
 	"google.golang.org/api/option"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -56,6 +61,57 @@ func TestWorkerdValidatesArchiveAndRetractionComposition(t *testing.T) {
 	env["WORKER_MERGE_RETRACTION_ORIGIN"] = "http://backend.fixture.test"
 	if _, insecureErr := readConfig(envLookup(env), false); insecureErr == nil {
 		t.Fatal("retraction accepted a plaintext origin")
+	}
+}
+
+func TestDeletionsThatLeaveAudioStopLateUploadsUntilAPersonClearsIt(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	doc := bench.Raw.Doc("ops_kill_switches/late_rollover_upload")
+	start := func(ctx context.Context, quiet bool) error {
+		cfg := config{firestoreProject: strings.Split(doc.Path, "/")[1], quietRecovery: quiet, summaryRepair: true}
+		runtime, err := openFinalizationRuntime(ctx, ctx, cfg, nil, slog.New(slog.DiscardHandler))
+		return errors.Join(err, runtime.close())
+	}
+	stop := func() map[string]any {
+		t.Helper()
+		row, err := doc.Get(t.Context())
+		if err != nil && status.Code(err) != codes.NotFound {
+			t.Fatal(err)
+		}
+		return row.Data()
+	}
+
+	_ = start(t.Context(), false)
+	if row := stop(); row != nil {
+		t.Fatalf("stopped without a reason: %v", row)
+	}
+	broken, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := start(broken, true); err == nil || !strings.Contains(err.Error(), "could not stop late uploads") {
+		t.Fatalf("started without its stop: %v", err)
+	}
+	// Quiet recovery itself refuses to start without an archive. The stop is there before that.
+	_ = start(t.Context(), true)
+	first := stop()
+	if first["disabled"] != true || first["disabled_by"] != "workerd" || first["disabled_at"] == nil {
+		t.Fatalf("no stop: %v", first)
+	}
+	_ = start(t.Context(), true)
+	_ = start(t.Context(), false)
+	if row := stop(); !maps.Equal(row, first) {
+		t.Fatalf("the first stop changed: %v, was %v", row, first)
+	}
+	if _, err := doc.Set(t.Context(), map[string]any{"disabled": false, "cleared_by": "a person"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = start(t.Context(), false)
+	if row := stop(); row["disabled"] != false {
+		t.Fatalf("stopped again without a reason: %v", row)
+	}
+	_ = start(t.Context(), true)
+	if row := stop(); row["disabled"] != true || row["disabled_at"] == first["disabled_at"] {
+		t.Fatalf("no new stop: %v", row)
 	}
 }
 

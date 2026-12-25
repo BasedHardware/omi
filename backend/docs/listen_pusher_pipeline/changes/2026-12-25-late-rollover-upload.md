@@ -59,7 +59,9 @@ Nothing runs at all unless workerd says that its own deletions erase the audio (
 `GET /internal/batch/session-native-ready`). With `WORKER_QUIET_RECOVERY_ENABLED` or `WORKER_MERGE_RETRACTION_ENABLED`
 it marks conversations as deleted and leaves their audio. A repeat would then take an accepted upload for a deleted one
 and erase its original. A yes counts for a minute in each process. Any other answer, or none, refuses the upload
-(`go_deletions`) before any conversation is read or anything erased. See `docs/runbooks/late-rollover-upload.md`.
+(`go_deletions`) before any conversation is read or anything erased. A workerd that starts with one of the settings also
+writes a stop first (`ops_kill_switches/late_rollover_upload`). It refuses every upload (`stopped`) until a person clears
+it, also when the setting is off again. See `docs/runbooks/late-rollover-upload.md`.
 
 The stored files are linked to every conversation that has sound of this time, however little: the recordings, Go
 conversations and Go sessions that touch it. If speech goes to Go, they are also linked to every conversation that may
