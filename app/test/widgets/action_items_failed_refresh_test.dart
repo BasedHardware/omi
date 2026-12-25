@@ -28,6 +28,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Synthetic saved task'), findsOneWidget);
 
+    // The app's own refresh fails without a word: the tasks stay and nobody asked.
+    fixture.backend.failNext('GET', '/v1/action-items', status: 503);
+    await tester.runAsync(provider.forceRefreshActionItems);
+    await tester.pump(const Duration(seconds: 1));
+    expect(provider.apiViewState.phase, ApiViewPhase.error);
+    expect(find.text('Synthetic saved task'), findsOneWidget);
+    expect(find.text('Something went wrong! Please try again later.'), findsNothing);
+
     fixture.backend.failNext('GET', '/v1/action-items', status: 503);
     final refresh = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh;
     await tester.runAsync(refresh);

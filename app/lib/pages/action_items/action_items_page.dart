@@ -667,6 +667,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
   }
 
   /// A refresh the user asked for: when it fails over a loaded list, the list stays and this says so.
+  /// The app's own refreshes (opening the tab, coming back to the app, after Apple Reminders) fail
+  /// silently over a loaded list: nobody asked, the tasks stay, and the next one tries again.
   Future<void> _refresh(ActionItemsProvider provider) async {
     await provider.forceRefreshActionItems();
     if (!mounted || provider.apiViewState.phase != ApiViewPhase.error || provider.actionItems.isEmpty) return;
