@@ -352,6 +352,44 @@ async def test_a_sentence_the_phone_heard_once_inside_a_longer_line_stays_twice(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('pause', [0.6, 1.4, 1.9])
+@pytest.mark.parametrize('full', [False, True], ids=['room', 'full'])
+async def test_a_sentence_said_again_at_the_start_of_a_longer_line_stays_twice(world, monkeypatch, pause, full):
+    """The phone heard only the first of two sayings, the server only the second, in one line with the sentence after
+    it. Cut to its new words that line has the text of the stored first saying and starts within 2 seconds of its end,
+    so the card's own append check must not take the one for the other."""
+    greeting = 'good morning daniel I have one small thing for you'
+    said = 'please call the doctor before lunch tomorrow and ask about the test results'
+    thanks = 'thank you so much for doing that for me today'
+    end = 26.3 + pause
+    heard = [segment('p0', 10, 13.8, greeting), segment('p1', 14, 18, said), segment('p2', end - 4, end, thanks)]
+    if full:
+        monkeypatch.setattr(size_check, 'storable', lambda *args: True)
+        monkeypatch.setattr(locked_append, 'overflows', lambda *args: 'evidence')
+    await world.publish(heard)
+    lines = [('s0', 10, 13.8, greeting), ('s1', 18 + pause, end, f'{said} {thanks}')]
+    world.record([segment(*line, scope='final:batch:unit-1') for line in lines])
+    assert await world.go() == 'committed'
+    assert sorted(world.words()) == sorted(' '.join([greeting, said, said, thanks]).split())
+
+
+@pytest.mark.asyncio
+async def test_a_sentence_said_again_after_a_silence_inside_a_line_stays_twice(world):
+    """The phone heard the first saying, the server the second one 14 seconds later, in one line with the greeting."""
+    greeting = 'good morning daniel I have one small thing for you'
+    said = 'please call the doctor before lunch tomorrow and'
+    thanks = 'thank you so much for doing that for me today'
+    await world.publish(
+        [segment('p0', 10, 13.8, greeting), segment('p1', 14, 16.6, said), segment('p2', 33.5, 37.5, thanks)]
+    )
+    lines = [('s0', 10, 33.2, f'{greeting} {said}'), ('s1', 33.5, 37.5, thanks)]
+    world.record([segment(*line, scope='final:batch:unit-1') for line in lines])
+    assert await world.go() == 'committed'
+    text = ' '.join(world.words())
+    assert text.count(said) == 2 and text.count(thanks) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('size', [None, 46, 52])
 async def test_a_long_passage_said_again_stays_twice(world, size):
     """The phone heard only the first of two copies of a passage; the server heard both, in other lines."""
@@ -1128,3 +1166,88 @@ def test_a_short_sentence_of_the_first_and_last_words_of_a_long_one_is_another_o
     stored = 'we should go to the big market near the river with my sister tomorrow morning okay'
     heard = 'we should go tomorrow morning okay'
     assert told([segment('old', 0, 4.8, stored)], [segment('new', 0, 3, heard)]) == {'new': heard}
+
+
+@pytest.mark.parametrize('more', ['', ' quickly'], ids=['same-words', 'a-word-more'])
+def test_a_third_saying_the_first_ones_words_were_never_compared_with_is_no_other_wording(more):
+    """The phone's one saying was compared with the server's first and is another moment. The server's next one stands
+    right beside a word the card shows, and has the same phrases seconds away from the stored ones."""
+    ladder = f'bring the big ladder{more} over here before it rains my'
+    card = [
+        segment('p0', 102.24, 106.84, 'mother told us about it so what did she say then'),
+        segment('p1', 115.37, 119.87, 'bring the big ladder over here before it rains my old friend'),
+    ]
+    lines = [('s0', 105.9, 107.6, 'what did she say then'), ('s1', 110.53, 115.46, ladder)]
+    lines.append(('s2', 120.1, 125.31, f'old friend {ladder}'))
+    added = told(card, [segment(*line) for line in lines])
+    assert added == {'s0': None, 's1': ladder, 's2': f'old friend {ladder}'}
+
+
+@pytest.mark.parametrize('pause', [2, 5, 8, 14, 20, 27])
+@pytest.mark.parametrize('size', [4, 8, 13])
+def test_the_last_word_of_a_line_tells_the_time_of_a_sentence_after_a_silence_in_it(size, pause):
+    """Only the ends of a line with a silence have a sure time. The last word can be too far from the stored one to be
+    compared with it: that word, not the ones before it, shows that the sentence was said again."""
+    greeting = 'good morning daniel I have one small thing for you'
+    said = ' '.join('please call the doctor before lunch tomorrow and ask about the test results'.split()[:size])
+    thanks = 'thank you so much for doing that for me today'
+    lasts = 0.325 * size
+    end = 14 + lasts + pause + lasts
+    card = [
+        segment('p0', 10, 13.8, greeting),
+        segment('p1', 14, 14 + lasts, said),
+        segment('p2', end + 0.3, end + 4.3, thanks),
+    ]
+    added = told(card, [segment('s0', 10, end, f'{greeting} {said}'), segment('s1', end + 0.3, end + 4.3, thanks)])
+    assert added['s0'].endswith(said) and added['s1'] is None
+
+
+def test_a_line_with_a_long_silence_does_not_show_that_a_clock_is_off():
+    """The phone heard the second saying, four seconds after the one the server heard. The server's line goes on for 40
+    seconds with other sentences the card shows. Most of that is silence, so it is no long speech that lasts longer than
+    the two are apart."""
+    said = 'just look at the little harbour over there before this evening is over'
+    later = 'they will have been waiting for us near the old bridge since noon'
+    last = 'of course you can bring your brother and his dog along too'
+    card = [segment('p0', 6.3, 10.4, said), segment('p1', 12.3, 18.4, later), segment('p2', 19.7, 25.2, last)]
+    added = told(card, [segment('s0', 2.0, 49.1, f'{said} {later} {last}')])
+    assert added['s0'].startswith(said)
+
+
+def test_a_word_in_a_line_with_a_silence_has_the_time_its_place_allows():
+    """The first and the last word of a line have a sure time, a word between them has all the time of the silence."""
+    spans = [(T0, T0 + timedelta(seconds=12), 'one two three four'), (T0, T0 + timedelta(seconds=4), 'yes')]
+    words = replaced_text._words(spans)
+    times = [(word.earliest - T0.timestamp(), word.latest - T0.timestamp()) for word in words]
+    expected = [(0.25, 0.25), (0.75, 10.75), (1.25, 11.25), (11.75, 11.75), (0.25, 0.25)]
+    assert times == [pytest.approx(time, abs=1e-3) for time in expected]
+
+
+def test_misheard_words_do_not_make_a_sentence_said_three_times_one_speech():
+    """The phone heard the first two sayings, the server the last two, each five seconds later. Both texts have the
+    second one at its time, also where a recogniser misheard a word of it here and there."""
+    said = 'could there be enough people from the so at house merout you not they'
+    misheard = said.replace('people', 'mm').replace('house', 'mm')
+    card = [segment('p0', 31.4, 40.9, f'{said} {misheard}')]
+    lines = [segment('s0', 36.2, 40.7, said.replace('the', 'mm', 1)), segment('s1', 41.1, 45.7, said)]
+    added = told(card, lines)
+    assert max(len((text or '').split()) for text in added.values()) >= 13
+
+
+def test_a_misheard_sentence_said_again_seconds_later_is_no_other_wording():
+    """The server heard the first saying, the phone the second one seven seconds later. Each misheard other words, so
+    hardly three words in a row are the same: the time of the words tells the two apart."""
+    colours = 'yellow umbrella garden'
+    noon = 'we will all meet near the old station at noon'
+    card = [
+        segment('p0', 18.1, 19.3, colours),
+        segment(
+            'p1', 25.4, 30.0, 'hopping on fast careful cunning discuss guesser contract basic mental captain doctor'
+        ),
+        segment('p2', 36.5, 40.0, noon),
+    ]
+    first = f'{colours} careful cunning bizarre guesser'
+    second = 'my basic mentol captain ductor hoppinn on fast'
+    lines = [('s0', 18.6, 21.7, first), ('s1', 21.7, 27.0, second), ('s2', 37.0, 40.4, noon)]
+    added = told(card, [segment(*line) for line in lines])
+    assert 'careful cunning bizarre guesser' in added['s0'] and 'basic mentol captain ductor' in added['s1']

@@ -16,7 +16,9 @@ This matters most for people whose builder was parked: their waiting recordings 
   apart: said again, it would start after it ended. Words that the new text has at both times are said twice. Each
   stored word answers for one new word, also across recordings that follow one another.
   Only recordings of the same moment, as from two devices, share an answer. The card's own append check no longer finds
-  a stored line that has answered by its text again, so a sentence said twice stays twice.
+  a stored line that was compared here by its text again, so a sentence said twice stays twice.
+- A line does not say where a silence inside it lies, so a word in it can stand anywhere the silence allows. The first
+  and the last word have a sure time, and they decide. In doubt the words show twice.
 - A run of six or more shown words, or nearly a whole line, is not added. Words beside such a run are not added either
   when they sound like the card's own words at that moment ("con venience" and "convenience"). A number in
   digits is always added.
@@ -32,10 +34,15 @@ Stored lines are never changed or removed.
 - The stored wording wins where two words are spelled alike, even where the server heard better or the opposite: "can"
   stays although the server heard "can't", "safe" although it heard "unsafe".
 - Where the two texts time the same speech more than 10 s apart, or a short piece of speech between two silences more
-  than 3 s, the words show twice, as before this change. A guess at that difference from repeated phrases, or from what
-  was said before or after a silence, hid sentences people really said again.
-- A sentence said twice within about 3 s shows once where the card has only the first and the new text only the second.
-  In a line with a long silence the words' times are less sure, so there it can be a few seconds more.
+  than 3 s, the words show twice, as before this change. So does speech more than 3 s off in lines with long silences. A
+  guess at that difference from repeated phrases, or from what was said before or after a silence, hid sentences people
+  really said again.
+- A sentence said twice shows once where the card has only one of the two sayings, the new text only the other, and
+  nothing tells them apart: they start within about 3 s; or one text's clock is off by about the time between them; or
+  they stand in a line with a long silence and neither at its end.
+- A sentence said again within 10 s across a reconnect can be taken for a copy by the older rule for two recordings of
+  one talk (`sync_repeats`), as on every new card. The doubled words hid that here before.
+- In talks full of repeated sentences a later pass can add a line once more. It happens once, and drops nothing.
 - Thai, Lao, Khmer and Burmese are written without spaces, so an added piece can start or end inside a word.
 - A small word the phone missed is added as a short line of its own, beside the stored one.
 - Where the phone misheard a third of the words, many server lines do not match and are still added.
