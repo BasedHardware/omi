@@ -197,6 +197,23 @@ void main() {
     expect(server.uploads, hasLength(1));
   });
 
+  test('switched off while it sends, it stops, and a phone that never heard of the switch does nothing', () async {
+    final server = _Server([
+      [window(0, 0), window(0, 60)]
+    ]);
+    server.answer = (_) {
+      enabled = false;
+      return http.Response('{"result": "stored"}', 200);
+    };
+    final ledger = _Ledger([copy(0), copy(60)]);
+    await phone(server).run(ledger);
+    expect(server.uploads, hasLength(1));
+
+    final silent = _Server([]);
+    await AudioResend(api: silent.api, phoneReady: () async => true, foreground: () => true).run(ledger);
+    expect(silent.requests, isEmpty);
+  });
+
   test('a list made in front is finished behind a locked screen, and stops when the phone is no longer ready',
       () async {
     final server = _Server([
