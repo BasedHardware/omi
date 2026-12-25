@@ -107,6 +107,13 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
   /// Access to the underlying socket (for composite service creation)
   IPureSocket get socket => _socket;
 
+  ListenReconnect? get _report => switch (_socket) {
+        PureSocket socket => socket.reconnect,
+        _ => null,
+      };
+
+  void observeSourceAudio() => _report?.audio();
+
   SocketServiceState get state =>
       _socket.status == PureSocketStatus.connected ? SocketServiceState.connected : SocketServiceState.disconnected;
 
@@ -310,6 +317,13 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     _liveRecording = null;
     _detachClientState();
     if (userStop) _sendUserStopReason();
+    final cause = switch (reason) {
+      'device disconnected' => 'bluetooth',
+      'device capture paused' => 'user',
+      'microphone interrupted' => 'local',
+      _ => userStop ? 'user' : 'local',
+    };
+    _report?.retire(cause: cause);
     await _socket.stop();
     _listeners.clear();
 

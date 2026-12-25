@@ -1,14 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:omi/services/sockets/listen_reconnect.dart';
-import 'package:omi/services/experiments/server_experiments.dart';
-
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/sockets/listen_reconnect.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/mutex.dart';
@@ -61,8 +59,7 @@ class SocketServicePool extends ISocketService {
     await _speechProfileSocket?.stop();
   }
 
-  ListenReconnect? _reconnect;
-  (String, String?)? _recording;
+  ListenReconnectPool _reports = ListenReconnectPool();
   // Warn: Should use a better solution to prevent race conditions
   final Mutex _mutex = Mutex();
 
@@ -114,7 +111,7 @@ class SocketServicePool extends ISocketService {
       if (!ownerIsCurrent()) return null;
 
       if (customConfig != null) {
-        _reconnect = null;
+        _reports = ListenReconnectPool();
         _socket = TranscriptSocketServiceFactory.createFromCustomConfig(
           sampleRate,
           codec,
@@ -125,17 +122,6 @@ class SocketServicePool extends ISocketService {
           clientConversationId: clientConversationId,
         );
       } else {
-        if (Platform.isIOS || Platform.isAndroid) {
-          const key = ListenSilenceExperiment.enabledFlag;
-          final experiments = ServerExperiments.instance;
-          final arm = experiments.arm(key, fallback: '', known: const {'control', 'test'});
-          final setting = ListenReconnect.fromPayload(experiments.listenable.value[key]?.payload, arm);
-          final recording = (uid, clientConversationId);
-          if (_recording != recording || setting == null || _reconnect?.limit != setting.limit || _reconnect == null) {
-            _recording = recording;
-            _reconnect = setting;
-          }
-        }
         _socket = TranscriptSocketServiceFactory.createDefault(
           sampleRate,
           codec,
@@ -146,7 +132,7 @@ class SocketServicePool extends ISocketService {
           clientConversationId: clientConversationId,
           // Custom STT never declares it: the server refuses it there anyway.
           localPreview: localPreview,
-          reconnect: _reconnect,
+          reconnect: Platform.isIOS || Platform.isAndroid ? _reports.forRecording(uid, clientConversationId) : null,
           custodyOwner: custodyOwner,
         );
       }

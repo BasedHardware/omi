@@ -169,17 +169,13 @@ class PureSocket implements IPureSocket {
     }
     _status = PureSocketStatus.connected;
     DebugLogManager.logEvent('pure_socket_connected', {'url': url});
-    reconnect?.connected(() {
-      if (generation != _connectionGeneration) return;
-      reconnect?.retire(cause: 'silence');
-      _close(ListenReconnect.silenceCode, sendCode: ListenReconnect.silenceCode);
-    });
+    reconnect?.connected();
     onConnected();
 
     return generation == _connectionGeneration;
   }
 
-  void _retireChannel([int code = socket_channel_status.normalClosure]) {
+  void _retireChannel() {
     reconnect?.retire();
     _connectionGeneration++;
     final channel = _channel;
@@ -188,7 +184,7 @@ class PureSocket implements IPureSocket {
     _subscription = null;
     // Close even while connecting; the adapter delivers the queued close
     // when its handshake finishes. Never wait for a peer acknowledgement.
-    if (channel != null) unawaited(channel.sink.close(code));
+    if (channel != null) unawaited(channel.sink.close(socket_channel_status.normalClosure));
     if (subscription != null) unawaited(subscription.cancel());
   }
 
@@ -207,11 +203,9 @@ class PureSocket implements IPureSocket {
   }
 
   @override
-  void onClosed([int? closeCode]) => _close(closeCode);
-
-  void _close(int? closeCode, {int sendCode = socket_channel_status.normalClosure}) {
+  void onClosed([int? closeCode]) {
     _status = PureSocketStatus.disconnected;
-    _retireChannel(sendCode);
+    _retireChannel();
     final closeReason = _getCloseCodeReason(closeCode);
     Logger.debug("Socket closed with code: $closeCode ($closeReason)");
 

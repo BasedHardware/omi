@@ -1,37 +1,47 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
-/// Tracks inbound Listen activity and carries one drop across failed upgrades.
-/// One recording in the phone socket pool. No identity leaves this object.
-class ListenReconnect with WidgetsBindingObserver {
-  static const silenceCode = 4024;
-  final Duration? limit;
-  final Stopwatch _clock = Stopwatch()..start();
-  final int Function()? now;
-  int get _ms => now?.call() ?? _clock.elapsedMilliseconds;
-  Timer? _timer;
-  int _last = 0, _deadline = 0, _start = 0, _dial = 0;
-  int _failed = 0, _failedDial = 0;
-  String? _drop;
-  int _closed = 0;
-  bool _background = false;
-  VoidCallback? _expire;
+import 'package:omi/services/connectivity_service.dart';
 
-  ListenReconnect(this.limit, {this.now});
+/// Only reuse a pending drop when we know it's the same recording.
+class ListenReconnectPool {
+  (String, String?)? _recording;
+  ListenReconnect? _report;
 
-  static ListenReconnect? fromPayload(Object? payload, String arm) {
-    if ((arm != 'control' && arm != 'test') || payload is! Map || payload['enabled'] != true) return null;
-    final seconds = payload['seconds'];
-    if (seconds is! int || seconds < 24 || seconds > 60) return null;
-    return ListenReconnect(arm == 'test' ? Duration(seconds: seconds) : null);
+  ListenReconnect forRecording(String owner, String? id) {
+    final key = (owner, id);
+    if (owner.isEmpty || id == null || id.isEmpty || key != _recording) {
+      _recording = key;
+      _report = ListenReconnect();
+    }
+    return _report!;
   }
+}
+
+/// Passive measurements only. No recording key goes into the report.
+class ListenReconnect {
+  ListenReconnect({this.now, this.network});
+
+  final int Function()? now;
+  final ConnectivityService? network;
+  ConnectivityService get _network => network ?? ConnectivityService();
+  final _clock = Stopwatch()..start();
+  int get _ms => now?.call() ?? _clock.elapsedMilliseconds;
+  int? _last, _audio;
+  int _start = 0, _dial = 0, _closed = 0, _failed = 0, _failedDial = 0;
+  String? _openedOn, _drop;
+
+  String get _interface => switch (_network.observedInterface) {
+        'wifi' => 'wifi',
+        'cellular' => 'cellular',
+        'offline' => 'none',
+        'unknown' => 'unknown',
+        _ => 'other',
+      };
 
   void begin() => _start = _ms;
 
-  // The successful dial cannot be timed before its own upgrade request.
-  // d accumulates failed dials only. w includes all retries before this attempt.
-  int _bounded(int ms) => ms.clamp(0, 3600000);
+  // Failed dials are already included in w. The current dial hasn't happened yet.
+  String _bounded(int? ms) => ms == null ? 'unknown' : ms.clamp(0, 3600000).toString();
   void headers(Map<String, String> headers) {
     _dial = _ms;
     if (_drop != null) {
@@ -46,47 +56,27 @@ class ListenReconnect with WidgetsBindingObserver {
     if (dial) _failedDial += _ms - _dial;
   }
 
-  void connected(VoidCallback expire) {
+  void connected() {
     _drop = null;
     _failed = _failedDial = 0;
-    _expire = expire;
-    WidgetsBinding.instance.addObserver(this);
-    _background = WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused;
-    frame();
-    if (limit != null) _arm();
+    _openedOn = _interface;
+    _last = _audio = null;
   }
 
-  void frame() {
-    _last = _ms;
-    _deadline = _last + (limit?.inMilliseconds ?? 0);
-  }
+  void frame() => _last = _ms;
+  void audio() => _audio = _ms;
 
-  // One outstanding timer. Frames move the deadline without allocating timers.
-  void _arm() {
-    _timer = Timer(Duration(milliseconds: _deadline - _ms), () {
-      if (_ms < _deadline) {
-        _arm();
-      } else {
-        _expire?.call();
-      }
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _background = state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
-    if (state == AppLifecycleState.resumed && limit != null) {
-      _deadline = _ms + limit!.inMilliseconds;
-    }
-  }
-
-  void retire({String? cause}) {
-    if (_expire == null) return;
-    _timer?.cancel();
-    _expire = null;
-    WidgetsBinding.instance.removeObserver(this);
-    if (cause == null) return;
+  void retire({String cause = 'local'}) {
+    if (_openedOn == null) return;
     _closed = _ms;
-    _drop = 'v=1;g=${limit == null ? 0 : 1};c=$cause;q=${_bounded(_closed - _last)};b=${_background ? 1 : 0}';
+    String age(int? at) => _bounded(at == null ? null : _closed - at);
+    final background = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.paused || AppLifecycleState.hidden => '1',
+      null => 'unknown',
+      _ => '0',
+    };
+    _drop = 'v=1;c=$cause;q=${age(_last)};a=${age(_audio)};i=$_openedOn>$_interface;'
+        'h=${_bounded(_network.interfaceChangeAgeMs)};b=$background';
+    _openedOn = null;
   }
 }

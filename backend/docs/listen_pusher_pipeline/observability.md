@@ -338,20 +338,24 @@ Named support operators can post `uid`, a 12-hour UTC `window` and the optional 
 
 ### Phone Listen reconnect timing
 
-SCA-9435 uses one optional X-Omi-Reconnect request header after a drop.
-Example `v=1;g=1;c=silence;q=24000;b=0;n=2;w=3000;k=100;d=500`.
-Go listend ignores duplicate, invalid or over-96-byte reports. In order, the fields give
-version 1, group (0 control or 1 treatment), cause (peer, busy, error or silence),
-last inbound frame age at close, background bit, failed attempts (capped at 999),
-elapsed time from close to the current attempt, authentication header preparation,
-and cumulative failed dial time already included in elapsed time. Durations are
-milliseconds capped at one hour. Successful dial latency is unknown at request time.
+After a drop, the phone adds one optional header on subsequent upgrade attempts
+for the same recording. A new recording starts empty. A stop with no reconnect
+is invisible. No timing here proves that the server received audio.
 
-On the first new binary audio message, omi_listend_reconnect_seconds uses the
-same pod's previous audio timestamp when available (salted recording fingerprint,
-4096 slots, one hour maximum). Otherwise basis=client measures q+w+k, a proxy
-from the last server frame to dial start. Compare bases separately. The failed
-tries counter covers reconnects that resume audio. Code 4024 identifies a treatment
-timeout. omi_listend_silence_close_total reports under5, 5to15, over15 or none
-(no audio). A lost close may yield a silence report without a known age. Do not
-add reports and received closes together.
+`X-Omi-Reconnect: v=1;c=bluetooth;q=1000;a=10;i=wifi>cellular;h=unknown;b=0;n=1;w=3000;k=100;d=500`
+
+At close, c is peer, busy, error, bluetooth, user or local. q and a are ages
+of the last server message (including text heartbeat) and last source audio
+callback. i gives observed interfaces at open and close (wifi, cellular, other,
+none or unknown). h is age of the last observed interface set change, including
+loss of connectivity. b is the background bit. Missing observations use unknown.
+n counts failed attempts (maximum 999). w is close to attempt start, including
+failed dial time d. k is request setup. Times are milliseconds capped at one hour.
+
+Go listend ignores missing, duplicate, invalid and over-128-byte reports.
+On accepted relay and direct batch upgrades, omi_listend_reconnect_seconds
+measures (w+k)/1000, excluding the current dial. The counter
+omi_listend_reconnect_failed_tries_total adds n. Every hundredth valid report
+per process emits one listen_reconnect log with the fields together and no IDs.
+Compare source and server ages with interface history in that sample. An
+interface change alone does not establish the cause of a drop.
