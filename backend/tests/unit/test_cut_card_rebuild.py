@@ -1,4 +1,4 @@
-"""A card with a deleted piece keeps its full stored text. Nothing may be made from the deleted lines again."""
+"""Reprocess and every retry make nothing from the lines of a piece the owner deleted."""
 
 import json
 import zlib
@@ -11,10 +11,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
 
-from database import processing_attention
+from database import processing_attention, summary_auto_retry as queue
 from routers import conversations as routes, pending_work
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store
-from utils.conversations import media_disclosure
+from utils.conversations import media_disclosure, summary_auto_retry
 from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
 from utils.other import endpoints as auth
 
@@ -39,7 +39,7 @@ def _set_lines(card, lines):
 
 @pytest.fixture
 def card(store, monkeypatch):
-    """One card around a piece the owner deleted; its text is older than the deletion."""
+    """One card around a piece the owner deleted."""
     card = store._rows['visible']
     card.update(v3_recording_ids=['source'], structured=dict(title='full title', overview='full overview'))
     _set_lines(card, LINES)
@@ -63,6 +63,12 @@ def card(store, monkeypatch):
     return card
 
 
+def _delete(store):
+    store._rows['source'].update(
+        claims=[_claim('visible', 0, 3), _claim('visible', 6, 10)], deleted_spans=[_claim('gone', 3, 6)]
+    )
+
+
 def _undelete(store):
     store._rows['source'].update(claims=[_claim('visible', 0, 10)], deleted_spans=[])
 
@@ -80,11 +86,18 @@ def _unreadable(store, monkeypatch):
 
 @pytest.fixture
 def run(monkeypatch):
-    """What reached the processing pipeline, which calls the model, writes tasks and memories, and notifies apps."""
-    seen = []
+    """The processing pipeline, which calls the model, then saves, writes tasks and memories, and notifies apps.
 
-    def process(uid, language_code, conversation, **kwargs):
-        seen.append([line.text for line in conversation.transcript_segments])
+    ``read`` is what it was given, ``saved`` what came through, and ``during`` runs while the model works.
+    """
+    seen = SimpleNamespace(read=[], saved=[], during=lambda: None)
+
+    def process(uid, language_code, conversation, before_persist=None, **kwargs):
+        lines = [line.text for line in conversation.transcript_segments]
+        seen.read.append(lines)
+        seen.during()
+        before_persist(conversation)
+        seen.saved.append(lines)
         conversation.structured.title = conversation.structured.overview = 'new summary'
         return conversation
 
@@ -94,6 +107,7 @@ def run(monkeypatch):
     )
     monkeypatch.setattr(processing_attention, 'claim', lambda *args, **kwargs: (dict(operation_id='op'), True))
     monkeypatch.setattr(processing_attention, 'owns_live_claim', lambda *args: True)
+    monkeypatch.setattr(processing_attention, 'generation', lambda row: 'g')
     monkeypatch.setattr(
         processing_attention, 'finish', lambda uid, operation, state, *args: operation.update(state=state)
     )
@@ -101,7 +115,15 @@ def run(monkeypatch):
 
 
 @pytest.fixture
-def http():
+def released(monkeypatch):
+    """The rate-limit slots given back."""
+    released = Mock()
+    monkeypatch.setattr(routes.redis_db, 'release_rate_limit', released)
+    return released
+
+
+@pytest.fixture
+def http(released):
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: UID
@@ -111,7 +133,9 @@ def http():
 
 @pytest.mark.parametrize('params', [{}, {'app_id': 'app'}])
 @pytest.mark.parametrize('text_rebuilt', [False, True])
-def test_reprocess_of_a_cut_card_answers_as_a_read_does_and_makes_nothing(card, run, http, params, text_rebuilt):
+def test_reprocess_of_a_cut_card_answers_as_a_read_does_and_makes_nothing(
+    card, run, http, released, params, text_rebuilt
+):
     if text_rebuilt:
         _set_lines(card, [LINES[0], LINES[2]])
     answer = http.post('/v1/conversations/visible/reprocess', params=params)
@@ -119,13 +143,39 @@ def test_reprocess_of_a_cut_card_answers_as_a_read_does_and_makes_nothing(card, 
     assert answer.json() == http.get('/v1/conversations/visible').json()
     assert [line['text'] for line in answer.json()['transcript_segments']] == ['kept before', 'kept after']
     assert answer.json()['structured']['title'] == answer.json()['structured']['overview'] == ''
-    assert run == []
+    assert run.read == []
+    released.assert_called_once()
 
 
-@pytest.mark.parametrize(
-    'case', ['nothing_deleted', 'legacy_source_lost', 'deleted_elsewhere', 'claimed_late', 'no_speech']
-)
-def test_reprocess_still_works_where_nothing_of_the_card_was_deleted(store, card, run, http, case):
+def test_a_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, card, run, http):
+    _set_lines(card, [LINES[0], dict(LINES[2], start=9, end=12)])
+    store._rows['source'].update(claims=[_claim('visible', 0, 10)], deleted_spans=[_claim('gone', 10, 20)])
+    answer = http.post('/v1/conversations/visible/reprocess')
+    assert answer.status_code == 200
+    assert answer.json() == http.get('/v1/conversations/visible').json()
+    assert [line['text'] for line in answer.json()['transcript_segments']] == ['kept before']
+    operation = dict(conversation_id='visible', generation='g')
+    card['structured'] = dict(title='', overview='')
+    pending_work.run_claimed_retry(UID, 'item', operation, Mock())
+    assert operation['state'] == 'failed' and run.read == []
+
+
+def test_reprocess_restores_a_discarded_cut_card_without_the_model(card, run, http, monkeypatch):
+    card['discarded'] = True
+
+    def restore(uid, cid):
+        card['discarded'] = False
+        return True
+
+    monkeypatch.setattr(routes.lifecycle_service, 'restore_discarded', restore)
+    answer = http.post('/v1/conversations/visible/reprocess')
+    assert answer.status_code == 200 and answer.json()['discarded'] is False
+    assert answer.json() == http.get('/v1/conversations/visible').json()
+    assert run.read == []
+
+
+@pytest.mark.parametrize('case', ['nothing_deleted', 'legacy_source_lost', 'deleted_elsewhere', 'claimed_late'])
+def test_reprocess_still_works_where_nothing_of_the_card_was_deleted(store, card, run, http, released, case):
     _undelete(store)
     if case == 'legacy_source_lost':
         del store._rows['source']
@@ -133,46 +183,107 @@ def test_reprocess_still_works_where_nothing_of_the_card_was_deleted(store, card
         store._rows['source']['deleted_spans'] = [_claim('gone', 20, 30)]
     elif case == 'claimed_late':
         store._rows['source']['claims'] = [_claim('visible', 0.5, 10)]
-    elif case == 'no_speech':
-        _set_lines(card, [])
     answer = http.post('/v1/conversations/visible/reprocess')
     assert answer.status_code == 200
     assert answer.json()['structured']['overview'] == 'new summary'
-    assert run == [[] if case == 'no_speech' else [line['text'] for line in LINES]]
+    assert run.saved == [[line['text'] for line in LINES]]
+    released.assert_not_called()
 
 
-def test_reprocess_asks_for_a_retry_when_the_deletion_state_is_unreadable(store, card, run, http, monkeypatch):
-    _unreadable(store, monkeypatch)
-    released = Mock()
-    monkeypatch.setattr(routes.redis_db, 'release_rate_limit', released)
+@pytest.mark.parametrize('case', ['all_deleted', 'no_line_left', 'locked_source', 'no_length', 'malformed_ids'])
+def test_a_card_that_shows_nothing_is_not_found_by_reprocess_either(store, card, run, http, case):
+    _undelete(store)
+    if case == 'all_deleted':
+        store._rows['source'].update(claims=[], deleted_spans=[_claim('gone', 0, 10)])
+    elif case == 'no_line_left':
+        _delete(store)
+        _set_lines(card, [])
+    elif case == 'locked_source':
+        store._rows['source']['is_locked'] = True
+    elif case == 'no_length':
+        card['finished_at'] = card['started_at']
+    else:
+        card['v3_recording_ids'] = ['source', '']
+    assert http.get('/v1/conversations/visible').status_code == 404
+    assert http.post('/v1/conversations/visible/reprocess').status_code == 404
+    assert run.read == []
+
+
+@pytest.mark.parametrize('case', ['source', 'pairing'])
+def test_reprocess_asks_for_a_retry_when_the_deletion_state_is_unreadable(
+    store, card, run, http, released, monkeypatch, case
+):
+    if case == 'source':
+        _unreadable(store, monkeypatch)
+    else:
+        store._rows['source']['capture_time_trust'] = 'untrusted'
+        failed = Mock(side_effect=ServiceUnavailable('synthetic'))
+        monkeypatch.setattr(media_disclosure.pairing, 'resolve_pairing_anchor', failed)
     answer = http.post('/v1/conversations/visible/reprocess')
     assert answer.status_code == 503 and answer.headers['Retry-After'] == '2'
     assert answer.json() == {'detail': RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL}
-    assert run == []
+    assert run.read == []
     released.assert_called_once()
 
 
-@pytest.mark.parametrize('case', ['withdrawn', 'text_rebuilt', 'claimed_late', 'unreadable'])
+@pytest.mark.parametrize('case', ['deleted', 'unreadable'])
+def test_a_piece_deleted_while_the_model_works_stops_the_save(store, card, run, http, released, monkeypatch, case):
+    _undelete(store)
+    run.during = lambda: _delete(store) if case == 'deleted' else _unreadable(store, monkeypatch)
+    answer = http.post('/v1/conversations/visible/reprocess')
+    assert answer.status_code == 503 and answer.headers['Retry-After'] == '2'
+    assert len(run.read) == 1 and run.saved == []
+    released.assert_called_once()
+
+
+def test_a_piece_deleted_during_a_retry_stops_the_save(store, card, run):
+    _undelete(store)
+    card['structured'] = dict(title='', overview='')
+    run.during = lambda: _delete(store)
+    operation = dict(conversation_id='visible', generation='g')
+    with pytest.raises(routes.ProcessingPersistenceFenced):
+        pending_work.run_claimed_retry(UID, 'item', operation, Mock())
+    assert len(run.read) == 1 and run.saved == []
+    assert operation['state'] == 'failed'
+
+
+@pytest.mark.parametrize(
+    'case', ['withdrawn', 'text_rebuilt', 'instant_word', 'claimed_late', 'no_line_left', 'unreadable']
+)
 def test_attention_and_automatic_retries_never_read_deleted_lines(store, card, run, monkeypatch, case):
     card['structured'] = dict(title='', overview='')
+    lines = LINES
     if case == 'text_rebuilt':
-        _set_lines(card, [LINES[0], LINES[2]])
+        lines = [LINES[0], LINES[2]]
+    elif case == 'instant_word':
+        lines = [LINES[0], dict(LINES[1], start=7, end=7, text='at once'), LINES[2]]
+    elif case == 'no_line_left':
+        lines = []
     elif case == 'claimed_late':
         store._rows['source'].update(claims=[_claim('visible', 0.5, 10)], deleted_spans=[])
     elif case == 'unreadable':
         _unreadable(store, monkeypatch)
-    monkeypatch.setattr(processing_attention, 'generation', lambda row: 'g')
+    _set_lines(card, lines)
+    works = case in ('text_rebuilt', 'instant_word', 'claimed_late')
+
+    # The daily budget is spent in ``queue.claim``, and only without a reason to skip.
+    claims = []
+    monkeypatch.setattr(queue, 'claim', lambda uid, cid, generation, key, reason: claims.append((bool(key), reason)))
+    monkeypatch.setattr(summary_auto_retry, 'account_deletion_blocks_user_work', lambda *args, **kwargs: False)
     operation = dict(conversation_id='visible', generation='g')
     if case == 'unreadable':
+        with pytest.raises(media_disclosure.CardUnreadable):
+            summary_auto_retry._claim_one(UID, 'visible')
         with pytest.raises(routes.HTTPException) as error:
             pending_work.run_claimed_retry(UID, 'item', operation, Mock())
-        assert error.value.status_code == 503
+        assert claims == [] and error.value.status_code == 503
     else:
+        summary_auto_retry._claim_one(UID, 'visible')
         pending_work.run_claimed_retry(UID, 'item', operation, Mock())
-    everything = [line['text'] for line in LINES]
-    ran = dict(text_rebuilt=[['kept before', 'kept after']], claimed_late=[everything]).get(case, [])
-    assert run == ran
-    assert operation['state'] == ('succeeded' if ran else 'failed')
+        skipped = 'skipped_no_speech' if case == 'no_line_left' else 'skipped_privacy'
+        assert claims == [(True, None) if works else (False, skipped)]
+    assert run.saved == run.read == ([[line['text'] for line in lines]] if works else [])
+    assert operation['state'] == ('succeeded' if works else 'failed')
 
 
 def test_app_prompt_test_reads_only_the_remaining_lines(card, http, monkeypatch):
@@ -186,13 +297,12 @@ def test_app_prompt_test_reads_only_the_remaining_lines(card, http, monkeypatch)
     assert seen == ['kept before\nkept after']
 
 
-def test_a_reduced_card_has_the_latest_revision_behind_it(store, card):
+def test_a_cut_card_has_the_latest_revision_behind_it(store, card):
     read = lambda **own: media_disclosure.project_card(UID, 'visible', {**row, **own}, owner=True)
     row = dict(card, transcript_segments=LINES)
     assert 'updated_at' not in read()
     # Deleting a piece writes the recording. The card row keeps its own, older revision.
     store.written['source'] = _seconds(60)
-    assert read(updated_at=_seconds(50))['updated_at'] == _seconds(60)
     assert read(updated_at=_seconds(50))['updated_at'] == _seconds(60)
     assert read(updated_at=_seconds(70))['updated_at'] == _seconds(70)
     assert 'updated_at' not in read()
@@ -202,13 +312,26 @@ def test_a_reduced_card_has_the_latest_revision_behind_it(store, card):
     store.tombstones.add('next')
     store.written['next'] = _seconds(80)
     assert read(updated_at=_seconds(50))['updated_at'] == _seconds(80)
-    # The same for a live card that its recording claims from a moment after its start.
+
+
+def test_a_cut_card_keeps_what_its_owner_set(card):
+    row = dict(card, transcript_segments=LINES, updated_at=_seconds(50), starred=True, folder_id='work')
+    view = media_disclosure.project_card(UID, 'visible', row, owner=True)
+    assert view['updated_at'] and view['starred'] is True and view['folder_id'] == 'work'
+    del row['starred'], row['folder_id']
+    assert not {'starred', 'folder_id'} & media_disclosure.project_card(UID, 'visible', row, owner=True).keys()
+
+
+@pytest.mark.parametrize('case', ['claimed_late', 'legacy_source_lost'])
+def test_a_reduced_view_of_an_uncut_card_has_no_revision(store, card, case):
+    """The Mac replaces its whole copy, with star, folder and app results, when an answer has one."""
+    store.written['source'] = _seconds(60)
     store._rows['source'].update(claims=[_claim('visible', 0.5, 10)], deleted_spans=[])
-    late = read(updated_at=_seconds(50))
-    assert late['updated_at'] == _seconds(60) and not late.cut
-    # A legacy card without a usable source keeps its own.
-    del store._rows['source']
-    assert read(updated_at=_seconds(50))['updated_at'] == _seconds(50)
+    if case == 'legacy_source_lost':
+        del store._rows['source']
+    row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
+    view = media_disclosure.project_card(UID, 'visible', row, owner=True)
+    assert isinstance(view, media_disclosure.IntervalView) and 'updated_at' not in view
 
 
 def test_a_merged_recording_gives_the_revision_of_the_one_that_absorbed_it(store, card):

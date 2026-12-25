@@ -6,9 +6,11 @@ from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 
 import pytest
 from fastapi import BackgroundTasks
+from google.api_core.exceptions import ServiceUnavailable
 
 from config import listen_reconnect
 from database import (
@@ -16,10 +18,12 @@ from database import (
     conversations_v3_processing as writers,
     processing_attention as ledger,
 )
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from routers import pending_work as routes
 from tests.unit import test_repair_go_late_audio_dead_letters as quiet
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
 from tests.unit.test_repair_go_late_audio_dead_letters import CARD, JOB, NOW, ROW, USER, card, settings, store
-from utils.conversations import process_conversation as process, recording_retry
+from utils.conversations import lifecycle, media_disclosure, process_conversation as process, recording_retry
 from utils.conversations.v3 import policy, service
 
 ITEM = ledger.item_id('rec', quiet.recording())
@@ -284,28 +288,117 @@ def test_fences(client, monkeypatch, block):
     assert client.rows == before
 
 
-def test_the_ordinary_pass_writes_the_notes(client, monkeypatch):
+@pytest.fixture
+def builder(client, monkeypatch):
+    """The ordinary pass over the released card. ``during`` runs while the model works."""
     client.rows[CARD].update(created_at=NOW, kind='conversation', summary_output_present=True)
     client.rows[CARD]['transcript_segments'][0]['is_user'] = False
+    seen = SimpleNamespace(calls=[], saved=[], during=lambda: None, unreadable=False)
+
+    def get_all(refs, field_paths=None):
+        if seen.unreadable:
+            raise ServiceUnavailable('synthetic')
+        for ref in refs:
+            row = client.rows.get(ref.path)
+            snapshot = StrictFirestoreSnapshot(row and {key: row[key] for key in field_paths if key in row})
+            snapshot.reference = ref
+            yield snapshot
+
+    reader = SimpleNamespace(collection=client.collection, get_all=get_all)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: reader)
     monkeypatch.setattr(writers.store, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(service.summary_wake, 'publish', lambda *args: None)
-    calls = []
 
     def process_once(uid, language, conversation, **kwargs):
-        calls.append((conversation.id, kwargs['trigger']))
+        seen.calls.append((conversation.id, kwargs['trigger']))
+        seen.during()
+        kwargs['before_persist'](conversation)
+        seen.saved.append(conversation.id)
         kwargs['persistence_observer'](True)
         return conversation
 
+    def run():
+        token = leases.acquire('u', 'summary-card', firestore_client=client)
+        try:
+            return service._process('u', deepcopy(client.rows[CARD]), token)
+        finally:
+            leases.release('u', 'summary-card', token, firestore_client=client)
+
     monkeypatch.setattr(process, 'process_conversation', process_once)
+    seen.run = run
+    return seen
+
+
+def cut(client, start=0, end=9):
+    """The owner deletes a piece of the recording that reaches into the card."""
+    at = client.rows[CARD]['started_at']
+    span = {'start': at + timedelta(seconds=start), 'end': at + timedelta(seconds=end)}
+    client.rows[ROW]['claims'] = [{'conversation_id': 'card', 'start': span['end'], 'end': NOW}]
+    client.rows[ROW]['deleted_spans'] = [{'conversation_id': 'gone', **span}]
+
+
+def test_the_ordinary_pass_writes_the_notes(client, builder):
     retry()
     owed = deepcopy(client.rows[CARD])
-    token = leases.acquire('u', 'summary-card', firestore_client=client)
-    service._process('u', owed, token)
-    leases.release('u', 'summary-card', token, firestore_client=client)
-    assert calls == [('card', service.ProcessingTrigger.CAPTURE_END)]
+    builder.run()
+    assert builder.calls == [('card', service.ProcessingTrigger.CAPTURE_END)]
     assert client.rows[CARD]['v3_notes_written']
     assert not client.rows[CARD]['v3_process_pending']
     assert client.rows[CARD]['summary_covers_through'] == owed['finished_at']
+
+
+@pytest.mark.parametrize('everything', [False, True])
+def test_the_pass_makes_nothing_from_a_deleted_piece(client, builder, monkeypatch, everything):
+    if everything:
+        monkeypatch.setattr(ledger, 'list_items', lambda uid: [client.rows[ATTENTION]])
+        routes.retry_all(routes.RetryAllRequest(idempotency_key='batch-key'), BackgroundTasks(), 'u')
+    else:
+        retry()
+    assert client.rows[CARD]['v3_process_pending']
+    cut(client)
+    completed = []
+    monkeypatch.setattr(lifecycle, 'complete', lambda uid, cid: completed.append(cid))
+    builder.run()
+    assert builder.calls == [] and completed == ['card']
+    assert not client.rows[CARD]['v3_process_pending'] and not client.rows[CARD].get('v3_notes_written')
+
+
+def test_the_pass_still_writes_the_notes_of_a_card_rebuilt_after_the_deletion(client, builder):
+    retry()
+    cut(client)
+    client.rows[CARD]['transcript_segments'][0].update(start=9.0, end=18.0)
+    builder.run()
+    assert builder.saved == ['card'] and client.rows[CARD]['v3_notes_written']
+
+
+def test_the_pass_makes_no_notes_of_a_card_with_no_line_left(client, builder, monkeypatch):
+    retry()
+    cut(client)
+    # An End asks for notes of any length.
+    client.rows[CARD].update(transcript_segments=[], manual_end=True)
+    monkeypatch.setattr(lifecycle, 'complete', lambda uid, cid: None)
+    builder.run()
+    assert builder.calls == [] and not client.rows[CARD]['v3_process_pending']
+
+
+def test_the_pass_waits_while_the_deletion_state_is_unreadable(client, builder):
+    retry()
+    builder.unreadable = True
+    assert builder.run() == service.NOT_BEGUN
+    assert builder.calls == [] and client.rows[CARD]['v3_process_pending']
+
+
+def test_a_piece_deleted_while_the_pass_runs_stops_the_save(client, builder, monkeypatch):
+    retry()
+    builder.during = lambda: cut(client)
+    with pytest.raises(ProcessingPersistenceFenced):
+        builder.run()
+    assert len(builder.calls) == 1 and builder.saved == []
+    assert client.rows[CARD]['v3_process_pending'] and not client.rows[CARD].get('v3_notes_written')
+    # The next delivery finds the deletion before it reads the text.
+    monkeypatch.setattr(lifecycle, 'complete', lambda uid, cid: None)
+    builder.run()
+    assert len(builder.calls) == 1 and not client.rows[CARD]['v3_process_pending']
 
 
 def test_changed_job_cannot_inherit_an_older_item(client):

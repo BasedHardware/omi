@@ -33,7 +33,7 @@ from uuid import NAMESPACE_URL, uuid5
 from google.cloud.firestore_v1 import FieldFilter
 
 from utils.conversations.v3 import unopened
-from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
+from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
 from utils.conversations.summary_delivery import present
@@ -2769,6 +2769,14 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     if row.get('deleted') or row.get('is_locked') or pre_pairing_quarantine.is_pre_pairing_quarantined(row):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
+    try:
+        holds_deleted = media_disclosure.read_card(uid, row['id'], row, owner=True).holds_deleted
+    except media_disclosure.CardUnreadable:
+        return NOT_BEGUN
+    if holds_deleted:
+        lifecycle.complete(uid, row['id'])
+        writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
+        return
     if policy.transcription_failed(row):
         writers.fail_processing(
             uid,
@@ -2847,6 +2855,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     row.get('language') or 'en',
                     Conversation(**row),
                     persistence_observer=summary_persisted,
+                    before_persist=media_disclosure.refuse_deleted_text(uid, row['id'], row),
                     # Backfilled rows take the live trigger so relevance, speaker and meeting context and the
                     # short-clip floor match live notes; process_conversation withholds their derived effects.
                     trigger=ProcessingTrigger.CAPTURE_END,
