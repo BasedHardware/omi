@@ -21,7 +21,9 @@ exists, because a save would settle that file as ``staged_missing`` for good. ``
 conversations and reads --leave-out again for each step, and the save repeats its own checks for each recording. The
 save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit nobody with a
 recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is refused:
-rebuild both and run again with the same journal.
+rebuild both and run again with the same journal. ``--leave-out-recordings FILE SHA256`` leaves out single recordings,
+one {"uid", "session"} a line. ``mark`` refuses a file with another checksum before it asks the ledger anything, and
+counts them as ``recordings_left_out``.
 
 ``list`` reads every piece in the ledger. So it, ``check`` and the start of ``mark`` ask one question at a time, rest as
 long as each answer took, ask nothing while the ledger's CPU is at 65% or above, and end at 75%. What ``list`` has read
@@ -756,6 +758,13 @@ def named_people(path: Path) -> set[str]:
     return names
 
 
+def named_recordings(path: str, checksum: str) -> set[tuple[str, str]]:
+    raw = Path(path).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != checksum:
+        raise SystemExit('--leave-out-recordings is not the file with that checksum')
+    return {identity(json.loads(line)) for line in raw.splitlines() if line.strip()}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -765,6 +774,7 @@ def main() -> int:
     listing.add_argument('--copies-bucket', required=True, help='the bucket with other copies of staged audio')
     listing.add_argument('--output', type=Path, required=True)
     marking.add_argument('--input', type=Path, required=True)
+    marking.add_argument('--leave-out-recordings', nargs=2, metavar=('FILE', 'SHA256'), help='never mark these')
     marking.add_argument('--stop-file', type=Path, required=True)
     marking.add_argument('--limit', type=int, help='mark at most this many recordings')
     marking.add_argument('--others', type=int, default=OTHERS, help='mark only while at most this many others owe')
@@ -838,6 +848,10 @@ def main() -> int:
     rows = [json.loads(line) for line in args.input.read_text().splitlines()]
     if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
         raise SystemExit('the list is empty or older than a day: rebuild it')
+    others_run = named_recordings(*args.leave_out_recordings) if args.leave_out_recordings else set()
+    listed = len(rows)
+    rows = [row for row in rows if identity(row) not in others_run]
+    left_out = listed - len(rows)
     states = poll(gently, rows)
     # Files that an earlier save already found missing are expected too.
     ahead = deque(
@@ -860,7 +874,8 @@ def main() -> int:
         plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
         soon = time.time() + ERASE_MARGIN - delete_after(staging)
         expiring = sum(bool(row['staged_at']) and row['staged_at'] < soon for row in ahead)
-        print(json.dumps({'mode': 'dry_run', 'listed': len(rows), **plan, 'expiring': expiring}))
+        plan['recordings_left_out'] = left_out
+        print(json.dumps({'mode': 'dry_run', 'listed': listed, **plan, 'expiring': expiring}))
         return 0
     with private(args.journal, 'a') as journal:
         try:
@@ -881,6 +896,7 @@ def main() -> int:
             others=args.others,
             files_per_minute=args.files_per_minute,
         )
+        run.totals['recordings_left_out'] = left_out
         marks = journaled(args.journal)
         run.resume(marks, poll(gently, marks))
         end = run.go(ahead)

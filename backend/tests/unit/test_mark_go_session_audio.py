@@ -4,6 +4,7 @@ from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 import fcntl
 from itertools import chain, repeat
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -733,6 +734,40 @@ def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, comm
         ledger.run = lambda name, *_args, **_options: asked.append(name) or (states if name == 'poll' else [['u']])
     assert command(cpu, ledger, *arguments)[0] == end
     assert asked == (['poll', 'owners'] if what == 'restart' else [])
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_recordings_left_out_are_never_marked_and_their_file_is_checked_first(tmp_path, command, monkeypatch, apply):
+    asked, plain = [], [{'uid': 'u', 'session': s, 'listed_at': time.time(), 'files': 1, 'missing': 0} for s in 'abc']
+    listed, theirs = tmp_path / 'listed', tmp_path / 'theirs'
+    listed.write_text(''.join(json.dumps({**row, 'staged_at': None}) + '\n' for row in plain))
+    # The same session of another person, and one that is not on the list, change nothing.
+    theirs.write_text(
+        ''.join(json.dumps(dict(uid=u, session=s)) + '\n' for u, s in (('u', 'b'), ('v', 'a'), ('u', 'z')))
+    )
+
+    def answer(name, arguments=(), **_options):
+        asked.append((name, [row['session'] for row in arguments] if name == 'poll' else None))
+        states = [['u', row['session'], 'unmarked', {}] for row in arguments]
+        return {'poll': states, 'others': [[0, '']]}.get(name, [['u']])
+
+    ahead = []
+    monkeypatch.setattr(marker, 'trouble', lambda *_: (None, None))
+    monkeypatch.setattr(marker, 'delete_after', lambda _bucket: 0)
+    monkeypatch.setattr(marker.Run, 'go', lambda run, rows: ahead.append((run.totals, rows)) or 'done')
+    arguments = ['mark', '--leave-out', tmp_path / 'names', '--input', listed, '--journal', tmp_path / 'journal']
+    arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if apply else []), '--leave-out-recordings', theirs]
+    ledger = SimpleNamespace(run=answer, saving_on=lambda: True)
+    with pytest.raises(SystemExit, match='checksum'):
+        command((), ledger, *arguments, 'f' * 64)
+    assert not asked
+    code, said = command((), ledger, *arguments, hashlib.sha256(theirs.read_bytes()).hexdigest())
+    assert code == 0 and asked[0] == ('poll', ['a', 'c'])
+    if apply:
+        [(totals, rows)] = ahead
+        assert totals['recordings_left_out'] == 1 and [row['session'] for row in rows] == ['a', 'c']
+    else:
+        assert (said['listed'], said['recordings_left_out'], said['to_mark']) == (3, 1, 2)
 
 
 def test_private_files_are_new_and_the_named_people_recent(tmp_path, monkeypatch):
