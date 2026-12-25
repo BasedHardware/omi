@@ -1133,6 +1133,19 @@ class OAuthAndHtmlSinkSanitizationTests(unittest.TestCase):
             self.assertEqual(result["box"], {"value": "", "placeholder": hint})
             self.assertEqual(result["fetched"], [])
 
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_agent_key_buttons_report_what_the_server_answered(self):
+        save = "elements.agentKey.value = 'key_new'; await saveAgentKey();"
+        for script, reply, alert in (
+            (save, {"ok": True, "body": {"success": True}}, "API key saved successfully!"),
+            (save, {"ok": False, "body": {"detail": "unauthorized"}}, "Failed to save: unauthorized"),
+            (save, {"ok": True, "body": {"success": False, "error": "disk"}}, "Failed to save: disk"),
+            ("await deleteAgentKey();", {"ok": True, "body": {"success": True}}, "API key removed successfully!"),
+            ("await deleteAgentKey();", {"ok": False, "body": {"detail": "unauthorized"}}, "Failed to remove: unauthorized"),
+        ):
+            with self.subTest(script=script, reply=reply):
+                self.assertEqual(self._run_page_script(script, reply)["alerts"], [alert])
+
     def test_root_page_escapes_unauthenticated_uid(self):
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
             resp = asyncio.run(main.root(_Request(), uid='"><script>alert("xss")</script>'))
