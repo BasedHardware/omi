@@ -6,6 +6,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:omi/services/notifications.dart' show NotificationUtil;
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -110,6 +111,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     // Start initial animations
     _backgroundAnimationController.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (mounted && _entryPage != null) unawaited(NotificationUtil.clearLaunchBadge());
       if (!widget.forceAuthPage && AuthService.instance.isSignedIn()) {
         if (mounted) {
           context.read<HomeProvider>().setupHasSpeakerProfile();
