@@ -367,7 +367,9 @@ def test_a_sound_uploaded_twice_does_not_stand_beside_the_server_text(stored, pi
     assert text(land(recording(*stored(*phone)), server)) == text({'transcript_segments': server})
 
 
-def test_a_talk_of_two_uploaded_twice_does_not_stand_beside_the_server_text():
+@pytest.mark.parametrize('late', [0.2, 1, 2])
+@pytest.mark.parametrize('scope', [AGAIN, 'final:batch:an-earlier-server-unit'])
+def test_a_talk_of_two_uploaded_twice_does_not_stand_beside_the_server_text(late, scope):
     # They cut in on each other, so the lines of one copy overlap as well.
     turns = [
         (0, 0.7, 'so listen'),
@@ -381,6 +383,50 @@ def test_a_talk_of_two_uploaded_twice_does_not_stand_beside_the_server_text():
     talk = lambda scope, late=0.0: [
         line(scope, start + late, end + late, words, speaker_id=index % 2)
         for index, (start, end, words) in enumerate(turns)
+    ]
+    server = talk(SERVER)
+    assert text(land(recording(*talk(PHONE), *talk(scope, late)), server)) == text({'transcript_segments': server})
+
+
+@pytest.mark.parametrize('stored', [lambda *lines: lines, named], ids=['as uploaded', 'after the speaker pass'])
+@pytest.mark.parametrize('first', [0, 39, 80], ids=['all of it', 'most of it', 'its end'])
+@pytest.mark.parametrize('late', [1, -1, 2, -2, 4])
+def test_a_long_talk_uploaded_twice_on_two_clocks_does_not_stand_beside_the_server_text(late, first, stored):
+    words = [f'{word}{index // len(WORDS)}' for index, word in enumerate(WORDS * 4)]
+    again = [cut for cut in (20, 39, 58, 80, 97, 120, 140) if cut > first]
+    phone = [
+        *said(PHONE, 14, 33, 51, 70, 88, 105, 123, 140, words=words),
+        *said(AGAIN, *again, first=first, late=late, words=words),
+    ]
+    server = said(SERVER, 25, 50, 75, 100, 125, 140, words=words)
+    assert text(land(recording(*stored(*phone)), server)) == text({'transcript_segments': server})
+
+
+@pytest.mark.parametrize('overlap', [-1, 0, 0.5, 1.4])
+def test_a_pupil_who_repeats_every_phrase_after_the_teacher_is_not_a_second_upload(overlap):
+    # Each time after the same delay. The server wrote only the teacher.
+    phrases = [' '.join(WORDS[index : index + 7]) for index in range(0, 35, 7)]
+    server = [line(SERVER, index * 8, index * 8 + 3, phrase) for index, phrase in enumerate(phrases)]
+    pupil = [
+        line(PHONE, index * 8 + 3 - overlap, index * 8 + 6 - overlap, phrase, speaker_id=1)
+        for index, phrase in enumerate(phrases)
+    ]
+    teacher = [line(PHONE, index * 8, index * 8 + 3, phrase) for index, phrase in enumerate(phrases)]
+    landed = text(land(recording(*teacher, *pupil), server))
+    assert sorted(landed) == sorted(phrases * 2)
+
+
+@pytest.mark.parametrize('late', [1.5, -1.5])
+def test_one_sentence_uploaded_twice_does_not_stand_beside_the_server_text(late):
+    # Nothing else was said that could show how late the second upload is.
+    server = said(SERVER, 10)
+    assert text(land(recording(*said(PHONE, 10), *said(AGAIN, 10, late=late)), server)) == [server[0]['text']]
+
+
+def test_short_words_go_with_the_sentence_that_was_uploaded_twice_with_them():
+    talk = lambda scope, late=0.0: [
+        line(scope, late, late + 4, 'did you call the landlord about the boiler'),
+        line(scope, late + 9, late + 10, 'yes I did'),
     ]
     server = talk(SERVER)
     assert text(land(recording(*talk(PHONE), *talk(AGAIN, 0.2)), server)) == text({'transcript_segments': server})

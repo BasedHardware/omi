@@ -19,10 +19,14 @@
 - The live lines and the upload are two transcripts of one sound, each compared with all of the server's words. Inside
   one transcript a server word stands for one voice only: of two people who say "yes" at once, one stays if the server
   wrote one. A sound uploaded twice, or two pieces that overlap, are the exception: a line is a second copy if most of
-  what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for, less than half
-  the length of the phrase away from it. A line with fewer words in a row goes with a second copy at most 10 s from it.
-  Someone who repeats a phrase at once says it later than that; his line goes only if the two overlap by more than half.
-  On two clocks a few seconds apart or more both copies can stay.
+  what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for, at most half
+  the length of the phrase away from it. Further away it is one if at least half of it, and of another such line within
+  30 s that is as late (give or take 0.75 s on the phone's clock), lies over the first copy. A line with fewer words in a
+  row goes with a second copy at most 10 s from it that is as late. Someone who repeats phrases, even each one after the
+  same delay, keeps his lines unless they lie over the first ones by half or more.
+- A sound uploaded twice on two clocks 1 s apart or more can still stand twice in part: lines the transcripts word
+  differently, short turns, and the ends of the copy. Beyond 10 s most of it can. The same goes for phone lines beside
+  the text of a server unit that landed earlier.
 - The speaker pass writes one scope on all lines and, past 256 lines, drops the old ones. It marks the uploaded lines
   (`audio_source`), so beside a marked line the others are live. Not marked: lines of recordings that had the pass
   before 2026-10-03, a line without a length or outside the recording, and a line whose mark a later join cleared. With
@@ -35,7 +39,8 @@
   one, it goes, and the words stand once.
 - A recording from which a person deleted a conversation (`deleted_spans`) lands as before: no phone line is kept. The
   phone's clock can be off and it can word things differently, so nobody can tell for sure which of its lines is the
-  deleted speech. Words only the phone heard are still lost there.
+  deleted speech. Words only the phone heard are still lost there. This holds for units that land after the deletion is
+  recorded. A phone line that a landing kept before stays, unless it lies in the deleted time.
 - The cost is repeats: a line that stays can repeat words of a server line next to it, up to the whole line if the server
   missed one sentence inside it. Two very different wordings of one sentence can both stay. With the phone's clock off, a
   line inside a pause on its own clock stays even if the server heard it at its real time: next to a long pause up to

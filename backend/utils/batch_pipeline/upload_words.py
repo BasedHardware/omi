@@ -23,6 +23,7 @@ SHORT_LINE_SECONDS = 3.0  # only words the server heard at its time, give or tak
 SHORT_LINE_MISSING = 1 / 3  # and may miss no more of them than this.
 LINE_MISSING = 1 / 2  # Another wording of a longer line: the server lacks up to half of its words,
 PHRASE_WORDS = 5  # but not so many in a row.
+SAME_LATE_SECONDS = 0.75  # The lines of one copy are as late as each other, give or take this.
 SKIPPED_WORDS = 3  # The server wrote nothing in place of so many words in a row: it did not hear them,
 LINE_SKIPPED = 1 / 4  # nor when it skipped more than this share of the line.
 SHARED_SCOPES = (sync_repeats.BATCH_CONVERSATION_SCOPE, 'conversation:', 'legacy-conversation:')
@@ -118,49 +119,97 @@ def _compared(placed, heard):
     """Every line with its words and, per word, the index of the server word it is, or None; and those indexes, each
     with the instant the phone has for the word."""
     # Lines of one transcript that overlap are two speakers, so each server word stands for one of them only, or they
-    # are one sound that was uploaded twice.
+    # are one sound that was uploaded twice. The lines of a copy are as late as each other, so they stay together.
     strands: list = []
-    for entry in sorted(placed, key=lambda entry: (entry[0], -entry[1], entry[2])):
-        strand = next((strand for strand in strands if strand[-1][1] <= entry[0] + EDGE_SECONDS), None)
-        strand.append(entry) if strand else strands.append([entry])
+    instants = [at for at, *_ in heard]
+    placed = sorted(placed, key=lambda entry: (entry[3]['start'], -entry[3]['end'], entry[2]))
+    for entry in placed:
+        line, late = _timed(entry[3], entry[0]), None
+        if _overlap(entry[3], placed) >= 3 / 2:  # Itself and at least half of it again.
+            late = _late(entry, _paired([line], heard, MATCH_SECONDS)[0], instants, heard)
+        for entries, words, lates in strands:
+            if entries[-1][3]['end'] <= entry[3]['start'] + EDGE_SECONDS and _as_late(lates[-1], late):
+                break
+        else:
+            strands.append(([], [], [None]))
+            entries, words, lates = strands[-1]
+        entries.append(entry)
+        words.append(line)
+        lates.append(lates[-1] if late is None else late)
     used: dict[int, float] = {}
     result: list = []
-    for strand in strands:
-        words = [_timed(line, start) for start, _, _, line in strand]
+    for order, (entries, words, _) in enumerate(strands):
         pairs = _paired(words, heard, MATCH_SECONDS)
         if any(match in used for found in pairs for match in found):
-            own = [index for index, copy in enumerate(_again(strand, words, pairs, heard, used)) if not copy]
+            own = [index for index, copy in enumerate(_again(entries, pairs, heard, used, strands[:order])) if not copy]
             free = [index for index in range(len(heard)) if index not in used]
             again = _paired([words[index] for index in own], [heard[index] for index in free], MATCH_SECONDS)
             for index, found in zip(own, again):
                 pairs[index] = [None if match is None else free[match] for match in found]
-        for line, found in zip(words, pairs):
-            used.update({match: at for (at, *_), match in zip(line, found) if match is not None})
-        result.extend(zip(strand, words, pairs))
+        for entry, found in zip(entries, pairs):
+            used.update({match: at for (at, *_), match in zip(_timed(entry[3]), found) if match is not None})
+        result.extend(zip(entries, words, pairs))
     return result, used
 
 
-def _again(strand, words, pairs, heard, used) -> list[bool]:
+def _late(entry, found, instants, heard, least=PHRASE_WORDS) -> float | None:
+    """How much later than ``instants`` the phone has the line's phrases of ``least`` words the server wrote, if any."""
+    late = []
+    for paired, run in groupby(zip(_timed(entry[3]), found), key=lambda pair: pair[1] is not None):
+        run = list(run)
+        if paired and _size(heard[match] for _, match in run) >= least:
+            late += [at - instants[match] for (at, *_), match in run]
+    return sorted(late)[len(late) // 2] if late else None
+
+
+def _overlap(line, strand) -> float:
+    """The share of the line's time that the lines of the strand take up, on the phone's clock."""
+    start, end = line['start'], line['end']
+    low = bisect_left(strand, start - LONGEST_LINE_SECONDS, key=lambda entry: entry[3]['start'])
+    high = bisect_left(strand, end, key=lambda entry: entry[3]['start'])
+    shared = sum(max(0.0, min(end, line['end']) - max(start, line['start'])) for *_, line in strand[low:high])
+    return shared / max(end - start, 0.1)
+
+
+def _as_late(one, other) -> bool:
+    return one is None or other is None or abs(one - other) <= SAME_LATE_SECONDS
+
+
+def _again(entries, pairs, heard, used, earlier) -> list[bool]:
     """Which lines are a sound that was uploaded twice: most of what the server wrote of the line is phrases that an
-    overlapping line already stands for. A line with fewer words in a row goes with a second copy near it."""
-    copies: list = []
-    for line, found in zip(words, pairs):
+    overlapping line already stands for. Someone who repeats a phrase at once says it about its own length later: that is
+    no second copy, unless at least half of it and of another line near it, as late, is over the first one. A line with
+    fewer words in a row goes with a copy."""
+    late, whole, close, over = [], [], [], []
+    for entry, found in zip(entries, pairs):
         matches = _size(heard[match] for match in found if match is not None)
-        runs = []
-        for same, run in groupby(zip(line, found), key=lambda pair: pair[1] in used):
-            run = list(run)
-            if not same:
-                continue
-            (first, *_), match = run[0]
-            # Someone who repeats a phrase at once says it about its own length later: that is no second copy.
-            if abs(first - used[match]) <= max(run[-1][0][0] - first, 1.0) / 2:
-                runs.append(_size(heard[match] for _, match in run))
-        phrases = sum(run for run in runs if run >= PHRASE_WORDS)
-        copies.append(phrases > matches / 2 or (None if sum(runs) > matches / 2 else False))
-    sure = [(start - MATCH_SECONDS, end + MATCH_SECONDS) for copy, (start, end, *_) in zip(copies, strand) if copy]
+        taken = [match if match in used else None for match in found]
+        runs = [
+            list(run)
+            for same, run in groupby(zip(_timed(entry[3]), taken), key=lambda pair: pair[1] is not None)
+            if same
+        ]
+        phrases = [run for run in runs if _size(heard[match] for _, match in run) >= PHRASE_WORDS]
+        whole.append(_size(heard[match] for run in phrases for _, match in run) > matches / 2)
+        most = _size(heard[match] for match in taken if match is not None) > matches / 2
+        late.append(_late(entry, taken, used, heard, PHRASE_WORDS if whole[-1] else 0) if most else None)
+        length = max((run[-1][0][0] - run[0][0][0] for run in phrases), default=0.0)
+        close.append(whole[-1] and abs(late[-1]) <= max(length, 1.0) / 2)
+        over.append(whole[-1] and any(_overlap(entry[3], strand) >= 1 / 2 for strand, *_ in earlier))
+    lines = [line for *_, line in entries]
+
+    def beside(index, reach, among):
+        start, end = lines[index]['start'] - reach, lines[index]['end'] + reach
+        low = bisect_left(lines, start - LONGEST_LINE_SECONDS, key=itemgetter('start'))
+        return any(
+            among[other] and other != index and lines[other]['end'] > start and _as_late(late[other], late[index])
+            for other in range(low, bisect_left(lines, end, key=itemgetter('start')))
+        )
+
+    copies = [close[index] or over[index] and beside(index, LONGEST_LINE_SECONDS, over) for index in range(len(late))]
     return [
-        any(low < end and high > start for low, high in sure) if copy is None else copy
-        for copy, (start, end, *_) in zip(copies, strand)
+        copy or late[index] is not None and not whole[index] and beside(index, MATCH_SECONDS, copies)
+        for index, copy in enumerate(copies)
     ]
 
 
