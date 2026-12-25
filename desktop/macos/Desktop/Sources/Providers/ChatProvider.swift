@@ -1381,7 +1381,6 @@ class ChatProvider: ObservableObject {
   private var cachedGoals: [Goal] = []
   private var goalsLoaded = false
   private var cachedTasks: [TaskActionItem] = []
-  private var tasksLoaded = false
   private var cachedAIProfile: String = ""
   private var cachedDatabaseSchema: String = ""
   private var schemaLoaded = false
@@ -1805,7 +1804,6 @@ class ChatProvider: ObservableObject {
     cachedGoals = []
     goalsLoaded = false
     cachedTasks = []
-    tasksLoaded = false
     cachedAIProfile = ""
     cachedDatabaseSchema = ""
     schemaLoaded = false
@@ -1948,6 +1946,9 @@ class ChatProvider: ObservableObject {
     // enabled Chat-first session must not quietly inject legacy GoalStorage
     // rows into the model context.
     let includesLegacyGoals = !isChatFirstEnabled(for: surface)
+    // Typed and voice turns both pass here. Read the list each time, or a task added or finished
+    // since launch is missing from the answer.
+    await refreshTasksForPrompt()
     let promptCitationLedger =
       includePromptCitations
       ? makePromptCitationLedger(
@@ -2630,19 +2631,15 @@ class ChatProvider: ObservableObject {
   // MARK: - Load Tasks
 
   /// Fetches the latest 20 active tasks from local database for context
-  private func loadTasksIfNeeded() async {
-    guard !tasksLoaded else { return }
-
+  private func refreshTasksForPrompt() async {
     do {
       cachedTasks = try await ActionItemStorage.shared.getLocalActionItems(
         limit: 20,
         completed: false
       )
-      tasksLoaded = true
       log("ChatProvider loaded \(cachedTasks.count) tasks for context")
     } catch {
       logError("Failed to load tasks for chat context", error: error)
-      tasksLoaded = true
     }
   }
 
@@ -2921,7 +2918,7 @@ class ChatProvider: ObservableObject {
     if !isChatFirstMainChatEnabled {
       await loadGoalsIfNeeded()
     }
-    await loadTasksIfNeeded()
+    await refreshTasksForPrompt()
     await loadSchemaIfNeeded()
     await discoverClaudeConfig()
 
