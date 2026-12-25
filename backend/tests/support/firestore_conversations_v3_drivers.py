@@ -400,6 +400,11 @@ def entries():
             neutrals={'keep_level': (None, 'only filters which existing prior documents are stubbed; no query shape')},
         ),
         DriverEntry('database.conversations_v3_backfill_runs.pending_starts', base={'limit': 20}),
+        DriverEntry(
+            'database.recording_deletions.waits_page',
+            base={'limit': 20, 'firestore_client': CLIENT},
+            neutrals={'after': (None, 'cursor on the document name; it adds no filter and no order')},
+        ),
         DriverEntry('database.conversations_v3_processing.pending_created', base={'uid': SHAPE_UID}),
         DriverEntry(
             'database.conversations_v3_processing.pending_memory',

@@ -273,6 +273,7 @@
       "reads_per_day_budget": 864000,
       "basis": "planning-bound",
       "source": "backend/utils/conversations/v3/deletion_finish.py: one unfiltered collection-group list per five-minute sweep, 288 per day, with one row per recording an owner's delete still waits for. Planning scenario: 2,700 rows at once (500 deletes a day that end within hours, plus 30 days of the few that words outside the delete or another card keep). Each row looked at adds one read of itself: every sweep in its first hour, then once an hour. Empty: 288 list reads per day.",
+      "retention": "No TTL: a row is an erasure still owed. The sweep deletes it once the sound is erased or the recording is gone, and after 30 days when words outside the delete or another card keep the recording. The account wipe removes it.",
       "reviewed": "2026-12-25"
     },
     {
@@ -283,6 +284,7 @@
       "reads_per_day_budget": 90000,
       "basis": "planning-bound",
       "source": "backend/database/recording_deletions.py: one point read per recording of the deleted card in the claim release, and one per look. Planning scenario: 2,700 waits looked at once an hour (64,800) plus 500 new ones a day at 12 looks in the first hour.",
+      "retention": "No TTL: the sweep deletes it with the wait once the sound is erased. It stays while other words or another card keep the recording, so that a later delete can finish it. The account wipe removes it.",
       "reviewed": "2026-12-25"
     },
     {

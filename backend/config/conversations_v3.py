@@ -136,6 +136,12 @@ def size_quarantine_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_SIZE_QUARANTINE')
 
 
+def finish_owner_deletions_enabled() -> bool:
+    """Default on. Each sweep finishes owner deletes that arrived while their recording was still being processed
+    (``v3/deletion_finish.py``). Off stops the step; deletes keep noting what they owe."""
+    return default_on('CONVERSATIONS_V3_FINISH_OWNER_DELETIONS')
+
+
 def size_quarantine_filters() -> bool:
     """Whether live seeding skips held ids: load filters only on a bounded (UnlockedPage) pass, which needs
     CONVERSATIONS_V3_BOUNDED_PENDING. The sweep and the pass chain skip held ids under exactly this condition."""

@@ -23,7 +23,7 @@ import zlib
 
 from prometheus_client import Counter
 
-from config.refactor_modes import default_on
+from config import conversations_v3 as config
 from database import legal_holds, recording_deletions
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.transcript_multipart import InvalidMultipartTranscript
@@ -87,10 +87,6 @@ class Verdict:
     arm: bool = False
     drop: bool = False
     forget: bool = False
-
-
-def enabled() -> bool:
-    return default_on('CONVERSATIONS_V3_FINISH_OWNER_DELETIONS')
 
 
 def unheard(row: Mapping) -> bool:
@@ -184,7 +180,7 @@ def finish_one(client, uid: str, rid: str, now: datetime) -> Reason | None:
 
 async def sweep(client, now: datetime, failed: Callable[[Exception], int]) -> int:
     """Look at every due wait; returns the failures. One that failed is looked at again by a later sweep."""
-    if not enabled():
+    if not config.finish_owner_deletions_enabled():
         return 0
     failures, cursor = 0, None
     while True:

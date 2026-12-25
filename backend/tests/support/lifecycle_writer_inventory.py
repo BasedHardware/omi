@@ -4727,6 +4727,14 @@ FIELD_SITES = {
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))
     ],
+    'database/recording_deletions.py': [
+        (
+            'settle.settle_recording_deletion',
+            'status',
+            "'completed'",
+            ('status', 'v3_pending', 'v3_pending_since'),
+        )
+    ],
     # Shopify prepaid grant (SCA-9589): grant-document and subscription_promo status, webhook replies and the
     # claim response. None writes a conversation lifecycle.
     'database/shopify_prepaid_grants.py': [
@@ -5112,6 +5120,10 @@ KNOWN_TERMINAL_WRITERS = {
             'database/conversations_v3.py',
             'undo_backfill_group.undo',
         ): 'known_extra_writer: backfill undo restores converted donors and removes backfill copies; backfill lease fenced',
+        (
+            'database/recording_deletions.py',
+            'settle.settle_recording_deletion',
+        ): 'known_extra_writer: owner deletion on a recording unwritten for 24 h; only deleted words, no claim',
         (
             'utils/conversations/v3/service.py',
             'recording_short_path.guarded',
