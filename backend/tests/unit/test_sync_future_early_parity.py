@@ -207,6 +207,9 @@ def test_early_upload_job_and_context_documents_equal_main(
     # Preserve exact parity for every old field and assert the additive upload
     # measurements and owner-cancel receipt fields explicitly.
     expected = deepcopy(records[0])
+    for job in expected['jobs'].values():
+        # The 1995 file gets its arrival time, which ends now. The second file keeps its own clock.
+        job['capture_clock_reset'] = job['capture_at'] == NOW - 1
     for context in expected['contexts']:
         context.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     for receipt in expected['intakes'].values():

@@ -460,7 +460,7 @@ def escalate_enforcement(
     """
     state = fair_use_db.get_fair_use_state(uid)
     current_stage = state.get('stage', 'none')
-    counts = fair_use_db.get_violation_counts(uid)
+    counts = fair_use_db.get_violation_counts(uid, FAIR_USE_CLASSIFIER_MISUSE_THRESHOLD)
 
     misuse_score = 0.0
     usage_type = 'none'
@@ -956,7 +956,7 @@ async def _send_fair_use_notification(uid: str, action: str, case_ref: str = '')
     """Send in-app push notification about fair-use enforcement."""
     titles = {
         'warning': 'Fair Use Notice',
-        'throttle': 'Transcription Quality Reduced',
+        'throttle': 'Fair Use Notice',
         'restrict': 'Transcription Limit Reached',
     }
 
@@ -965,12 +965,13 @@ async def _send_fair_use_notification(uid: str, action: str, case_ref: str = '')
     bodies = {
         'warning': (
             'Your speech usage is unusually high. Omi is designed for personal conversations. '
-            'If this continues, transcription quality may be reduced. '
+            'If this continues, cloud transcription may be limited. '
             f'Check Settings > Plan & Usage for details.{ref_suffix}'
         ),
         'throttle': (
-            'Due to high non-conversational usage, your transcription quality has been temporarily reduced. '
-            'This will reset automatically. Contact team@basedhardware.com if you believe this is an error. '
+            'Your account is flagged for high non-conversational usage. Your transcription is not limited right now. '
+            'If this continues, cloud transcription may be limited. '
+            'Contact team@basedhardware.com if you believe this is an error. '
             f'Quote your case reference when contacting support.{ref_suffix}'
         ),
         'restrict': (

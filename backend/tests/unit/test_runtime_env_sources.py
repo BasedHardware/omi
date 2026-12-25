@@ -214,3 +214,14 @@ def test_batch_step0_bindings_are_prod_only():
         for key in ('GO_BATCH_SESSION_EDGE_KEY', 'GO_BATCH_SESSION_UID_ALLOWLIST'):
             assert key not in staged['secrets']
             assert key not in local['secrets']
+
+
+def test_every_prod_service_that_exports_tasks_can_renew_task_app_sign_ins():
+    """Any main.py service can run utils.task_sync; without these the export stops and the task never leaves Omi.
+
+    Pusher and backend-listen can also finalize a conversation and do not bind these yet.
+    """
+    services = COMPOSER['compose_manifest']()['environments']['prod']['cloud_run']['services']
+    needed = {'GOOGLE_TASKS_CLIENT_ID', 'GOOGLE_TASKS_CLIENT_SECRET', 'ASANA_CLIENT_ID', 'ASANA_CLIENT_SECRET'}
+    missing = {name: sorted(needed - set(service.get('secrets') or {})) for name, service in services.items()}
+    assert {name: keys for name, keys in missing.items() if keys} == {}
