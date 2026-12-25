@@ -918,17 +918,15 @@ extension SettingsContentView {
         async let dailySummaryTask = APIClient.shared.getDailySummarySettings()
         async let notificationsReconcile: Void = NotificationSettingsSyncCoordinator.shared.reconcile()
         async let languageTask = APIClient.shared.getUserLanguage()
-        async let recordingTask = APIClient.shared.getRecordingPermission()
         async let transcriptionTask = APIClient.shared.getTranscriptionPreferences()
 
         // Sync assistant settings from server in parallel
         async let assistantSyncTask: () = SettingsSyncManager.shared.syncFromServer()
 
-        let (dailySummary, _, language, recording, transcription, _) = try await (
+        let (dailySummary, _, language, transcription, _) = try await (
           dailySummaryTask,
           notificationsReconcile,
           languageTask,
-          recordingTask,
           transcriptionTask,
           assistantSyncTask
         )
@@ -949,9 +947,6 @@ extension SettingsContentView {
           notificationsEnabled = NotificationService.areNotificationsEnabled()
           notificationFrequency = NotificationService.currentFrequencyLevel()
           userLanguage = language.language
-          recordingPermissionEnabled = recording.enabled
-          savedRecordingPermissionEnabled = recording.enabled
-          recordingPermissionError = nil
           singleLanguageMode = transcription.singleLanguageMode
           // Do not let a GET that began before a local/PATCH mutation overwrite
           // the newer vocabulary when it finally completes.
