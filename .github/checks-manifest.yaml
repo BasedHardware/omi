@@ -2602,6 +2602,19 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+  - id: company-metrics-guard
+    command: ["python3", ".github/scripts/check_company_metrics.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
+    requires_pr_body: true
+    reason: "Dec 24 2026 audit: company figures had reached public PR text; reject them in the title, body, commit messages and added lines"
+  - id: company-metrics-guard-tests
+    command: ["python3", ".github/scripts/test_check_company_metrics.py"]
+    triggers: [".github/scripts/check_company_metrics.py", ".github/scripts/test_check_company_metrics.py", ".github/scripts/check_prose_hold.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify the company-metrics patterns, exempt paths, waiver and figure-free output"
   - id: prose-hold-guard
     command: ["python3", ".github/scripts/check_prose_hold.py", "--pr-body-file", "{pr_body_file}"]
     triggers: ["all"]
