@@ -146,7 +146,9 @@ Remaining exceptions, called out because they must not change product semantics:
   writes without a hard stop: the index must keep converging on the stored
   conversation. A tick starts only with the fleet's Redis slot, starts at most one
   attempt a second and stops after three failures in a row. A document the
-  index refuses as malformed is counted (`retry_refused`) and its row is dropped. Go writes the
+  index refuses as malformed is counted (`retry_refused`) and its row is dropped. A row stays pending
+  (`retry_deferred`, not a failure) when the conversation changed during the attempt, or when it needs an
+  upsert while `TYPESENSE_CONVERSATION_INDEX_WRITES` is off; removals run either way. Go writes the
   same row shape; its 60 s convergence target needs a faster tick than this one,
   so `CONVERSATION_SEARCH_INDEX_INTENTS` stays unset. Kill switch:
   `CONVERSATION_SEARCH_INDEX_RETRY_ENABLED`.

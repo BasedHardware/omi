@@ -473,6 +473,18 @@ def sync_conversation_index_after_write(
         return False
 
 
+class IndexRepairDeferred(Exception):
+    """The entry is not settled, though the index did not fail. The retry row must stay."""
+
+
+class IndexWritesDisabled(IndexRepairDeferred):
+    """A live conversation needs an upsert while ``TYPESENSE_CONVERSATION_INDEX_WRITES`` is off."""
+
+
+class ConversationChanged(IndexRepairDeferred):
+    """The conversation changed during the attempt, so the entry may hold the older version."""
+
+
 def repair_conversation_index(
     uid: str,
     conversation_id: str,
@@ -480,10 +492,12 @@ def repair_conversation_index(
     firestore_client: Any = None,
     db_client: Any = None,
 ) -> None:
-    """Converge one entry for the retry worker, which owns the retry: any failure raises.
+    """Converge one entry for the retry worker, which owns the retry. Returns only when it is settled.
 
-    An upsert is followed by a second read. The conversation can be deleted, and
-    its entry removed, between the first read and the upsert.
+    An upsert is followed by a second read. Between the first read and the
+    upsert the conversation can be edited or deleted and that change indexed,
+    and the upsert then overwrites it. A deletion is repeated here; an edit
+    raises ``ConversationChanged``.
     """
 
     def indexable() -> Optional[Dict[str, Any]]:
@@ -496,7 +510,7 @@ def repair_conversation_index(
         # The write flag stops upserts only; removals below still run.
         if not conversation_index_writes_enabled():
             count_index_event("skipped_disabled")
-            return
+            raise IndexWritesDisabled
         try:
             _upsert_index_entry(uid, data)
         except Exception as exc:
@@ -504,7 +518,10 @@ def repair_conversation_index(
                 raise
             count_index_event("retry_refused")
             logger.error("conversation Typesense document refused error=%s", type(exc).__name__)
-        if indexable() is not None:
+        current = indexable()
+        if current is not None:
+            if current != data:
+                raise ConversationChanged
             return
     _delete_index_entry(uid, conversation_id)
 

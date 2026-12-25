@@ -72,6 +72,13 @@ class _Tick:
             return ProcessOutcome.ack()  # changed or taken since the query; its own due time stands
         try:
             typesense_index.repair_conversation_index(uid, conversation_id)
+        except typesense_index.IndexRepairDeferred as error:
+            self.failures_in_a_row -= 1  # says nothing about the index's health
+            typesense_index.count_index_event('retry_deferred')
+            # A changed conversation may have just been overwritten with its older version: do not back off.
+            changed = isinstance(error, typesense_index.ConversationChanged)
+            store.defer(snapshot, version, due_at=time.time() + retry_wait(1 if changed else attempts))
+            return ProcessOutcome.retry(type(error).__name__)
         except Exception as error:  # noqa: BLE001 - the row stays and is tried again
             reason = type(error).__name__
             typesense_index.count_index_event('retry_failed')

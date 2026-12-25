@@ -248,6 +248,67 @@ def test_pending_deletes_run_while_index_writes_are_off(world, monkeypatch):
     assert world.search.calls == ['delete']
 
 
+def test_live_conversations_stay_pending_while_index_writes_are_off(world, monkeypatch):
+    monkeypatch.setenv(index.CONVERSATION_INDEX_WRITES_ENV, 'false')
+    counted = []
+    monkeypatch.setattr(index, 'count_index_event', counted.append)
+    live = [f'live-{number}' for number in range(retry.MAX_CONSECUTIVE_FAILURES + 1)]
+    for number, cid in enumerate(live):
+        world.db.put(_path(cid), _conversation())
+        store.enqueue(UID, cid, due_at=START + number)
+    world.search.entries[CID] = {'id': CID}
+    store.enqueue(UID, CID, due_at=START + 100)
+
+    # The removal is due last, so it runs only if the live rows did not stop the tick.
+    assert _later(world) == 1
+    assert world.search.calls == ['delete'] and world.search.entries == {}
+    assert sorted(job['conversation_id'] for job in _jobs(world)) == live
+    assert {job['due_at'].timestamp() - world.now[0] for job in _jobs(world)} == {120}
+    assert counted.count('retry_converged') == 1 and counted.count('retry_deferred') == len(live)
+    assert _later(world) == 0
+    assert {job['due_at'].timestamp() - world.now[0] for job in _jobs(world)} == {240}
+
+    monkeypatch.delenv(index.CONVERSATION_INDEX_WRITES_ENV)
+    assert _later(world) == len(live)
+    assert sorted(world.search.entries) == live and _jobs(world) == []
+
+
+def test_deferred_rows_do_not_hide_a_failing_index(world, monkeypatch):
+    monkeypatch.setenv(index.CONVERSATION_INDEX_WRITES_ENV, 'false')
+    world.search.fault = Timeout('timed out')
+    for number in range(6):
+        world.db.put(_path(f'live-{number}'), _conversation())
+        store.enqueue(UID, f'gone-{number}', due_at=START + 2 * number)
+        store.enqueue(UID, f'live-{number}', due_at=START + 2 * number + 1)
+    assert _later(world) == 0
+    assert world.search.calls == ['delete'] * retry.MAX_CONSECUTIVE_FAILURES
+
+
+def test_an_edit_during_the_retry_is_not_left_overwritten(world):
+    world.db.put(_path(), _conversation('A'))
+    store.enqueue(UID, CID, due_at=START)
+    [snapshot] = store.due(START, 1)
+    snapshot.reference.update({'attempts': 6}, option=snapshot.update_time)
+    upsert = world.search.upsert
+
+    def edited_first(document):
+        # The edit commits and is indexed after the retry read A and before the retry writes A.
+        world.search.upsert = upsert
+        world.db.put(_path(), _conversation('B'))
+        assert index.sync_conversation_index_after_write(UID, CID) is True
+        upsert(document)
+
+    world.search.upsert = edited_first
+    assert _later(world) == 0
+    assert world.search.entries[CID]['structured']['title'] == 'A'
+    [job] = _jobs(world)
+    assert job['due_at'].timestamp() - world.now[0] == 120  # the first wait, whatever the attempt count
+
+    assert _later(world, 120) == 1
+    assert world.search.entries[CID]['structured']['title'] == 'B'
+    assert _jobs(world) == []
+
+
 def test_repeated_failures_share_one_row(world):
     world.db.put(_path(), _conversation())
     world.search.fault = Timeout('timed out')
