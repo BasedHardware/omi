@@ -306,10 +306,8 @@ SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 
 def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
-    """The enforced allowance for an enrolled upload, or None to continue with today's behaviour.
-
-    Only a free (basic) plan is refused. A paid plan, an unknown plan or a lookup failure for a
-    percentage user falls through, so no enrolment ever adds a new refusal or 503 for them.
+    """Paid plans fall through. Named and full enforce free or missing subscriptions.
+    The phone-first canary also falls through on unknown plans and lookup errors.
     """
     try:
         subscription = users_db.get_user_valid_subscription(uid, provision=False)
@@ -1148,7 +1146,9 @@ async def sync_local_files_v2(
         if upload_scope is not None
         else None
     )
-    if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
+    if gate is not None and (
+        not gate.managed or upload_scope in ('named', 'full') or gate.reason == FIRST_PAIRING_WINDOW_REASON
+    ):
         should_lock = False
         allowance = gate
         has_credits = allowance.managed
