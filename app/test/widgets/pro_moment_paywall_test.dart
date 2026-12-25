@@ -133,7 +133,7 @@ void main() {
       'daily_recap',
       'transcript_tab',
     });
-    expect(ServerExperiments.shown, contains(ValueMomentPaywall.proMomentsKey));
+    expect(ServerExperiments.shown, contains(ValueMomentPaywall.enabledFlag));
     expect(SuperwallService.proMomentPlacement, 'omi_pro_moment');
   });
 

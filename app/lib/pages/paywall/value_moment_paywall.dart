@@ -141,7 +141,7 @@ abstract final class ValueMomentPaywall {
       !conversation.deleted;
 
   /// The server-assigned experiment that turns Pro moments on (`product/experiments/pro-moments.md`).
-  static const proMomentsKey = 'pro-moments';
+  static const enabledFlag = 'pro-moments';
 
   /// No Pro moment within this of any other paywall, so there is at most one a day.
   static const proMomentGap = Duration(hours: 24);
@@ -191,8 +191,7 @@ abstract final class ValueMomentPaywall {
   /// Whether [moment] would open a paywall for this account right now. Every unknown answer is no.
   static bool mayShowPro(BuildContext context, ProMoment moment, {bool liveScreen = false}) {
     final prefs = SharedPreferencesUtil();
-    if (ServerExperiments.instance.arm(proMomentsKey, fallback: 'control', known: const {'control', 'test'}) !=
-        'test') {
+    if (ServerExperiments.instance.arm(enabledFlag, fallback: 'control', known: const {'control', 'test'}) != 'test') {
       return false;
     }
     if (prefs.uid.isEmpty || !prefs.onboardingCompleted) return false;
@@ -259,7 +258,7 @@ abstract final class ValueMomentPaywall {
       !SharedPreferencesUtil().doubleTapPausesMuting;
 
   static bool get _backgroundWearAllowed =>
-      ServerExperiments.instance.value<List<dynamic>>(proMomentsKey, backgroundWearField,
+      ServerExperiments.instance.value<List<dynamic>>(enabledFlag, backgroundWearField,
           fallback: const []).contains(defaultTargetPlatform.name.toLowerCase());
 
   /// A deleted conversation, task or memory can still be undone or is on its way to the server.
