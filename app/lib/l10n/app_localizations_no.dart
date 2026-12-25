@@ -16103,6 +16103,39 @@ class AppLocalizationsNo extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Trygt lagret · behandling satt på pause';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count eldre notater',
+      one: '1 eldre notat',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Over 30 dager gammelt · ikke slettet';
+
+  @override
+  String get olderNotesTitle => 'Eldre enn 30 dager';
+
+  @override
+  String get olderNotesPlan => 'Gratisplanen viser notater fra de siste 30 dagene. Pro viser de eldre igjen.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Eldre notater vil kreve Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Fra $date viser gratisplanen notater fra de siste $days dagene. Eldre notater er skjult, ikke slettet. Pro viser alle igjen. Du kan når som helst eksportere alt i Innstillinger, under $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Ingenting er slettet. Du kan eksportere alt i Innstillinger, under $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Tar lenger tid enn vanlig';
 
   @override
