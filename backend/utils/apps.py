@@ -877,7 +877,9 @@ def upsert_app_payment_link(
         logger.warning(f"Cannot upsert payment link for malformed app, app_id: {app_id}")
         return None
 
-    if previous_price and previous_price == price:
+    # The price is stored before Stripe is called. If Stripe failed then, saving again makes the link; an
+    # owner without a payout account cannot have one, and must still be able to save other changes.
+    if previous_price and previous_price == price and (app.payment_link or not get_stripe_connect_account_id(uid)):
         logger.info(f"App price is existing, app_id: {app_id}")
         return app
 
