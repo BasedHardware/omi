@@ -20,6 +20,7 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/account_deletion_data.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/startup_auth.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -174,6 +175,27 @@ void main() {
     expect(auth.asked, 3);
     auth.dispose();
   });
+
+  for (final (name, missing) in [('is busy', _busy), ('says nothing', serverSaysNothing)]) {
+    testWidgets('an account deleted here and restored stays listed while the server $name, until it answers',
+        (tester) async {
+      await SharedPreferencesUtil().saveStringList(deletedAccountUidsKey, ['known']);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final auth = KnownAccountAuth('known', answer: missing);
+      AccountDeletionStatus? opened;
+      unawaited(start(auth).then((status) => opened = status));
+      await tester.pump(startupAuthTimeout);
+      expect(opened!.answered, isFalse);
+      expect(await readDeletedAccountUids(), ['known']);
+      expect(await readErasableAccountUids(), isEmpty);
+
+      auth.answer = () async => http.Response('{"pending_deletion": false, "status": "cancelled"}', 200);
+      await tester.pump(const Duration(seconds: 36));
+      expect(auth.asked, 2);
+      expect(await readDeletedAccountUids(), isEmpty);
+      auth.dispose();
+    });
+  }
 
   testWidgets('it stops asking once the server says the account is fine, and nothing moves', (tester) async {
     final auth = await openWithoutAnswer(tester);
