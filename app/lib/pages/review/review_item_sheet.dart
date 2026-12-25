@@ -291,6 +291,7 @@ class _SpeakerDetailState extends State<_SpeakerDetail> {
           primary: OmiButton(
             key: const Key('review_speaker_confirm'),
             label: chosenName == null ? l10n.reviewConfirm : l10n.reviewConfirmPerson(chosenName),
+            maxLines: 2,
             onPressed: canConfirm
                 ? () => _send(
                       context,

@@ -281,6 +281,8 @@ class _OmiButtonState extends State<OmiButton> {
       textAlign: TextAlign.center,
       textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2),
     );
+    // A fixed width ("1.5×" on the player) cannot grow with the text: the label shrinks to it.
+    if (widget.width != null && widget.maxLines == 1) label = FittedBox(fit: BoxFit.scaleDown, child: label);
     if (widget.leading != null || widget.icon != null) {
       final iconSize = compact ? 16.0 : 18.0;
       label = Row(

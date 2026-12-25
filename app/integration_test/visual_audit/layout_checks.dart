@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:omi/ui/ui.dart';
 
 /// Gives text that names no font the app's Android font, as a phone does. flutter_test draws it in
 /// blocks four times as wide. Takes effect at the next layout.
@@ -111,6 +112,8 @@ List<String> textLayoutProblems(RenderRepaintBoundary surface) {
         if (visible && text.length > 5 && node.size.width < 2 * letter && node.size.height > 3.5 * letter) {
           problems.add('text is squeezed to a letter or two a line: "$label"');
         }
+        if (visible && _splitsAWord(node, text)) problems.add('a word is broken in the middle: "$label"');
+        if (visible && node.didExceedMaxLines && _isButtonLabel(node)) problems.add('button label is cut: "$label"');
         final full = node.getMaxIntrinsicHeight(node.size.width);
         if (visible && node.maxLines == null && full > node.size.height + 1) {
           problems.add('text is taller than its box (${full.round()} > ${node.size.height.round()}): "$label"');
@@ -126,6 +129,22 @@ List<String> textLayoutProblems(RenderRepaintBoundary surface) {
 
   visit(surface, sideways: false, clip: Rect.largest);
   return problems;
+}
+
+/// A short label squeezed until a word no longer fits a line. At the accessibility sizes one word can be
+/// wider than the phone, so only ordinary text counts.
+bool _splitsAWord(RenderParagraph node, String text) {
+  if (text.length > 40 || text.contains('/') || node.textScaler.scale(10) > 15) return false;
+  final plain = node.text.toPlainText();
+  return RegExp(r'\p{L}{3,14}', unicode: true).allMatches(plain).any((word) {
+    final boxes = node.getBoxesForSelection(TextSelection(baseOffset: word.start, extentOffset: word.end));
+    return boxes.isNotEmpty && boxes.any((box) => box.top > boxes.first.bottom - 1);
+  });
+}
+
+bool _isButtonLabel(RenderParagraph node) {
+  final creator = node.debugCreator;
+  return creator is DebugCreator && creator.element.findAncestorWidgetOfExactType<OmiButton>() != null;
 }
 
 Rect _onSurface(RenderBox box, RenderObject surface) =>
