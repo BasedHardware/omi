@@ -38,7 +38,6 @@ from copy import deepcopy
 from typing import Any, Callable, Iterator, TypeVar
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
-from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
@@ -638,17 +637,14 @@ class PostgresStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         """Revoke a fenced detached lease/retry; same fence recheck and revoke-only write as Firestore."""
-        from database.batch_pipeline_recovery import awaits_link
 
         def revoke(tx: PostgresTransaction) -> bool:
             job = tx.get('jobs', segment_id)
             if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
                 return False
             try:
-                tx.check_privacy(job['owner_id'], unit_privacy_ids(job), job.get('privacy_generation'))
-            except BatchPrivacyBlocked as error:
-                if awaits_link(job, error):
-                    return False
+                tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
+            except BatchPrivacyBlocked:
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 revoked = {
                     **job,
