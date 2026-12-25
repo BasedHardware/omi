@@ -36,7 +36,7 @@ const (
 // the lease was granted. No SQL connection is held during the document read.
 // A handle asks only whether its whole upload is deleted, so a cut inside one
 // chunk is a no. That chunk still cannot be sent: its own check refuses it.
-func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
+func (s *Store) CheckVendorDeletion(parent context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
@@ -44,23 +44,22 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 	if handle != "" {
 		limit, observe = receiptCheckLimit, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	began := time.Now()
-	step := func(name string) {
+	step := func(name string, err error) {
 		if observe != nil {
-			observe(name, ctx.Err() != nil, time.Since(began))
+			observe(name, err != nil && ctx.Err() != nil && parent.Err() == nil, time.Since(began))
 		}
 		began = time.Now()
 	}
 	conn, err := s.pool.Acquire(ctx)
-	step("connection")
+	step("connection", err)
 	if err != nil {
 		return err
 	}
 	ids, fenced, err := deletionBindings(ctx, conn, a.Tenant(), key, handle)
-	conn.Release()
-	step("query")
+	step("query", err)
 	if err != nil {
 		return err
 	}
@@ -79,7 +78,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		return session.ErrPrivacyPending
 	}
 	gone, err := s.ReadDeletion(ctx, a, ids)
-	step("documents")
+	step("documents", err)
 	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
 		return nil
 	}
@@ -93,6 +92,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 }
 
 func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key session.IdempotencyKey, handle string) (ids []docstore.DeletionBinding, fenced bool, err error) {
+	defer conn.Release()
 	query, arg := chunkBindingSQL, string(key)
 	if handle != "" {
 		query, arg = uploadBindingSQL, handle

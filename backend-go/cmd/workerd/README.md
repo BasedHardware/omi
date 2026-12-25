@@ -506,11 +506,12 @@ chunk with no attempt or resend left; its row keeps the cause as `failure_reason
 Before a chunk goes to a vendor, and before its reply is stored, workerd checks
 that nobody deleted its card. The check has one second.
 `omi_session_vendor_deletion_checks_total{stage,outcome="unavailable"}` counts
-checks without an answer: the chunk is tried again and no reply is lost.
+checks without an answer: the chunk is tried again, and a reply that is already
+there is kept until shortly before the lease ends.
 `omi_session_vendor_deletion_step_seconds{step,outcome}` shows where the time
 goes: `connection` (waiting for a free Postgres connection of this replica),
 `query` or `documents` (Firestore). `outcome="timeout"` is the step in which the
-second ran out.
+second ran out. `done` covers every other end of a step, errors too.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
