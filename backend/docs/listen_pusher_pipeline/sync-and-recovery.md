@@ -1062,7 +1062,9 @@ and 1–3000 base64 mono 20 ms Opus `frames` (1.5 MiB decoded total). Both recei
 `generation`. The `before_receipt` carries exclusive `end_frame` and `end_ts`. The `after_receipt`
 carries `start_frame` and `start_ts`. The frame offset from the first edge determines the piece clock.
 Allow up to one second of overlap at the second edge. A pinned Listen manifest can prove the edges
-even without a frame schema marker. A published pack with matching source, bytes and start time for
-every requested frame returns its full `audio_custody` event even after close. Partial coverage or
-conflicting frames return HTTP 409. New pieces require an open recording through publication.
+even without a frame schema marker. A published pack matching every source ordinal and packet hash
+returns its full `audio_custody` event even after close. Listen and phone clocks can differ. HTTP 409
+with `detail.status` set to `partial` includes the stored events in `detail.events`. Retry only the
+uncovered frames. Conflicting bytes return HTTP 409 with `detail` set to `frame_conflict`.
+New pieces require an open recording through publication.
 The account limits are 60 requests per minute and 500 per 24 hours.

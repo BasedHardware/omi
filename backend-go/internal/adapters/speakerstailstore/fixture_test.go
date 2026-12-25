@@ -103,7 +103,7 @@ func (b bench) seed(t *testing.T) {
 	b.put(t, root+"/conversations/c", row{"id": "c", "created_at": b.store.Clock.Now(), "private": "secret", "audio_files": []row{{"duration": 12}}, "transcript_segments": []row{{"id": "s", "speaker": "SPEAKER_02", "speaker_id": 2, "text": "hello", "start": 0, "end": 1}}})
 }
 
-func (b bench) request(t *testing.T, index int, body, query string, want int, contains string) apix.Output {
+func (b bench) request(t *testing.T, index int, body, query string, want int, contains string) {
 	t.Helper()
 	r := api.Unit(api.Ports{Speakers: b.store}).Routes[index]
 	q, err := url.ParseQuery(query)
@@ -118,7 +118,6 @@ func (b bench) request(t *testing.T, index int, body, query string, want int, co
 	if e, ok := errors.AsType[*apix.Error](err); ok {
 		out.Status = e.Status
 		out.Body = e.Detail
-		out.Header = e.Header
 	} else if err != nil {
 		t.Fatal(err)
 	}
@@ -132,5 +131,4 @@ func (b bench) request(t *testing.T, index int, body, query string, want int, co
 	if out.Status != want || !strings.Contains(string(raw), contains) || strings.Contains(string(raw), "secret") {
 		t.Fatalf("%s %s: %d %.300s, want %d %q", r.Method, r.Pattern, out.Status, raw, want, contains)
 	}
-	return out
 }

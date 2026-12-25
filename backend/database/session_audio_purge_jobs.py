@@ -194,7 +194,7 @@ def run(job: str, generation: int, *, erase: Callable[..., None], firestore_clie
     )
     try:
         if gap_path:
-            erase(uid, conversation_ids, gap_path=gap_path)
+            erase(uid, conversation_ids, gap_path=gap_path, gap_expired=started >= armed_at + PASSES[-1])
         elif erasable:
             erase(uid, erasable)
     except LegalHoldActive:

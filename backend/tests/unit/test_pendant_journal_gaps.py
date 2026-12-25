@@ -4,7 +4,9 @@ import base64
 import hashlib
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -263,15 +265,34 @@ def test_two_phones_retry_after_close_and_recut_across_hour(world, monkeypatch, 
     assert len(world.objects()) == 2
 
 
-@pytest.mark.parametrize('change', ['bytes', 'partial', 'start', 'unindexed', 'source'])
+def test_replay_matches_listen_despite_five_ms_clock_drift(world):
+    stored = world.post().json()
+    edge = dict(**anchor(world, 9, 3599.965), end_ts=3599.985, end_frame=10)
+    response = world.post(before_receipt=edge)
+    assert response.status_code == 200 and response.json() == stored
+    assert len(world.objects()) == 2 and not world.jobs()
+
+
+def test_partial_custody_returns_only_matching_packs_and_conflict_wins(world):
+    first = world.post(frames=[FRAME, FRAME]).json()
+    response = world.post(frames=[FRAME] * 4)
+    assert response.status_code == 409
+    assert response.json() == {'detail': {'status': 'partial', 'events': [first]}}
+    second = world.post(first_frame=13, frames=[FRAME]).json()
+    response = world.post(frames=[FRAME] * 4)
+    assert response.status_code == 409
+    detail = response.json()['detail']
+    assert detail['status'] == 'partial' and len(detail['events']) == 2
+    assert sorted(detail['events'], key=lambda e: e['receipt']['start']) == [first, second]
+    conflict = world.post(frames=[FRAME] * 3 + ['+AE='])
+    assert conflict.status_code == 409 and conflict.json() == {'detail': 'frame_conflict'}
+    assert len(world.objects()) == 4 and not world.jobs()
+
+
+@pytest.mark.parametrize('change', ['bytes', 'unindexed', 'source'])
 def test_overlapping_piece_never_writes(world, change):
     receipt = world.post().json()['receipt']
     request = dict(first_frame=11, frames=['+AE='])
-    if change == 'partial':
-        request = dict(first_frame=12, frames=[FRAME, FRAME])
-    if change == 'start':
-        # Same deterministic media path, but an edge within the neighbour tolerance has shifted.
-        request = dict(before_receipt={**world.body['before_receipt'], 'end_ts': 3599.9805})
     if change == 'unindexed':
         world.bucket.blob(receipt['path']).metadata = {}
         assert world.post(first_frame=11, frames=[FRAME]).json()['receipt'] == receipt
@@ -290,9 +311,44 @@ def test_overlapping_piece_never_writes(world, change):
     assert world.db.rows == before and len(world.objects()) == 2 and not world.jobs()
 
 
-@pytest.mark.parametrize(
-    'reason', ['tombstone', 'closed', 'deleted', 'consent', 'generation', 'lost', 'republished', 'gate_busy']
-)
+def test_failed_publisher_leaves_verified_retry_generations_intact(world, monkeypatch):
+    publish = gaps._publish
+    uploaded, verified, resume = Event(), Event(), Event()
+
+    def interleave(*args):
+        # B can reach this point only after both create-only writes hit 412 and verify A's objects.
+        if args[-1].attempt == 1:
+            verified.set()
+            assert resume.wait(10)
+            return publish(*args)
+        uploaded.set()
+        assert verified.wait(10)
+        raise gaps.BatchPrivacyBlocked()
+
+    monkeypatch.setattr(gaps, '_publish', interleave)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def retry():
+            assert uploaded.wait(10)
+            return world.post(attempt=1)
+
+        other = pool.submit(retry)
+        try:
+            assert world.post().status_code == 403
+            storage.audio_purge_gate.assert_not_called()
+            assert len(world.objects()) == 2 and len(world.jobs()) == 2
+        finally:
+            resume.set()
+        result = other.result()
+    assert result.status_code == 200 and len(world.jobs()) == 1
+    job = world.jobs()[0]
+    world.db.rows[(jobs.SESSION_AUDIO_COLLECTION, job)]['armed_at'] -= jobs.PASSES[-1]
+    jobs.run(job, 0, erase=go_session_audio.erase_saved_audio)
+    assert len(world.objects()) == 2 and not world.jobs()
+    assert world.post().json() == result.json()
+
+
+@pytest.mark.parametrize('reason', ['tombstone', 'closed', 'deleted', 'consent', 'generation', 'lost'])
 def test_publish_race(world, monkeypatch, reason):
     publish = gaps._publish
 
@@ -307,35 +363,22 @@ def test_publish_race(world, monkeypatch, reason):
             world.db.rows[CID[:2]]['private_cloud_sync_enabled'] = False
         elif reason == 'generation':
             gaps.assert_batch_write_allowed.side_effect = gaps.BatchPrivacyBlocked()
-        elif reason in ('republished', 'gate_busy'):
-
-            def enter_gate(uid):
-                if reason == 'gate_busy':
-                    raise api.DestructiveOperationInProgress()
-                # The other phone gets fresh authorization and commits after the first route read.
-                publish(*args)
-                return nullcontext()
-
-            storage.audio_purge_gate.side_effect = enter_gate
-            raise gaps.BatchPrivacyBlocked()
         publish(*args)
         raise TimeoutError
 
     monkeypatch.setattr(gaps, '_publish', racing)
     response = world.post()
-    if reason in ('republished', 'gate_busy'):
-        storage.audio_purge_gate.assert_called_once_with('owner')
-        assert response.status_code == 403 and len(world.objects()) == 2
-        if reason == 'gate_busy':
-            assert len(world.jobs()) == 1
-            return
-        assert world.post().status_code == 200
-    elif reason == 'lost':
-        assert response.status_code == 200 and len(world.objects()) == 2
-    else:
-        assert response.status_code in (403, 409) and not world.objects()
-        assert not any('/gap-' in row.get('path', '') for row in world.db.rows.values())
-    assert not world.jobs()
+    storage.audio_purge_gate.assert_not_called()
+    assert len(world.objects()) == 2
+    if reason == 'lost':
+        assert response.status_code == 200 and not world.jobs()
+        return
+    assert response.status_code in (403, 409) and len(world.jobs()) == 1
+    assert not any('/gap-' in row.get('path', '') for row in world.db.rows.values())
+    for blob in world.objects():
+        blob.metageneration = 1
+    jobs.run(world.jobs()[0], 0, erase=go_session_audio.erase_saved_audio)
+    assert len(world.objects()) == (2 if reason in ('consent', 'generation') else 0)
 
 
 def crash(world, monkeypatch):
@@ -352,7 +395,29 @@ def crash(world, monkeypatch):
     return world.jobs()[0]
 
 
-@pytest.mark.parametrize('mode', ['retry', 'kept', 'wiped', 'prefix', 'refused', 'corrupt'])
+def test_open_orphan_expires_on_last_pass_and_lost_delete_reply_stays_owed(world, monkeypatch):
+    job = crash(world, monkeypatch)
+    row = (jobs.SESSION_AUDIO_COLLECTION, job)
+    world.db.rows[row]['armed_at'] -= jobs.PASSES[0]
+    jobs.run(job, 0, erase=go_session_audio.erase_saved_audio)
+    assert len(world.objects()) == 2 and world.jobs() == [job]
+    world.db.rows[row]['armed_at'] = jobs._now() - jobs.PASSES[-1]
+    manifest = next(blob for blob in world.objects() if blob.name.startswith('audio-outbox/'))
+    delete = manifest.delete
+
+    def lost_reply(**kwargs):
+        delete(**kwargs)
+        raise TimeoutError
+
+    manifest.delete = lost_reply
+    with pytest.raises(TimeoutError):
+        jobs.run(job, 0, erase=go_session_audio.erase_saved_audio)
+    assert world.jobs() == [job] and len(world.objects()) == 1
+    jobs.run(job, 0, erase=go_session_audio.erase_saved_audio)
+    assert not world.jobs() and not world.objects()
+
+
+@pytest.mark.parametrize('mode', ['retry', 'kept', 'wiped', 'prefix', 'corrupt'])
 def test_crash_recovery(world, monkeypatch, mode):
     job = crash(world, monkeypatch)
     if mode == 'prefix':
@@ -360,12 +425,6 @@ def test_crash_recovery(world, monkeypatch, mode):
         monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda b: b is world.bucket)
         storage.delete_conversation_audio_files('owner', 'cid')
         assert not world.objects()
-        return
-    if mode == 'refused':
-        world.objects()[1].data = None
-        monkeypatch.setattr(gaps, '_publish', Mock(side_effect=gaps.Closed))
-        assert world.post().status_code == 409
-        assert len(world.objects()) == 1 and world.objects()[0].name.startswith('raw-live/')
         return
     if mode == 'corrupt':
         world.objects()[0].stored_metadata['sha256'] = 'bad'
@@ -412,7 +471,7 @@ def test_enhanced_and_manifest_limit(world, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(gaps, 'MAX_MANIFEST_BYTES', 10)
         assert world.post().status_code == 422
-        assert not world.objects()
+        assert len(world.objects()) == 1 and len(world.jobs()) == 1
     result = world.post().json()
     assert all(
         b.name.endswith('.bin.enc') and b.data != gaps.encryption.decrypt_audio_file(b.data, 'owner')

@@ -573,7 +573,7 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
     return {**details, outcome: 1}
 
 
-def _erase_unpublished_gap(uid: str, cid: str, path: str) -> None:
+def _erase_unpublished_gap(uid: str, cid: str, path: str, *, expired: bool) -> None:
     # The job identifies the pair, so a live recording never needs a conversation-wide sweep.
     parts = path.split('/')
     if len(parts) != 8 or parts[:3] != ['raw-live', uid, cid] or not parts[6].startswith('gap-'):
@@ -582,9 +582,21 @@ def _erase_unpublished_gap(uid: str, cid: str, path: str) -> None:
     if not regional:
         raise RuntimeError('regional storage unavailable')
     bucket = receipt_bucket(storage.get_private_cloud_sync_bucket(), regional)
-    row = route_ref(get_firestore_client(), uid, path).get().to_dict() or {}
+    client = get_firestore_client()
+    row = route_ref(client, uid, path).get().to_dict() or {}
     if row.get('published_for') or row.get('receipt'):
         return
+    # Preserve possible retry inputs through the 24-hour pass while the recording is open.
+    if not expired:
+        recording = _read_row(client, uid, cid) or {}
+        if (
+            recording.get('status') == 'in_progress'
+            and not any(
+                recording.get(k) for k in ('server_batch_audio_closed', 'deleted', 'discarded', 'sync_merged_into')
+            )
+            and not _tombstoned(client, uid, cid)
+        ):
+            return
     for name in (path.replace('raw-live/', 'audio-outbox/', 1), path):
         blob = bucket.get_blob(name, timeout=10, retry=None)
         if blob and (blob.metadata or {}).get('gap_intake') == 'pendant_journal_v1':
@@ -594,7 +606,9 @@ def _erase_unpublished_gap(uid: str, cid: str, path: str) -> None:
                 pass
 
 
-def erase_saved_audio(uid: str, conversation_ids: list[str], *, gap_path: str | None = None) -> None:
+def erase_saved_audio(
+    uid: str, conversation_ids: list[str], *, gap_path: str | None = None, gap_expired: bool = False
+) -> None:
     """Erase the stored chunks of these conversations in this order, for the runner of ``session_audio_purge_jobs``.
 
     Not the delete path's purge: that also covers original recordings, which a survivor may still need.
@@ -602,6 +616,6 @@ def erase_saved_audio(uid: str, conversation_ids: list[str], *, gap_path: str | 
     with storage.audio_purge_gate(uid):
         if gap_path:
             (cid,) = conversation_ids
-            return _erase_unpublished_gap(uid, cid, gap_path)
+            return _erase_unpublished_gap(uid, cid, gap_path, expired=gap_expired)
         for conversation_id in conversation_ids:
             storage.delete_conversation_chunks(uid, conversation_id)

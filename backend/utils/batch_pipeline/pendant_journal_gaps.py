@@ -4,7 +4,6 @@ import base64
 import binascii
 import hashlib
 import json
-import logging
 import struct
 import time
 from typing import Annotated
@@ -31,7 +30,6 @@ from utils.other.audio_outbox import AudioReceipt
 from utils.other.raw_audio import WAL_FORMAT, CapturePack, provenance
 from utils.other.raw_live_source import receipt_bucket
 
-logger = logging.getLogger(__name__)
 OVERLAPS = Counter('omi_pendant_journal_gap_overlaps_total', 'Gap pieces admitted with up to one second of overlap')
 Ordinal = Annotated[int, Field(ge=0, le=2**53 - 1)]
 Timestamp = Annotated[float, Field(ge=0, le=360000000000, allow_inf_nan=False)]
@@ -259,46 +257,57 @@ def _matches(body, frames, rows):
         if not 0 <= index < len(frames):
             continue
         expected = frames[index]
-        # Recutting a piece changes floating-point addition order at Unix-epoch precision.
-        if (
-            index in seen
-            or source != expected['source']
-            or row.get('sha256') != expected['sha256']
-            or abs(row['start'] - expected['start']) > 1e-6
-        ):
+        # Listen and the phone project different clocks. The source ordinal and packet bytes bind custody.
+        if index in seen or source != expected['source'] or row.get('sha256') != expected['sha256']:
             raise HTTPException(409, 'frame_conflict')
         seen.add(index)
-    if seen and len(seen) != len(frames):
-        raise HTTPException(409, 'frame_conflict')
-    return bool(seen)
+    return len(seen)
 
 
 def _lookup(client, uid, body, bucket, path, start, end, frames):
     cid = body.conversation_id
     deadline = time.monotonic() + 10
     prior = None
+    partial = {}
+    competing_upload = False
     receipt = _published(client, uid, cid, bucket, path)
     if receipt:
         rows, _ = _table(bucket, uid, receipt, deadline)
-        if not _matches(body, frames, rows):
+        if _matches(body, frames, rows) != len(frames):
             raise HTTPException(409, 'frame_conflict')
         prior = _event(body, receipt, rows)
     for hour in _hours(start, end):
         prefix = f'raw-live/{uid}/{cid}/{hour}/0/'
         for blob in bucket.list_blobs(prefix=prefix, page_size=512, timeout=io_timeout(deadline), retry=None):
-            if blob.name == path or not _overlaps(blob.metadata or {}, body):
+            meta = blob.metadata or {}
+            if blob.name == path or not _overlaps(meta, body):
                 continue
             receipt = _published(client, uid, cid, bucket, blob.name)
             if not receipt:
+                # Avoid creating a competing orphan while a different cut is in flight.
+                if meta.get('gap_intake') == 'pendant_journal_v1':
+                    competing_upload = True
                 continue
             if receipt.get('generation') != str(blob.generation):
                 raise HTTPException(409, 'unverified_receipt')
             rows, _ = _table(bucket, uid, receipt, deadline)
-            if _matches(body, frames, rows):
+            if 'receipt_root' in meta:
+                index = pack_index(rows)
+                if not index or any(meta.get(key) != str(value) for key, value in index.items()):
+                    raise HTTPException(409, 'frame_conflict')
+            count = _matches(body, frames, rows)
+            if count == len(frames):
                 prior = _event(body, receipt, rows)
-            elif (blob.metadata or {}).get('receipt_root') == body.capture_root:
-                raise HTTPException(409, 'frame_conflict')
-    return prior
+            elif count:
+                partial[blob.name] = _event(body, receipt, rows)
+    # Scan every candidate first so a conflicting packet always wins over a partial match.
+    if prior:
+        return prior
+    if partial:
+        raise HTTPException(409, {'status': 'partial', 'events': list(partial.values())})
+    if competing_upload:
+        raise HTTPException(409, 'frame_conflict')
+    return None
 
 
 def _open(user, cid, tx=None):
@@ -311,7 +320,7 @@ def _open(user, cid, tx=None):
         raise BatchPrivacyBlocked('recording_privacy_changed')
 
 
-def _put(bucket, uid, path, raw, meta, created):
+def _put(bucket, uid, path, raw, meta):
     encrypted = path.endswith('.enc')
     data = encryption.encrypt_audio_chunk(raw, uid) if encrypted else raw
     manifest = path.startswith('audio-outbox/')
@@ -324,10 +333,8 @@ def _put(bucket, uid, path, raw, meta, created):
             blob.upload_from_string(data, content_type='application/octet-stream', if_generation_match=0, **IO)
         except PreconditionFailed:
             blob.reload(**IO)
-        else:
-            if not blob.generation:
-                raise RuntimeError('missing upload generation')
-            created.append((blob, int(blob.generation)))
+        if not blob.generation:
+            raise RuntimeError('missing upload generation')
     generation = int(blob.generation)
     blob.reload(if_generation_match=generation, **IO)
     if generation <= 0 or (blob.metadata or {}).get('sha256') != _digest(raw):
@@ -392,26 +399,6 @@ def _publish(client, uid, bucket, receipt, privacy, protection, body):
     commit(client.transaction())
 
 
-def _cleanup(client, uid, cid, bucket, path, created):
-    if not created:
-        return False
-    try:
-        with storage.audio_purge_gate(uid):
-            # A retry may have published these same generations while we waited for the gate.
-            if _published(client, uid, cid, bucket, path):
-                return True
-            for blob, generation in reversed(created):
-                try:
-                    blob.delete(if_generation_match=generation, **IO)
-                except NotFound:
-                    pass
-    except Exception:
-        logger.warning('journal gap cleanup deferred to session audio purge')
-        return False
-    # A partial upload can also include a pre-existing orphan. Leave its purge job owed.
-    return len(created) == 2
-
-
 def accept(uid, body):
     cid = body.conversation_id
     if not users.get_user_private_cloud_sync_enabled(uid):
@@ -446,10 +433,11 @@ def accept(uid, body):
         return prior
     _open(client.collection('users').document(uid), cid)
     meta.update(capture_session_id=root, custody_manifest_path=manifest_path)
-    created = []
+    # A retry may already have verified these same immutable generations. Only the fenced
+    # purge worker can erase unpublished objects. Failed requests leave their job owed.
     obligation = session_audio_purge_jobs.owe(uid, cid, gap_path=path)
     try:
-        generation = _put(bucket, uid, path, raw, meta, created)
+        generation = _put(bucket, uid, path, raw, meta)
         media = dict(bucket=bucket.name, path=path, generation=generation, sha256=digest)
         payload = json.dumps(
             dict(schema=SCHEMA, media=media, capture=meta, frames=frames, capture_end_checkpoint=frames[-1]),
@@ -458,7 +446,7 @@ def accept(uid, body):
             allow_nan=False,
         ).encode()
         manifest_meta = dict(format='audio-custody-manifest-v1', custody_schema=SCHEMA, conversation_id=cid)
-        version = _put(bucket, uid, manifest_path, payload, manifest_meta, created)
+        version = _put(bucket, uid, manifest_path, payload, manifest_meta)
         receipt = AudioReceipt(
             **media,
             manifest_path=manifest_path,
@@ -476,14 +464,10 @@ def accept(uid, body):
         prior = _published(client, uid, cid, bucket, path)
         if prior:
             rows, _ = _table(bucket, uid, prior)
-            if not _matches(body, frames, rows):
+            if _matches(body, frames, rows) != len(frames):
                 raise HTTPException(409, 'frame_conflict') from error
             session_audio_purge_jobs.retire(obligation)
             return _event(body, prior, rows)
-        if isinstance(error, (Closed, BatchPrivacyBlocked, HTTPException)) and _cleanup(
-            client, uid, cid, bucket, path, created
-        ):
-            session_audio_purge_jobs.retire(obligation)
         raise
     session_audio_purge_jobs.retire(obligation)
     storage.invalidate_pack_index(private, uid, cid)
