@@ -15,6 +15,7 @@ import uuid
 from prometheus_client import Counter
 
 from config import batch_idle_backlog
+from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as support_credit_enabled
 from database._client import get_data_plane_firestore_client
 from config.policy.kill_switches import kill_switch
@@ -42,6 +43,15 @@ GENERATION_CHANGES = Counter(
 )
 
 
+def _effective_subscription(snapshot: dict, now: float) -> dict:
+    """The stored plan, or a current prepaid grant when the stored plan gives no paid access."""
+    return effective_promo_subscription_payload(
+        snapshot.get('subscription') or {},
+        snapshot.get(PROMO_FIELD),
+        now=datetime.fromtimestamp(now, timezone.utc),
+    )
+
+
 def _authority_inputs(snapshot: dict, now: float) -> tuple[list, object]:
     """Effective authority (never usage counters or content) and the optional support credit."""
     subscription = snapshot.get('subscription') or {}
@@ -53,10 +63,10 @@ def _authority_inputs(snapshot: dict, now: float) -> tuple[list, object]:
     # Appended only when present, so an owner with no credit keeps the exact
     # generation it had before the credit existed (no deploy-time re-offer wave).
     support_credit = (snapshot.get(SUPPORT_CREDIT_FIELD) or None) if support_credit_enabled() else None
-    # The `False, None, subscription` slots are the retired referral campaign's
-    # disabled shape (promotions off, no grant, effective plan == stored plan).
-    # They stay so every stored generation and authority hash is unchanged.
-    return [subscription, valid, False, None, dict(subscription)], support_credit
+    # The `False, None` slots are the retired referral campaign's disabled shape. The
+    # last slot is the plan in effect: the stored plan unless a prepaid grant covers
+    # the owner, so the hash of every owner without a grant is unchanged.
+    return [subscription, valid, False, None, _effective_subscription(snapshot, now)], support_credit
 
 
 def _digest(value: list) -> str:
@@ -101,8 +111,8 @@ def prior_generations(snapshot: dict, now: float) -> frozenset[str]:
     )
 
 
-def plain_free(snapshot: dict) -> bool:
-    """Stored plan is free and no support credit is on record.
+def plain_free(snapshot: dict, now: float) -> bool:
+    """The plan in effect is free and no support credit is on record.
 
     For such an owner a changed generation can only fund the monthly free
     allowance, which David's 2026-12-01 policy does not spend on held audio,
@@ -111,7 +121,7 @@ def plain_free(snapshot: dict) -> bool:
     """
     if snapshot.get(SUPPORT_CREDIT_FIELD):
         return False
-    return (snapshot.get('subscription') or {}).get('plan', 'basic') in FREE_PLANS
+    return _effective_subscription(snapshot, now).get('plan', 'basic') in FREE_PLANS
 
 
 def authority(snapshot: dict, now: float) -> str:
@@ -423,7 +433,7 @@ def entitlement(uid: str, now: float, previous: str | None) -> Entitlement:
         get_data_plane_firestore_client()
         .collection('users')
         .document(uid)
-        .get(field_paths=['subscription', SUPPORT_CREDIT_FIELD])
+        .get(field_paths=['subscription', PROMO_FIELD, SUPPORT_CREDIT_FIELD])
     )
     if not snapshot.exists:
         raise RuntimeError('allowance owner unavailable')
@@ -433,7 +443,7 @@ def entitlement(uid: str, now: float, previous: str | None) -> Entitlement:
     if current == previous:
         return Entitlement(current, False, period_free)
     prior = prior_generations(data, now)
-    free = plain_free(data)
+    free = plain_free(data, now)
     allowance = funded_allowance(uid, lane='batch', support_credit=data.get(SUPPORT_CREDIT_FIELD))
     if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
         raise RuntimeError('allowance unavailable')

@@ -1,6 +1,6 @@
 """The generation changes only with plan authority or the usage period."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from copy import deepcopy
 import threading
 import time
@@ -18,6 +18,7 @@ from utils import backfill_hours_cap, stt_cap_dispatch
 # first test that reaches entitlement() is not charged the one-time import.
 from utils import subscription as _subscription  # noqa: F401
 from utils.batch_pipeline.scheduler import Scheduler
+from config.subscription_promo import PROMO_FIELD
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD
 from utils.transcription_allowance import TranscriptionAllowance
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
@@ -170,7 +171,49 @@ def test_support_credit_grant_changes_generation_and_releases_held_work(discover
     assert controller.tick(discovery.clock[0]) == 1
     assert store.rows['jobs', 'held']['state'] == 'ready'
     assert discovery.funded.call_count == 2
-    assert discovery.document.get.call_args.kwargs['field_paths'] == ['subscription', SUPPORT_CREDIT_FIELD]
+    assert discovery.document.get.call_args.kwargs['field_paths'] == ['subscription', PROMO_FIELD, SUPPORT_CREDIT_FIELD]
+
+
+def test_prepaid_grant_releases_held_work(discovery):
+    """A claimed grant changes only ``subscription_promo``; the parked audio must still move."""
+
+    def funding(*_args, **_kwargs):
+        managed = PROMO_FIELD in discovery.user
+        return TranscriptionAllowance('managed' if managed else 'on_device', None if managed else 0, 'resolved')
+
+    discovery.funded.side_effect = funding
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('held', owner='synthetic-owner'), 0)
+    lease = queue.pull(1)[0]
+    assert queue.defer('held', lease.token, 2, held_reason='allowance_exhausted')
+    controller = allowance_hold.AllowanceHolds(store, allowance_hold.entitlement)
+    assert controller.tick(discovery.now) == 0
+    granted = datetime.fromtimestamp(discovery.now, timezone.utc)
+    discovery.user[PROMO_FIELD] = {
+        'plan': 'unlimited_v2',
+        'status': 'active',
+        'granted_at': granted,
+        'expires_at': granted + timedelta(days=30),
+    }
+    discovery.clock[0] = discovery.now + 301
+    assert controller.tick(discovery.clock[0]) == 1
+    assert store.rows['jobs', 'held']['state'] == 'ready'
+
+
+@pytest.mark.parametrize('status,days', [('revoked', 30), ('active', -1)])
+def test_a_grant_that_is_not_current_keeps_the_generation(status, days):
+    now = stamp('2026-11-28')
+    at = datetime.fromtimestamp(now, timezone.utc)
+    user = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    promo = {
+        'plan': 'unlimited_v2',
+        'status': status,
+        'granted_at': at - timedelta(days=5),
+        'expires_at': at + timedelta(days=days),
+    }
+    assert generation({**user, PROMO_FIELD: promo}, now) == generation(user, now)
+    assert allowance_hold.plain_free({**user, PROMO_FIELD: promo}, now)
 
 
 def test_support_credit_is_part_of_the_generation_but_its_absence_changes_nothing():
@@ -350,10 +393,11 @@ def test_unmatched_plain_free_owner_reoffers_with_the_switch_off(discovery, monk
 
 
 def test_plain_free_needs_a_free_plan_and_no_credit():
-    assert allowance_hold.plain_free({'subscription': {'plan': 'basic'}})
-    assert allowance_hold.plain_free({})
-    assert not allowance_hold.plain_free({'subscription': {'plan': 'unlimited_v2', 'current_period_end': 1}})
-    assert not allowance_hold.plain_free({'subscription': {'plan': 'basic'}, SUPPORT_CREDIT_FIELD: {'seconds': 1}})
+    now = stamp('2026-11-28')
+    assert allowance_hold.plain_free({'subscription': {'plan': 'basic'}}, now)
+    assert allowance_hold.plain_free({}, now)
+    assert not allowance_hold.plain_free({'subscription': {'plan': 'unlimited_v2', 'current_period_end': 1}}, now)
+    assert not allowance_hold.plain_free({'subscription': {'plan': 'basic'}, SUPPORT_CREDIT_FIELD: {'seconds': 1}}, now)
 
 
 def test_reactivated_legacy_row_with_an_old_generation_holds_a_plain_free_owner(discovery, monkeypatch):

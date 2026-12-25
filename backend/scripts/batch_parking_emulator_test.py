@@ -114,7 +114,7 @@ def test_pl1046_legacy_allowance_rollover_preserves_held_audio_until_funded(
             True,
             authority(snapshot, now),
             prior_generations(snapshot, now),
-            plain_free(snapshot),
+            plain_free(snapshot, now),
         )
 
     controller = AllowanceHolds(h.store, resolve)
