@@ -387,3 +387,23 @@ def test_authoritative_roles_keep_existing_remote_channel_demotion(monkeypatch):
     )
     assert 'spk c0 ?' in prefix.context and 'spk c0 Sam' not in prefix.context
     assert row.text in prefix.context
+
+
+@pytest.mark.parametrize(
+    ('text', 'quote'),
+    [
+        ('Well I am allergic to peanuts since I was a kid', 'I am allergic to peanuts'),
+        ('跟你说过我从小就对花生过敏一点都不能碰', '我从小就对花生过敏'),
+        ('そういえば来週の水曜に大阪へ引っ越すんですよ', '来週の水曜に大阪へ引っ越す'),
+        ('ผมแพ้ถั่วลิสงตั้งแต่เด็กครับ', 'แพ้ถั่วลิสง'),
+        ('嗯，我下周三要去上海 for the trade fair', '下周三要去上海 for the trade fair'),
+    ],
+)
+def test_a_quote_cut_from_the_middle_of_a_line_is_grounded_in_every_script(text, quote):
+    row = segment(owner=True, source='auto', text=text)
+    assert grounded_quote_segments([quote], [row, segment('b', voice=1, text='ok')]) == [row]
+
+
+@pytest.mark.parametrize(('text', 'quote'), [('We met at the carpet shop', 'pet'), ('我对花生过敏', '我对花粉过敏')])
+def test_a_quote_nobody_said_is_not_grounded(text, quote):
+    assert grounded_quote_segments([quote], [segment(text=text)]) is None

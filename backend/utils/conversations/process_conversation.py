@@ -1421,10 +1421,10 @@ def _l1_quote_matched_segments(evidence_quotes: List[str], segments: List[Any]) 
         segment
         for segment in segments
         if any(
-            f" {_normalized_l1_subject_label(quote)} "
-            in f" {_normalized_l1_subject_label(str(getattr(segment, 'text', '') or ''))} "
+            f" {normalized_evidence_quote(quote)} "
+            in f" {normalized_evidence_quote(str(getattr(segment, 'text', '') or ''))} "
             for quote in evidence_quotes
-            if _normalized_l1_subject_label(quote)
+            if normalized_evidence_quote(quote)
         )
     ]
 
