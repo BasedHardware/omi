@@ -73,9 +73,7 @@ def run_agent_provider(
     repo_full_name: str,
     feature_description: str,
     branch_name: str,
-    github_token: str,
     api_key: Optional[str],
-    merge: bool = False,
     timeout_seconds: int = 300,
     base_url_override: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -97,13 +95,10 @@ def run_agent_provider(
 
     if provider_key == "cursor":
         endpoint = os.getenv(config["env_endpoint"], "/v0/agents")
-    elif provider_key == "devin":
-        endpoint = os.getenv(config["env_endpoint"], "/sessions")
     else:
-        endpoint = os.getenv(config["env_endpoint"], "/run")
+        endpoint = os.getenv(config["env_endpoint"], "/sessions")
     url = f"{base_url.rstrip('/')}/{endpoint.lstrip('/')}"
 
-    owner, repo = repo_full_name.split("/", 1)
     repo_url = f"https://github.com/{repo_full_name}"
 
     if provider_key == "cursor":
@@ -121,7 +116,7 @@ def run_agent_provider(
                 "skipReviewerRequest": False
             }
         }
-    elif provider_key == "devin":
+    else:
         if api_key and api_key.startswith("cog_"):
             return {
                 "success": False,
@@ -134,18 +129,6 @@ def run_agent_provider(
             "prompt": f"{feature_description}\n\nRepo: {repo_url}",
             "title": f"Repo task: {feature_description[:60]}",
             "tags": [repo_full_name]
-        }
-    else:
-        payload = {
-            "provider": provider_key,
-            "feature": feature_description,
-            "branch": branch_name,
-            "repo_full_name": repo_full_name,
-            "owner": owner,
-            "repo": repo,
-            "repo_url": repo_url,
-            "github_token": github_token,
-            "merge": merge,
         }
 
     callback_url = os.getenv("AGENT_CALLBACK_URL")
@@ -172,15 +155,13 @@ def run_agent_provider(
                 auth=(api_key, ""),
                 timeout=timeout_seconds
             )
-        elif provider_key == "devin":
+        else:
             response = requests.post(
                 url,
                 json=payload,
                 headers=headers,
                 timeout=timeout_seconds
             )
-        else:
-            response = requests.post(url, json=payload, headers=headers, timeout=timeout_seconds)
 
         if response.status_code in (401, 403) and provider_key == "devin":
             return {
