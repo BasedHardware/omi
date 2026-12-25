@@ -192,7 +192,7 @@ export function LoginPanel({ isOpen, onClose }: LoginPanelProps) {
                 <p className="text-xs text-gray-500 text-center leading-relaxed">
                   By signing in, you agree to our{' '}
                   <a
-                    href="https://www.omi.me/pages/terms"
+                    href="https://www.omi.me/pages/terms-of-service"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-text-primary hover:text-text-secondary transition-colors"
