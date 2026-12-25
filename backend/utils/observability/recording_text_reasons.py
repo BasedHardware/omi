@@ -17,3 +17,15 @@ class RecordingTextOutcome(StrEnum):
     # Not finished: tried again until someone looks at the row.
     KEPT_UNREADABLE = 'kept_unreadable'
     UNKNOWN = 'unknown'
+
+
+class OriginalOutcome(StrEnum):
+    """What became of an original upload without a label when the last recording it fed was deleted."""
+
+    ERASED = 'erased'
+    ALREADY_GONE = 'already_gone'
+    # Its label names its conversations, so their purge decides.
+    LABELLED = 'labelled'
+    KEPT_OTHER_CONVERSATION = 'kept_other_conversation'
+    KEPT_UNPROVEN = 'kept_unproven'
+    UNKNOWN = 'unknown'

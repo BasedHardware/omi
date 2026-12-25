@@ -36,6 +36,11 @@ def entries():
             neutrals={'transaction': (None, 'transaction binding only')},
         ),
         DriverEntry(
+            'database.batch_pipeline_privacy_queries.intakes_by_original',
+            base={'path': 'raw-mobile-batch/synthetic-uid/file/digest.bin'},
+            domains={'namespace': namespaces},
+        ),
+        DriverEntry(
             'database.batch_pipeline_privacy_queries.segment_artifacts',
             base={'segment_id': 'synthetic-segment'},
             domains={'namespace': namespaces},

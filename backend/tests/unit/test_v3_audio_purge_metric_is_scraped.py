@@ -1,7 +1,8 @@
 """The v3 audio purge counters must survive the backend-sync GMP keep rule.
 
 Path E audio purges (``omi_conversations_v3_audio_purges_total{outcome}``, and
-``omi_conversations_v3_recording_text_total{outcome}`` for the words) run on
+``omi_conversations_v3_recording_text_total{outcome}`` for the words and
+``omi_unlabelled_originals_total{outcome}`` for original uploads) run on
 backend-sync as well as backend. The sync sidecar keeps an explicit allow-list
 instead of ``omi_.*``, so a counter missing from it reads as "no series" on Sync,
 which is indistinguishable from a purge path that never ran
@@ -14,12 +15,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from database import batch_unlabelled_originals
 from utils.conversations.v3 import metrics, recording_text
 
 BACKEND = Path(__file__).resolve().parents[2]
 COUNTERS = {
     'omi_conversations_v3_audio_purges_total': metrics.AUDIO_PURGES,
     'omi_conversations_v3_recording_text_total': recording_text.OUTCOMES,
+    'omi_unlabelled_originals_total': batch_unlabelled_originals.ORIGINALS,
 }
 METRICS = pytest.mark.parametrize('metric', COUNTERS)
 

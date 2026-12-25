@@ -2925,7 +2925,7 @@ def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str
                     raise
 
 
-def _archive_linked(metadata: Dict[str, Any]) -> bool | None:
+def archive_linked(metadata: Dict[str, Any]) -> bool | None:
     if metadata.get('conversation_id') not in (None, '', 'unknown'):
         return True
     try:
@@ -2964,7 +2964,7 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
         for prefix in owner_prefixes:
             for blob in bucket.list_blobs(prefix=prefix, versions=True):
                 metadata = blob.metadata or {}
-                linked = _archive_linked(metadata)
+                linked = archive_linked(metadata)
                 if linked is True:
                     continue
                 belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id
@@ -3001,6 +3001,12 @@ def _delete_archive_generation(blob) -> bool:
     return True
 
 
+def original_generations(path: str) -> list:
+    """Every stored generation of one archived original, from any version of the bucket."""
+    blobs = get_private_cloud_sync_bucket().list_blobs(prefix=path, versions=True, timeout=10, retry=None)
+    return [blob for blob in blobs if blob.name == path]
+
+
 def delete_rejected_upload_archives(uid: str, sync_job_id: str, archive_paths: list[str]) -> None:
     """Remove this request's writes when admission discovers a cancellation fence."""
     owner_prefixes = (f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')
@@ -3010,7 +3016,7 @@ def delete_rejected_upload_archives(uid: str, sync_job_id: str, archive_paths: l
     for path in set(archive_paths):
         for blob in list(bucket.list_blobs(prefix=path, versions=True)):
             metadata = blob.metadata or {}
-            if blob.name == path and metadata.get('sync_job_id') == sync_job_id and _archive_linked(metadata) is False:
+            if blob.name == path and metadata.get('sync_job_id') == sync_job_id and archive_linked(metadata) is False:
                 _delete_archive_generation(blob)
 
 

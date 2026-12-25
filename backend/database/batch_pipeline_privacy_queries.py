@@ -4,6 +4,8 @@ from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1.base_query import Or
 
+INTAKES_PER_ORIGINAL_MAX = 20
+
 
 def owner_documents(client: Any, namespace: str, table: str, key: str, *, after: Any = None) -> list:
     query = client.collection(f'{namespace}_{table}').where(filter=FieldFilter('owner_key', '==', key))
@@ -51,6 +53,16 @@ def segment_artifacts(client: Any, namespace: str, segment_id: str, transaction:
         .where(filter=FieldFilter('segment_id', '==', segment_id))
         .limit(256)
         .stream(transaction=transaction)
+    )
+
+
+def intakes_by_original(client: Any, namespace: str, path: str) -> list:
+    """Every upload that names one archived original. A path holds the file's digest, so only repeats share it."""
+    return list(
+        client.collection(f'{namespace}_intakes')
+        .where(filter=FieldFilter('raw_capture_paths', 'array_contains', path))
+        .limit(INTAKES_PER_ORIGINAL_MAX + 1)
+        .stream()
     )
 
 

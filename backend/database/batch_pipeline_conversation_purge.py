@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Set as AbstractSet
+from types import MappingProxyType
 from typing import Any, Callable, ContextManager, Iterable, Mapping, Protocol
 
 from google.cloud import firestore
@@ -54,6 +55,7 @@ from database.batch_pipeline_purge import row_belongs as _belongs
 from database.batch_pipeline_purge import row_references as _references
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
 from database.batch_shared_units import SharedUnits
+from database.batch_unlabelled_originals import UnlabelledOriginals
 from database.legal_holds import settles_unknown_erasure
 from config.conversation_purge_switches import artifact_union_scan_enabled
 
@@ -292,17 +294,25 @@ def purge_conversations(
     def settle() -> None:
         progress.settle_stuck(resolve)
 
+    def outlives(shared: SharedUnits, data: dict[str, Any], segments: AbstractSet[str]) -> bool:
+        """Whether an intake stays for units of other conversations."""
+        others = set(data.get('segment_ids') or []) - segments
+        return bool(
+            others
+            and data.get('kind') not in INTAKE_RECORD_WAL_KINDS
+            and (not belongs(data) or kept(shared, data, *others))
+        )
+
     def erase_dependent(
-        namespace: str, table: str, shared: SharedUnits, segments: AbstractSet[str] = frozenset()
+        namespace: str,
+        table: str,
+        shared: SharedUnits,
+        segments: AbstractSet[str] = frozenset(),
+        originals: Mapping[str, list[str]] = MappingProxyType({}),
     ) -> Callable[[Any, Any], None]:
         def erase(item: Any, authority: Any) -> None:
             snapshot, data = item
-            others = set(data.get('segment_ids') or []) - segments if table == 'intakes' else set()
-            if (
-                others
-                and data.get('kind') not in INTAKE_RECORD_WAL_KINDS
-                and (not belongs(data) or kept(shared, data, *others))
-            ):
+            if table == 'intakes' and outlives(shared, data, segments):
                 # A shared capture_span intake of which only some units go: erase
                 # those units from it in one fenced transaction; other conversations keep it.
                 _erase_intake_segments(
@@ -327,7 +337,7 @@ def purge_conversations(
 
                 purge_group(client, namespace, snapshot.id, uid, fence=authority.fence)
                 return
-            for uri in _references(data):
+            for uri in (*originals.get(snapshot.id, ()), *_references(data)):
                 remote_delete(authority)(uid, uri)
             if table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
                 record_wal_capacity.erase_file(client, snapshot.reference, uid, fence=authority.fence)
@@ -359,6 +369,7 @@ def purge_conversations(
         # Whether this namespace's artifacts pass already covered owner_id rows (see module docstring).
         union = resuming and start.get('union') is True
         shared = SharedUnits(client, uid, namespace, members)
+        unlabelled = UnlabelledOriginals(client, uid, NAMESPACES, shared)
         for phase_index in range(first_phase, len(PHASES)):
             phase = PHASES[phase_index]
             here = resuming and phase_index == first_phase
@@ -424,11 +435,13 @@ def purge_conversations(
                                 or (table == 'intakes' and segments.intersection(data.get('segment_ids') or []))
                             ):
                                 matches.append((snapshot, data))
-                        erased += count_firestore(
-                            _in_units(
-                                progress, matches, erase_dependent(namespace, table, shared, segments), clock, settle
-                            )
-                        )
+                        originals: dict[str, list[str]] = {}
+                        for snapshot, data in matches if table == 'intakes' else ():
+                            if not outlives(shared, data, segments):
+                                _ensure_budget(progress)
+                                originals[snapshot.id] = unlabelled.going_with(data)
+                        erase = erase_dependent(namespace, table, shared, segments, originals)
+                        erased += count_firestore(_in_units(progress, matches, erase, clock, settle))
                         mark(position)
                     mark(at({'ns': ns_index, 'phase': phase, 'table': table_index + 1, 'after': None}))
             elif phase == 'parked':

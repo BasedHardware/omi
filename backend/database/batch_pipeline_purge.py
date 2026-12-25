@@ -25,6 +25,7 @@ from database.batch_pipeline_privacy import (
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
 from database.batch_shared_units import SharedUnits
+from database.batch_unlabelled_originals import UnlabelledOriginals
 from database.batch_pipeline_staging import artifact_id
 from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
 from database.batch_pipeline_detach import detach_job as _detach_job
@@ -396,6 +397,7 @@ def purge_batch_owner(
     for namespace in namespaces:
         segments = set()
         shared = SharedUnits(client, uid, namespace, [conversation_id] if conversation_id else [])
+        unlabelled = UnlabelledOriginals(client, uid, namespaces, shared)
         for table in (
             'jobs',
             'results',
@@ -450,7 +452,8 @@ def purge_batch_owner(
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                         deleted += 1
                         continue
-                    for uri in _references(data):
+                    originals = unlabelled.going_with(data) if table == 'intakes' else []
+                    for uri in (*originals, *_references(data)):
                         delete_uri(uid, uri)
                     if table == 'jobs':
                         for uri in _references(result):

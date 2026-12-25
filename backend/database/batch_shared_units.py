@@ -7,10 +7,14 @@ stays owed. A conversation that is no raw recording is purged as before: this ne
 
 from typing import Any, Iterable, Mapping
 
+from google.cloud import firestore
+
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.conversation_tombstones import OWNER_DELETED_FIELD
 
 MAX_REDIRECTS = 16
+# On an emptied recording: original uploads that could not be proven to be its own, as path, upload and reason.
+KEPT_ORIGINALS_FIELD = 'kept_original_uploads'
 
 
 class SharedUnits:
@@ -63,6 +67,23 @@ class SharedUnits:
             refs = [self._client.collection(f'{self._namespace}_{table}').document(segment) for table in tables]
             self._units[segment] = self._outputs(*(ref.get().to_dict() or {} for ref in refs))
         return self._units[segment]
+
+    def fed_by(self, intake: Mapping[str, Any]) -> frozenset[str]:
+        """The conversations an upload fed, as far as its rows still tell."""
+        return self._outputs(intake).union(*(self._unit(segment) for segment in intake.get('segment_ids') or ()))
+
+    def erased(self, cid: str) -> bool:
+        """Whether the owner's deletion erased the words of this very recording, not of one it was merged into."""
+        return bool(self._row(cid).get('v3_text_erasure'))
+
+    def owner_erased_member(self) -> bool:
+        return any(map(self.erased, self._members))
+
+    def note_kept_originals(self, originals: list[dict[str, Any]]) -> None:
+        """Leave the way to originals that stay on the emptied recording. Ids and paths, no words."""
+        for cid in filter(self.erased, self._members):
+            row = self._user.collection('conversations').document(cid)
+            row.update({KEPT_ORIGINALS_FIELD: firestore.ArrayUnion(originals)})
 
     def keep(self, owners: Iterable[str], data: Mapping[str, Any], *segments: str | None) -> bool:
         """Whether a row that matched ``owners`` (members of this purge), or a unit it names, has to stay."""

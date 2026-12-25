@@ -22,6 +22,7 @@ from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.record_wal_duplicate import AUDIO_PURGE_CUSTODY_FIELDS, MERGE_TARGET_FIELD
 from database import conversations, legal_holds, transcript_multipart
 from database._client import delete_collection_recursive
+from database.batch_shared_units import KEPT_ORIGINALS_FIELD
 from database import conversations_v3 as store
 from database.conversations_v3 import _merged_ids  # pyright: ignore[reportPrivateUsage]
 from database.conversation_batch_purge_jobs import arm_fields, job_ref, post_window_job
@@ -44,6 +45,7 @@ KEPT_FIELDS = frozenset(
     {
         *AUDIO_PURGE_CUSTODY_FIELDS,
         STATE_FIELD,
+        KEPT_ORIGINALS_FIELD,
         store.AUDIO_PURGE_INTAKES_FIELD,
         'id',
         'uid',
