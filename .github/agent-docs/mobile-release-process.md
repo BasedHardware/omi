@@ -540,27 +540,55 @@ observation stamps a second-precision receipt into the Play release name so a
 retry inside an observation window cannot hop twice. The legacy Android path
 continues to use minute-precision receipts.
 
-### Android native crashes
+### Android crashes and ANRs
+
+Builds after 1927 follow one rule for every fatal crash (Java, Flutter or
+native) and every ANR, in Play and in Firebase, at every stage and share:
+
+| Evidence | Result |
+|---|---|
+| One issue on one phone | Pause: the rollout share does not grow |
+| The same issue id on two or more phones | Halt, even after a decision |
+| Two or more phones with different issues, share above the limits below | Halt |
+| The same with the share inside the limits | Pause |
+
+A pause has no timer, and new installs do not end it. The health summary names the
+open issues and ends with `paused until a person sets ANDROID_HOLD_DECISION=<build>:<ids>`.
+The mobile release owner reads the stack of every listed issue, then either
+halts the build or accepts the issues with that exact value:
+
+```bash
+gh variable set ANDROID_HOLD_DECISION --repo BasedHardware/omi --body '<build>:<id>,<id>'
+```
+
+The value counts only for that build and those issue ids. A new issue pauses the
+build again. GitHub's audit log records who set the value and when. Play and Firebase
+give the same crash different ids, so compare their stacks: one phone in each
+source can be two phones with one cause, which is a halt. A reinstalled app
+counts as another phone.
+
+Firebase shares are judged over the last 24 hours and over the build's whole life
+(at most 28 days, with the previous version cut to the same period).
+
+**One confirmed person cannot sign in, pay or record:** halt at once, without
+waiting for telemetry or a second report. The release owner uses
+[Halt rollout](../../app/scripts/mobile_rollout_brake.md#one-person-cannot-sign-in-pay-or-record).
 
 On admission, replacement and each staged hop, query Play Developer Reporting
-`errorIssues:search` for the exact version code over seven UTC dates through today.
-This runs even when the hourly rate series is empty. A native signal, Sherpa
-decode crash, or issue `94919e2bb34fa4c41345e3a2f0120cd3` halts the build.
+`errorIssues:search` for the exact version code over the last 28 days (seven for
+1927 and older). This runs even when the hourly rate series is empty. In 1927 and
+older, a native signal, Sherpa decode crash, or issue
+`94919e2bb34fa4c41345e3a2f0120cd3` halts the build at once.
 For HTTP 502, 503 or 504 without Retry-After, the Play reporting client retries the failed read once after two seconds.
 A failed or incomplete issue search holds it. Build 1771 remains blocked.
 
 Android also reads the last 24 hours of the `com_friend_ios_ANDROID_REALTIME`
 tables in `firebase_sessions` and `firebase_crashlytics` (project
-`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). A native fatal halts even
-before a session arrives. Compare distinct affected installs against the higher
-of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
-the reference for 1776 and 1783. Below 20 installs a rate breach holds.
-Builds after 1927 halt on ANRs only when at least two installs are affected and
-the share is over that limit, at any sample size. One affected install over the
-limit holds. On a hop both shares count from the candidate's first session (at
-most 14 days), so the hold ends when new installs lower the share, not when the
-ANR turns a day old. Admission keeps the 24-hour window. A failed history read
-holds, and it never hides a fatal breach.
+`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). Compare distinct
+affected installs against the higher of twice baseline and 1.5% for ANRs or
+2.5% for fatal crashes. Use 1727 as the reference for 1776 and 1783. In 1927
+and older, a native fatal halts even before a session arrives, and a rate breach
+below 20 installs holds.
 Initial admission may have zero non-test sessions. A hop requires non-test
 sessions. Both tables must have a Firebase receipt (`received_timestamp`)
 within 120 minutes. A delayed report counts for feed freshness. Its original

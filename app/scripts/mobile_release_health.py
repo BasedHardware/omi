@@ -96,9 +96,10 @@ CAPTURE_OVERRIDE_ENV = capture_health.OVERRIDE_ENV
 VITALS_MAX_PAGES = 10
 SHERPA_DECODE_ISSUE = "94919e2bb34fa4c41345e3a2f0120cd3"
 CRASHLYTICS_MIN_SESSIONS = 20
-# Later Android builds halt on ANRs only from two installs. One ANR holds until new installs dilute it.
-ANR_SINGLE_INSTALL_HALT_LAST_BUILD = 1927
-ANR_HISTORY_MAX_DAYS = 14
+# Later Android builds: a crash or ANR on one phone holds until a person decides, two phones with one cause halt.
+ONE_PHONE_HALT_LAST_BUILD = 1927
+ISSUE_HISTORY_DAYS = 28
+HOLD_DECISION_ENV = "ANDROID_HOLD_DECISION"  # <build>:<issue id>[,<issue id>]
 ANDROID_FIREBASE_MAX_AGE_MINUTES = 120
 CRASHLYTICS_CRASH_RATE_FLOOR = 0.025  # 2.5%
 CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
@@ -741,6 +742,20 @@ def judge_play_vitals(
     return CheckResult(name="play_vitals", action="proceed", reason=f"{summary} — OK", details=details)
 
 
+def judge_incidents(name: str, build: str, phones: Mapping[str, int], env: Mapping[str, str]) -> CheckResult:
+    """Halt when one issue is on two phones. Hold on any other issue until HOLD_DECISION_ENV names it for this build."""
+    decided_build, _, ids = (env.get(HOLD_DECISION_ENV) or "").replace(" ", "").partition(":")
+    decided = set(ids.split(",")) if decided_build == build else set()
+    spread = [f"{issue} on {count} phones" for issue, count in sorted(phones.items()) if count >= 2]
+    if spread:
+        return CheckResult(name, "halt", f"Android {build} same crash or ANR on several phones: {', '.join(spread)}")
+    undecided = sorted(set(phones) - decided)
+    if undecided:
+        return CheckResult(name, "hold", f"Android {build} crash or ANR on one phone each: {', '.join(undecided)}",
+                           {"undecided": undecided})
+    return CheckResult(name, "proceed", f"Android {build}: {len(phones)} one-phone issues, all decided")
+
+
 def check_play_vitals(
     build: str,
     *,
@@ -767,8 +782,11 @@ def check_play_vitals(
     # Rate sets may lag a release. Query through today even if yesterday is
     # the latest DAILY bucket. A broken feed must not hide the other feed's halt.
     today = datetime.now(timezone.utc).date()
+    one_phone_holds = int(build) > ONE_PHONE_HALT_LAST_BUILD
+    history = ISSUE_HISTORY_DAYS if one_phone_holds else 6
+    latest_day = None
     try:
-        issues = client.search_error_issues(build, today - timedelta(days=6), today + timedelta(days=1))
+        issues = client.search_error_issues(build, today - timedelta(days=history), today + timedelta(days=1))
         native = [i for i in issues if i.native_crash]
     except Exception as exc:
         issues, native = [], []
@@ -789,6 +807,21 @@ def check_play_vitals(
     except Exception as exc:
         quiet = False
         rates = CheckResult("play_vitals", "hold", f"Play Vitals read error ({exc})")
+    incidents = [i for i in issues if i.issue_type != "NON_FATAL"]
+    if one_phone_holds and incidents:
+        verdict = judge_incidents("play_vitals", build, {i.issue_id: i.distinct_users for i in incidents}, env)
+        users: dict[str, int] = {}
+        for issue in incidents:
+            users[issue.issue_type] = users.get(issue.issue_type, 0) + max(1, issue.distinct_users)
+        action, details = rates.action, {**rates.details, "issues_checked": len(issues), "quiet": quiet}
+        rate = max(details.get("crash_rate") or 0, details.get("anr_rate") or 0)
+        if max(users.values()) == 1 and rate * details.get("distinct_users", 0) < 1.5:
+            # At most one crash and one ANR, so a breached rate is one phone and the verdict covers it.
+            action = "proceed" if action == "halt" else action
+            if verdict.action == "proceed" and latest_day is not None:
+                details.update(quiet=True, **({"thin_only": True} if "thin_only" in details else {}))
+        worst = max(verdict.action, action, key=lambda a: ACTION_ORDER[a])
+        return CheckResult("play_vitals", worst, f"{verdict.reason}. {rates.reason}", {**details, **verdict.details})
     if native:
         hit = native[0]
         return CheckResult(
@@ -882,34 +915,56 @@ def _known_1795_sherpa_install(query: Callable[[str, str], list[dict[str, Any]]]
         return False
 
 
-def _android_anr_history(
-    query: Callable[[str, str], list[dict[str, Any]]], project: str, build: str, baseline: str | None, test_device: str,
-) -> dict[str, tuple[int, int]]:
-    """Return {build: (ANR installs, installs)} since the candidate's first session.
+def _judge_android_phones(
+    query: Callable[[str, str], list[dict[str, Any]]], project: str, build: str, baseline: str | None,
+    stats: Mapping[str, Mapping[str, Any]], test_device: str, native_fatal: str, env: Mapping[str, str],
+) -> CheckResult:
+    """Rule for builds after ONE_PHONE_HALT_LAST_BUILD, over the last 24 hours and over the build's whole life.
 
-    The 24-hour window forgets an ANR by the clock. This one keeps it, so only
-    new installs lower the share. The baseline covers the same period.
+    Two phones halt when they share an issue or lift the share over the limit. The whole-life read keeps an
+    incident visible after 24 hours, so neither time nor new installs end a hold.
     """
-    builds = ", ".join(f"'{b}'" for b in (build, baseline) if b)
-    recent = f"event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {ANR_HISTORY_MAX_DAYS} DAY)"
-    rows = query(project, f"""
-        WITH events AS (
-          SELECT 'session' AS kind, application.build_version AS build, instance_id AS install, event_timestamp AS at
-          FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
-          WHERE {recent} AND application.build_version IN ({builds}) AND NOT {test_device}
-          UNION ALL
-          SELECT 'anr' AS kind, application.build_version AS build, installation_uuid AS install, event_timestamp AS at
-          FROM `{project}.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
-          WHERE {recent} AND application.build_version IN ({builds}) AND NOT {test_device} AND error_type='ANR'
-        )
-        SELECT build, COUNT(DISTINCT IF(kind='session', install, NULL)) AS history_installs,
-               COUNT(DISTINCT IF(kind='anr', install, NULL)) AS history_anr_installs
-        FROM events
-        WHERE at >= (SELECT LEAST(MIN(at), TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR))
-                     FROM events WHERE kind='session' AND build='{build}')
-        GROUP BY build
-    """)
-    return {str(row["build"]): (int(row["history_anr_installs"]), int(row["history_installs"])) for row in rows}
+    def over_limit(phones: Mapping[tuple[str, str], int]) -> list[str]:
+        breaches = []
+        installs, base_installs = (phones.get((b or "", "session"), 0) for b in (build, baseline))
+        for kind, floor in (("anr", ANR_RATE_FLOOR), ("fatal", CRASH_RATE_FLOOR)):
+            count = phones.get((build, kind), 0)
+            base_rate = phones.get((baseline or "", kind), 0) / base_installs if base_installs else 0
+            if count >= 2 and count > installs * max(floor, 2 * base_rate):
+                breaches.append(f"{kind}_installs={count}/{installs}")
+        return breaches
+
+    columns = {"session": "installs", "anr": "anr_installs", "fatal": "fatal_installs"}
+    breaches = over_limit({(b, kind): int(row[column]) for b, row in stats.items() for kind, column in columns.items()})
+    if not breaches:
+        builds = ", ".join(f"'{b}'" for b in (build, baseline) if b)
+        recent = (f"event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {ISSUE_HISTORY_DAYS} DAY) "
+                  f"AND application.build_version IN ({builds})")
+        rows = query(project, f"""
+            WITH events AS (
+              SELECT application.build_version AS build, 'session' AS kind, '' AS issue, instance_id AS install,
+                     event_timestamp AS at
+              FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
+              WHERE {recent} AND NOT {test_device}
+              UNION ALL
+              SELECT application.build_version AS build, IF(error_type='ANR', 'anr', 'fatal') AS kind,
+                     IFNULL(issue_id, 'unknown') AS issue, installation_uuid AS install, event_timestamp AS at
+              FROM `{project}.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
+              WHERE {recent} AND ({native_fatal} OR (NOT {test_device} AND (is_fatal OR error_type IN ('FATAL', 'ANR'))))
+            )
+            SELECT build, kind, IFNULL(issue, '') AS issue, COUNT(DISTINCT install) AS phones
+            FROM events
+            WHERE at >= (SELECT LEAST(MIN(at), TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR))
+                         FROM events WHERE build='{build}')
+            GROUP BY GROUPING SETS ((build, kind), (build, kind, issue))
+        """)
+        life = {(str(r["build"]), str(r["kind"]), str(r["issue"])): int(r["phones"]) for r in rows}
+        verdict = judge_incidents("crashlytics_bq", build, {
+            issue: count for (b, _, issue), count in life.items() if b == build and issue}, env)
+        breaches = [] if verdict.action == "halt" else over_limit({(b, k): n for (b, k, issue), n in life.items() if not issue})
+        if not breaches:
+            return verdict
+    return CheckResult("crashlytics_bq", "halt", f"Android {build} Firebase breach: {', '.join(breaches)}")
 
 
 def check_android_crashlytics(
@@ -927,6 +982,11 @@ def check_android_crashlytics(
     # native errors, including on test devices, in the veto.
     test_device = """IFNULL((device.model IN ('OnePlus8Pro', 'Pixel 8 Pro') AND operating_system.display_version='11')
                      OR (device.model='sdk_gphone16k_arm64' AND operating_system.display_version='16'), FALSE)"""
+    native_fatal = """(is_fatal OR error_type='FATAL') AND (
+                   REGEXP_CONTAINS(CONCAT(IFNULL(issue_title,''), ' ', IFNULL(blame_frame.library,'')),
+                                   r'(?i)SherpaOnnx|libsherpa-onnx|SIGABRT|SIGILL')
+                   OR EXISTS (SELECT 1 FROM UNNEST(threads) t WHERE t.crashed AND STARTS_WITH(t.signal_name, 'SIG'))
+                 )"""
     sql = f"""
         WITH sessions AS (
           SELECT application.build_version AS build, COUNT(DISTINCT IF({test_device}, NULL, instance_id)) AS installs,
@@ -936,11 +996,7 @@ def check_android_crashlytics(
           GROUP BY build
         ), errors AS (
           SELECT application.build_version AS build,
-                 COUNTIF((is_fatal OR error_type='FATAL') AND (
-                   REGEXP_CONTAINS(CONCAT(IFNULL(issue_title,''), ' ', IFNULL(blame_frame.library,'')),
-                                   r'(?i)SherpaOnnx|libsherpa-onnx|SIGABRT|SIGILL')
-                   OR EXISTS (SELECT 1 FROM UNNEST(threads) t WHERE t.crashed AND STARTS_WITH(t.signal_name, 'SIG'))
-                 )) AS native_fatals,
+                 COUNTIF({native_fatal}) AS native_fatals,
                  COUNTIF((is_fatal OR error_type IN ('FATAL', 'ANR')) AND NOT {test_device}
                          AND installation_uuid IS NULL) AS unattributed_errors,
                  COUNT(DISTINCT IF((is_fatal OR error_type='FATAL') AND NOT {test_device}, installation_uuid, NULL)) AS fatal_installs,
@@ -968,7 +1024,15 @@ def check_android_crashlytics(
         stats = {str(r["build"]): r for r in rows}
         candidate = stats.get(build)
         incident = ""
-        if candidate and int(candidate["native_fatals"]):
+        if not baseline:
+            baseline = max((k for k in stats if k.isdigit() and int(k) < int(build)
+                            and int(stats[k]["installs"]) >= VITALS_BASELINE_MIN_USERS), key=int, default=None)
+        verdict = None
+        if int(build) > ONE_PHONE_HALT_LAST_BUILD:
+            verdict = _judge_android_phones(query, project, build, baseline, stats, test_device, native_fatal, env)
+            if verdict.action == "halt":
+                return verdict
+        elif candidate and int(candidate["native_fatals"]):
             if not (
                 project == "based-hardware" and build == "1795" and stage == "hop" and play_quiet
                 and str(candidate.get("fatal_installs")) == "1"
@@ -984,38 +1048,26 @@ def check_android_crashlytics(
         if not n:
             if stage == "hop" or (candidate and (int(candidate["fatal_installs"]) or int(candidate["anr_installs"]))):
                 return CheckResult("crashlytics_bq", "hold", f"Android {build}: no Firebase sessions")
-            return CheckResult("crashlytics_bq", "proceed", f"Android {build}: no non-test Firebase sessions before initial exposure")
-        if not baseline:
-            baseline = max((k for k in stats if k.isdigit() and int(k) < int(build)
-                            and int(stats[k]["installs"]) >= VITALS_BASELINE_MIN_USERS), key=int, default=None)
+            return verdict if verdict and verdict.action == "hold" else CheckResult(
+                "crashlytics_bq", "proceed", f"Android {build}: no non-test Firebase sessions before initial exposure")
         base = stats.get(baseline) if baseline else None
         details = {"installs": n, "baseline": baseline,
                    "session_age_minutes": int(candidate["session_age_minutes"]),
                    "unattributed_errors": int(candidate["unattributed_errors"])}
-        two_install_rule = int(build) > ANR_SINGLE_INSTALL_HALT_LAST_BUILD
         breaches = []
         for metric, floor in (("anr_installs", ANR_RATE_FLOOR), ("fatal_installs", CRASH_RATE_FLOOR)):
             count = int(candidate[metric])
             details[metric] = count
-            if metric == "anr_installs" and two_install_rule:
+            if verdict:
                 continue
             base_rate = int(base[metric]) / int(base["installs"]) if base and int(base["installs"]) else 0
             if count / n > max(floor, 2 * base_rate):
                 breaches.append(f"{metric}={count}/{n}")
-        halt = bool(breaches) and n >= CRASHLYTICS_MIN_SESSIONS
-        if two_install_rule and not halt:
-            # An unexposed build gets no new installs to dilute an ANR, so admission keeps the 24-hour window.
-            anrs = (_android_anr_history(query, project, build, baseline, test_device) if stage == "hop"
-                    else {b: (int(r["anr_installs"]), int(r["installs"])) for b, r in stats.items()})
-            count, installs = anrs[build]
-            base_count, base_installs = anrs.get(baseline or "", (0, 0))
-            details["anr_installs"] = count
-            if count / installs > max(ANR_RATE_FLOOR, 2 * base_count / base_installs if base_installs else 0):
-                breaches.append(f"anr_installs={count}/{installs}")
-                halt = count >= 2
         if breaches:
-            return CheckResult("crashlytics_bq", "halt" if halt else "hold",
+            return CheckResult("crashlytics_bq", "halt" if n >= CRASHLYTICS_MIN_SESSIONS else "hold",
                                f"Android {build} {incident}Firebase breach: {', '.join(breaches)}", details)
+        if verdict:
+            return CheckResult("crashlytics_bq", verdict.action, f"{verdict.reason} ({n} installs)", {**details, **verdict.details})
         return CheckResult("crashlytics_bq", "proceed", f"Android {build}: {incident}no NDK or ANR breach ({n} installs)", details)
     except Exception as exc:
         return CheckResult("crashlytics_bq", "hold", f"Android Firebase unavailable ({type(exc).__name__})")
@@ -1460,7 +1512,9 @@ def evaluate_build(
             and cap_result.action == "proceed" and firebase.action == "proceed"
             and firebase.details["installs"] >= CRASHLYTICS_MIN_SESSIONS
             and 0 <= firebase.details["session_age_minutes"] <= ANDROID_FIREBASE_MAX_AGE_MINUTES
-            and all(firebase.details[k] == 0 for k in ("fatal_installs", "anr_installs", "unattributed_errors"))
+            # Past ONE_PHONE_HALT_LAST_BUILD, "proceed" already means that a person decided every incident.
+            and (int(build_str) > ONE_PHONE_HALT_LAST_BUILD
+                 or all(firebase.details[k] == 0 for k in ("fatal_installs", "anr_installs", "unattributed_errors")))
         ):
             play = CheckResult(
                 "play_vitals", "proceed",
@@ -1488,6 +1542,11 @@ def evaluate_build(
 
     worst = max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
     summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
+    undecided = {issue for c in checks for issue in c.details.get("undecided", ())}
+    if undecided and worst == "hold":
+        decided_build, _, ids = (env.get(HOLD_DECISION_ENV) or "").replace(" ", "").partition(":")
+        decided = {i for i in ids.split(",") if i} if decided_build == build_str else set()
+        summary += f" | paused until a person sets {HOLD_DECISION_ENV}={build_str}:{','.join(sorted(decided | undecided))}"
     unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
     android_block = platform_norm == "android" and any(
         c.name != "capture_health" and c.action != "proceed" for c in checks
