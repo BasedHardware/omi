@@ -98,11 +98,18 @@ def create_wav_file(audio_bytes: bytes, sample_rate: int = 16000) -> bytes:
     return buffer.getvalue()
 
 
-def get_and_clear_audio(uid: str) -> Optional[bytes]:
-    """Get accumulated audio for a user and clear the buffer."""
+def get_and_clear_audio(uid: str, size: Optional[int] = None) -> Optional[bytes]:
+    """Take a user's accumulated audio, or only its first `size` bytes, out of the buffer."""
     if uid in audio_buffers and audio_buffers[uid]:
-        audio_data = audio_buffers[uid]
+        audio_data = audio_buffers[uid][:size]
+        later_audio = audio_buffers[uid][len(audio_data):]
+        if not audio_data:
+            return None
         sample_rate = audio_sample_rates.get(uid, 16000)
+        if later_audio:
+            audio_buffers[uid] = later_audio
+            audio_buffer_created[uid] = datetime.now(timezone.utc)
+            return create_wav_file(audio_data, sample_rate)
         del audio_buffers[uid]
         if uid in audio_sample_rates:
             del audio_sample_rates[uid]
@@ -644,6 +651,9 @@ async def on_conversation_created(
         print(f"[WEBHOOK] Nothing to save (all disabled)")
         return EndpointResponse(message="")
 
+    # Saving takes a while; audio that arrives meanwhile belongs to the next conversation.
+    audio_size = len(audio_buffers.get(uid, b""))
+
     # Create Dropbox client
     client = DropboxClient(access_token)
 
@@ -704,7 +714,7 @@ async def on_conversation_created(
     if save_audio:
         # Evict stale buffers before reading
         _evict_stale_audio_buffers()
-        audio_wav = get_and_clear_audio(uid)
+        audio_wav = get_and_clear_audio(uid, audio_size)
         if audio_wav:
             print(f"[WEBHOOK] Uploading audio.wav ({len(audio_wav)} bytes)")
             result, error = await asyncio.to_thread(

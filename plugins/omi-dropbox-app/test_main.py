@@ -357,6 +357,43 @@ class TestSavingDoesNotBlockOthers(unittest.TestCase):
         self.assertNotIn(threading.current_thread(), threads)
 
 
+class TestAudioOfTheNextConversation(unittest.TestCase):
+    def test_audio_that_arrives_while_saving_stays_for_the_next_conversation(self):
+        now = datetime(2026, 1, 25, tzinfo=timezone.utc)
+        conversation = types.SimpleNamespace(
+            structured=types.SimpleNamespace(title="Standup", overview="", action_items=[]),
+            discarded=False,
+            transcript_segments=[],
+            plugins_results=[],
+            created_at=now,
+            finished_at=now,
+        )
+        uploads = {}
+
+        def upload(path, content):
+            if path.endswith("summary.md"):
+                # Dropbox is slow, and the user already talks in the next conversation.
+                body = types.SimpleNamespace(body=AsyncMock(return_value=b"\x02" * 6))
+                asyncio.run(dropbox_main.receive_audio(body, uid="u1", sample_rate=16000))
+            uploads[path.rsplit("/", 1)[1]] = content
+            return {}, None
+
+        client = types.SimpleNamespace(
+            ensure_folder_exists=lambda path: (True, None), create_folder=lambda path: ({}, None), upload_file=upload
+        )
+        self.addCleanup(dropbox_main.get_and_clear_audio, "u1")
+        dropbox_main.audio_buffers["u1"] = b"\x01" * 8
+        dropbox_main.audio_buffer_created["u1"] = datetime.now(timezone.utc)
+        with patch.object(dropbox_main, "get_valid_access_token", return_value="tok"), \
+             patch.object(dropbox_main, "get_user_settings", return_value={}), \
+             patch.object(dropbox_main, "generate_summary_markdown", return_value="summary"), \
+             patch.object(dropbox_main, "DropboxClient", return_value=client):
+            asyncio.run(dropbox_main.on_conversation_created(conversation, uid="u1"))
+        self.assertEqual(uploads["audio.wav"], dropbox_main.create_wav_file(b"\x01" * 8))
+        self.assertEqual(dropbox_main.audio_buffers["u1"], b"\x02" * 6)
+        self.assertIn("u1", dropbox_main.audio_buffer_created)
+
+
 class TestJSONPayloadGuards(unittest.TestCase):
     """/tools/* endpoints must guard non-dict JSON payloads (source check)."""
 
