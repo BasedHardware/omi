@@ -14,6 +14,8 @@ struct ConversationStatusBadge: View {
     switch state {
     case .processing:
       ProcessingPill(phase: phase)
+    case .awaitingTranscription(let wait):
+      Pill(icon: "waveform", text: wait.label, color: Ink.secondary, help: wait.explanation)
     case .awaitingFirstOpen:
       Pill(
         icon: "sparkles",

@@ -1214,7 +1214,7 @@ final class ConversationRepositoryTests: XCTestCase {
         let updated = try XCTUnwrap(repository.conversations.first)
         XCTAssertNil(updated.homeStep)
         XCTAssertEqual(updated.status, status)
-        XCTAssertFalse(ConversationFailurePlacement.isFailed(updated))
+        XCTAssertFalse(updated.needsAttention)
         XCTAssertTrue(placement.activity(repository.conversations).isEmpty)
         XCTAssertEqual(ConversationFailurePlacement.home(repository.conversations, confirmed: true), [updated])
         if status == .processing {

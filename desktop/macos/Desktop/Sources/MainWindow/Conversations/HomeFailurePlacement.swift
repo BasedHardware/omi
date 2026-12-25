@@ -47,7 +47,7 @@ final class HomeFailurePlacementStore: ObservableObject {
   func remember(_ rows: [ServerConversation], for identity: String?) {
     guard identity != nil, identity == owner() else { return }
     for row in rows {
-      if ConversationFailurePlacement.isFailed(row) && !removed.contains(row.id) {
+      if row.needsAttention && !removed.contains(row.id) {
         discovered[row.id] = row
       } else {
         discovered.removeValue(forKey: row.id)
@@ -91,15 +91,11 @@ final class HomeFailurePlacementStore: ObservableObject {
 }
 
 enum ConversationFailurePlacement {
-  static func isFailed(_ conversation: ServerConversation) -> Bool {
-    conversation.homeStep == "failed" || conversation.status == .failed
-  }
-
   static func home(_ conversations: [ServerConversation], confirmed: Bool) -> [ServerConversation] {
-    confirmed ? conversations.filter { !isFailed($0) && $0.homeStep != "noise" } : conversations
+    confirmed ? conversations.filter { !$0.needsAttention && $0.homeStep != "noise" } : conversations
   }
 
   static func activity(_ conversations: [ServerConversation], confirmed: Bool) -> [ServerConversation] {
-    confirmed ? conversations.filter { !$0.deleted && !$0.discarded && isFailed($0) } : []
+    confirmed ? conversations.filter { !$0.deleted && !$0.discarded && $0.needsAttention } : []
   }
 }

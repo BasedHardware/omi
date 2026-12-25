@@ -77,6 +77,23 @@ final class ServerConversationDecodingTests: XCTestCase {
     XCTAssertNil(try decodeConversation(",\n\"home_step\": null").homeStep)
   }
 
+  func testTranscriptionFieldsDecodeAndAMalformedOneIsIgnored() throws {
+    let late = try decodeConversation(
+      ",\n\"home_step\": \"failed\", \"transcription_wait\": \"overdue\"")
+    XCTAssertEqual(late.transcriptionWait, .delayed)
+    let held = try decodeConversation(",\n\"transcription_admission\": \"allowance_held\"")
+    XCTAssertEqual(held.transcriptionWait, .held)
+    let malformed = try decodeConversation(",\n\"transcription_wait\": 7, \"transcription_admission\": {}")
+    XCTAssertNil(malformed.transcriptionWait)
+    XCTAssertEqual(malformed.displayState, .titled("Test conversation"))
+  }
+
+  func testUnknownStatusReadsAsStillWorking() throws {
+    let future = try decodeConversation("", status: "polishing")
+    XCTAssertEqual(future.displayState, .processing)
+    XCTAssertFalse(future.needsAttention)
+  }
+
   func testOmittedTranscriptSegmentsAreMarkedOmitted() throws {
     let conversation = try decodeConversation("")
 
