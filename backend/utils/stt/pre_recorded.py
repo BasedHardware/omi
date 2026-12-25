@@ -711,7 +711,9 @@ def modulate_prerecorded_from_bytes(
         if hint:
             data['language'] = hint
 
-        with httpx.Client(timeout=_verification_timeout(300)) as client:
+        # The deletion check runs before the connection opens and is out of date by the time a slow one does.
+        timeout = httpx.Timeout(300, connect=_MODULATE_TIMEOUT.connect)
+        with httpx.Client(timeout=_verification_timeout(timeout)) as client:
             burn_seconds = _wav_duration_seconds(audio_bytes)
             observe_request('prerecorded', 'modulate', burn_seconds)
             from utils.batch_pipeline.vendor_admission import before_post
