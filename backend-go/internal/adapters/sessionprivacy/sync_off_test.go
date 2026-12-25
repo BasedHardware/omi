@@ -18,8 +18,8 @@ import (
 
 var syncOffAt = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
 
-func syncOff(after time.Duration) Notice {
-	return Notice{UID: "owner", Revision: syncOffAt.Add(after), PurgeStaging: true}
+func syncOff() Notice {
+	return Notice{UID: "owner", Revision: syncOffAt, PurgeStaging: true}
 }
 
 // openAcceptedAudio gives one owner a chunk in every state that a switch-off can meet.
@@ -99,7 +99,7 @@ func TestCloudSyncOffKeepsAcceptedAudioUntilItIsTranscribed(t *testing.T) {
 	ctx := t.Context()
 	accepted := map[string]string{"queued": "pending", "held": "pending", "sent": "reserved+text", "unpublished": "complete+text", "expired": "failed"}
 	for range 2 { // a repeated notice changes nothing
-		if err := s.Apply(ctx, syncOff(0)); err != nil {
+		if err := s.Apply(ctx, syncOff()); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.states(t); !maps.Equal(got, accepted) {
@@ -129,7 +129,7 @@ func TestCloudSyncOffKeepsAcceptedAudioUntilItIsTranscribed(t *testing.T) {
 	if _, err = s.pool.Exec(ctx, "UPDATE session_chunks SET state='complete',settled_at=now(),lease_until=NULL WHERE chunk_key='sent'"); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Apply(ctx, syncOff(0)); err != nil {
+	if err = s.Apply(ctx, syncOff()); err != nil {
 		t.Fatal(err)
 	}
 	if removed, _ = s.audioLeft(t); !slices.Equal(removed, []string{"sent"}) {
@@ -143,7 +143,7 @@ func TestCloudSyncOffRefusesNewUploadsUntilItIsOn(t *testing.T) {
 		err = s.Admit(t.Context(), "owner", []Capture{{Start: 1000, End: 1001}}, 120, func() error { stored = true; return nil })
 		return stored, err
 	}
-	if err := s.Apply(t.Context(), syncOff(0)); err != nil {
+	if err := s.Apply(t.Context(), syncOff()); err != nil {
 		t.Fatal(err)
 	}
 	if stored, err := upload(); stored || !errors.Is(err, session.ErrOwnerRefused) {
@@ -176,7 +176,7 @@ func TestDeletionAfterCloudSyncOffErasesEverything(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := openAcceptedAudio(t)
-			if err := s.Apply(t.Context(), syncOff(0)); err != nil {
+			if err := s.Apply(t.Context(), syncOff()); err != nil {
 				t.Fatal(err)
 			}
 			if err := erase(s); err != nil {
@@ -189,7 +189,7 @@ func TestDeletionAfterCloudSyncOffErasesEverything(t *testing.T) {
 	}
 	// Encryption still ends the accepted work.
 	s := openAcceptedAudio(t)
-	for _, notice := range []Notice{syncOff(0), {UID: "owner", Revision: syncOffAt.Add(time.Second), Refused: true, PurgeStaging: true}} {
+	for _, notice := range []Notice{syncOff(), {UID: "owner", Revision: syncOffAt.Add(time.Second), Refused: true, PurgeStaging: true}} {
 		if err := s.Apply(t.Context(), notice); err != nil {
 			t.Fatal(err)
 		}

@@ -152,7 +152,7 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 	return s.Apply(ctx, Notice{
 		UID: uid, Revision: revision, Generation: generation, MemoToken: token,
 		Refused: deleting || restorable || policy && !syncOff, Deleting: deleting,
-		PurgeStaging: policy && !deleting && !(syncOff && restorable),
+		PurgeStaging: policy && !deleting && (!syncOff || !restorable),
 	})
 }
 

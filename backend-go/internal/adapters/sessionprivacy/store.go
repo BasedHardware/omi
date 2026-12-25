@@ -102,7 +102,7 @@ func ValidID(id string) bool {
 func (n Notice) Valid() bool {
 	return ValidID(n.UID) && !n.Revision.IsZero() && n.Revision.Nanosecond()%1000 == 0 &&
 		n.Generation >= 0 && len(n.MemoToken) <= 128 && !strings.ContainsRune(n.MemoToken, 0) &&
-		(!n.Deleting || n.Refused) && !(n.PurgeStaging && n.Deleting)
+		(!n.Deleting || n.Refused && !n.PurgeStaging)
 }
 
 const applyNotice = `INSERT INTO session_owner_privacy(uid, revision, generation, memo_token, refused, deleting, purge_staging)
