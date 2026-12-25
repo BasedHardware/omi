@@ -3,14 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests.support.firestore_query_drivers import DriverEntry, FROZEN_NOW as NOW, SHAPE_UID as UID
-
-
-def _changes_seed(client, combo, trial):
-    if combo.get('cursor'):
-        from database.review_store import safe_id
-
-        client.documents[f'users/{UID}/review_changes/{safe_id(combo["cursor"])}'] = {'created_at': NOW}
+from tests.support.firestore_query_drivers import DriverEntry, SHAPE_UID as UID
 
 
 def _project_dependencies(client):
@@ -33,13 +26,6 @@ def _project_dependencies(client):
 def entries():
     return (
         DriverEntry('database.review_store.list_proposals', base={'uid': UID}),
-        DriverEntry(
-            'database.review_changes.list_changes',
-            base={'uid': UID},
-            domains={'cursor': [None, 'cursor']},
-            neutrals={'now': (NOW, 'operand clock only')},
-            setup=_changes_seed,
-        ),
         DriverEntry('utils.entity_pages.project_refs', base={'uid': UID}),
         DriverEntry('utils.entity_pages._facts', base={'uid': UID, 'entity_ids': ['org'], 'conversation_cache': {}}),
         DriverEntry('utils.entity_pages._entity_page_conversation_page', base={'uid': UID}),
