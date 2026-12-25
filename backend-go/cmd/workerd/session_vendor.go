@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -19,6 +20,9 @@ import (
 const (
 	vendorTimeout = 6 * time.Minute
 	vendorLease   = vendorTimeout + 30*time.Second
+	// serve waits at least 25 s for vendor calls after shutdown starts. A call still
+	// running after this long is cut off, which leaves time to record it.
+	defaultShutdownCall = 20 * time.Second
 )
 
 type sessionVendor interface {
@@ -67,6 +71,11 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 		return false, ctx.Err()
 	case slots <- struct{}{}:
 	}
+	// A slot can free up at the moment shutdown starts. Claim nothing then.
+	if ctx.Err() != nil {
+		<-slots
+		return false, ctx.Err()
+	}
 	var acquired time.Time
 	if s.vendorSlots != nil {
 		acquired = time.Now()
@@ -74,9 +83,17 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 	}
 	// Start both budgets before claiming. Only a claimed lease transfers
 	// ownership of the contexts and slot to an in-flight worker.
-	pass, cancel := context.WithTimeout(ctx, vendorLease)
+	// Shutdown stops claims at once. A call that has started may already be billed,
+	// so it gets shutdownCall to finish, and its result is always recorded.
+	pass, cancel := context.WithTimeout(context.WithoutCancel(ctx), vendorLease)
 	call, stop := context.WithTimeout(pass, vendorTimeout)
+	budget := s.shutdownCall
+	if budget == 0 {
+		budget = defaultShutdownCall
+	}
+	unbind := context.AfterFunc(ctx, func() { time.AfterFunc(budget, stop) })
 	release := func() {
+		unbind()
 		stop()
 		cancel()
 		if s.vendorSlots != nil {
@@ -85,21 +102,25 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 		}
 		<-slots
 	}
-	leases, err := s.claimVendor(call, route)
+	claim, endClaim := context.WithTimeout(ctx, vendorTimeout)
+	leases, err := s.claimVendor(claim, route)
+	endClaim()
 	if err != nil || len(leases) == 0 {
 		release()
 		return false, err
 	}
 	group.Go(func() {
 		defer release()
-		if err := s.executeVendor(pass, call, leases[0], vendor); err != nil && ctx.Err() == nil {
+		if err := s.executeVendor(ctx, pass, call, leases[0], vendor); err != nil {
 			s.logger.Warn("session log pass failed", "operation", "vendor")
 		}
 	})
 	return true, nil
 }
 
-func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.Lease, vendor sessionVendor) error {
+// executeVendor sends one claimed chunk. Nothing is sent once serving ends. ctx
+// records the outcome and call bounds the send.
+func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessionstore.Lease, vendor sessionVendor) error {
 	c, token := held.Chunk, held.Reservation()
 	return s.queue.Tenant(ctx, c.UID, func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -124,16 +145,75 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		if err != nil {
 			return err
 		}
-		granted, err := s.store.Authorize(call, a, c.Key, token)
+		granted, err := s.authorizeVendor(serving, ctx, call, a, held)
 		if !granted || err != nil {
 			return err
 		}
-		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
+		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint,
+			Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
 		if err != nil {
-			return s.failSend(ctx, a, held, m.GPUHandover != nil, err)
+			return s.failSend(ctx, a, held, err)
+		}
+		if ok, checkErr := s.replyAllowed(ctx, a, held, transcript); !ok {
+			return checkErr
 		}
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
+}
+
+func (s sessionGPU) replyAllowed(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript) (bool, error) {
+	ok, err := s.vendorAllowed(ctx, ctx, a, held, sessionstore.AfterReply)
+	// Without the refusal on record the row still names this job. Leave the
+	// remote copy to its next pass or the staging sweep.
+	if !ok && err == nil && transcript.Release != nil {
+		transcript.Release()
+	}
+	return ok, err
+}
+
+func (s sessionGPU) authorizeVendor(serving, ctx, call context.Context, a queue.Admitting, held sessionstore.Lease) (bool, error) {
+	if ok, err := s.vendorAllowed(ctx, call, a, held, sessionstore.BeforeGrant); !ok {
+		return false, err
+	}
+	if serving.Err() != nil {
+		_, err := s.store.Release(ctx, a, held.Chunk.Key, held.Reservation(), 0)
+		return false, errors.Join(serving.Err(), err)
+	}
+	return s.store.Authorize(call, a, held.Chunk.Key, held.Reservation())
+}
+
+// Retry a failed post-send read with the reply in memory, never by issuing
+// another paid call. A cut made during the call frees the slot at once. A pre-send failure gives the slot and attempt back.
+func (s sessionGPU) vendorAllowed(ctx, check context.Context, a queue.Admitting, held sessionstore.Lease, stage sessionstore.VendorStage) (bool, error) {
+	if stage == sessionstore.AfterReply {
+		// Leave time to refund the grant before the lease expiry sweep.
+		if !held.Until.IsZero() {
+			bounded, cancel := context.WithDeadline(check, held.Until.Add(-5*time.Second))
+			defer cancel()
+			check = bounded
+		}
+	}
+	delay := 2 * time.Second
+	for {
+		err := s.store.CheckVendorSend(check, a, held.Chunk.Key, stage)
+		deleted := errors.Is(err, session.ErrDeleted)
+		if err == nil {
+			return true, nil
+		}
+		if stage == sessionstore.AfterReply && !deleted && !sessionstore.UnsettledDeletion(err) && check.Err() == nil {
+			var jitter [1]byte
+			rand.Read(jitter[:])
+			select {
+			case <-time.After(delay + delay*time.Duration(jitter[0])/512):
+				delay = min(2*delay, 30*time.Second)
+				continue
+			case <-check.Done():
+			}
+		}
+		write, cancel := pg.Cleanup(ctx, 5*time.Second)
+		defer cancel()
+		return false, s.store.RefuseVendor(write, a, held, err, stage)
+	}
 }
 
 // vendorSpeech is the speech a vendor chunk may be sent for.
@@ -149,24 +229,30 @@ func vendorSpeech(m session.Metadata, duration float64) ([]session.SpeechSpan, f
 	return spans, seconds, nil
 }
 
-func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, handedOver bool, sendErr error) error {
-	c, token := held.Chunk, held.Reservation()
-	paid := speech.ReservedSendMayBePaid(sendErr)
-	if handedOver && c.Route == session.Modulate && !paid {
-		// Modulate did no work, so the chunk still gets its Soniox send.
-		if moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token, false); moved || err != nil {
-			return errors.Join(sendErr, err)
-		}
+func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, sendErr error) error {
+	if errors.Is(sendErr, session.ErrPrivacyPending) || errors.Is(sendErr, session.ErrDeleted) {
+		write, cancel := pg.Cleanup(ctx, 5*time.Second)
+		defer cancel()
+		return s.store.RefuseVendor(write, a, held, sendErr, sessionstore.BeforeSonioxPost)
 	}
-	// A lost vendor response offers no evidence that another call is
-	// safe. Record the attempt and never send this chunk again.
-	_, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: paid, Failed: true})
+	cause := sessionstore.VendorRefused
+	switch {
+	case errors.Is(sendErr, speech.ErrJobPending):
+		cause = sessionstore.VendorJobPending
+	case speech.ReservedSendMayBePaid(sendErr):
+		cause = sessionstore.VendorUnresolved
+	}
+	// The send may have used up the call's own deadline, not the pass's.
+	_, err := s.store.FailVendor(ctx, a, held, cause)
 	return errors.Join(sendErr, err)
 }
 
 func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
 	c, token := held.Chunk, held.Reservation()
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
+	if err == nil {
+		err = publishable(c, result)
+	}
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
 		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
@@ -174,7 +260,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 		}
 	}
 	if err != nil {
-		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
+		_, settleErr := s.store.FailVendor(ctx, a, held, sessionstore.VendorNoWords)
 		if transcript.Release != nil {
 			transcript.Release()
 		}
@@ -205,7 +291,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
 		return err
 	}
-	return s.objects.Delete(ctx, a, c.Key, c.Object)
+	return s.releaseStaged(ctx, a, c)
 }
 
 // emptyHandover settles an empty reply for audio the GPU failed as Python
@@ -217,7 +303,7 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 		defer transcript.Release()
 	}
 	if c.Route == session.Modulate {
-		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token, true)
+		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token)
 		if err == nil && !moved {
 			err = session.ErrLease
 		}
@@ -227,7 +313,7 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
 		return err
 	}
-	return s.objects.Delete(ctx, a, c.Key, c.Object)
+	return s.releaseStaged(ctx, a, c)
 }
 
 type vendorWord struct {
@@ -262,6 +348,8 @@ func vendorResult(transcript speech.Transcript, duration, speechSeconds float64,
 		}
 
 	}
+	// The measured speech may pass the audio's end by a sample of rounding.
+	speechSeconds = min(speechSeconds, duration)
 	out := session.Result{SpeechSeconds: speechSeconds, Paid: true}
 	if len(words) == 0 {
 		return session.Result{}, session.ErrInvalid

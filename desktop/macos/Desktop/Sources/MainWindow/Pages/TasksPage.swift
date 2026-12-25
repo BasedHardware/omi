@@ -2428,7 +2428,7 @@ class TasksViewModel: ObservableObject {
       guard generation == searchRequestGeneration, normalizedSearchQuery == query else { return }
       searchResults = results
       completedSearchRequestGeneration = generation
-      log("TasksViewModel: Search found \(results.count) tasks for '\(query)'")
+      log("TasksViewModel: Search found \(results.count) tasks")
     } catch {
       guard generation == searchRequestGeneration, normalizedSearchQuery == query else { return }
       logError("TasksViewModel: Search failed", error: error)

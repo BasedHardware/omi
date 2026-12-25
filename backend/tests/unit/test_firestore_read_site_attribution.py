@@ -225,14 +225,16 @@ class _FakeBatchDB:
             def document(_self, _uid):
                 class _UserRefBatch:
                     def collection(_self2, coll_name):
-                        assert coll_name == 'conversations'
+                        assert coll_name in ('conversations', 'deleted_conversations')
                         return _BatchConversationsCollection()
 
                 return _UserRefBatch()
 
         return _Users()
 
-    def get_all(self, refs):
+    def get_all(self, refs, *, field_paths=None, **kwargs):
+        if field_paths == ['id']:
+            return [_BatchDoc(ref.id, None) for ref in refs]
         return [_BatchDoc(ref.id, self._docs.get(ref.id)) for ref in refs]
 
 

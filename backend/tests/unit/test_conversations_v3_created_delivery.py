@@ -722,3 +722,29 @@ def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monke
             'synthetic', 'c', token, 1, {'title': 'Plan', 'overview': 'Details'}, AT, firestore_client=strict
         )
     assert events == ['stored', 'on_open']
+
+
+@pytest.mark.asyncio
+async def test_quiet_repair_drops_pending_app_retry_and_rewrite(strict, delivery):
+    strict.rows[C] = derived(v3_quiet_repair=True, v3_created_pending=True, v3_notes_written=True)
+    assert await created.deliver('synthetic') == 0
+    assert not settle(strict)
+    assert await created.deliver('synthetic') == 0
+    assert not delivery.sent
+
+
+def test_failed_transcription_retry_runs_from_stored_words_without_live_audio(strict):
+    row = derived(v3_process_failed=True, v3_process_failure_reason='transcription', tile_state='failed')
+    strict.rows[C] = dict(row)
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    assert writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+    assert not strict.rows[C]['v3_process_failed']
+    writers.settle_processing('synthetic', 'c', token, 1, AT, notes=True, firestore_client=strict)
+    assert strict.rows[C]['v3_notes_written'] and strict.rows[C]['tile_state'] == 'done'
+
+
+def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
+    row = derived()
+    strict.rows[C] = dict(row, v3_quiet_repair=True)
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)

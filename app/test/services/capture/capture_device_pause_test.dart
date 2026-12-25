@@ -1,14 +1,27 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/capture/pendant_recording_choice.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
+
+class _PendantWithButton extends ScriptedDeviceConnection {
+  final buttons = StreamController<List<int>>.broadcast(sync: true);
+
+  @override
+  Future<StreamSubscription?> getBleButtonListener({required void Function(List<int>) onButtonReceived}) async =>
+      buttons.stream.listen(onButtonReceived);
+}
 
 void main() {
   late Directory directory;
@@ -19,6 +32,8 @@ void main() {
   final muteWrites = <bool>[];
 
   setUp(() async {
+    PendantRecordingChoice.access.debugSetFlag(true);
+    addTearDown(PendantRecordingChoice.access.debugReset);
     directory = await Directory.systemTemp.createTemp('capture_pause_');
     rejectMuteWrite = false;
     reportedMute = null;
@@ -43,6 +58,174 @@ void main() {
   tearDown(() async {
     await world.dispose();
     directory.deleteSync(recursive: true);
+  });
+
+  Future<bool> chooseManual({bool connected = true, bool retry = false}) => PendantRecordingChoice.apply(
+        prefs: SharedPreferencesUtil(),
+        capture: world.controller,
+        deviceId: pendant.id,
+        wasPaused: false,
+        manual: true,
+        retry: retry,
+        isCurrent: () => connected,
+        readMuted: () async => reportedMute,
+      );
+
+  test('a missing rule, failed request or changed account keeps the shortcut and recording untouched', () async {
+    reportedMute = false;
+    const qa = AuthSessionSnapshot(ownerUid: 'qa', generation: 1);
+    final changed = StreamController<int>.broadcast(sync: true);
+    addTearDown(changed.close);
+    final gate = PendantRecordingChoice.access;
+    for (final reply in <ApiResult<List<GeneratedClientFlag>>>[
+      const ApiSuccess([]),
+      const ApiFailure(ApiProblem(ApiProblemKind.transport)),
+      const ApiSuccess([GeneratedClientFlag(key: 'mobile-onboarding-recording-choice', enabled: false)]),
+      const ApiSuccess([GeneratedClientFlag(key: 'mobile-onboarding-recording-choice', enabled: true)]),
+    ]) {
+      gate.debugConfigure(
+        session: () => qa,
+        isCurrent: (_) => true,
+        sessionChanges: () => changed.stream,
+        fetch: () async => reply,
+      );
+      gate.refreshIfDue();
+      expect(gate.enabled, isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(gate.enabled, reply is ApiSuccess<List<GeneratedClientFlag>> && reply.data.any((flag) => flag.enabled));
+      changed.add(2);
+      expect(await chooseManual(), isFalse);
+    }
+    expect(muteWrites, isEmpty);
+    expect(world.controller.isPaused, isFalse);
+    expect(SharedPreferencesUtil().doubleTapAction, 0);
+  });
+
+  test('revoking the offer before mute readback cannot assign the shortcut', () async {
+    reportedMute = false;
+    final ok = await PendantRecordingChoice.apply(
+      capture: world.controller,
+      prefs: SharedPreferencesUtil(),
+      deviceId: pendant.id,
+      manual: true,
+      wasPaused: false,
+      isCurrent: () => true,
+      readMuted: () async {
+        PendantRecordingChoice.access.debugSetFlag(false);
+        return reportedMute;
+      },
+    );
+    expect(ok, isFalse);
+    expect(world.controller.isPaused, isTrue);
+    expect(SharedPreferencesUtil().doubleTapAction, 0);
+  });
+
+  test('manual setup closes the socket and double taps resume and pause twice', () async {
+    reportedMute = false;
+    final socket = world.socket!;
+    expect(await chooseManual(), isTrue);
+    expect(socket.closeCalls, 1);
+    expect(SharedPreferencesUtil().doubleTapAction, 1);
+    for (var i = 0; i < 2; i++) {
+      world.controller.handleButtonEventForTesting(pendant.id, 2);
+      await world.settle();
+      expect(world.controller.isPaused, isFalse);
+      expect(world.deviceConnection!.openAudioSubscriptions, 1);
+      world.controller.handleButtonEventForTesting(pendant.id, 2);
+      await world.settle();
+      expect(world.controller.isPaused, isTrue);
+      expect(world.deviceConnection!.openAudioSubscriptions, 0);
+    }
+    expect(muteWrites, [true, false, true, false, true]);
+  });
+
+  test('lost link, disabled buttons or a refused pause keep the old shortcut', () async {
+    final prefs = SharedPreferencesUtil()..doubleTapAction = 2;
+    expect(await chooseManual(connected: false), isFalse);
+    prefs.omiButtonActionsEnabled = false;
+    expect(await chooseManual(), isFalse);
+    prefs.omiButtonActionsEnabled = true;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    expect(muteWrites, isEmpty);
+    expect(prefs.doubleTapAction, 2);
+    expect(world.controller.isPaused, isFalse);
+  });
+
+  test('retry after a refused pause restores only the button until the next double tap', () async {
+    final link = _PendantWithButton();
+    addTearDown(link.buttons.close);
+    world.deviceConnection = link;
+    reportedMute = false;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    expect(world.controller.liveCaptureSource, isNull);
+    rejectMuteWrite = false;
+    expect(await chooseManual(), isFalse);
+    expect(await chooseManual(retry: true, connected: false), isFalse);
+    expect(await chooseManual(retry: true), isTrue);
+    expect(muteWrites, [true]);
+    expect(link.buttons.hasListener, isTrue);
+    expect(link.audioSubscriptionsOpened, 0);
+    expect(world.controller.isPaused, isTrue);
+    link.buttons.add([2, ...List.filled(11, 0)]);
+    await world.settle();
+    expect(muteWrites, [true, false]);
+    expect(world.controller.liveCaptureSource, 'omi');
+    expect(link.openAudioSubscriptions, 1);
+  });
+
+  test('retry cannot claim a working shortcut without a button listener', () async {
+    final prefs = SharedPreferencesUtil()..doubleTapAction = 2;
+    reportedMute = false;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    rejectMuteWrite = false;
+    expect(await chooseManual(retry: true), isFalse);
+    expect(world.controller.isPaused, isTrue);
+    expect(prefs.doubleTapAction, 2);
+    expect(world.deviceConnection!.openAudioSubscriptions, 0);
+  });
+
+  test('an explicit stop fences a pending retry', () async {
+    reportedMute = false;
+    rejectMuteWrite = true;
+    expect(await chooseManual(), isFalse);
+    rejectMuteWrite = false;
+    await world.controller.stopStreamDeviceRecording();
+    expect(await chooseManual(retry: true), isFalse);
+    expect(muteWrites, isEmpty);
+  });
+
+  test('retrying resume needs the explicit Resume action after a rejected unmute', () async {
+    reportedMute = false;
+    expect(await chooseManual(), isTrue);
+    Future<bool> resume({required bool retry, required bool wasPaused}) => PendantRecordingChoice.apply(
+          prefs: SharedPreferencesUtil(),
+          capture: world.controller,
+          deviceId: pendant.id,
+          wasPaused: wasPaused,
+          manual: false,
+          retry: retry,
+          isCurrent: () => true,
+          readMuted: () async => reportedMute,
+        );
+    rejectMuteWrite = true;
+    expect(await resume(retry: false, wasPaused: true), isFalse);
+    rejectMuteWrite = false;
+    expect(await resume(retry: true, wasPaused: false), isFalse);
+    expect(world.controller.isPaused, isTrue);
+    expect(await resume(retry: true, wasPaused: true), isTrue);
+    expect(muteWrites, [true, false]);
+    expect(world.controller.liveCaptureSource, 'omi');
+    expect(world.deviceConnection!.openAudioSubscriptions, 1);
+  });
+
+  test('missing hardware readback never reports success or unmutes', () async {
+    expect(await chooseManual(), isFalse);
+    expect(SharedPreferencesUtil().doubleTapAction, 0);
+    expect(world.controller.isPaused, isTrue);
+    expect(muteWrites, [true]);
   });
 
   for (final deviceControl in [false, true]) {

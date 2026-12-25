@@ -41,7 +41,7 @@ from utils.agent_capabilities import tools as dream_tools
 from utils.agent_capabilities import change_view as dream_change_view
 from utils.agent_capabilities import verifiers
 from utils import dream_review_policy, dream_capacity, dream_harness_transport, dream_seed, dream_verify
-from utils import dream_judge
+from utils import dream_judge, dream_reuse
 from utils.dream_cost import (
     conservative_attempt_micro,
     minute_burndown_tokens,
@@ -182,6 +182,8 @@ async def run_session(
     bootstrap_tools=None,
     arms=None,
     judge=False,
+    shadow=None,
+    dirty=(),
 ):
     caps = caps or Caps.from_env()
     arms = arms or {}
@@ -234,6 +236,8 @@ async def run_session(
         stage = previous
 
     session.check_active = active
+    if shadow is not None:
+        session.observe_evidence = shadow.tool
 
     defects: Counter = Counter()
 
@@ -529,7 +533,9 @@ async def run_session(
                     await asyncio.sleep(pause)
                     await active()
         stage = 'model_turn'
-        sink = {}
+        sink: dict[str, Any] = {}
+        if shadow is not None and not judging:
+            sink['shadow'] = shadow
         counted = False
         turn_started = asyncio.get_running_loop().time()
         try:
@@ -590,6 +596,7 @@ async def run_session(
             return 'dry_run'
         return await run_blocking(db_executor, partial(fn, uid, *args, **kwargs))
 
+    support = {}
     gate_retry_deadline = None
     gate_retry_sleeping = False
 
@@ -882,6 +889,8 @@ async def run_session(
         cost_status=report.get('cost_status', 'unpriced'),
         cost_usd=(report['cost_micro_usd'] / 1000000 if report.get('cost_status') == 'priced' else None),
     )
+    if shadow is not None and report['status'] == 'complete' and not report['usage_unknown']:
+        shadow.finish(session, dirty, support)
     return report, session
 
 
@@ -1007,7 +1016,11 @@ async def run_pass(
     release_slot = False
     try:
         seed_started = asyncio.get_running_loop().time()
-        seed, records, dirty, limits = await run_blocking(db_executor, dream_seed.load, uid, caps)
+        shadow = (
+            dream_reuse.start(uid) if trigger == 'schedule' and not (dry_run or canary or bootstrap_tools) else None
+        )
+        seed_args = {'shadow': shadow} if shadow is not None else {}
+        seed, records, dirty, limits = await run_blocking(db_executor, dream_seed.load, uid, caps, **seed_args)
         seed_ms = int(1000 * (asyncio.get_running_loop().time() - seed_started))
         limits = replace(
             limits,
@@ -1078,6 +1091,8 @@ async def run_pass(
                 timeout_seconds=timeout_seconds,
                 bootstrap_tools=bootstrap_tools,
                 arms=arms,
+                shadow=shadow,
+                dirty=dirty,
                 # Scheduled sweep passes only; operator CLIs pass judge=False.
                 judge=(trigger == 'schedule' if judge is None else judge) and not canary and not dry_run,
             )
@@ -1108,7 +1123,10 @@ async def run_pass(
                 reviewed=set(session.records),
                 refund=report['tokens'] == 0 and not report['usage_unknown'],
                 release=report.get('error_type') != 'TimeoutError',
+                reuse_snapshot=shadow.snapshot if shadow is not None else None,
             )
+            if shadow is not None:
+                shadow.record(report)
         if report.get('reason') == 'idle':
             report.pop('run_id', None)
         report['timing']['total_ms'] = int(1000 * (asyncio.get_running_loop().time() - pass_started))

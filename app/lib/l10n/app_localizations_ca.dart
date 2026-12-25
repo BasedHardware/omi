@@ -34,6 +34,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deleteConversationTitle => 'Eliminar conversa?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Les còpies al núvol se suprimeixen del teu compte i de tots els dispositius sincronitzats. La supressió és permanent quan s’acaba el temps per desfer-la.';
+
+  @override
   String get deleteConversationMessage => 'Això també eliminarà els records, tasques i fitxers d\'àudio associats.';
 
   @override
@@ -9115,7 +9119,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncStatusRetrying => 'No s\'ha pogut processar — reintentant';
 
   @override
-  String get syncStatusFailed => 'Ha fallat — toca Reintenta';
+  String get syncStatusFailed => 'Error en pujar';
 
   @override
   String get syncStatusFileUnavailable => 'Fitxer no disponible';
@@ -9398,6 +9402,29 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'S\'està apagant…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Un cop configurat, prem dos cops el botó de l’Omi per gravar.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Sempre';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'L’Omi grava automàticament.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'No s’ha pogut confirmar l’estat de la gravació. Comprova la connexió i torna-ho a provar.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Quan vols que gravi l’Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'A demanda';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Amb el mòbil connectat, prem dos cops el botó de l’Omi per iniciar o pausar la gravació.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Personalitza el doble toc';
@@ -14479,7 +14506,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncRejectionTooLarge => 'Massa gran';
 
   @override
-  String get syncCardUploadsPaused => 'Les pujades estan en pausa un moment — es reprendran automàticament';
+  String get syncCardUploadsPaused => 'Les pujades estan en pausa un moment. Es reprendran automàticament.';
 
   @override
   String episodeContinues(Object title) {
@@ -15388,7 +15415,7 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi continua gravant.';
+  String get freeCapBody => 'La transcripció gratuïta al núvol s’ha posat en pausa.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15403,10 +15430,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get freeCapProWaiting => 'Transcriu les gravacions en espera';
 
   @override
-  String get planChoiceRowTitle => 'Omi continua gravant';
+  String get planChoiceRowTitle => 'Tria com vols continuar transcrivint';
 
   @override
-  String get planChoiceRowSubtitle => 'Tria com vols continuar transcrivint';
+  String get planChoiceRowSubtitle => 'Omi Pro o en aquest telèfon';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Es manté fins que tornis enrere.';
@@ -16128,7 +16155,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitle => 'Desada amb seguretat · desbloquegeu per llegir';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Desades amb seguretat · milloreu el pla per processar-les';
+  String get homeLockedSubtitleNoPlans => 'Desat de forma segura · processament en pausa';
 
   @override
   String get homeTakingLonger => 'Està trigant més del normal';
@@ -16507,7 +16534,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Aquesta gravació supera els minuts mensuals al núvol. El teu telèfon la transcriu gratis mentre es carrega.';
+      'Omi ha mantingut això al vostre telèfon. El vostre telèfon el transcriu gratuïtament mentre es carrega.';
 
   @override
   String get phoneKeptAudioTranscribing => 'S\'està transcrivint en aquest telèfon…';
@@ -16520,10 +16547,10 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Aquest telèfon no la pot transcriure. Fes servir els minuts d\'aquest mes o actualitza el pla.';
+      'Aquest telèfon no pot transcriure al dispositiu. Actualitzeu a Omi Pro per a la transcripció al núvol.';
 
   @override
-  String get processOnPhoneNow => 'Processa-ho ara al telèfon';
+  String get processOnPhoneNow => 'Transcriure en aquest telèfon';
 
   @override
   String get useThisMonthsMinutes => 'Fes servir els minuts d\'aquest mes';
@@ -17643,6 +17670,180 @@ class AppLocalizationsCa extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'L\'historial de connexions no està disponible';
 
   @override
+  String get beeAudioKeyTitle => 'Clau d\'àudio de Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'El firmware de Bee 0.6.1 i posteriors xifra l\'àudio. Omi el desxifra en aquest telèfon amb la clau de la vostra polsera. Una polsera que ja té una clau no n\'acceptarà una de nova, així que Omi necessita la clau que ja fa servir. Obteniu-la amb el vostre inici de sessió de Bee o enganxeu-la si ja la teniu. Només cal obtenir la clau una vegada i després es reutilitza.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'No hi ha cap clau desada per a aquesta polsera';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Desat: testimoni complet de la clau de Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Desat: clau d\'àudio de 16 bytes';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Darrera connexió: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Obteniu la clau amb l\'inici de sessió de Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi fa les mateixes sol·licituds que l\'app de Bee. Enganxeu el testimoni de sessió (la capçalera x-bee-token d\'una sol·licitud de l\'app de Bee) i la frase de recuperació, o els valors x-bee-proof i x-bee-secret de la mateixa sol·licitud. Només s\'envien als servidors de Bee i no es desen. Només es conserva la clau obtinguda, a l\'emmagatzematge segur d\'aquest telèfon.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Primer connecteu la polsera perquè Omi pugui llegir-ne l\'ID del dispositiu.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Testimoni de sessió (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Frase de recuperació';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'O bé, en lloc de la frase de recuperació:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Prova (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Secret (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Obtén la clau';
+
+  @override
+  String get beeAudioKeyFetching => 'S\'està obtenint...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Enganxeu una clau que ja tingueu';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Enganxeu la clau d\'àudio de 16 bytes o el testimoni complet de la clau de Bee de 108 bytes, en hex o base64. També funciona un marc d\'instal·lació de clau sencer: el 18 C0 inicial s\'elimina automàticament.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Clau o testimoni de clau';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'S\'esperava una clau de 16 bytes o un testimoni de clau de Bee de 108 bytes, en hex o base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Aquest testimoni de clau es va emetre per a una altra polsera.';
+
+  @override
+  String get beeAudioKeySave => 'Desa la clau';
+
+  @override
+  String get beeAudioKeyReplace => 'Substitueix la clau';
+
+  @override
+  String get beeAudioKeyCopy => 'Copia la clau';
+
+  @override
+  String get beeAudioKeyRemove => 'Elimina la clau';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Voleu eliminar la clau d\'àudio de Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi no podrà desxifrar l\'àudio d\'aquesta polsera fins que torneu a afegir la clau. La clau de la polsera no canvia. Copieu primer la clau si la voleu conservar.';
+
+  @override
+  String get beeAudioKeySaved => 'Clau desada. Desconnecteu i torneu a connectar la polsera per fer-la servir.';
+
+  @override
+  String get beeAudioKeyCopied => 'Clau copiada. Guardeu-la en un lloc privat.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'No s\'ha pogut desar la clau.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'No s\'ha pogut obtenir la clau. Torneu-ho a provar.';
+
+  @override
+  String get beeFetchSessionRejected =>
+      'Bee no ha acceptat el testimoni de sessió. Copieu-ne un de nou i torneu-ho a provar.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee no ha retornat cap clau de recuperació per a aquest compte.';
+
+  @override
+  String get beeFetchWrongPassphrase =>
+      'La frase de recuperació no coincideix. Comproveu les paraules i torneu-ho a provar.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee no ha acceptat la prova i el secret.';
+
+  @override
+  String get beeFetchUnreadableResponse =>
+      'La resposta de Bee no contenia cap testimoni de clau per a aquesta polsera.';
+
+  @override
+  String get beeFetchNetwork =>
+      'No s\'ha pogut contactar amb els servidors de Bee. Comproveu la connexió i torneu-ho a provar.';
+
+  @override
+  String get beeFetchServerError => 'El servidor de Bee ha retornat un error. Torneu-ho a provar més tard.';
+
+  @override
+  String get beeEncryptionReady => 'L\'àudio xifrat funciona.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Clau configurada. S\'espera àudio de la polsera per confirmar-la.';
+
+  @override
+  String get beeEncryptionOpus => 'La polsera envia àudio Opus, que Omi encara no descodifica des de Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'La polsera no ha respost a la sol·licitud d\'ID segur.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'La polsera ja té una clau. Obteniu-la o enganxeu-la aquí i torneu a connectar.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'La polsera encara no té clau i necessita el testimoni complet de la clau de Bee de 108 bytes. Obteniu-lo amb l\'inici de sessió de Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'La polsera no ha respost a la instal·lació de la clau.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'La polsera ha rebutjat el testimoni de clau.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'La polsera no ha enviat cap nonce de sessió.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'L\'àudio arriba però no es desxifra. Probablement la clau desada no és d\'aquesta polsera.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'La configuració de l\'àudio xifrat ha fallat. Torneu a connectar per tornar-ho a provar.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'El vostre $name funciona amb el firmware v$version, que xifra l\'àudio.\n\nOmi el pot descodificar quan tingui la clau d\'àudio de la polsera: obriu Configuració del dispositiu, toqueu Clau d\'àudio de Bee, obteniu la clau amb l\'inici de sessió de Bee o enganxeu-ne una que ja tingueu, i torneu a connectar.\n\nFins que no s\'afegeixi una clau, la captura d\'àudio no funcionarà amb aquest firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Voleu copiar la clau?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Qualsevol persona que tingui aquesta clau pot desxifrar l\'àudio de la vostra polsera, i altres aplicacions poden llegir el porta-retalls. Enganxeu-la de seguida en un lloc privat. Omi esborra el porta-retalls al cap d\'1 minut.';
+
+  @override
   String get restoreNoPlanHint =>
       'No s\'ha trobat cap pla actiu. La vostra compra inclou Pro? Consulteu el correu de la comanda per obtenir un enllaç o un codi.';
 
@@ -17675,4 +17876,194 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'La restauració no s\'ha completat';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'El vostre pla gratuït transcriu al vostre telèfon. Actualitzeu per transcriure al núvol.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Cada polsada converteix una gravació en una transcripció, sense resum, utilitzant els minuts d\'aquest mes.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Aquest àudio pertany a converses desades, així que el vostre telèfon no el pot transcriure. Actualitzeu a Omi Pro per a la transcripció al núvol.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'El vostre telèfon transcriu $freeAmount gratuïtament mentre es carrega. Els altres $linkedAmount pertanyen a converses desades i requereixen Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Continuar en aquest telèfon';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'La transcripció al núvol s\'acaba el $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Transcripció al núvol fins al $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Conserveu les transcripcions instantànies al núvol amb Omi Pro. En cas contrari, Omi canviarà a la transcripció gratuïta il·limitada al dispositiu — automàticament durant la nit mentre es carrega el telèfon, o a petició en qualsevol moment (utilitza la bateria).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Aquest telèfon no pot transcriure al dispositiu. Actualitzeu a Omi Pro per continuar transcrivint després del $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Per què aquest telèfon no pot transcriure';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'La transcripció sense connexió està temporalment en pausa a Android 17 per evitar bloquejos. Les vostres gravacions es mantenen de manera segura al telèfon — o actualitzeu a Omi Pro per a la transcripció instantània al núvol.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'La transcripció al dispositiu requereix un processador de telèfon de 64 bits compatible. Les vostres gravacions es mantenen de manera segura al telèfon — o actualitzeu a Omi Pro per a la transcripció instantània al núvol.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'La transcripció al dispositiu encara no està disponible per a aquest telèfon o idioma. Les vostres gravacions es mantenen de manera segura al telèfon — o actualitzeu a Omi Pro per a la transcripció instantània al núvol.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Per què el vostre telèfon no pot transcriure això';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Aquest àudio és parla addicional per a converses ja desades al núvol. Transcriure\'l al telèfon crearia converses duplicades. Actualitzeu a Omi Pro per fusionar-lo automàticament amb les converses desades.';
+
+  @override
+  String get phoneHelpHowTitle => 'Com funciona la transcripció al telèfon';
+
+  @override
+  String get phoneHelpChargingTitle => 'Gratuït durant la nit mentre es carrega';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi transcriu les gravacions desades automàticament mentre està connectat al carregador (necessita Wi-Fi una vegada per baixar el model de veu).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'A petició en qualsevol moment';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Toqueu $button per processar-ho immediatament (utilitza la bateria).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Instantani amb Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Actualitzeu per obtenir transcripcions al núvol en temps real i etiquetes d\'orador sense haver d\'esperar el carregador.';
+
+  @override
+  String get leadAgentTitle => 'Agent principal';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Toqueu el penjoll i parleu. $name rep el que dieu i respon al seu propi xat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name encara no ha configurat la veu. Copieu aquesta indicació i enganxeu-la a $name. Tot el que dieu abans queda a l\'espera.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copiar indicació de configuració de veu';
+
+  @override
+  String get leadAgentStatusListening => 'Principal · Escoltant';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principal · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principal · A la cua fora de línia';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Veu a punt';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Enviat a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Enviat a $name · Lliurat';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Enviat a $name · A la cua';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

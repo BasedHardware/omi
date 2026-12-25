@@ -41,14 +41,20 @@ following three weeks.
   the deadline tracking issue. Neither is an error of the checker.
 - When `review_by` passes, the owner renews it with a reason or deletes the flag.
 
+## PR admission (2026-12-22)
+
+The separate `flag-budget-deadlines` manifest check compares parsed rows by
+name with the PR merge base. A new or edited exception with `review_by`
+before today's UTC date fails. Renew the exception or retire it together
+with its code. A row due today still passes. Reordering the file and
+changing a different row leave the original deadline alone.
+
 ## Consequences
 
 - A lapsed row no longer blocks changes that do not touch it, and `main` does
   not turn red by the calendar.
-- Nothing forces the review any more: a row can stay past its date for as long
-  as its owner leaves it on the tracking issue. Watch the length of that list;
-  if it only grows, the rule needs teeth that fall on the owner, not on every
-  branch (for example failing only a change that edits a lapsed row).
+- An unchanged exception stays on the tracking issue until its owner acts.
+  A change to its owner or other metadata requires a current date.
 
 ## Implemented in
 

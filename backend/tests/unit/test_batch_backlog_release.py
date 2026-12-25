@@ -9,7 +9,6 @@ from google.api_core.exceptions import Aborted, ServiceUnavailable
 from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline import backlog_release as gate
-from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import owner_key
 
@@ -19,10 +18,16 @@ RELEASE = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
 
 
 @pytest.fixture(autouse=True)
-def switches(monkeypatch):
+def plan_client(monkeypatch):
     for name in (METER, RELEASE):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(gate, 'paid_owner', lambda owner_id: True)
+    gate.paid_owner.cache_clear()
+    client = Mock()
+    monkeypatch.setattr(gate, 'get_data_plane_firestore_client', lambda: client)
+    read = client.collection.return_value.document.return_value.get
+    read.return_value.to_dict.return_value = {'subscription': {'plan': 'plus', 'current_period_end': 4_000_000_000}}
+    yield client
+    gate.paid_owner.cache_clear()
 
 
 def put(store, table, key, row):
@@ -269,14 +274,16 @@ def test_job_without_a_capture_time_gets_no_token(capture, reach):
     assert (
         gate.read(
             Mock(get=Mock(return_value=row)),
-            {'capture_at': NOW - 20, 'duration_seconds': 10},
+            {'owner_id': 'synthetic', 'capture_at': NOW - 20, 'duration_seconds': 10},
             lambda: NOW,
             'test',
             store=MemoryStore(),
         )[1]
         is None
     )
-    job = {'duration_seconds': 10} if capture is None else {'capture_at': capture, 'duration_seconds': 10}
+    job = {'owner_id': 'synthetic', 'duration_seconds': 10}
+    if capture is not None:
+        job['capture_at'] = capture
     assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore()) == (None, 'job')
 
 
@@ -294,7 +301,7 @@ def test_override_and_reach(release, expected, monkeypatch):
 @pytest.mark.parametrize('ended_ago,reason', [(100, None), (100.5, 'reach')])
 def test_reach_boundary_is_inclusive(ended_ago, reason):
     row = dict(state='open', rate_per_hour=2, reach_seconds=100, window=0, tokens_used=0, updated_at=NOW)
-    job = {'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
+    job = {'owner_id': 'synthetic', 'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
     assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore())[1] == reason
 
 
@@ -644,6 +651,7 @@ RECENT, OLD = NOW - 3600, 1100
         # A recent recording keeps its summary; so does a fresh one with no trusted clock.
         (dict(capture=RECENT, trust=None, enqueued=NOW - 10), False),
         (dict(capture=RECENT, trust='untrusted', enqueued=NOW - 10, fresh=True), False),
+        (dict(capture=OLD, trust='untrusted', enqueued=NOW - 10, fresh=None), False),
         # A late upload queued while the backlog drains is a new recording.
         (dict(capture=OLD, trust='untrusted', enqueued=NOW + 1), False),
         (dict(capture=RECENT, trust=None, enqueued=NOW + 1), False),
@@ -663,6 +671,18 @@ def test_only_pieces_the_closed_gate_held_are_marked(fields, marked, metered):
     assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] in (NOW, NOW + 2)
 
 
+def test_unstamped_untrusted_provider_row_spends_token_without_suppressing_summary():
+    store = MemoryStore()
+    ready(store, 'old')
+    job = store.rows['jobs', 'old']
+    del job['fresh_capture']
+    job.update(capture_time_trust='untrusted', enqueued_at=NOW - 10)
+    opened(store)
+    entry = merge(store)
+    assert entry['segment_id'] == 'old' and 'backlog_release' not in entry
+    assert tokens(store) == 1
+
+
 @pytest.mark.parametrize('cause', ['outage', 'renewal'])
 def test_outages_and_allowance_renewals_mark_nothing(cause):
     store = MemoryStore()
@@ -676,14 +696,25 @@ def test_outages_and_allowance_renewals_mark_nothing(cause):
     assert 'backlog_release' not in merge(store)
 
 
-@pytest.mark.parametrize('plan', ['free', 'trial', 'unknown', 'error'])
-def test_only_a_paid_owner_releases(monkeypatch, plan):
-    monkeypatch.undo()
-    for name in (METER, RELEASE):
-        monkeypatch.delenv(name, raising=False)
-    classify = Mock(side_effect=RuntimeError('synthetic') if plan == 'error' else None, return_value=plan)
-    monkeypatch.setattr(upload_entitlement, 'classify', classify)
-    gate.paid_owner.cache.clear()
+@pytest.mark.parametrize(
+    'subscription',
+    [
+        {'plan': 'basic'},
+        {'plan': 'free'},
+        {'plan': 'plus', 'status': 'trialing', 'current_period_end': 4_000_000_000},
+        {'plan': 'plus', 'trial_end': 4_000_000_000, 'current_period_end': 4_000_000_000},
+        {'plan': 'unknown', 'current_period_end': 4_000_000_000},
+        {'plan': 'plus'},
+        {'plan': 'plus', 'current_period_end': 1},
+        None,
+    ],
+)
+def test_only_a_paid_owner_releases(monkeypatch, plan_client, subscription):
+    read = plan_client.collection.return_value.document.return_value.get
+    if subscription is None:
+        read.side_effect = ServiceUnavailable('synthetic')
+    else:
+        read.return_value.to_dict.return_value = {'subscription': subscription}
     store = MemoryStore()
     ready(store, 'a')
     opened(store)
@@ -692,22 +723,52 @@ def test_only_a_paid_owner_releases(monkeypatch, plan):
     before = deepcopy(store.rows)
     assert merge(store) is None and merge(store) is None and store.rows == before
     refused.labels.assert_called_with('unpaid')
-    classify.assert_called_once_with('synthetic')  # Cached per owner.
+    plan_client.collection.assert_called_once_with('users')
+    plan_client.collection.return_value.document.assert_called_once_with('synthetic')
+    read.assert_called_once_with(field_paths=['subscription', 'subscription_promo'])  # Cached per owner.
 
 
-def test_a_downgrade_mid_drain_holds_the_rest(monkeypatch):
-    monkeypatch.undo()
-    for name in (METER, RELEASE):
-        monkeypatch.delenv(name, raising=False)
-    classify = Mock(return_value='paid')
-    monkeypatch.setattr(upload_entitlement, 'classify', classify)
-    gate.paid_owner.cache.clear()
+@pytest.mark.parametrize('fresh_stamp', [False, None])
+def test_legacy_release_holds_free_backlog_but_allows_fresh_upload(monkeypatch, plan_client, fresh_stamp):
+    monkeypatch.setenv(METER, 'false')
+    monkeypatch.setenv(RELEASE, 'true')
+    read = plan_client.collection.return_value.document.return_value.get
+    read.return_value.to_dict.return_value = {'subscription': {'plan': 'basic'}}
+    store = MemoryStore()
+    ready(store, 'old', fresh=fresh_stamp)
+    before = deepcopy(store.rows)
+    assert merge(store) is None and store.rows == before
+    ready(store, 'fresh', fresh=True, capture=NOW)
+    assert merge(store)['segment_id'] == 'fresh'
+    assert store.rows['jobs', 'old'] == before['jobs', 'old']
+    assert ('results', 'old') not in store.rows
+    read.assert_called_once_with(field_paths=['subscription', 'subscription_promo'])
+
+
+def test_exempt_owners_stay_held_without_a_read(monkeypatch, plan_client):
+    monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'reviewer')
+    assert not any(gate.paid_owner(uid) for uid in ('', 'reviewer', 'omi-release-probe'))
+    plan_client.collection.assert_not_called()
+
+
+def test_live_promotion_and_cancelled_paid_period_still_release(plan_client):
+    snapshot = plan_client.collection.return_value.document.return_value.get.return_value
+    snapshot.to_dict.return_value = {'subscription_promo': {'plan': 'plus', 'expires_at': 4_000_000_000}}
+    assert gate.paid_owner('promotion')
+    snapshot.to_dict.return_value = {
+        'subscription': {'plan': 'plus', 'status': 'inactive', 'current_period_end': 4_000_000_000}
+    }
+    assert gate.paid_owner('cancelled')
+
+
+def test_a_downgrade_mid_drain_holds_the_rest(plan_client):
     store = MemoryStore()
     ready(store, 'a')
     ready(store, 'b', capture=1100)
     opened(store)
     assert merge(store)['segment_id'] == 'a'
-    classify.return_value = 'free'
-    gate.paid_owner.cache.clear()  # The TTL elapsed.
+    snapshot = plan_client.collection.return_value.document.return_value.get.return_value
+    snapshot.to_dict.return_value = {'subscription': {'plan': 'basic'}}
+    gate.paid_owner.cache_clear()  # The TTL elapsed.
     assert merge(store) is None
     assert ('results', 'b') not in store.rows and store.rows['results', 'a']['backlog_release'] is True

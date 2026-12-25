@@ -95,6 +95,8 @@ def parse_timezone_aware_datetime(value: str, field_name: str) -> datetime:
 
 
 MAX_IMAGE_CHUNK_TOTAL = 4096
+# 10000-01-01 UTC, the first instant beyond datetime's range, in the finest accepted unit.
+_SYNC_TIMESTAMP_MS_LIMIT = 253_402_300_800_000
 
 
 def parse_sync_filename_timestamp(path: str, *, enforce_window: bool = True) -> int | float:
@@ -121,7 +123,8 @@ def parse_sync_filename_timestamp(path: str, *, enforce_window: bool = True) -> 
         raw_timestamp = Decimal(raw_timestamp_text)
     except InvalidOperation as e:
         raise ValueError('invalid timestamp') from e
-    if not raw_timestamp.is_finite() or raw_timestamp <= 0:
+    # Bound the Decimal before scaling or expanding exponent notation into an integer.
+    if not raw_timestamp.is_finite() or not 0 < raw_timestamp < _SYNC_TIMESTAMP_MS_LIMIT:
         raise ValueError('invalid timestamp')
 
     timestamp_decimal = raw_timestamp / Decimal(1000) if raw_timestamp > Decimal(10_000_000_000) else raw_timestamp

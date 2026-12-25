@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from utils.sync import processing_hold, bridge_pending
 from config import batch_pipeline_ambient as ambient
-from config.record_wal_duplicate import has_retained_custody
+from config.record_wal_duplicate import has_device_original, has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
@@ -751,6 +751,16 @@ def assign_in_transaction(
                     speech_interval=speech_interval,
                     custody_anchor=custody_anchor,
                 )
+        if kept := {cid for cid, raw in matched.items() if cid != canonical and has_device_original(raw)}:
+            # A conversation with archived phone audio stays where it is; this audio still lands. A retry already
+            # held by such a conversation goes back to it.
+            return plan(
+                excluded | (matched.keys() - {own_id} if own_id in kept else kept),
+                segment_indices,
+                isolated_id=isolated_id,
+                speech_interval=speech_interval,
+                custody_anchor=custody_anchor,
+            )
         if undone_anchor(matched, incoming, own_id):
             raise SyncAssignmentSuperseded('sync anchor was undone')
         if placed := placed_donors(matched, canonical, incoming):

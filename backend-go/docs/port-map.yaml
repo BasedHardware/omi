@@ -64,7 +64,6 @@ finalization:
   - backend/utils/conversations/action_item_refresh.py
   - backend/utils/conversations/backfill_stats.py
   - backend/utils/conversations/calendar_linking.py
-  - backend/utils/conversations/call_metadata.py
   - backend/utils/conversations/capture_group_meeting_context.py
   - backend/utils/conversations/capture_group_notes_refresh.py
   - backend/utils/conversations/demand_processing.py
@@ -403,7 +402,6 @@ updates:
   - backend/config/app_channel.py
   - backend/database/desktop_previews.py
   - backend/database/desktop_update_channels.py
-  - backend/database/desktop_update_policy.py
   - backend/desktop_download_page.py
   - backend/routers/firmware.py
   - backend/routers/updates.py

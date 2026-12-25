@@ -89,7 +89,12 @@ REALLOCATIONS = Counter(
 ACTIVE = Gauge(
     'omi_batch_asr_phrase_boost_active', '1 when this process decodes with per-owner phrase boosting', registry=None
 )
-COLLECTORS = (LOOKUPS, EVICTIONS, RESIDENT, BUILD_SECONDS, REALLOCATIONS, ACTIVE)
+OWNER_MISMATCHES = Counter(
+    'omi_batch_asr_phrase_boost_owner_mismatches_total',
+    'Owner cache entries rejected before passing a row to the decoder',
+    registry=None,
+)
+COLLECTORS = (OWNER_MISMATCHES, LOOKUPS, EVICTIONS, RESIDENT, BUILD_SECONDS, REALLOCATIONS, ACTIVE)
 
 Key = tuple[str, str]
 # is_fatal_cuda_error matches this prefix: the chain quarantines and the pod restarts.
@@ -417,7 +422,11 @@ class OwnerVocabularies:
 
     def of(self, owner_id: str) -> Vocabulary | None:
         with self._lock:
-            return self._latest.get(owner_id)
+            vocabulary = self._latest.get(owner_id)
+            if vocabulary is not None and vocabulary.owner_id != owner_id:
+                OWNER_MISMATCHES.inc()
+                return None
+            return vocabulary
 
     def _enqueue(self, vocabulary: Vocabulary) -> None:
         if self._thread is None:

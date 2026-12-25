@@ -381,7 +381,7 @@ void main() {
       expect(wal.onDeviceConversation!['id'], id);
       expect(wal.status, WalStatus.synced, reason: 'transcript and retention land in one save');
     }
-    expect(saves, 1);
+    expect(saves, 2, reason: 'the decoded transcripts, then the accepted conversation');
     runner.dispose();
     controller.dispose();
   });

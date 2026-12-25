@@ -82,6 +82,8 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:insertLocalConversation', c),
   getLocalConversation: (id: string) => ipcRenderer.invoke('db:getLocalConversation', id),
   listLocalConversations: () => ipcRenderer.invoke('db:listLocalConversations'),
+  pruneSyncedRecording: (id, cloudId, endedAt, transcript) =>
+    ipcRenderer.invoke('db:pruneSyncedRecording', id, cloudId, endedAt, transcript),
   deleteLocalConversation: (id: string) => ipcRenderer.invoke('db:deleteLocalConversation', id),
   updateLocalConversationTitle: (id: string, title: string) =>
     ipcRenderer.invoke('db:updateLocalConversationTitle', id, title),
@@ -96,6 +98,11 @@ const omi: OmiBridgeApi = {
   deleteConversationFolder: (id: string) => ipcRenderer.invoke('db:deleteConversationFolder', id),
   claimConversationForPosting: (id: string, resetAttempts?: boolean) =>
     ipcRenderer.invoke('db:claimConversationForPosting', id, resetAttempts),
+  beginUpload: () => ipcRenderer.invoke('uploads:begin'),
+  mayUpload: (ticket: number | null) => ipcRenderer.invoke('uploads:may', ticket),
+  endUpload: () => ipcRenderer.invoke('uploads:end'),
+  pauseUploads: () => ipcRenderer.invoke('uploads:pause'),
+  resumeUploads: () => ipcRenderer.invoke('uploads:resume'),
   // --- PR8: LiveNotes (local-only AI + manual notes during a live recording) ---
   createTranscriptionSession: (session: { id: string; startedAt: number; createdAt: number }) =>
     ipcRenderer.invoke('db:createTranscriptionSession', session),

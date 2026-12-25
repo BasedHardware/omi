@@ -122,14 +122,14 @@ def _catch_up(job: dict) -> bool:
 
 
 def _backlog_held(job: dict) -> bool:
-    """A provider backlog row requiring either the metered lane or the legacy hold."""
+    """Metered release checks payment in read(). Legacy release must check it here."""
     # Independent of the membership switch: rows it stamped stay eligible for the head wait
     # after it is turned off, so the hold must outlive it (2026-11-13, 1,700 commits a minute
     # an hour after the switch went off).
     return (
         (job.get('stt_route') or {}).get('stt_route') == 'provider'
         and job.get('fresh_capture') is not True
-        and provider_backlog_held()
+        and (provider_backlog_held() or not backlog_release.paid_owner(job.get('owner_id', '')))
     )
 
 

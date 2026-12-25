@@ -7,13 +7,14 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Request
 from google.api_core import exceptions as google_api_exceptions
+import grpc
 
 from config.mcp_agents import agent_for_oauth_client, bounded_agent
 import database.agent_reader as agent_reader_db
 import database.mcp_api_key as mcp_api_key_db
 import database.mcp_oauth as mcp_oauth_db
 import database.mcp_token_cache as mcp_token_cache_db
-from database.mcp_auth_read import mcp_auth_budget
+from database.mcp_auth_read import finish_mcp_auth_reads, mcp_auth_budget
 from utils.mcp_key_telemetry import schedule_mcp_key_first_used
 from utils.mcp_memories import McpVerifiedAuth, build_mcp_default_memory_read_context
 from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES
@@ -154,8 +155,8 @@ def authenticate_mcp_request(
             # Keeps an active MCP account's V3 summaries eager (SCA-3655) without a Firestore read.
             agent_reader_db.note(context.uid)
         return context
-    except (google_api_exceptions.GoogleAPIError, TimeoutError) as exc:
-        logger.warning("MCP auth lookup failed against the token store: %s", exc)
+    except (google_api_exceptions.GoogleAPIError, TimeoutError, ConnectionError, grpc.RpcError) as exc:
+        logger.warning("MCP auth lookup failed against the token store: %s", type(exc).__name__)
         raise mcp_auth_store_unavailable_exception() from exc
     except mcp_token_cache_db.McpTokenStoreUnavailable as exc:
         logger.warning("MCP auth token cache is unavailable: %s", type(exc).__name__)
@@ -175,6 +176,7 @@ def _enforce_mcp_deletion_access(uid: str) -> None:
     """Keep deletion denials intact and give fence outages the hosted MCP retry header."""
     try:
         enforce_account_deletion_http_access(uid)
+        finish_mcp_auth_reads()
     except HTTPException as exc:
         if exc.status_code == 503:
             raise mcp_auth_store_unavailable_exception() from exc

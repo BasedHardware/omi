@@ -380,7 +380,7 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
     stack = DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
     sync_step = stack.split('id: deploy-backend-sync\n', 1)[1].split('- name:', 1)[0]
     assert (
-        '--max-instances=${{ steps.selected-sync-workers.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}'
+        '--max-instances=${{ steps.selected-sync-revision.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}'
         in sync_step
     )
     assert 'gcloud tasks queues create "$BACKFILL_QUEUE"' in action

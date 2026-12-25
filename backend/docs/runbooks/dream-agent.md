@@ -452,3 +452,70 @@ it to `false` to restore TTL handling and archive routing for new Review outcome
 expired active Short-term reads remain visible pending TTL adjudication.
 See [memory decision recovery](memory-decision-recovery.md) for incident evidence,
 backfill bounds and post-deployment verification.
+
+## Evidence reuse shadow (SCA-3654)
+
+Measurement only. Live reasoning, validation, votes and effect fences remain
+authoritative and nothing user-visible changes. No model call is skipped and
+no savings are claimed.
+
+1. Scheduled Dream passes compare evidence and supported proposals with the prior run
+   of the same owner for a stable share of Dream-eligible owners. An owner is
+   sampled when the first four bytes of `sha256("dream-evidence-reuse:" + uid)`
+   read as an integer, mod 100, are below `DREAM_EVIDENCE_REUSE_PERCENT`:
+   unset admits every owner, `0` or a malformed value admits none, and
+   widening the percent only adds owners.
+   Production `backend-sync` declares `DREAM_EVIDENCE_REUSE_MODE=shadow` and
+   `DREAM_EVIDENCE_REUSE_PERCENT=100` in `deploy/runtime_env/prod.overlay.yaml`.
+   Production ran about 17 qualifying scheduled passes a day from Dec 14 to
+   Dec 20, so a smaller share only slows the readout. Change the percent with a
+   manifest PR, which serves about 1.5 h after merge. There is no owner list
+   and no secret.
+2. After at least two successful scheduled passes for the same owner, check
+   for a positive increase in
+   `omi_dream_reuse_shadow_total{result=~"exact|window_shift|history_changed"}`.
+   Misses and incomplete passes do not establish pairing. Check both item
+   denominators below before reporting rates. Review by 2027-01-09.
+3. To roll back, set `DREAM_EVIDENCE_REUSE_MODE` to `off` to stop the
+   comparison, or `DREAM_EVIDENCE_REUSE_PERCENT` to `0` to select no owner,
+   then roll out. Verify the counter stops increasing on subsequent scheduled
+   passes.
+
+The next pass checks the newest run alongside previous notes. It must be
+successful and unexpired. The lease transaction adds only four evidence
+fingerprints (evidence, inputs, window, verification) under `reuse_v1` in
+the encrypted source (30-day expiry, owner deletion). Searches, reads and
+both verifiers always run fresh.
+
+For complete default-policy pairs, reconstruct each supported set from the
+existing `proposed` entries excluding `verifier_disagree` keys in `outcomes`.
+Even low-ranked proposals with no offer count. Check these sets against
+`verifier_outcomes` agree, split and disagree counts. Skip both item counts
+if either report cannot be reconciled. Compare operations including their
+key but excluding the downstream policy. No proposal digests or votes are
+added to storage.
+
+Group increases in `omi_dream_reuse_shadow_total` by result. Compare
+`omi_dream_reuse_shadow_items_total` within each group. A proposal with at
+least one supporting vote counts once. Divide live-only proposals (`missed`)
+by `live`, and prior-only proposals (`stale`) by `candidate`. Publish both
+fractions with counts. A zero denominator means insufficient evidence.
+These are disagreement signals. Review semantic equivalence and actual
+staleness before judging quality. Changed wording can change a fingerprint.
+
+Only `exact` has unchanged model history and window. The rolling day can make
+that group empty. `window_shift` and `history_changed` are diagnostic pairs
+with matching observed evidence and tool trace. Exclude them from reuse.
+An incomplete pass or changed search result cannot qualify. Verifier cost
+also requires matching role requests, batches and proposal fences.
+Divide exact by all observed priced microdollars in
+`omi_dream_reuse_shadow_micro_usd_total` per lane. This measures potential
+replacement value on successful calls. Reconcile failed and unknown attempts
+with gateway accounting. Measure local work with
+`omi_dream_reuse_shadow_seconds` and include storage overhead separately.
+
+Serving a stored result needs a separate change and its own approval.
+Match 24 hours against the Nov 23 baseline ($121.19/day), aligning minute
+demand and measuring fallback and p95 by caller. Replay 4 vs 5 GSU with PAYG
+overflow using the minute trace. Keep 5 GSU and book $0 cash until settlement
+shows displaced paid traffic or a cheaper renewal.

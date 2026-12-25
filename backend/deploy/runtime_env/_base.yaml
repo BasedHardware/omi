@@ -90,6 +90,8 @@ environment_shared:
         BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
         BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
         BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+        # SCA-7612: on or off on every host in one change, never on some of them.
+        BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
         BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
         BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
         BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
@@ -178,15 +180,6 @@ environment_shared:
         SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED:
           value: 'off'
           category: ops_kill
-        CAPTURE_GROUP_CONTAINMENT_MODE:
-          value: 'off'
-          category: rollout
-        NOTES_PACKET_V2_MODE:
-          value: 'off'
-          category: rollout
-        CALLS_RECAP_MODE:
-          value: 'off'
-          category: rollout
         TRANSLATION_DEMAND_GATE_ENABLED:
           value: 'true'
           category: rollout
@@ -661,15 +654,6 @@ environment_shared:
         CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
           value: 'true'
           category: ops_kill
-        CAPTURE_GROUP_CONTAINMENT_MODE:
-          value: 'off'
-          category: rollout
-        NOTES_PACKET_V2_MODE:
-          value: 'off'
-          category: rollout
-        CALLS_RECAP_MODE:
-          value: 'off'
-          category: rollout
         CLIENT_SUMMARIES_AT_CAP_ENABLED:
           value: 'true'
           category: rollout
@@ -1010,6 +994,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'false', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -1145,15 +1130,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1431,6 +1407,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'true', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -1574,15 +1551,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1822,6 +1790,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'false', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -1961,15 +1930,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -2188,6 +2148,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'true', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -2328,15 +2289,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -2558,8 +2510,6 @@ environment_shared:
           DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
           SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
           FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}

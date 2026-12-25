@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/pages/apps/update_app.dart';
+import 'package:omi/pages/apps/widgets/persona_sources_sheet.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -18,6 +19,7 @@ class ShowAppOptionsSheet extends StatelessWidget {
   const ShowAppOptionsSheet({super.key, required this.app});
 
   Future<void> _setPublic(BuildContext context, AppProvider provider, bool value) async {
+    if (value && app.hasCapability('persona')) return _publishPersona(context, provider);
     final l10n = context.l10n;
     final item = l10n.itemApp;
     final confirmed = await showOmiConfirm(
@@ -30,6 +32,14 @@ class ShowAppOptionsSheet extends StatelessWidget {
     );
     if (!confirmed) return;
     await provider.toggleAppPublic(app.id, value);
+    if (context.mounted) Navigator.of(context).pop();
+  }
+
+  /// Making a persona public asks what it may use. The choice is the confirmation.
+  Future<void> _publishPersona(BuildContext context, AppProvider provider) async {
+    final choice = (await showPersonaSourcesSheet(context, name: app.getName(), publishing: true))?.choice;
+    if (choice == null) return;
+    await provider.toggleAppPublic(app.id, true, privateSources: choice.wireName);
     if (context.mounted) Navigator.of(context).pop();
   }
 

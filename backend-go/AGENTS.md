@@ -49,7 +49,7 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
 
 | Command | Does |
 | --- | --- |
-| `make check` | Vet, lint, architecture, Docker, rolloutcheck, route coverage and race tests. Requires Postgres. `make verify-pr` also guards migrations. |
+| `make check` | Lint, vet, architecture, Docker, rolloutcheck, route coverage and race tests. Requires Postgres. `make verify-pr` also guards migrations. |
 | `make quick` | The tests that need no database, for a fast loop. Not a substitute. |
 | `make test-public KIT=/path/to/kit` | The conformance kit's public suite against `bin/jobd`. |
 | `make fmt` | Format. |

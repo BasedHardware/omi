@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
+
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/telemetry/client_telemetry_outbox.dart';
 import 'package:omi/services/telemetry/client_telemetry_schema.dart';
@@ -67,10 +69,12 @@ class ClientTelemetry {
     DateTime Function()? clock,
     int Function()? monotonicElapsedMs,
     String Function()? newId,
+    bool Function()? inBackground,
     this.armFlushTimer = true,
   })  : clock = clock ?? DateTime.now,
         monotonicElapsedMs = monotonicElapsedMs ?? (() => DateTime.now().millisecondsSinceEpoch),
         _newId = newId ?? _defaultId,
+        _inBackground = inBackground ?? _appInBackground,
         outbox = outbox ??
             ClientTelemetryOutbox(
               store: MemoryTelemetryStore(),
@@ -90,6 +94,20 @@ class ClientTelemetry {
   final int Function() monotonicElapsedMs;
   final String Function() _newId;
   final bool armFlushTimer;
+
+  /// In the background no flush timer runs, so a locked phone's radio can sleep. The outbox is durable: it
+  /// is sent on pause, at a full batch and on the return to the foreground.
+  final bool Function() _inBackground;
+  AppLifecycleListener? _lifecycle;
+
+  static bool _appInBackground() {
+    try {
+      final state = WidgetsBinding.instance.lifecycleState;
+      return state != null && state != AppLifecycleState.resumed;
+    } on Object {
+      return false; // No binding (a bare unit test): as a visible app.
+    }
+  }
 
   String? Function()? ownerId;
   String? Function()? platform;
@@ -133,8 +151,18 @@ class ClientTelemetry {
 
   void onBackground() {
     if (!ClientTelemetryFlags.migrationEnabled) return;
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _flushOnResume();
     outbox.flush(onlyOwner: ownerId?.call());
   }
+
+  void onForeground() {
+    if (!ClientTelemetryFlags.migrationEnabled || _flushTimer != null) return;
+    unawaited(_flushUntilEmpty());
+  }
+
+  void _flushOnResume() => _lifecycle ??= AppLifecycleListener(onResume: onForeground);
 
   void observeUpload(UploadMirror mirror) {
     if (!ClientTelemetryFlags.migrationEnabled) return;
@@ -530,17 +558,23 @@ class ClientTelemetry {
 
   void _armTimer() {
     if (!armFlushTimer || _flushTimer != null) return;
-    _flushTimer = Timer(ClientTelemetrySchema.flushInterval, () async {
+    if (_inBackground()) {
+      _flushOnResume();
+      return;
+    }
+    _flushTimer = Timer(ClientTelemetrySchema.flushInterval, () {
       _flushTimer = null;
-      // flush() schedules onto the outbox's serial queue (void return); the
-      // awaited hasPending below is ordered behind it on the same queue.
-      outbox.flush(onlyOwner: ownerId?.call());
-      // sol blocker: one-shot timer never rearmed after flushing, so a
-      // non-empty outbox could sit idle until the *next* enqueue. Keep
-      // draining until the outbox is empty, then go quiet.
-      if (await outbox.hasPending(onlyOwner: ownerId?.call())) {
-        _armTimer();
-      }
+      unawaited(_flushUntilEmpty());
     });
+  }
+
+  Future<void> _flushUntilEmpty() async {
+    // flush() schedules onto the outbox's serial queue (void return); the
+    // awaited hasPending below is ordered behind it on the same queue.
+    outbox.flush(onlyOwner: ownerId?.call());
+    // sol blocker: one-shot timer never rearmed after flushing, so a
+    // non-empty outbox could sit idle until the *next* enqueue. Keep
+    // draining until the outbox is empty, then go quiet.
+    if (await outbox.hasPending(onlyOwner: ownerId?.call())) _armTimer();
   }
 }

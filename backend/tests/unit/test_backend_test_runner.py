@@ -469,6 +469,54 @@ def test_partition_isolates_checker_offenders_and_chunks_the_rest_by_default(tmp
     assert "Partition: 3 file(s) in 2 chunk(s) of up to 2, 1 file(s) in per-file isolation." in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("file_count", "workers", "chunk_setting", "expected_sizes"),
+    [
+        (130, "1", None, [44, 43, 43]),
+        # A selection too small to fill every worker with 60-file chunks is split as chunks of 20 were.
+        (70, "4", None, [18, 18, 17, 17]),
+        (25, "4", None, [13, 12]),
+        # Rollback value, and a value past the cap falling back to the default.
+        (70, "4", "20", [18, 18, 17, 17]),
+        (130, "1", "20", [19, 19, 19, 19, 18, 18, 18]),
+        (130, "1", "61", [44, 43, 43]),
+    ],
+)
+def test_chunk_size_default_cap_rollback_and_worker_floor(tmp_path, file_count, workers, chunk_setting, expected_sizes):
+    paths = [f"tests/unit/test_clean_{index}.py" for index in range(file_count)]
+    selected_tests = tmp_path / "selected-tests.txt"
+    selected_tests.write_text("\n".join(paths) + "\n", encoding="utf-8", newline="\n")
+    invocation_log = tmp_path / "invocations.txt"
+    env = os.environ | {
+        "PYTHON": bash_path(_recording_python(tmp_path), cwd=BACKEND_DIR),
+        "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+        "BACKEND_PYTEST_WORKERS": workers,
+        "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+    }
+    env.pop("BACKEND_PYTEST_PARALLEL_SESSION", None)
+    env.pop("BACKEND_PYTEST_BATCH_CHUNK", None)
+    if chunk_setting is not None:
+        env["BACKEND_PYTEST_BATCH_CHUNK"] = chunk_setting
+
+    result = subprocess.run(
+        bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
+        cwd=BACKEND_DIR,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    chunks = [
+        [word for word in line.split() if word.startswith("tests/unit/")]
+        for line in invocation_log.read_text(encoding="utf-8").splitlines()
+    ]
+    assert sorted(map(len, chunks), reverse=True) == expected_sizes
+    assert sorted(path for chunk in chunks for path in chunk) == sorted(paths)
+
+
 def test_every_file_gets_its_own_process_when_parallel_session_is_disabled(tmp_path):
     """BACKEND_PYTEST_PARALLEL_SESSION=0 disables chunking and isolates every file."""
     selected_tests = tmp_path / "selected-tests.txt"
@@ -594,6 +642,70 @@ def test_parallel_partition_failure_names_the_failing_files_and_fails_the_suite(
     assert "Backend unit test file failed: utils.conversations.merge_conversations" not in result.stdout
 
 
+@pytest.mark.parametrize("chunk_status", [1, 2])
+def test_file_that_fails_in_a_chunk_is_decided_by_its_own_process(tmp_path, chunk_status):
+    """State leaked by a neighbour does not fail the suite; a real failure still does."""
+    selected_tests = tmp_path / "selected-tests.txt"
+    selected_tests.write_text(
+        "tests/unit/test_clean_a.py\ntests/unit/test_clean_b.py\n", encoding="utf-8", newline="\n"
+    )
+    invocation_log = tmp_path / "invocations.log"
+    fake_python = tmp_path / "fake-python"
+    _write_executable(
+        fake_python,
+        "#!/usr/bin/env bash\n"
+        'if [[ "${1:-}" != "-m" || "${2:-}" != "pytest" ]]; then exit 0; fi\n'
+        'printf \'%s\\n\' "$*" >> "$INVOCATION_LOG"\n'
+        'if [[ "$*" == *test_clean_a.py*test_clean_b.py* ]]; then\n'
+        "  echo 'FAILED tests/unit/test_clean_a.py::test_x - AssertionError'\n"
+        # The duration guard names a file without naming a test.
+        "  echo 'BACKEND-UNIT-FAILED-FILE tests/unit/test_clean_c.py'\n"
+        "  echo 'FAILED tests/unit/test_clean_b.py::test_y - AssertionError'\n"
+        '  exit "$CHUNK_STATUS"\n'
+        "fi\n"
+        'if [[ "$*" == *"$BROKEN_FILE"* ]]; then exit 1; fi\n'
+        "exit 0\n",
+    )
+
+    def run(broken_file):
+        invocation_log.write_text("", encoding="utf-8")
+        result = subprocess.run(
+            bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
+            cwd=BACKEND_DIR,
+            env=os.environ
+            | {
+                "PYTHON": bash_path(fake_python, cwd=BACKEND_DIR),
+                "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+                "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+                "BACKEND_PYTEST_PARALLEL_SESSION": "1",
+                "CHUNK_STATUS": str(chunk_status),
+                "BROKEN_FILE": broken_file,
+            },
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        return result, len(invocation_log.read_text(encoding="utf-8").splitlines())
+
+    leaked, leaked_runs = run("no-such-file")
+    broken, broken_runs = run("test_clean_b.py")
+
+    if chunk_status == 2:
+        # Pytest stopped early, so files that never ran cannot be cleared.
+        assert (leaked.returncode, leaked_runs, broken.returncode, broken_runs) == (1, 1, 1, 1)
+        return
+    assert leaked.returncode == 0, leaked.stdout
+    assert leaked_runs == 4
+    assert "tests/unit/test_clean_a.py failed in chunk 1 and passed alone: test_x" in leaked.stdout
+    assert "tests/unit/test_clean_c.py failed in chunk 1 and passed alone: no test named" in leaked.stdout
+    assert "Backend unit suite failed." not in leaked.stdout
+    assert broken.returncode == 1, broken.stdout
+    assert broken_runs == 4
+    assert "Backend unit test file failed: tests/unit/test_clean_b.py (status 1)" in broken.stdout
+    assert "Backend unit test file failed: tests/unit/test_clean_a.py" not in broken.stdout
+
+
 def test_parallel_partition_failure_without_a_named_file_points_back_at_per_file_isolation(tmp_path):
     """A crash with no short summary must still fail loudly and stay actionable."""
     selected_tests = tmp_path / "selected-tests.txt"
@@ -673,7 +785,7 @@ def test_shipped_checker_isolates_direct_and_helper_offenders(tmp_path):
     batched = [line for line in invocations if "test_goals_sort_missing_created_at.py" in line]
     assert len(batched) == 1
     assert "tests/unit/test_goals_id_fallback.py" in batched[0]
-    assert "Partition: 2 file(s) in 1 chunk(s) of up to 20, 2 file(s) in per-file isolation." in result.stdout
+    assert "Partition: 2 file(s) in 1 chunk(s) of up to 60, 2 file(s) in per-file isolation." in result.stdout
 
 
 def test_absolute_offender_and_non_unit_paths_are_isolated(tmp_path):

@@ -338,3 +338,34 @@ def test_document_budget_does_not_return_partial_usage(billing, monkeypatch):
     assert response.status_code == 503
     assert api.run_query.call_count == 1
     assert api.batch_get_documents.call_count == 3
+
+
+@pytest.mark.parametrize('covered', [True, False])
+def test_pairing_window_end_comes_from_the_row_already_read(billing, monkeypatch, covered):
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+
+    client, api = billing
+    baseline = client.get(SUBSCRIPTION)
+    reads = api.batch_get_documents.call_count
+    assert 'pairing_cloud_window_ends_at' not in baseline.json()['transcription_allowance']
+    original = api.batch_get_documents.side_effect
+
+    def with_pairing(*args, **kwargs):
+        for result in original(*args, **kwargs):
+            result.found.fields['first_device_paired_at'] = Value(
+                timestamp_value=datetime(2026, 12, 1, tzinfo=timezone.utc)
+            )
+            yield result
+
+    api.batch_get_documents.side_effect = with_pairing
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true' if covered else 'false')
+    enroll_percent(monkeypatch, 100)
+    api.batch_get_documents.reset_mock()
+    response = client.get(SUBSCRIPTION)
+    assert response.status_code == 200, response.text
+    assert api.batch_get_documents.call_count == reads
+    allowance = response.json()['transcription_allowance']
+    if covered:
+        assert allowance['pairing_cloud_window_ends_at'] == int(datetime(2026, 12, 8, tzinfo=timezone.utc).timestamp())
+    else:
+        assert 'pairing_cloud_window_ends_at' not in allowance
