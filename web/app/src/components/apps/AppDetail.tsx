@@ -599,7 +599,7 @@ export function AppDetail({ appId }: AppDetailProps) {
               <Section title="Pricing">
                 <div className="rounded-lg bg-bg-tertiary p-4">
                   <p className="text-lg font-medium text-text-primary">
-                    ${(app.price / 100).toFixed(2)}
+                    ${app.price.toFixed(2)}
                     {app.payment_plan === 'monthly' && '/month'}
                   </p>
                   {app.is_user_paid && (
