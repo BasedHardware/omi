@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/lib/api', () => ({
   updateConversationTitle: vi.fn().mockResolvedValue(undefined),
 }));
+const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast }) }));
 
 import { updateConversationTitle } from '@/lib/api';
 import { EditableTitle } from '../EditableTitle';
@@ -33,5 +35,22 @@ describe('EditableTitle', () => {
   it('falls back to the stored title without a display title', () => {
     render(<EditableTitle conversationId="c1" title="Plain title" />);
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Plain title');
+  });
+
+  it('says so when the new title could not be saved', async () => {
+    vi.mocked(updateConversationTitle).mockRejectedValueOnce(new Error('offline'));
+    render(<EditableTitle conversationId="c1" title="Kickoff" />);
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 1 }));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Planning' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        'Failed to rename conversation. Please try again.',
+        'error',
+      ),
+    );
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Kickoff');
   });
 });

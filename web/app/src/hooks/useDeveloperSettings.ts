@@ -200,6 +200,7 @@ export function useDeveloperSettings() {
       await deleteKnowledgeGraph();
     } catch (error) {
       console.error('Failed to delete knowledge graph:', error);
+      showToast('Failed to delete knowledge graph. Please try again.', 'error');
     }
   };
 
@@ -239,6 +240,7 @@ export function useDeveloperSettings() {
       });
     } catch (error) {
       console.error('Failed to update webhook:', error);
+      showToast('Failed to update webhook. Please try again.', 'error');
     }
   };
 

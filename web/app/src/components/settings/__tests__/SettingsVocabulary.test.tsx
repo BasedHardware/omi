@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+const { showToast, deleteAccount } = vi.hoisted(() => ({
+  showToast: vi.fn(),
+  deleteAccount: vi.fn(async () => {}),
+}));
 const { getCustomVocabulary, updateCustomVocabulary } = vi.hoisted(() => ({
   getCustomVocabulary: vi.fn(async (): Promise<string[] | null> => null),
   updateCustomVocabulary: vi.fn(async (_words: string[]) => {}),
@@ -24,11 +28,12 @@ vi.mock('@/components/auth/AuthProvider', () => ({
     signOut: vi.fn(),
   }),
 }));
-vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast }) }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getCustomVocabulary,
   updateCustomVocabulary,
+  deleteAccount,
 }));
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
@@ -72,6 +77,41 @@ describe('Settings > Account > Custom Vocabulary', () => {
 
     await waitFor(() =>
       expect(updateCustomVocabulary).toHaveBeenCalledWith(['alpha', 'omi']),
+    );
+  });
+});
+
+describe('Settings > Account > failures', () => {
+  beforeEach(() => showToast.mockClear());
+
+  it('says so when a word could not be saved', async () => {
+    getCustomVocabulary.mockResolvedValueOnce(['alpha']);
+    updateCustomVocabulary.mockRejectedValueOnce(new Error('offline'));
+    render(<SettingsPage />);
+
+    await addWord('omi');
+
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        'Failed to save setting. Please try again.',
+        'error',
+      ),
+    );
+  });
+
+  it('says so when the account could not be deleted', async () => {
+    deleteAccount.mockRejectedValueOnce(new Error('offline'));
+    render(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Delete Account/ }));
+    await screen.findByText(/This action cannot be undone/);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete Account' }).at(-1)!);
+
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        'Failed to delete account. Please try again.',
+        'error',
+      ),
     );
   });
 });

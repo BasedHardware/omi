@@ -41,6 +41,7 @@ vi.mock('@/lib/analytics/subscriptionFunnel', () => ({
   trackUpgradePlanSelected: mocks.selected,
   trackUpgradeSucceeded: mocks.succeeded,
 }));
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock('@/lib/api', () => ({
   getUserLanguage: vi.fn(async () => 'en'),
   getCustomVocabulary: vi.fn(async () => []),

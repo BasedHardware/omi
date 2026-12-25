@@ -38,6 +38,7 @@ import {
   Scale,
 } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { useToast } from '@/components/ui/Toast';
 import { cn } from '@/lib/utils';
 import { DEFAULT_PLAN_FEATURES } from '@/lib/planFeatures';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -1802,6 +1803,8 @@ export function SettingsPage() {
     if (developerRedirect) router.replace(developerRedirect);
   }, [developerRedirect, router]);
 
+  const { showToast } = useToast();
+
   // Track which sections have been loaded (using ref to avoid dependency issues)
   const loadedSectionsRef = useRef<Set<SettingsSection>>(new Set());
   const [sectionLoading, setSectionLoading] = useState<SettingsSection | null>(null);
@@ -1892,6 +1895,9 @@ export function SettingsPage() {
   }, [activeSection]);
 
   // Handlers
+  const showSaveFailed = () =>
+    showToast('Failed to save setting. Please try again.', 'error');
+
   const handleLanguageChange = async (newLanguage: string) => {
     const oldLanguage = language;
     setLanguage(newLanguage);
@@ -1899,6 +1905,7 @@ export function SettingsPage() {
       await setUserLanguage(newLanguage);
     } catch {
       setLanguage(oldLanguage);
+      showSaveFailed();
     }
   };
 
@@ -1910,6 +1917,7 @@ export function SettingsPage() {
       await updateCustomVocabulary(newVocabulary);
     } catch {
       setVocabulary(vocabulary);
+      showSaveFailed();
     }
   };
 
@@ -1921,6 +1929,7 @@ export function SettingsPage() {
       await updateCustomVocabulary(newVocabulary);
     } catch {
       setVocabulary(vocabulary);
+      showSaveFailed();
     }
   };
 
@@ -1932,6 +1941,7 @@ export function SettingsPage() {
       await updateDailySummarySettings({ ...dailySummary, enabled });
     } catch {
       setDailySummary(oldSettings);
+      showSaveFailed();
     }
   };
 
@@ -1943,6 +1953,7 @@ export function SettingsPage() {
       await updateDailySummarySettings({ ...dailySummary, hour });
     } catch {
       setDailySummary(oldSettings);
+      showSaveFailed();
     }
   };
 
@@ -1953,6 +1964,7 @@ export function SettingsPage() {
       await setRecordingPermission(enabled);
     } catch {
       setRecordingPermissionState(oldValue);
+      showSaveFailed();
     }
   };
 
@@ -1964,6 +1976,7 @@ export function SettingsPage() {
       await setTrainingDataOptIn(optIn);
     } catch {
       setTrainingDataOptInState(oldValue);
+      showSaveFailed();
     }
   };
 
@@ -2007,6 +2020,7 @@ export function SettingsPage() {
       router.push(SIGNED_OUT_DESTINATION);
     } catch {
       setIsDeleting(false);
+      showToast('Failed to delete account. Please try again.', 'error');
     }
   };
 

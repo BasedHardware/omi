@@ -763,11 +763,12 @@ export function ConversationSplitView() {
         await refreshFolders();
       } catch (error) {
         console.error('Failed to save folder:', error);
+        showToast('Failed to save folder. Please try again.', 'error');
       } finally {
         setFolderActionLoading(false);
       }
     },
-    [editingFolder, refreshFolders],
+    [editingFolder, refreshFolders, showToast],
   );
 
   const handleDeleteFolderConfirm = useCallback(async () => {
@@ -785,10 +786,11 @@ export function ConversationSplitView() {
       await refresh(); // Refresh conversations as they may have moved
     } catch (error) {
       console.error('Failed to delete folder:', error);
+      showToast('Failed to delete folder. Please try again.', 'error');
     } finally {
       setFolderActionLoading(false);
     }
-  }, [deletingFolder, selectedFolderId, refreshFolders, refresh]);
+  }, [deletingFolder, selectedFolderId, refreshFolders, refresh, showToast]);
 
   const handleMoveToFolderClick = useCallback(() => {
     if (selectedIds.size >= 1) {
