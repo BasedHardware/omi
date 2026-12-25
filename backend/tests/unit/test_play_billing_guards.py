@@ -530,6 +530,7 @@ def routes(monkeypatch):
     monkeypatch.setattr(payment, '_try_reactivate_subscription', lambda uid, price: state.reactivate)
     monkeypatch.setattr(payment.subscription_utils, 'new_buyer_single_plan_violation', lambda uid, price: None)
     monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_1')
+    monkeypatch.setattr(payment.prepaid_trial, 'buyer', lambda uid: {})
     monkeypatch.setattr(payment.play_subscriptions_db, 'is_play_customer', lambda uid: False)
 
     def create_session(uid, price, key, **options):
@@ -1095,8 +1096,10 @@ def test_prepaid_redemption_for_a_no_history_buyer_matches_main_with_added_reads
     monkeypatch.setattr(prepaid_route.redemption, '_has_live_plan', base)
     assert _redeem(prepaid_route) == head
     assert head[0] == 200
-    # The second read is the Play re-check right before the Stripe create (same document, no Google call here).
-    assert head_reads == prepaid_route.reads == ['user', 'user']
+    # The last read is the Play re-check right before the Stripe create (same document, no Google call here).
+    assert prepaid_route.reads == ['user', 'user']
+    # One more than main: the card checkouts this person started.
+    assert head_reads == ['user', 'user', 'user']
 
 
 def test_prepaid_redemption_for_a_play_history_buyer_on_hold_or_unreadable(prepaid_route, monkeypatch):

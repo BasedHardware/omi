@@ -65,6 +65,29 @@ for entitlement healing.
 Regression contract: `backend/tests/unit/test_checkout_first_subscription.py`.
 Read-only drift reporting: [billing reconciliation](runbooks/billing-reconciliation.md).
 
+## One plan at a time
+
+A card checkout, a prepaid code and a free month (tapped or automatic) hold the same
+account lock (`subscription_mutation.claim_lock`) around a fresh check and the write.
+Without Redis none of them starts: try again.
+
+`prepaid_trial.require_settled` retrieves every remembered checkout by its ID, newest
+first, and for a linked customer lists the open ones. It never closes one.
+
+| Found | Code or free month | Card checkout |
+| --- | --- | --- |
+| Paid, plan live or in trial | `has_plan` | 400 |
+| Open | `try_again` | Goes on: it replaces the open one |
+| Payment not finished, unknown, or no answer from Stripe | `try_again` | 503 |
+| Expired, plan ended, or unknown to Stripe | Goes on | Goes on |
+
+An open checkout can be paid for 24 hours, so a code can wait that long. What a linked
+customer already bought is read from that customer's subscriptions. A marketplace
+app's subscription does not count. A free trial may stand next to a code or a free
+month only with the overlap switch on, and only while Stripe still shows that trial
+right before the write. A live Shopify month is a plan for a code and for a card
+checkout; other grants still let their owner buy.
+
 ## Checkout before webhook delivery
 
 The data-plane document `ops_kill_switches/stripe_checkout_guard` is read

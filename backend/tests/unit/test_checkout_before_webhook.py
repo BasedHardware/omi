@@ -1,6 +1,7 @@
 """Exercise the authenticated route with a lagging billing projection and no Stripe I/O."""
 
 import time
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 from unittest.mock import MagicMock
@@ -38,6 +39,12 @@ def buyer(checkout, monkeypatch):
         ),
     )
     return checkout
+
+
+@pytest.fixture
+def lock_lost(monkeypatch):
+    """The account lock ran out under a stalled request: Stripe keys and the stored receipt still allow one checkout."""
+    monkeypatch.setattr(payment.subscription_mutation, 'claim_lock', lambda uid, wait: nullcontext())
 
 
 def session(state, status='open', **update):
@@ -119,7 +126,7 @@ def test_find_completed_subscription_even_after_change_of_offer(buyer):
     buyer.create.assert_called_once()
 
 
-def test_concurrent_requests_use_one_key_for_customer_and_one_for_checkout(buyer, monkeypatch):
+def test_concurrent_requests_use_one_key_for_customer_and_one_for_checkout(buyer, monkeypatch, lock_lost):
     # StrictFirestore checks ordering but has no contention detection. Serialize
     # only its transactions, leaving all Stripe requests concurrent.
     transactional = checkout_intents.run_transactional
@@ -282,7 +289,7 @@ def test_legacy_subscription_on_other_customer_blocks_even_with_billing_link(buy
 
 
 @pytest.mark.parametrize('different_offer', [True, False])
-def test_contending_offers_or_customer_timeout_cannot_open_two_attempts(buyer, monkeypatch, different_offer):
+def test_contending_offers_or_customer_timeout_cannot_open_two_attempts(buyer, monkeypatch, lock_lost, different_offer):
     meet = Barrier(2)
     transactional = checkout_intents.run_transactional
 
@@ -345,7 +352,7 @@ def test_payment_wins_the_race_with_expiry(buyer, status):
 
     buyer.expire.side_effect = paid
     assert buy(buyer).status_code == 400
-    assert stripe.checkout.Session.retrieve.call_count == 2
+    assert stripe.checkout.Session.retrieve.call_count == 3
     buyer.create.assert_called_once()
 
 
@@ -366,7 +373,7 @@ def test_uncertain_expiry_preserves_checkout_and_counts_risk(buyer, second_read)
     buyer.expire.side_effect = uncertain
     assert buy(buyer).status_code == 200
     assert buyer.create.call_count == 2
-    assert stripe.checkout.Session.retrieve.call_count == 2
+    assert stripe.checkout.Session.retrieve.call_count == 3
     assert risk._value.get() - before == int(second_read != 'expired')
 
 
@@ -379,9 +386,14 @@ def test_changed_billing_link_never_transfers_the_original_url(buyer, monkeypatc
     if offline:
         stripe.checkout.Session.retrieve.side_effect = stripe.APIConnectionError('down')
         buyer.sessions.side_effect = stripe.APIConnectionError('down')
+    if offline:
+        # Whether the earlier link was paid is unknown: ask to try again instead of opening a second one.
+        assert buy(buyer).status_code == 503
+        buyer.create.assert_called_once()
+        return
     assert buy(buyer).status_code == 200
     assert buyer.create.call_args.kwargs['customer'] == 'cus_linked'
-    assert buyer.expire.call_count == int(not offline)
+    buyer.expire.assert_called_once()
 
 
 def test_attribution_follows_the_new_showing(buyer):
@@ -455,12 +467,17 @@ def test_rollout_defaults_off_and_kill_wins_over_qa_and_canary(monkeypatch):
 
 def test_latency_and_outcome_counts_cover_both_guard_refusals(buyer):
     counter = checkout_guard.metrics.ATTEMPTS
-    counters = [counter.labels('qa', state) for state in ('created', 'guard_400', 'guard_409')]
+    counters = [
+        counter.labels('qa', 'created'),
+        counter.labels('admission', 'refused'),
+        counter.labels('qa', 'guard_409'),
+    ]
     elapsed = checkout_guard.metrics.DURATION.labels('qa')._sum.get()
     before = [item._value.get() for item in counters]
     assert buy(buyer).status_code == 200
-    session(buyer, 'complete', payment_status='paid')
+    session(buyer, 'complete', subscription={'metadata': {'uid': UID}, 'status': 'active'})
     assert buy(buyer).status_code == 400
+    session(buyer, 'expired')
     buyer.store.rows['account_deletions', UID] = {'wipe_status': 'pending'}
     assert buy(buyer).status_code == 409
     assert [item._value.get() - start for item, start in zip(counters, before)] == [1, 1, 1]
@@ -490,7 +507,7 @@ def test_lost_response_with_expired_session_rotates_before_retry(buyer):
     assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2
 
 
-def test_simultaneous_request_waiting_before_first_read_does_not_expire_the_winner(buyer, monkeypatch):
+def test_simultaneous_request_waiting_before_first_read_does_not_expire_the_winner(buyer, monkeypatch, lock_lost):
     intent = checkout_intents.intent
     waiting = Event()
     proceed = Event()
@@ -518,7 +535,7 @@ def test_simultaneous_request_waiting_before_first_read_does_not_expire_the_winn
     buyer.create.assert_called_once()
 
 
-def test_request_starts_after_receipt_preparation_but_before_commit(buyer, monkeypatch):
+def test_request_starts_after_receipt_preparation_but_before_commit(buyer, monkeypatch, lock_lost):
     intent, write = checkout_intents.intent, StrictFirestoreTransaction.update
     prepared, commit, started, read = Event(), Event(), Event(), Event()
 

@@ -18,7 +18,8 @@ from utils.billing_reads import billing_read_budget, read_billing_db, read_billi
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from config import prepaid_year
-from config.subscription_promo import promo_subscription_payload
+from config.shopify_prepaid_grant import SOURCE as SHOPIFY_MONTH
+from config.subscription_promo import PROMO_FIELD, promo_subscription_payload
 from utils import late_subscription_event
 import functools
 import os
@@ -134,7 +135,8 @@ from utils.overage import (
 )
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
-from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
+from utils import monthly_coupon, monthly_switch, prepaid_trial, subscription_mutation
+from utils import yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
@@ -143,6 +145,9 @@ import os
 import logging
 
 logger = logging.getLogger(__name__)
+
+# How long a repeated tap on "buy" waits for the first request before it is asked to try again.
+CHECKOUT_LOCK_WAIT_SECONDS = 5
 
 router = APIRouter()
 
@@ -1092,6 +1097,21 @@ def create_checkout_session_endpoint(
     http_request: Request = None,
     x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
+    try:
+        # A second tap waits for the first instead of failing.
+        with subscription_mutation.claim_lock(uid, wait=CHECKOUT_LOCK_WAIT_SECONDS):
+            return _open_checkout(request, uid, x_app_platform, http_request, x_storefront_region)
+    except subscription_mutation.Unavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+def _open_checkout(
+    request: CreateCheckoutRequest,
+    uid: str,
+    x_app_platform: Optional[str],
+    http_request: Optional[Request],
+    x_storefront_region: Optional[str],
+):
     # Retained currency prices are management-only; ordinary targets keep the
     # existing purchase and eligibility checks before promotion-code lookup.
     currency_binding = management_binding(request.price_id)
@@ -1192,6 +1212,12 @@ def create_checkout_session_endpoint(
 
     # Normal checkout flow for new subscriptions (Scenario B or first-time subscribers)
     try:
+        buyer = prepaid_trial.buyer(uid)
+        promo = buyer.get(PROMO_FIELD) or {}
+        if promo.get('source') == SHOPIFY_MONTH and promo_subscription_payload(promo):
+            raise prepaid_trial.PlanConflict
+        # An open checkout may be replaced by this one. Only a paid one stands in its way.
+        prepaid_trial.require_settled(uid, buyer, wait=False)
         checkout_options = {
             'customer_id': users_db.get_stripe_customer_id(uid),
             'promotion_code_id': resolved_checkout_promo_id,
@@ -1210,7 +1236,7 @@ def create_checkout_session_endpoint(
         if superwall_metadata:
             checkout_options['superwall_metadata'] = superwall_metadata
         session = stripe_utils.create_subscription_checkout_session(uid, request.price_id, None, **checkout_options)
-    except stripe_utils.AlreadySubscribed as error:
+    except (stripe_utils.AlreadySubscribed, prepaid_trial.PlanConflict) as error:
         raise HTTPException(status_code=400, detail="User already has an active subscription (pending sync)") from error
     except stripe_utils.AccountChanged as error:
         raise HTTPException(status_code=409, detail="Subscription status changed. Please refresh.") from error

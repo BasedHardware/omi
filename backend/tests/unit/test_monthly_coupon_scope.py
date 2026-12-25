@@ -78,6 +78,7 @@ def case(subscription_locks, monkeypatch):
 
     stub(payment.users_db, 'get_user_subscription', stored)
     stub(payment.users_db, 'get_stripe_customer_id', 'cus_fixture')
+    stub(payment.prepaid_trial, 'buyer', {})
     stub(payment.subscription_utils, 'can_user_make_payment', (True, None))
     stub(payment.subscription_utils, 'new_buyer_single_plan_violation')
     stub(payment.yearly_switch_price_test, 'arm')

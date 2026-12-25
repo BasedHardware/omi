@@ -148,9 +148,7 @@ def _play_live(uid: str):
     """(live Play row or an owned Play purchase that can charge or recover, the stored plan), from one fresh read
     of the user document and, for a reader with Play history, Google itself. Unreadable Google: try again."""
     # One read for the stored plan and the Play history fields: a buyer with no Play history reads nothing more.
-    fields = play_subscriptions_db.HISTORY_FIELDS
-    if subscription_mutation.trial_overlap_enabled(uid):
-        fields = (*fields, PROMO_FIELD)
+    fields = (*play_subscriptions_db.HISTORY_FIELDS, PROMO_FIELD)
     current, play_fields = users_db.get_existing_user_subscription_and_fields(uid, fields)
     if promo_subscription_payload(play_fields.pop(PROMO_FIELD, None)):
         return True, current
@@ -166,6 +164,7 @@ def _has_live_plan(
     uid: str, now: int, own_promotion_code_id: Optional[str] = None, trial: Optional[dict] = None
 ) -> bool:
     """A live Play row or purchase, a live paid stored row, or any Stripe subscription that can still bill.
+    A checkout that can still be paid raises Unavailable: try again.
     With ``own_promotion_code_id`` (a resumed redemption), the prepaid subscription this same code
     created is not counted, so the reader's own half-finished plan never blocks its resume."""
     play_live, current = _play_live(uid)
@@ -173,6 +172,7 @@ def _has_live_plan(
         return True
     if trial and not subscription_mutation.trial_overlap_enabled(uid):
         return True
+    prepaid_trial.require_settled(uid, prepaid_trial.buyer(uid))
     other_open, own_ids = _open_stripe_subscriptions(uid, own_promotion_code_id, trial)
     if trial and current:
         stored_id = current.stripe_subscription_id
@@ -205,6 +205,8 @@ def _open_stripe_subscriptions(
     for sub in stripe.Subscription.list(customer=customer_id, status='all', limit=100).auto_paging_iter():
         metadata = sub.get('metadata') or {}
         if sub.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES or metadata.get('uid') not in (None, uid):
+            continue
+        if metadata.get('app_id'):  # a marketplace app's own subscription is not a plan
             continue
         if trial and sub.get('id') == trial['id']:
             if not prepaid_trial.matches(uid, trial, sub):
@@ -367,7 +369,7 @@ def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> di
 
     monthly, months = _classify(promo, uid, now)
     coupon = promo.get('coupon') or {}
-    trial = prepaid_trial.find(uid)
+    trial = prepaid_trial.find(uid) if subscription_mutation.trial_overlap_enabled(uid) else None
     if trial or trial_subscription_id:
         # A fixed yearly discount can exceed a monthly charge. Keep such offers on the
         # existing subscription form, where the original price and minimum are checked.
@@ -401,8 +403,9 @@ def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> di
 
     # A Play purchase verified since the first check (another device, a notification): read Google once more
     # with the claim held. Narrows the window; the webhook keeps a prepaid subscription that still overlaps.
+    # The trial must also still be that same trial: it may have turned into a paid plan.
     try:
-        play_now = _play_live(uid)[0]
+        blocked = _play_live(uid)[0] or (trial and _open_stripe_subscriptions(uid, None, trial)[0])
     except PrepaidCodeError:
         _release_before_create(promo['id'], uid)
         raise
@@ -411,7 +414,7 @@ def _redeem(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> di
         logger.error(f"Prepaid code re-check failed for {uid}: {type(error).__name__}")
         _release_before_create(promo['id'], uid)
         raise PrepaidCodeError(503, TRY_AGAIN) from error
-    if play_now:
+    if blocked:
         _release_before_create(promo['id'], uid)
         raise PrepaidCodeError(409, HAS_PLAN)
 

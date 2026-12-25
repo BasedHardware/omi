@@ -61,6 +61,7 @@ def checkout(monkeypatch):
     monkeypatch.setattr(payment.play_subscriptions_db, 'is_play_customer', lambda uid: False)
     state.writes = MagicMock()
     state.store = StrictFirestore({('users', UID): {}})
+    monkeypatch.setattr(payment.prepaid_trial, 'buyer', lambda uid: dict(state.store.rows.get(('users', uid), {})))
     monkeypatch.setattr(checkout_intents, 'get_data_plane_firestore_client', lambda: state.store)
     monkeypatch.setattr(checkout_intents, 'rollout', lambda _: 'qa')
     state.expire = MagicMock(return_value={'status': 'expired'})

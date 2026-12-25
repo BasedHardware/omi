@@ -1,13 +1,19 @@
-"""Stop only the Omi Pro trial recorded at prepaid admission, after the entitlement commits."""
+"""What may stand next to a prepaid code or free month: no paid or payable checkout, and only the Omi Pro trial
+recorded at admission, which stops renewing after the entitlement commits."""
 
 import logging
 import time
+from collections.abc import Iterator, Mapping
+from typing import Any
 
 import stripe
 
 from config import prepaid_code_redeem
-from database import auth, users
-from utils import cancel_grace, monthly_coupon, subscription_mutation
+from config.subscription_promo import PROMO_FIELD
+from database import auth, stripe_checkout, users
+from models.stripe_subscription_write import open_checkouts
+from utils import cancel_grace, monthly_coupon, stripe_uid_heal, subscription_mutation
+from utils.billing_reads import stripe_read
 from utils.stripe import TERMINAL_SUBSCRIPTION_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -15,6 +21,48 @@ logger = logging.getLogger(__name__)
 
 class PlanConflict(Exception):
     """The account cannot safely replace a billing plan with prepaid access."""
+
+
+def buyer(uid: str) -> dict[str, Any]:
+    """A fresh read of the Stripe customer, the remembered checkouts and any free month. Hold the account lock."""
+    fields = ('stripe_customer_id', stripe_checkout.INTENT_FIELD, stripe_checkout.OPEN_FIELD, PROMO_FIELD)
+    return users.get_existing_user_subscription_and_fields(uid, fields)[1]
+
+
+def _checkouts(user: dict[str, Any], wait: bool) -> Iterator[Any]:
+    service = 'checkout.sessions'
+    for sid in reversed(open_checkouts(user)):
+        try:
+            yield stripe_read(stripe.checkout.Session.retrieve, service, 'retrieve', sid, expand=['subscription'])
+        except stripe.InvalidRequestError as error:
+            if error.code != 'resource_missing':
+                raise
+    customer = user.get('stripe_customer_id')
+    if customer and wait:  # only first purchases are remembered by ID
+        page = stripe_read(stripe.checkout.Session.list, service, 'list', customer=customer, status='open', limit=100)
+        yield from page.data
+
+
+def require_settled(uid: str, user: dict[str, Any], *, wait: bool = True) -> None:
+    """Refuse next to a checkout that was paid (PlanConflict) or is not settled yet (Unavailable). Only reads Stripe.
+
+    ``wait`` also refuses one that is still open. What the linked customer bought is left to the caller, who reads
+    that customer's subscriptions."""
+    try:
+        for session in _checkouts(user, wait):
+            state, bought = session.get('status'), session.get('subscription')
+            if not stripe_uid_heal.owned(session, uid, None) or state == 'expired' or (state == 'open' and not wait):
+                continue
+            status = bought.get('status') if state == 'complete' and isinstance(bought, Mapping) else None
+            if status in TERMINAL_SUBSCRIPTION_STATUSES:
+                continue
+            if status and session.get('customer') == user.get('stripe_customer_id'):
+                continue
+            if status in stripe_uid_heal.LIVE_STATUSES:
+                raise PlanConflict
+            raise subscription_mutation.Unavailable(subscription_mutation.RETRY)
+    except stripe.StripeError as error:
+        raise subscription_mutation.Unavailable(subscription_mutation.RETRY) from error
 
 
 def _verified(uid: str) -> bool:
@@ -59,14 +107,10 @@ def matches(uid: str, trial: dict, sub: dict) -> bool:
 
 def find(uid: str) -> dict | None:
     """A stored active row may represent a trial. Require one unambiguous live Stripe plan."""
-    if not subscription_mutation.trial_overlap_enabled(uid):
-        return None
     customer = users.get_stripe_customer_id(uid)
-    if not customer:
-        return None
-    trial = find_for_customer(uid, customer)
-    if trial and not _verified(uid):
-        raise PlanConflict
+    trial = find_for_customer(uid, customer) if customer else None
+    if trial:
+        verify_owner(uid, trial)
     return trial
 
 
@@ -85,7 +129,11 @@ def find_for_customer(uid: str, customer: str) -> dict | None:
 
 
 def verify_owner(uid: str, trial: dict) -> None:
-    if not _verified(uid) or users.get_stripe_customer_id(uid) != trial['customer']:
+    if (
+        not subscription_mutation.trial_overlap_enabled(uid)
+        or not _verified(uid)
+        or users.get_stripe_customer_id(uid) != trial['customer']
+    ):
         raise PlanConflict
 
 

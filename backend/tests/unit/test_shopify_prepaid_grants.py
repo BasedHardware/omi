@@ -129,6 +129,18 @@ def env(monkeypatch):
     monkeypatch.delenv('RESEND_API_KEY', raising=False)
     monkeypatch.setenv(grant_config.SECRET_ENV, SECRET)
     monkeypatch.setenv(grant_config.ENV, 'pilot')
+    users_db = grants.prepaid_trial.users
+    buyer, customer = grants.prepaid_trial.buyer, users_db.get_stripe_customer_id
+
+    def row(uid, other):
+        return dict(store.rows['users', uid]) if ('users', uid) in store.rows else other(uid)
+
+    monkeypatch.setattr(grants.prepaid_trial, 'buyer', lambda uid: row(uid, buyer))
+    monkeypatch.setattr(
+        users_db,
+        'get_stripe_customer_id',
+        lambda uid: row(uid, lambda uid: {'stripe_customer_id': customer(uid)}).get('stripe_customer_id'),
+    )
     users = {UID: {'email': EMAIL.strip(), 'email_verified': True}}
     monkeypatch.setattr(grants, 'get_user_from_uid', lambda uid: users.get(uid))
     return SimpleNamespace(store=store, emails=emails, credits=credits, unlocks=unlocks, users=users, resend=resend)

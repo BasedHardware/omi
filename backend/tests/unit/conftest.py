@@ -415,6 +415,15 @@ def empty_rollout_cohorts(monkeypatch):
     monkeypatch.setattr(cohorts, '_warm_resolver', warm)
 
 
+@pytest.fixture(autouse=True)
+def in_process_account_locks(monkeypatch):
+    """Billing routes hold one Redis lock per account. Unit tests take it in this process."""
+    if 'utils.subscription_mutation' in sys.modules:
+        from tests.unit.fixtures.subscription_mutation import use_process_locks
+
+        use_process_locks(monkeypatch)
+
+
 @pytest.fixture
 def public_dns(monkeypatch):
     """Resolve every host to one public address, so the outbound SSRF guard

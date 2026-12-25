@@ -664,6 +664,8 @@ def _setup_payment_module(include_client: bool = True) -> Any:
 
     payment_router.redemptions_db = MagicMock()
     payment_router.redemptions_db.get.return_value = None
+    trial = {**vars(payment_router.prepaid_trial), 'buyer': lambda uid: {}}
+    payment_router.prepaid_trial = types.SimpleNamespace(**trial)
 
     if not include_client:
         return payment_router

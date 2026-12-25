@@ -277,6 +277,7 @@ def _checkout(uid, store, *, promotion_code=None, trial_days=None, reader=NEW_OW
         patch.object(payment, '_try_reactivate_subscription', return_value=None),
         patch.object(payment, '_new_buyer_checkout_currency', return_value=None),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=customer),
+        patch.object(payment.prepaid_trial, 'buyer', return_value={}),
         patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
         patch.object(new_owner_offer, 'reader_for', return_value=reader),

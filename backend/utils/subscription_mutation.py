@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Iterator
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager
 
 from config import rollout_cohorts
 from database import redis_db
@@ -19,11 +19,16 @@ class Unavailable(Exception):
     pass
 
 
-def _acquire(subscription_id: str):
+def _acquire(subscription_id: str, wait: float = 0):
     try:
         client = redis_db.request_deadline_redis_client()
-        lock = client.lock(f'stripe:subscription:{subscription_id}:mutation', timeout=LOCK_SECONDS, thread_local=False)
-        acquired = lock.acquire(blocking=False)
+        lock = client.lock(
+            f'stripe:subscription:{subscription_id}:mutation',
+            timeout=LOCK_SECONDS,
+            thread_local=False,
+            blocking_timeout=wait,
+        )
+        acquired = lock.acquire(blocking=wait > 0)
     except Exception as error:
         logger.warning('Subscription lock unavailable: %s', type(error).__name__)
         raise Unavailable(RETRY) from error
@@ -41,9 +46,9 @@ def _release(lock):
 
 
 @contextmanager
-def exclusive(subscription_id: str) -> Iterator[None]:
+def exclusive(subscription_id: str, wait: float = 0) -> Iterator[None]:
     """Acquire before reading Stripe. Never use a stale snapshot after another writer."""
-    lock = _acquire(subscription_id)
+    lock = _acquire(subscription_id, wait)
     try:
         yield
     finally:
@@ -68,6 +73,6 @@ def account_key(uid: str) -> str:
     return f'prepaid-{uid}'
 
 
-def claim_lock(uid: str):
-    # Auto-claim, a gift link and a different code can race on the same account.
-    return exclusive(account_key(uid)) if trial_overlap_enabled(uid) else nullcontext()
+def claim_lock(uid: str, wait: float = 0):
+    # A card checkout, a code, a gift link and an auto-claim can race on the same account.
+    return exclusive(account_key(uid), wait)

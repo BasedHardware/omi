@@ -48,6 +48,7 @@ def _checkout(platform='ios', uid='uid_1', rule=IOS_RULE, **request_fields):
         patch.object(payment.subscription_utils, 'new_buyer_single_plan_violation', return_value=None),
         patch.object(payment, '_try_reactivate_subscription', return_value=None),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=None),
+        patch.object(payment.prepaid_trial, 'buyer', return_value={}),
         patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
         patch.object(payment, '_new_buyer_checkout_currency', return_value=None),

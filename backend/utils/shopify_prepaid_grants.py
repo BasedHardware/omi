@@ -22,7 +22,6 @@ from database import action_items as action_items_db
 from database import conversations as conversations_db
 from database import memories as memories_db
 from database import shopify_prepaid_grants as grants_db
-from database import users as users_db
 from database.auth import get_user_from_uid
 from database.firestore_read_scope import request_read_budget
 from database.redis_db import set_credits_invalidation_signal
@@ -414,7 +413,10 @@ def _protect_grant(uid: str, grant_id: str) -> None:
 def _claim(uid: str, grant_id: str, grant: dict, method: str) -> tuple[str, Optional[int]]:
     try:
         with subscription_mutation.claim_lock(uid):
-            trial = prepaid_trial.find(uid) if grant.get('status') == grant_config.STATUS_UNCLAIMED else None
+            trial = None
+            if grant.get('status') == grant_config.STATUS_UNCLAIMED:
+                prepaid_trial.require_settled(uid, prepaid_trial.buyer(uid))
+                trial = prepaid_trial.find(uid)
             result = grants_db.claim_grant(grant_id, uid, method=method, trial=trial)
             if result[0] in (grants_db.CLAIMED, grants_db.ALREADY_MINE) and subscription_mutation.trial_overlap_enabled(
                 uid
@@ -521,8 +523,10 @@ async def _auto_locked(uid: str, rows: list[tuple[str, dict]]) -> bool:
         for grant_id, grant in rows:
             if grant.get('status') != grant_config.STATUS_UNCLAIMED:
                 continue
-            customer = await read_billing_db(users_db.get_stripe_customer_id, uid)
+            user = await read_billing_db(prepaid_trial.buyer, uid)
+            customer = user.get('stripe_customer_id')
             try:
+                await read_billing_stripe(prepaid_trial.require_settled, uid, user)
                 trial = await read_billing_stripe(prepaid_trial.find_for_customer, uid, customer) if customer else None
                 if trial:
                     await read_billing_db(prepaid_trial.verify_owner, uid, trial)
@@ -549,14 +553,6 @@ async def auto_claim_for_user(uid: str) -> bool:
     rows = await read_billing_db(_auto_rows, uid, grant_config.mode())
     if not rows:
         return False
-    if await read_billing_db(subscription_mutation.trial_overlap_enabled, uid):
-        # Cancellation of the HTTP waiter must not release the lock during a transaction or Stripe write.
-        task = start_background_task(_auto_locked(uid, rows), name='shopify-auto-claim')
-        return await asyncio.shield(task)
-    for grant_id, grant in rows:
-        if grant.get('status') != grant_config.STATUS_UNCLAIMED:
-            continue
-        outcome = await read_billing_db(_commit_auto, uid, grant_id, None)
-        if outcome in (grants_db.CLAIMED, grants_db.HAS_PLAN):
-            return outcome == grants_db.CLAIMED
-    return False
+    # Cancellation of the HTTP waiter must not release the lock during a transaction or Stripe write.
+    task = start_background_task(_auto_locked(uid, rows), name='shopify-auto-claim')
+    return await asyncio.shield(task)

@@ -267,6 +267,7 @@ def test_granted_plus_checkout_admitted_while_upgrade_rejected(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kw: granted_plus)
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid, **kw: granted_plus)
     monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: None)
+    monkeypatch.setattr(payment.prepaid_trial, 'buyer', lambda uid: {})
     monkeypatch.setattr(payment.play_subscriptions_db, 'is_play_customer', lambda uid: False)
     monkeypatch.setattr(payment.play_subscriptions_db, 'get_user_fields', lambda uid: {})
     monkeypatch.setattr(payment, 'play_client_refusal', lambda *a: None)
@@ -317,6 +318,7 @@ def test_granted_plan_checkout_refused_when_stripe_has_live_sub_during_webhook_l
     monkeypatch.setenv('NEW_BUYER_SINGLE_PLAN_ENABLED', 'true')
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid, **kw: granted)
     monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_grant')
+    monkeypatch.setattr(payment.prepaid_trial, 'buyer', lambda uid: {})
     monkeypatch.setattr(payment.play_subscriptions_db, 'get_user_fields', lambda uid: {})
     monkeypatch.setattr(
         subscription_utils.stripe.Subscription,

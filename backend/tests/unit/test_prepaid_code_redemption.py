@@ -98,8 +98,13 @@ class FakeStripe:
             @staticmethod
             def list(customer, status, limit):
                 assert status == 'all'
-                subs = [_Obj(s) for s in outer.existing + list(outer.created)]
-                return SimpleNamespace(auto_paging_iter=lambda: iter(subs))
+                outer.calls.append('subscriptions')
+                every = outer.existing + list(outer.created)
+                subs = [_Obj(s) for s in every if s.get('customer') in (None, customer)]
+                for sub in subs:
+                    if isinstance(sub.get('items'), list):  # sent as a list, answered as a page
+                        sub['items'] = {'data': sub['items']}
+                return SimpleNamespace(data=subs, auto_paging_iter=lambda: iter(subs))
 
             @staticmethod
             def create(idempotency_key, **params):
@@ -117,6 +122,25 @@ class FakeStripe:
                 outer.idempotent[idempotency_key] = sub
                 return sub
 
+        self.sessions = {}
+        self.calls = []
+
+        class Session:
+            @staticmethod
+            def retrieve(session_id, expand):
+                assert expand == ['subscription']
+                outer.calls.append('session')
+                if session_id not in outer.sessions:
+                    raise real_stripe.InvalidRequestError('No such session', 'id', code='resource_missing')
+                return _Obj(outer.sessions[session_id])
+
+            @staticmethod
+            def list(customer, status, limit):
+                outer.calls.append('open sessions')
+                rows = [s for s in outer.sessions.values() if (s['customer'], s['status']) == (customer, status)]
+                return SimpleNamespace(data=[_Obj(s) for s in rows])
+
+        self.checkout = SimpleNamespace(Session=Session)
         self.PromotionCode, self.Price, self.Customer, self.Subscription = PromotionCode, Price, Customer, Subscription
 
 
@@ -147,14 +171,25 @@ def world(monkeypatch):
         ledger=FakeLedger(),
         row=None,
         customer_id=None,
+        user={},
     )
     monkeypatch.setattr(redemption, 'stripe', state.stripe)
+    monkeypatch.setattr(redemption.prepaid_trial, 'stripe', state.stripe)
     for name in ('claim', 'get', 'release', 'set_subscription'):
         monkeypatch.setattr(redemption.redemptions_db, name, getattr(state.ledger, name))
     monkeypatch.setattr(redemption.users_db, 'get_existing_user_subscription', lambda uid: state.row)
     monkeypatch.setattr(redemption.users_db, 'get_stripe_customer_id', lambda uid: state.customer_id)
     monkeypatch.setattr(
-        redemption.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state.row, {})
+        redemption.users_db,
+        'get_existing_user_subscription_and_fields',
+        lambda uid, fields: (
+            state.row,
+            {
+                name: value
+                for name, value in {**state.user, 'stripe_customer_id': state.customer_id}.items()
+                if name in fields
+            },
+        ),
     )
 
     def set_customer(uid, customer_id):

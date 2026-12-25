@@ -278,6 +278,7 @@ def _checkout(price_id, trial_days, stored, *, platform=None):
         patch.object(payment, 'play_client_refusal', return_value=None),
         patch.object(payment, '_new_buyer_checkout_currency', return_value=None),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=None),
+        patch.object(payment.prepaid_trial, 'buyer', return_value={}),
         patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment.users_db, 'get_onboarding_paywall_test_arms', return_value=stored),
         patch.object(payment.omi_flags, 'resolve', side_effect=_rules(tests.TRIAL_TERMS_KEY)),
@@ -392,6 +393,7 @@ def test_a_trial_request_never_reactivates_a_cancel_scheduled_subscription(price
         patch.object(payment, 'is_purchasable_price_id', return_value=True),
         patch.object(payment.subscription_utils, 'can_user_make_payment', return_value=(True, '')),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value='cus_cancelling'),
+        patch.object(payment.prepaid_trial, 'buyer', return_value={}),
         patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
         patch.object(payment, '_try_reactivate_subscription') as reactivate,
     ):
