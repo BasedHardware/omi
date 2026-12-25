@@ -269,7 +269,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
 
     status_calls = []
 
-    def status(uid, job):
+    def status(uid, job, *, replay=False):
         status_calls.append(job)
         assert uid == UID and job == handle
         if fault == 'revision':
@@ -454,7 +454,7 @@ async def test_projected_go_receipt_checks_current_target(monkeypatch, enabled, 
     _install_store(monkeypatch, intake, client)
     calls = []
 
-    def status(uid, job):
+    def status(uid, job, *, replay=False):
         calls.append((uid, job))
         return dict(job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='fresh')
 
@@ -507,7 +507,7 @@ async def test_a_file_from_an_earlier_go_epoch_is_answered_or_retried(monkeypatc
     _install_store(monkeypatch, intake, client)
     calls = []
 
-    def status(uid, job):
+    def status(uid, job, *, replay=False):
         assert (uid, job) == (UID, handle)
         reply = dict(job_id=handle, total_files=1, total_segments=1, poll_after_ms=0, lane='fresh')
         if state == 'reopenable':

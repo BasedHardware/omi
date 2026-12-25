@@ -255,6 +255,18 @@ async def _registration_window(
     uid, conversation_id, row, job_id, generation, epoch
 ) -> Literal['ready', 'wait', 'expired']:
     """Wait before processing words. Audio-only captures keep their separate recovery path."""
+
+    async def wait_over():
+        return _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id))
+
+    if (
+        not row.get('record_audio_closed')
+        and row.get('transcript_segments')
+        and _record_registration_required(row)
+        and not _record_registration_required({**row, 'record_audio_closed': True})
+    ):
+        # Only the close is missing. The listen session writes it about a second after it asks for this finish.
+        return 'ready' if await wait_over() else 'wait'
     if not (
         _record_registration_required(row)
         and server_batch_owned(row)
@@ -266,7 +278,7 @@ async def _registration_window(
         and not row.get('is_locked')
     ):
         return 'ready'
-    if not _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id)):
+    if not await wait_over():
         return 'wait'
     from database.server_batch_audio import close_missing_window
 

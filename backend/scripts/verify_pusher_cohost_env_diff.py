@@ -286,8 +286,12 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Only Listen holds live socket audio while the deletion gate refuses writes.
+            "LIVE_AUDIO_HOLD_ENABLED",
             # Listen admits listend peers on its WebSocket receiver.
             "LISTEN_EDGE_ENABLED",
+            # Only Listen negotiates the desktop idle heartbeat on /v4/listen. Pusher never sees the control.
+            "LISTEN_IDLE_HEARTBEAT_ENABLED",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",

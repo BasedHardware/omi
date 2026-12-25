@@ -43,6 +43,8 @@ def _unlinked(row: dict) -> dict:
     if isinstance(created, datetime):
         # A plain datetime: Firestore's own subclass cannot be written back after ``replace``.
         return {**row, 'created_at': datetime(created.year, created.month, created.day, tzinfo=created.tzinfo)}
+    if isinstance(created, (int, float)):
+        return {**row, 'created_at': int(created) // 86400 * 86400}  # unix seconds
     return row
 
 

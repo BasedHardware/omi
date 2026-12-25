@@ -5610,6 +5610,57 @@
       "correlation": null
     },
     {
+      "id": "walLocalFailuresDaily",
+      "wire_name": "WAL Local Failures Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "unsupportedAudioCount": {
+          "type": "int",
+          "wire_name": "unsupported_audio_count"
+        },
+        "retryExhaustedCount": {
+          "type": "int",
+          "wire_name": "retry_exhausted_count"
+        },
+        "audioMinutes": {
+          "type": "int",
+          "wire_name": "audio_minutes"
+        },
+        "oldestAgeDays": {
+          "type": "int",
+          "wire_name": "oldest_age_days",
+          "optional": true
+        },
+        "age0To7Count": {
+          "type": "int",
+          "wire_name": "age_0_7_count"
+        },
+        "age8To30Count": {
+          "type": "int",
+          "wire_name": "age_8_30_count"
+        },
+        "age31To45Count": {
+          "type": "int",
+          "wire_name": "age_31_45_count"
+        },
+        "age46To60Count": {
+          "type": "int",
+          "wire_name": "age_46_60_count"
+        },
+        "ageOver60Count": {
+          "type": "int",
+          "wire_name": "age_over_60_count"
+        }
+      },
+      "consumers": [
+        "wal-local-failures"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",
@@ -8473,6 +8524,84 @@
       },
       "consumers": [
         "locked-uplink-park"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onDeviceCapabilityObserved",
+      "wire_name": "On Device Capability Observed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "capable": {
+          "type": "bool",
+          "wire_name": "capable"
+        },
+        "monthlyCloudMinutes": {
+          "type": "bool",
+          "wire_name": "monthly_cloud_minutes"
+        },
+        "engine": {
+          "type": "enum",
+          "wire_name": "engine",
+          "values": [
+            "speech_analyzer",
+            "sfspeech",
+            "parakeet_v2",
+            "parakeet_tdt_v3",
+            "sense_voice",
+            "whisper_small",
+            "whisper_base",
+            "none",
+            "other"
+          ]
+        },
+        "blockedReason": {
+          "type": "enum",
+          "wire_name": "blocked_reason",
+          "values": [
+            "none",
+            "runner_off",
+            "phone_first_off",
+            "android_17",
+            "not_arm64",
+            "os_unknown",
+            "detection_failed",
+            "engine_unavailable"
+          ]
+        },
+        "modelState": {
+          "type": "enum",
+          "wire_name": "model_state",
+          "values": [
+            "unsupported",
+            "not_downloaded",
+            "waiting_for_wifi",
+            "downloading",
+            "installed",
+            "failed"
+          ]
+        },
+        "speechPermission": {
+          "type": "enum",
+          "wire_name": "speech_permission",
+          "values": [
+            "granted",
+            "not_asked",
+            "denied",
+            "unknown"
+          ]
+        },
+        "osVersion": {
+          "type": "int",
+          "wire_name": "os_version",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "on-device-capability"
       ],
       "correlation": null
     }

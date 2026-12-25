@@ -24,7 +24,7 @@ func TestServePhoneStack(t *testing.T) {
 	}
 	store, privacy, _, q := openSessionHTTPTestStores(t)
 	edge := sessionHTTP{
-		queue: q, store: store, intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}, admitUpload: privacy.Admit,
+		queue: q, store: store, intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}, admitUpload: privacy.AdmitPrepared,
 		secret: []byte(os.Getenv("GO_BATCH_SESSION_EDGE_KEY")), clock: clock.System{}, byok: true, nativeRecord: true,
 	}
 	mux := http.NewServeMux()

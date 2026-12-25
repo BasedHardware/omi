@@ -45,7 +45,7 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days only through SCA-10711, no earlier than January 5 at 18:00 UTC.
+Restore seven days only through SCA-10711, no earlier than January 11 at 18:00 UTC.
 First verify lasting copies of Go audio and check for dependent inputs older than
 seven days. Seven days remains valid throughout. The exception ends January 27
 at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.

@@ -120,6 +120,13 @@ DESKTOP_ROUTING_INPUTS = {
 
 MOBILE_WORKFLOW = ".github/workflows/mobile-app-checks.yml"
 
+# These decide what the mobile lanes run, so an edit runs them.
+MOBILE_ROUTING_INPUTS = {
+    MOBILE_WORKFLOW,
+    ".github/actions/restore-flutter-cache/action.yml",
+    ".github/scripts/select_dart_tests.py",
+}
+
 FLUTTER_GENERATION_DEFINITION_PREFIXES = (".github/actions/detect-changes/",)
 
 DESKTOP_SWIFT_TEST_INPUTS = {
@@ -542,7 +549,7 @@ def resolve_impact(
         path in SHARED_ROUTING_INPUTS or path.startswith(".github/actions/detect-changes/") for path in normalized_paths
     )
     desktop_routing = shared_routing or not DESKTOP_ROUTING_INPUTS.isdisjoint(normalized_paths)
-    mobile_routing = shared_routing or MOBILE_WORKFLOW in normalized_paths
+    mobile_routing = shared_routing or not MOBILE_ROUTING_INPUTS.isdisjoint(normalized_paths)
     if event not in PR_LIKE_EVENTS:
         # Preserve full main, nightly, manual and local routing evidence.
         desktop_routing = mobile_routing = desktop_routing or mobile_routing

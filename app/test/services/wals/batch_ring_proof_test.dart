@@ -258,6 +258,48 @@ void main() {
     expect(wal.batchLiveSession, isNotEmpty);
   });
 
+  test('an unrelated index write during validation costs neither the batch proof nor its ADVANCE', () async {
+    var calls = 0;
+    custody = manager(validator: (ref) async {
+      // The first look at the file, for the proof (1) and again for the ADVANCE (3), overlaps a save.
+      if (++calls == 1 || calls == 3) {
+        await WalFileManager.saveWals(await WalFileManager.loadIndexedWals());
+        return false;
+      }
+      return walFileManagerCustodyValidator(ref);
+    });
+    phone = await ledger();
+    await connect();
+    await install();
+    mark(0, 0);
+    await frames(0, 50);
+    mark(10, 50);
+    buffer.seal();
+    await buffer.pending;
+    await custody.flush();
+    expect(pendant.advances.map((a) => a.seq), [10]);
+  });
+
+  test('a file that fails validation on a still index is refused at once', () async {
+    var calls = 0;
+    custody = manager(validator: (ref) async {
+      calls++;
+      return false;
+    });
+    phone = await ledger();
+    await connect();
+    await install();
+    mark(0, 0);
+    await frames(0, 50);
+    mark(10, 50);
+    buffer.seal();
+    await buffer.pending;
+    await custody.flush();
+    expect(calls, 1);
+    expect(pendant.advances, isEmpty);
+    expect(custody.advanceTarget('pendant', 1), isNull);
+  });
+
   test('a replayed batch WAL without a durable index never validates or reclaims', () async {
     mark(0, 0);
     await frames(0, 50);
@@ -364,7 +406,6 @@ void main() {
   });
 
   for (final counters in [
-    [0, 2, 3],
     [0, 1, 0],
     [65535, 0, 1]
   ]) {
@@ -385,6 +426,22 @@ void main() {
       }
     });
   }
+
+  test('a lost packet costs the open batch file its proof; the next file proves its own frames', () async {
+    mark(0, 0);
+    await frames(0, 5);
+    await frames(8, 20);
+    mark(6, 9);
+    mark(8, 20);
+    await lane.close();
+    await custody.flush();
+    final files = await WalFileManager.loadIndexedWals()
+      ..sort((a, b) => a.totalFrames.compareTo(b.totalFrames));
+    expect(files.map((w) => (w.totalFrames, w.liveOrdinalStart, w.liveOrdinalEnd)), [(6, null, null), (11, 9, 20)]);
+    expect(await custody.isDurableLiveRecord('pendant', 42, 7), isTrue);
+    expect(await custody.isDurableLiveRecord('pendant', 42, 3), isFalse);
+    expect(pendant.advances, isEmpty, reason: 'the hole before the second file is not proven');
+  });
 
   test('fragmented live packets never create batch reclaim proof', () async {
     await packet(0);

@@ -210,6 +210,22 @@ class TranscriptionAllowanceSnapshot(BaseModel):
     mode: str
     remaining_seconds: Optional[int] = None
     reason: str = ''
+    # False: this free plan has no monthly cloud minutes (phone transcription, trial or paid plan only).
+    # Older clients ignore it; absent or true is the monthly allowance.
+    monthly_cloud_minutes: bool = True
+    # False: uploaded or kept recordings are refused and stay on the phone, whatever minutes remain for live audio.
+    uploads_use_cloud_minutes: bool = True
+    # Unix seconds, like the other subscription clocks. When the one-time 7-day cloud window after a Free
+    # account's first pendant pairing ends, or ended (the value stays after it passes). Omitted for paid
+    # accounts, accounts with no recorded pairing, and accounts the cloud admission policy does not cover.
+    pairing_cloud_window_ends_at: Optional[int] = None
+
+    @model_serializer(mode='wrap')
+    def omit_absent_pairing_window(self, handler):
+        data = handler(self)
+        if data.get('pairing_cloud_window_ends_at') is None:
+            data.pop('pairing_cloud_window_ends_at', None)
+        return data
 
 
 class HeldAudioRecording(BaseModel):

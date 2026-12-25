@@ -91,7 +91,7 @@ def _install(monkeypatch, transfer_result):
     return events, fail
 
 
-def test_transfer_rollback_never_announces_the_merged_conversation_it_deletes(monkeypatch):
+def test_transfer_rollback_never_announces_the_merged_conversation_it_deletes(monkeypatch, no_regional_merge_routes):
     from database.review_store import ReviewConflict
 
     def conflict():
@@ -113,7 +113,9 @@ def test_transfer_rollback_never_announces_the_merged_conversation_it_deletes(mo
     )
 
 
-def test_committed_merge_announces_the_merged_conversation_once_transfer_succeeds(monkeypatch):
+def test_committed_merge_announces_the_merged_conversation_once_transfer_succeeds(
+    monkeypatch, no_regional_merge_routes
+):
     events, fail = _install(monkeypatch, lambda: True)
 
     merge.perform_merge_async('u1', ['c1', 'c2'])

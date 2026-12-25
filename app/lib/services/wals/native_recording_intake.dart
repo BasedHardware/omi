@@ -11,6 +11,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'package:omi/services/capture/watch_recording_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/experiments/watch_copy_dedupe.dart';
@@ -33,6 +34,43 @@ Future<Directory> nativeRecordingDirectory() async {
 }
 
 const _parkPrefix = 'audio_omibatchpark';
+
+/// A stamp holds one file's live marks besides its owner; larger than this is not a stamp.
+const _maxStampBytes = 64 * 1024;
+
+/// What a park's stamp says about the pendant ring, or null when native did not record it completely.
+/// [frames] is what the file really holds: the packets must fill the stamped counter range exactly, or a
+/// lost packet could hide inside it.
+ParkedCutEvidence? _parkedCutEvidence(PendantRingCustody custody, Map stamp, int frames, int start, double duration) {
+  if (stamp
+      case {
+        'deviceId': String deviceId,
+        'ringId': int ringId,
+        'firstPacketNumber': int first,
+        'lastPacketNumber': int last,
+        'packetCount': int count,
+        'liveMarks': List rawMarks,
+      } when deviceId.isNotEmpty && count > 0 && count == frames && count == ((last - first) & 0xFFFF) + 1) {
+    final marks = <ParkedLiveMark>[];
+    for (final raw in rawMarks) {
+      if (raw case {'seq': int seq, 'packet': int packet}) {
+        marks.add((seq: seq, packet: packet));
+      } else {
+        return null;
+      }
+    }
+    return custody.recordParkedCut(
+        deviceId: deviceId,
+        ringId: ringId,
+        ringEpoch: stamp['ringEpoch'] is int ? stamp['ringEpoch'] : null,
+        firstPacket: first,
+        packetCount: count,
+        startSeconds: start.toDouble(),
+        endSeconds: start + duration,
+        marks: marks);
+  }
+  return null;
+}
 
 String _finalName(String name) => name.endsWith('.part') ? name.substring(0, name.length - 5) : name;
 
@@ -74,12 +112,15 @@ class NativeRecordingIntake {
       {Future<Directory> Function()? directory,
       Future<bool> Function()? dedupeOff,
       WatchLiveCoverage? coverage,
+      PendantRingCustody? custody,
       DateTime Function()? now})
-      : _now = now ?? DateTime.now,
+      : _custody = custody ?? PendantRingCustody.shared,
+        _now = now ?? DateTime.now,
         directory = directory ?? nativeRecordingDirectory,
         coverage = coverage ?? WatchLiveCoverage(getApplicationDocumentsDirectory),
         dedupeOff = dedupeOff ?? WatchCopyDedupePolicy.keepRecoveryCopies;
   static const unboundWatchReceiptTimeout = Duration(minutes: 30);
+  final PendantRingCustody _custody;
   final DateTime Function() _now;
   final LocalWalSyncImpl ledger;
   final Future<Directory> Function() directory;
@@ -160,7 +201,9 @@ class NativeRecordingIntake {
       try {
         const channel = MethodChannel('com.omi/capture_policy');
         if (await channel.invokeMethod<bool>('claimLockedPark', parked.keys.toList()) == true) {
-          for (final entry in parked.entries) {
+          // Capture order: a live mark in one file closes a ring range that began in the one before.
+          int start(String name) => BatchRecordingInfo.fromFileName(name)?.timerStart ?? 0;
+          for (final entry in parked.entries.toList()..sort((a, b) => start(a.key).compareTo(start(b.key)))) {
             final target = File('${dir.path}/${entry.key}');
             files[entry.key] = target;
           }
@@ -240,13 +283,14 @@ class NativeRecordingIntake {
         continue;
       }
       String? recording;
+      Map? stamp;
       ({String job, int at})? receipt;
       final String? owner;
       if (name.startsWith(_parkPrefix)) {
         try {
           final meta = File('${file.path}.park.json');
-          if (await meta.length() > 4096) continue;
-          final stamp = jsonDecode(await meta.readAsString());
+          if (await meta.length() > _maxStampBytes) continue;
+          stamp = jsonDecode(await meta.readAsString()) as Map;
           if (stamp['uid'] != uid) continue;
           recording = stamp['recordingSessionId'] as String;
           if (recording.isEmpty) continue;
@@ -320,6 +364,7 @@ class NativeRecordingIntake {
         continue;
       }
       final job = name.startsWith(_parkPrefix) ? receipt?.job : jobs[name];
+      final evidence = stamp == null ? null : _parkedCutEvidence(_custody, stamp, frames, info.timerStart, duration);
       final wal = Wal(
           timerStart: info.timerStart,
           codec: info.codec,
@@ -337,6 +382,17 @@ class NativeRecordingIntake {
           jobId: job,
           geolocation: await readNativeBatchGeolocation(file.path))
         ..frameSize = info.frameSize;
+      if (evidence != null) {
+        // The ledger reports a durable row with this evidence to ring custody, which checks the bytes again.
+        wal
+          ..storageTotalBytes = size
+          ..fileSha256 = (await sha256.bind(file.openRead()).first).toString()
+          ..liveRingId = stamp!['ringId'] as int
+          ..liveOrdinalStart = evidence.start
+          ..liveOrdinalEnd = evidence.end
+          ..batchLiveSession = evidence.session
+          ..liveDeviceId = evidence.deviceId;
+      }
       try {
         await ledger.addExternalWal(wal, admittedGeneration: generation);
         if (!await ledger.nativeWalIsDurable(wal, generation)) {

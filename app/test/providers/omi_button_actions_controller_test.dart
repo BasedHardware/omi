@@ -410,7 +410,7 @@ void main() {
       actions.firstChunk!();
     }
     expect(actions.sendCount, 3);
-    expect(link.pulses, List.filled(6, 1));
+    expect(link.pulses, [2, 1, 2, 1, 2, 1]);
     expect(lookups, 4, reason: 'presses use the notifying link without a fresh connection lookup');
     provider.updateRecordingDevice(null);
     link.events.add([1, 0, 0, 0]);
@@ -431,7 +431,7 @@ void main() {
     provider.updateRecordingDevice(_device(DeviceType.omi));
     provider.handleButtonEventForTesting('test-id', 1);
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [1, 1]);
+    expect(pulses, [2, 1]);
     expect(actions.sendCount, 0);
   });
 
@@ -453,10 +453,10 @@ void main() {
     provider.updateRecordingDevice(_device(DeviceType.omi));
 
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [1]);
+    expect(pulses, [2]);
     provider.addVoiceCommandBytesForTesting(<int>[1, 2, 3]);
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [1, 1]);
+    expect(pulses, [2, 1]);
     expect(actions.sendCount, 0);
 
     codec.complete(BleAudioCodec.opus);
@@ -464,7 +464,7 @@ void main() {
     expect(actions.sendCount, 1);
     stopWrite.complete(true);
     actions.firstChunk!();
-    expect(pulses, [1, 1]);
+    expect(pulses, [2, 1]);
   });
 
   test('legacy long-press release still submits the voice question', () async {
@@ -513,9 +513,9 @@ void main() {
     provider.endVoiceCommandSessionForTesting('test-id', autoSubmitted: true);
     await Future<void>.delayed(Duration.zero);
     expect(actions.sendCount, 1);
-    expect(pulses, [1]);
+    expect(pulses, [2]);
     actions.firstChunk!();
-    expect(pulses, [1, 2]);
+    expect(pulses, [2, 2]);
 
     now = now.add(const Duration(milliseconds: 500));
     provider.handleButtonEventForTesting('test-id', 1);

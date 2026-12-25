@@ -49,7 +49,7 @@ def protocol_value(value):
 
 
 @pytest.fixture
-def query_protocol(monkeypatch):
+def query_protocol():
     """Real SDK + loopback gRPC, isolated from all actual customer databases."""
     documents, requests = {}, []
 
@@ -105,9 +105,11 @@ def query_protocol(monkeypatch):
     )
     port = server.add_insecure_port('127.0.0.1:0')
     assert port
-    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{port}')
     server.start()
     client = firestore.Client(project='demo-processing-backlog-review', credentials=AnonymousCredentials())
+    # Not FIRESTORE_EMULATOR_HOST: a background refresh could build the shared client from it, and that
+    # client would outlive this server and stall later tests in the process for 300 s per read.
+    client._emulator_host = f'127.0.0.1:{port}'
     try:
         yield client, documents, requests
     finally:
