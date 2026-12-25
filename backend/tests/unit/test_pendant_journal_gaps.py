@@ -78,7 +78,7 @@ def world(monkeypatch):
     for mod in (gaps, jobs, go_session_audio):
         monkeypatch.setattr(mod, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(storage, '_get_storage_client', lambda: private.client)
-    monkeypatch.setattr(storage, 'audio_purge_gate', lambda uid: nullcontext())
+    monkeypatch.setattr(storage, 'audio_purge_gate', Mock(return_value=nullcontext()))
     monkeypatch.setattr(gaps.legal_holds, 'external_write_fence', lambda *a, **kw: nullcontext())
     monkeypatch.setattr(gaps, 'assert_batch_write_allowed', Mock(return_value=42))
     monkeypatch.setattr(gaps.users, 'db', db)
@@ -290,7 +290,9 @@ def test_overlapping_piece_never_writes(world, change):
     assert world.db.rows == before and len(world.objects()) == 2 and not world.jobs()
 
 
-@pytest.mark.parametrize('reason', ['tombstone', 'closed', 'deleted', 'consent', 'generation', 'lost'])
+@pytest.mark.parametrize(
+    'reason', ['tombstone', 'closed', 'deleted', 'consent', 'generation', 'lost', 'republished', 'gate_busy']
+)
 def test_publish_race(world, monkeypatch, reason):
     publish = gaps._publish
 
@@ -305,12 +307,30 @@ def test_publish_race(world, monkeypatch, reason):
             world.db.rows[CID[:2]]['private_cloud_sync_enabled'] = False
         elif reason == 'generation':
             gaps.assert_batch_write_allowed.side_effect = gaps.BatchPrivacyBlocked()
+        elif reason in ('republished', 'gate_busy'):
+
+            def enter_gate(uid):
+                if reason == 'gate_busy':
+                    raise api.DestructiveOperationInProgress()
+                # The other phone gets fresh authorization and commits after the first route read.
+                publish(*args)
+                return nullcontext()
+
+            storage.audio_purge_gate.side_effect = enter_gate
+            raise gaps.BatchPrivacyBlocked()
         publish(*args)
         raise TimeoutError
 
     monkeypatch.setattr(gaps, '_publish', racing)
     response = world.post()
-    if reason == 'lost':
+    if reason in ('republished', 'gate_busy'):
+        storage.audio_purge_gate.assert_called_once_with('owner')
+        assert response.status_code == 403 and len(world.objects()) == 2
+        if reason == 'gate_busy':
+            assert len(world.jobs()) == 1
+            return
+        assert world.post().status_code == 200
+    elif reason == 'lost':
         assert response.status_code == 200 and len(world.objects()) == 2
     else:
         assert response.status_code in (403, 409) and not world.objects()

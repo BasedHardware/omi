@@ -392,16 +392,24 @@ def _publish(client, uid, bucket, receipt, privacy, protection, body):
     commit(client.transaction())
 
 
-def _cleanup(created):
-    for blob, generation in reversed(created):
-        try:
-            blob.delete(if_generation_match=generation, **IO)
-        except NotFound:
-            pass
-        except Exception:
-            logger.warning('journal gap cleanup deferred to session audio purge')
-            return False
-    return True
+def _cleanup(client, uid, cid, bucket, path, created):
+    if not created:
+        return False
+    try:
+        with storage.audio_purge_gate(uid):
+            # A retry may have published these same generations while we waited for the gate.
+            if _published(client, uid, cid, bucket, path):
+                return True
+            for blob, generation in reversed(created):
+                try:
+                    blob.delete(if_generation_match=generation, **IO)
+                except NotFound:
+                    pass
+    except Exception:
+        logger.warning('journal gap cleanup deferred to session audio purge')
+        return False
+    # A partial upload can also include a pre-existing orphan. Leave its purge job owed.
+    return len(created) == 2
 
 
 def accept(uid, body):
@@ -472,7 +480,9 @@ def accept(uid, body):
                 raise HTTPException(409, 'frame_conflict') from error
             session_audio_purge_jobs.retire(obligation)
             return _event(body, prior, rows)
-        if isinstance(error, (Closed, BatchPrivacyBlocked, HTTPException)) and _cleanup(created) and len(created) == 2:
+        if isinstance(error, (Closed, BatchPrivacyBlocked, HTTPException)) and _cleanup(
+            client, uid, cid, bucket, path, created
+        ):
             session_audio_purge_jobs.retire(obligation)
         raise
     session_audio_purge_jobs.retire(obligation)
