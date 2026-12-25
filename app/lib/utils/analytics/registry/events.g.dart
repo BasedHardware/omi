@@ -4624,6 +4624,24 @@ final class AppForegroundEnded extends RegisteredEvent {
   Map<String, Object> get properties => {"foreground_seconds": foregroundSeconds, "capturing_seconds": capturingSeconds};
 }
 
+enum AccountCheckErrorShownReason {
+  network("network"),
+  session("session"),
+  server("server"),
+  other("other");
+  const AccountCheckErrorShownReason(this.wireName);
+  final String wireName;
+}
+
+final class AccountCheckErrorShown extends RegisteredEvent {
+  const AccountCheckErrorShown({required this.reason});
+  final AccountCheckErrorShownReason reason;
+  @override
+  String get wireName => "Account Check Error Shown";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
 enum BatteryReadingHiddenReason {
   chargingLow("charging_low"),
   firstPairing("first_pairing"),
