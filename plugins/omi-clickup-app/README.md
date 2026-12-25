@@ -90,8 +90,6 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Test at: `http://localhost:8000/test?dev=true`
-
 ### 4. Deploy to Railway
 
 ```bash

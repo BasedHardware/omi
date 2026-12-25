@@ -95,7 +95,6 @@ python main.py
 ```
 
 Then visit:
-- **Test Interface**: http://localhost:8000/test?dev=true
 - **Homepage**: http://localhost:8000/?uid=test123
 
 ### 6. Deploy to Railway
@@ -234,4 +233,3 @@ The app is complete and ready to use. Just:
 5. Connect to OMI
 
 **Happy voice messaging!** 💬✨
-

@@ -142,11 +142,6 @@ class SettingsPageTests(unittest.TestCase):
         self.assertNotIn('const CURRENT_UID = "user</script>', auth_page)
         self.assertNotIn('</script><script>alert', auth_page)
 
-    def test_dev_interface_uid_escaped(self):
-        test_page = asyncio.run(main.test_interface(uid='user" onfocus="alert(1)', dev="true")).content
-        self.assertIn('value="user&quot; onfocus=&quot;alert(1)"', test_page)
-        self.assertNotIn('value="user" onfocus="alert(1)"', test_page)
-
     def _req(self, cookies=None, scheme="https"):
         return types.SimpleNamespace(
             cookies=cookies or {},

@@ -147,8 +147,6 @@ source venv/bin/activate
 python main.py
 ```
 
-Visit `http://localhost:8000/test?dev=true` to test!
-
 ## ☁️ Railway Deployment
 
 ### Quick Deploy
@@ -197,14 +195,6 @@ PYTHONUNBUFFERED=1
 **Note**: `PYTHONUNBUFFERED=1` ensures instant log output (no buffering delays)
 
 ## 🧪 Testing
-
-### Web Interface
-
-Visit `https://your-app.up.railway.app/test?dev=true` to:
-- Authenticate your Slack workspace
-- Test voice commands by typing
-- See real-time logs
-- Verify messages are posting
 
 ### With OMI Device
 
@@ -350,7 +340,6 @@ slack/
 | `/webhook` | POST | Real-time transcript processor |
 | `/update-channel` | POST | Update selected default channel |
 | `/refresh-channels` | POST | Refresh channel list |
-| `/test` | GET | Web testing interface |
 | `/health` | GET | Health check |
 
 ## 🤝 Contributing
