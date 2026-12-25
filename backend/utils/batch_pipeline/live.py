@@ -96,6 +96,7 @@ from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
 from utils.batch_pipeline.record_partial import drain_partial, record_failure as record_partial_failure
+from utils.batch_pipeline.upload_words import has_upload, sound_gaps
 from config.record_seal_rules import overlap_trim_enabled
 from config.record_seal_repair import fresh_enabled as fresh_seal_repair_enabled
 from utils.executors import db_executor, storage_executor, run_blocking, start_background_task
@@ -1005,7 +1006,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     except ValueError as error:
         _tail_tagged(error, tail_fingerprint)
         raise
-    if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
+    # Only Python's landing keeps phone words the server missed (upload_words). A recording Go already owns stays there.
+    keeps_upload = python_admission and not go_terminal and has_upload(current)
+    if handback is None and not keeps_upload and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -1137,6 +1140,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,
         **({'record_handback': handback} if handback else {}),
+        sound_gaps=sound_gaps(units),
         intake={
             'owner_id': uid,
             'owner_key': owner_key(uid),
