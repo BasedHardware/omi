@@ -6199,6 +6199,12 @@ export interface SuperwallTransactionResponse {
   status: "attached" | "already_attached" | "conflict" | "too_late" | "no_subscription" | "off";
 }
 
+export interface SupportChatTokenResponse {
+  expires_in: number;
+  token: string;
+  user_id: string;
+}
+
 export interface SurfaceStateRequest {
   foreground: boolean;
   session_id: string;
@@ -8059,6 +8065,7 @@ export interface OmiApiSchemas {
   "SummaryTaskReference": SummaryTaskReference;
   "SuperwallTransactionRequest": SuperwallTransactionRequest;
   "SuperwallTransactionResponse": SuperwallTransactionResponse;
+  "SupportChatTokenResponse": SupportChatTokenResponse;
   "SurfaceStateRequest": SurfaceStateRequest;
   "SyncBatchItem": SyncBatchItem;
   "SyncBatchRequest": SyncBatchRequest;
@@ -13242,6 +13249,16 @@ export interface OmiApiPaths {
       operationId: "delete_permission_and_recordings_v1_users_store_recording_permission_delete";
       responses: {
         "200": UserStatusResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/support-chat-token": {
+    post: {
+      operationId: "create_support_chat_token_v1_users_support_chat_token_post";
+      responses: {
+        "200": SupportChatTokenResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -24004,6 +24021,25 @@ export async function delete_permission_and_recordings_v1_users_store_recording_
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function create_support_chat_token_v1_users_support_chat_token_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<SupportChatTokenResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/support-chat-token`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
     headers: {
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
       ...init?.headers,
