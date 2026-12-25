@@ -16,8 +16,8 @@ from utils.conversations import typesense_index
 
 NOW = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
 LIVE = {'created_at': NOW, 'discarded': False, 'structured': {'title': 'Standup'}}
-TARGET = repair.Target('project-a', 'database-a')
-TARGET_ARGUMENTS = ['--project', 'project-a', '--database', 'database-a']
+TARGET = repair.Target('based-hardware', 'omi-uc1')
+TARGET_ARGUMENTS = ['--project', 'based-hardware', '--database', 'omi-uc1']
 HEALTHY = repair.Health(search_p95_sec=1.0, write_timeouts_10m=0.0)
 
 
@@ -94,6 +94,7 @@ def index_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('TYPESENSE_HOST', 'typesense.invalid')
     monkeypatch.setenv('TYPESENSE_API_KEY', 'test')
     monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
     monkeypatch.delenv('TYPESENSE_CONVERSATION_INDEX_WRITES', raising=False)
 
 
@@ -273,8 +274,8 @@ def test_dry_run_is_the_default_and_writes_nothing(tmp_path, monkeypatch, capsys
     totals = json.loads(capsys.readouterr().out)
     assert totals == {
         'mode': 'dry_run',
-        'project': 'project-a',
-        'database': 'database-a',
+        'project': 'based-hardware',
+        'database': 'omi-uc1',
         'items': 2,
         'processed': 2,
         'skipped_checkpoint': 0,
@@ -442,6 +443,28 @@ def test_another_firestore_is_refused_before_any_read_or_write(tmp_path, monkeyp
     assert repair.main(arguments + ['--apply'] * apply) == 2
     assert capsys.readouterr().err.startswith('refused: ')
     assert index.calls == good.reads == other.reads == []
+    assert not checkpoint.exists()
+
+
+@pytest.mark.parametrize('apply', [True, False])
+@pytest.mark.parametrize(
+    'project,database',
+    [('based-hardware-dev', '(default)'), ('based-hardware', '(default)'), ('based-hardware-dev', 'omi-uc1')],
+)
+def test_non_production_source_is_refused_even_when_clients_match(
+    tmp_path, monkeypatch, capsys, apply, project, database
+):
+    path = write_input(tmp_path, [('user-a', 'conv-0', 'refresh')])
+    firestore = Firestore({})
+    setattr(firestore, 'project', project)
+    setattr(firestore, '_database', database)
+    index = Typesense(stored=('conv-0',))
+    wire_main(monkeypatch, firestore, lambda timeout: index)
+    checkpoint = tmp_path / 'checkpoint'
+    arguments = ['--project', project, '--database', database, '--input', str(path), '--checkpoint', str(checkpoint)]
+    assert repair.main(arguments + ['--apply'] * apply) == 2
+    assert capsys.readouterr().err == 'refused: the source must be based-hardware/omi-uc1\n'
+    assert firestore.reads == index.calls == []
     assert not checkpoint.exists()
 
 

@@ -15,7 +15,8 @@ repository, log, issue or pull request. Delete it (and the checkpoint) after the
 identifier; the checkpoint holds SHA-256 item hashes and outcomes only.
 
 ``--project`` and ``--database`` name the Firestore that holds the source documents. The run refuses to start unless
-the clients it resolved read exactly that database, because every item is missing from the wrong one. The backend
+they are the production database and the clients it resolved read exactly that one, because every item is missing from
+any other. The backend
 client settings (FIRESTORE_DATABASE_ID and the active credentials) choose the clients; the flags only check them.
 
 Firestore reads are capped at two per item and stop before ``--max-firestore-reads``. With ``--apply``, each item's
@@ -31,9 +32,9 @@ TYPESENSE_HOST and TYPESENSE_API_KEY must be set even for a dry-run, because the
 environments. TYPESENSE_HOST_PORT and TYPESENSE_PROTOCOL are read as in the backend.
 
 Example, from backend/:
-  python scripts/repair_conversation_search_index.py --project PROJECT --database DATABASE \\
+  python scripts/repair_conversation_search_index.py --project based-hardware --database omi-uc1 \\
       --input /private/items.jsonl
-  python scripts/repair_conversation_search_index.py --project PROJECT --database DATABASE \\
+  python scripts/repair_conversation_search_index.py --project based-hardware --database omi-uc1 \\
       --input /private/items.jsonl --checkpoint /private/items.checkpoint --apply
 
 Exit status: 0 complete with no errors, 1 complete with errors to retry, 2 refused to start, 3 stopped early.
@@ -64,8 +65,10 @@ import typesense
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database._client import data_plane_db, get_firestore_client
+from database.operator_firestore import operator_firestore_database
 from utils.conversations import typesense_index
 from utils.retrieval.lexical_recall import is_typesense_transient_error
+from utils.staging_fence import PROD_FIRESTORE_PROJECT
 
 PHASES = ('priority', 'cleanup', 'refresh')
 READS_PER_ITEM = 2
@@ -160,9 +163,12 @@ HealthProbe = Callable[[], Health]
 
 
 def verify_target(target: Target, clients: Sequence[Any]) -> None:
-    """Refuse any client that reads another database: its documents would all look missing."""
+    """Refuse any database but production, named or resolved: its documents would all look missing."""
     if os.getenv('FIRESTORE_EMULATOR_HOST'):
         raise ReplayRefused('the Firestore emulator is configured')
+    production = Target(PROD_FIRESTORE_PROJECT, operator_firestore_database(PROD_FIRESTORE_PROJECT))
+    if target != production:
+        raise ReplayRefused(f'the source must be {production.project}/{production.database}')
     for client in clients:
         resolved = Target(str(client.project), str(getattr(client, '_database')))
         if resolved != target:
