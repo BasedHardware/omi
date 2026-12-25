@@ -129,7 +129,9 @@ def test_active_subscription_cancels_on_either_path(monkeypatch, cancellation, s
         cancellation.retrieve.return_value.update(schedule='sub_sched_123', current_period_end=end)
         cancellation.schedule.return_value['phases'][0]['end_date'] = end
     if terminal_race:
-        cancellation.retrieve.side_effect = [cancellation.retrieve.return_value, {'status': 'canceled'}]
+        active = cancellation.retrieve.return_value
+        # A scheduled cancel does not reread the subscription before its write.
+        cancellation.retrieve.side_effect = [active, *([] if scheduled else [active]), {'status': 'canceled'}]
 
     def modify(*args, **kwargs):
         if terminal_race:
@@ -157,7 +159,7 @@ def test_active_subscription_cancels_on_either_path(monkeypatch, cancellation, s
         payment.stripe.SubscriptionSchedule.modify.assert_called_once_with('sub_sched_123', end_behavior='cancel')
         cancellation.modify.assert_not_called()
     else:
-        cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True)
+        cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True, proration_behavior='none')
     if terminal_race:
         cancellation.clear.assert_called_once_with('test_uid', 'sub_123')
         cancellation.update.assert_not_called()
@@ -210,6 +212,43 @@ def test_retry_repairs_local_state_for_an_already_scheduled_subscription(cancell
     cancellation.update.assert_called_once_with(
         'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
     )
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing', 'past_due'])
+@pytest.mark.parametrize('earlier_by', [0, 340 * 86400])
+def test_cancel_keeps_an_end_date_already_set_within_the_paid_period(cancellation, status, earlier_by):
+    """Stripe answers cancel_at_period_end by moving such an end to the period's end and billing the added time."""
+    period_end = int(time.time()) + 360 * 86400
+    ending = {'cancel_at': period_end - earlier_by, 'current_period_end': period_end, 'cancel_at_period_end': False}
+    cancellation.retrieve.return_value.update(status=status, **ending)
+
+    for _ in range(2):
+        response = cancellation.client.delete('/v1/payments/subscription')
+        assert response.status_code == 200
+        assert response.json() == {'status': 'ok', 'message': 'Subscription scheduled for cancellation.'}
+
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_with(
+        'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+    )
+
+
+def test_cancel_brings_an_end_date_after_the_paid_period_forward_without_proration(cancellation):
+    period_end = int(time.time()) + 20 * 86400
+    cancellation.retrieve.return_value.update(cancel_at=period_end + 180 * 86400, current_period_end=period_end)
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True, proration_behavior='none')
+
+
+def test_cancel_uses_the_end_date_stripe_holds_at_the_write(cancellation):
+    period_end = int(time.time()) + 360 * 86400
+    before = {**cancellation.retrieve.return_value, 'current_period_end': period_end}
+    refunded = {**before, 'cancel_at': period_end - 86400, 'current_period_end': period_end - 86400}
+    cancellation.retrieve.side_effect = [before, refunded]
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
 
 
 def test_replacement_during_stripe_confirmation_surfaces_conflict(cancellation):
@@ -320,10 +359,10 @@ def test_discovery_failure_cancels_known_targets_before_retry(cancellation, fail
 def test_missing_stripe_record_does_not_hide_confirmed_cancellation(cancellation):
     live = {'id': 'sub_extra', 'customer': 'cus_123', 'status': 'active'}
     missing = payment.stripe.InvalidRequestError('missing', 'id', code='resource_missing', http_status=404)
-    cancellation.retrieve.side_effect = [missing, live]
+    cancellation.retrieve.side_effect = [missing, live, live]
     payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [live]
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
-    cancellation.modify.assert_called_once_with('sub_extra', cancel_at_period_end=True)
+    cancellation.modify.assert_called_once_with('sub_extra', cancel_at_period_end=True, proration_behavior='none')
     cancellation.update.assert_not_called()
 
 
@@ -333,5 +372,5 @@ def test_missing_pointer_still_reaches_legacy_customer_subscription(cancellation
     payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [live]
     cancellation.retrieve.return_value = live
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
-    cancellation.modify.assert_called_once_with('sub_legacy', cancel_at_period_end=True)
+    cancellation.modify.assert_called_once_with('sub_legacy', cancel_at_period_end=True, proration_behavior='none')
     cancellation.update.assert_not_called()

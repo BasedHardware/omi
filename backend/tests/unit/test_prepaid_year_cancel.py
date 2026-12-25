@@ -96,6 +96,8 @@ def test_cancel_end_keeps_the_year_only_while_a_period_end_cancel_would_cut_it()
         _sub(status='active', current_period_end=TRIAL_END + 365 * DAY),  # yearly period already past the year
         _sub(current_period_end=YEAR_END - 111),  # Support restored the year by extending the trial
         _sub(status='canceled'),  # ended now: a refund is never moved
+        _sub(cancel_at=NOW + DAY),  # a refund already set an earlier end
+        _sub(cancel_at=TRIAL_END),
         _sub(status='past_due'),
     ],
 )
@@ -230,7 +232,7 @@ def test_normal_trial_cancel_still_ends_at_trial_end(cancellation):
     cancellation.modify.return_value = _sub(coupon=None, cancel_at=TRIAL_END, cancel_at_period_end=True)
 
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
-    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True, proration_behavior='none')
 
 
 def test_cancel_moves_a_period_end_cancel_made_in_the_portal(cancellation):
@@ -239,6 +241,16 @@ def test_cancel_moves_a_period_end_cancel_made_in_the_portal(cancellation):
 
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
     cancellation.modify.assert_called_once_with('sub_year', cancel_at=YEAR_END, proration_behavior='none')
+
+
+def test_cancel_never_extends_a_prepaid_year_that_was_given_an_earlier_end(cancellation):
+    cancellation.retrieve.return_value = _sub(cancel_at=NOW + DAY, current_period_end=NOW + DAY)
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_once_with(
+        'uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1'
+    )
 
 
 def test_cancel_again_after_the_year_was_kept_writes_nothing_to_stripe(cancellation):
