@@ -206,20 +206,28 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
         ('locked', {'is_locked': True}),
         ('private', {'data_protection_level': 'private'}),
         ('absorbed', {'sync_merged_into': 'other'}),
+        ('erasing', {}),
     ]:
         docs.append(
             db.snapshot(f'users/u/conversations/{name}', {'started_at': AT, 'structured': {'title': name}, **extra})
         )
     db.queue_results(docs)
     monkeypatch.setattr(sources.conversations, 'prepare_conversation_for_read', lambda row, *a, **k: row)
+    asked = []
+
+    def deleted_ids(uid, ids, *, client, budget):
+        asked.append((uid, ids))
+        return {'erasing'}
+
+    monkeypatch.setattr(sources, 'deleted_ids', deleted_ids)
     rows = sources.earlier_titles(
         'u',
         AT - timedelta(hours=1),
         AT + timedelta(hours=1),
-        ListReadBudget(deadline_monotonic=10**30, max_documents=53),
+        ListReadBudget(deadline_monotonic=10**30, max_documents=context.MAX_DOCUMENTS),
         firestore_client=db,
     )
-    assert rows == [{'started_at': AT, 'title': 'keep'}]
+    assert rows == [{'started_at': AT, 'title': 'keep'}] and asked == [('u', ['keep', 'erasing'])]
     shape = db.shapes[-1]
     assert shape.collection_path == 'users/u/conversations'
 
@@ -424,3 +432,46 @@ async def test_legacy_end_first_landing_reopens_notes_on_same_row(builder, monke
     assert rebuilt['v3_process_pending'] and not rebuilt['v3_notes_written']
     assert not rebuilt['structured']['overview']
     assert summary.summary_eligible(rebuilt) and not summary.fresh(rebuilt)
+
+
+def test_the_memory_search_for_notes_drops_what_a_deleted_or_the_same_conversation_said(monkeypatch):
+    """The real reader of ``MemoryService``, which already leaves out memories of a deleted conversation."""
+    from database import conversation_sources
+    from utils.summary_context import composer_context
+
+    def memory(cid):
+        return {'id': cid, 'content': f'greenhouse {cid}', 'source_conversation_id': cid, 'visibility': 'private'}
+
+    monkeypatch.setattr(conversation_sources, 'deleted_ids', lambda uid, ids, **kw: {'gone'} & set(ids))
+    rows = [memory(cid) for cid in ('other', 'gone', 'kept')]
+    found = conversation_sources.visible_records('u', rows, client=object())
+    assert [row['id'] for row in found] == ['other', 'kept']
+    members = [{'id': 'kept'}]
+    assert composer_context._without_own(members, found) == found
+    again = [{'id': 'kept', composer_context.OWN_BACKGROUND_WITHHELD: True}]
+    assert [row['id'] for row in composer_context._without_own(again, found)] == ['other']
+
+
+@pytest.mark.parametrize('listed', [False, True], ids=['searched', 'listed'])
+def test_notes_written_again_use_no_memory_of_the_same_conversation(monkeypatch, listed):
+    from utils.summary_context import composer_context, composer_context_io, composer_default_context
+
+    monkeypatch.setattr(composer_default_context, 'enabled', lambda: False)
+    monkeypatch.setattr(composer_context_io, 'profile', lambda uid, budget: '')
+    monkeypatch.setattr(composer_context_io, 'goals', lambda uid, budget: [])
+    own = [{'id': 'own', 'content': 'greenhouse', 'source_conversation_id': 'kept'}]
+    seen = []
+    monkeypatch.setattr(composer_context, '_search_memories', lambda *a, **kw: [] if listed else own)
+    monkeypatch.setattr(composer_context, '_list_memories', lambda *a, **kw: own)
+    monkeypatch.setattr(composer_context, 'relevant_memories', lambda members, found, **kw: seen.append(found) or '')
+    member = {'id': 'kept', composer_context.OWN_BACKGROUND_WITHHELD: True}
+    composer_context.gather('u', [member], owner='', language='en', timezone='UTC')
+    assert seen == [[]]
+
+
+@pytest.mark.parametrize('quiet', [True, False])
+def test_only_notes_written_again_withhold_their_own_background(monkeypatch, quiet):
+    seen = []
+    monkeypatch.setattr(context.composer_context, 'gather', lambda uid, members, **kw: seen.extend(members) or ('', ''))
+    context.summary('u', conversation().model_copy(update={'v3_quiet_repair': quiet}), 'en', 'UTC')
+    assert bool(seen[0].get(context.composer_context.OWN_BACKGROUND_WITHHELD)) is quiet

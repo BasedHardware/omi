@@ -67,6 +67,8 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
             _assert_storable(item)
 
 
+# conversations_v3_beside_deletion: the notes of the conversations beside a deleted one, without their transcript.
+_BESIDE_DELETION_FIELDS = ['started_at', 'finished_at', 'deleted', 'structured', 'user_title', 'user_overview']
 _STT_DISPATCH_FIELDS = [
     'wipe_status',
     'deleted',
@@ -220,7 +222,7 @@ class StrictFirestoreDocument:
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 ['claims', 'v3_beside_deleted_spans'],
-                ['v3_deleted_line_ids'],
+                ['v3_notes_beside'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
                 [
                     'v3_process_pending',
@@ -358,7 +360,7 @@ class StrictFirestoreDocument:
                     'structured',
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
-                ['started_at', 'finished_at', 'deleted', 'structured', 'v3_notes_written', 'summary_covers_through'],
+                _BESIDE_DELETION_FIELDS,
                 [
                     'started_at',
                     'finished_at',
@@ -642,7 +644,7 @@ class StrictFirestoreTransaction:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
-                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
+                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry', 'stt_cap_live_storage')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
@@ -650,6 +652,7 @@ class StrictFirestoreTransaction:
                 # release fields, release keeps placement fields). Historical
                 # memory overrides preserve fields owned by other writers. The automatic
                 # summary retry arm merges flat fields and keeps the sweep's attempt marker.
+                # The held-audio month counter merges two flat numbers.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
@@ -791,7 +794,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
-            ['started_at', 'finished_at', 'deleted', 'structured', 'v3_notes_written', 'summary_covers_through'],
+            _BESIDE_DELETION_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []

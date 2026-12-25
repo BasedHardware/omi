@@ -344,6 +344,18 @@ void main() {
       expect(find.text('Restore my account'), findsOneWidget);
     });
 
+    testWidgets('that says "being deleted" closes the app even when it starts after "active" arrived', (tester) async {
+      await build(tester, active);
+      expect(find.text('Product'), findsOneWidget);
+      await build(tester, deleting);
+      expect(find.text('Product'), findsNothing);
+      expect(find.text('Restore my account'), findsOneWidget);
+      // And nothing newer brings the app back without a restore.
+      await build(tester, active);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect((restarts, setups, admissions), (0, 1, 1));
+    });
+
     testWidgets('after Try Again, only the restart loads the account', (tester) async {
       await build(tester, down);
       latest = Future.value(active);

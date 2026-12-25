@@ -719,18 +719,22 @@ def run_job(
 
         try:
             tombstone = client.collection('users').document(uid).collection(TOMBSTONES).document(conversation_id)
-            if not tombstone.get().exists:
+            marker = tombstone.get()
+            if not marker.exists:
                 # Account wipe removed the subtree after erasing every batch row it owned.
                 _drop_segment_records(client, job)
                 return 'no_tombstone' if finish('completed') else 'superseded'
             # Cheap preflight so a held obligation does not rescan; every unit re-checks under the gate.
             assert_account_deletion_permitted(uid)
             members: dict[str, Any] = {conversation_id: progress}
+            markers = {conversation_id: marker}
             if post_window:
                 for member in owner_batch(job, token, row, firestore_client=client).values():
                     cid = member['conversation_id']
-                    if client.collection('users').document(uid).collection(TOMBSTONES).document(cid).get().exists:
+                    mark = client.collection('users').document(uid).collection(TOMBSTONES).document(cid).get()
+                    if mark.exists:
                         members[cid] = _SharedJournal(progress)
+                        markers[cid] = mark
                 purge_conversations(uid, members, progress, clock=clock, post_window=True)
             else:
                 purge_conversation(uid, conversation_id, progress, clock=clock)
@@ -765,6 +769,13 @@ def run_job(
             raise
         if not finish('completed'):
             return 'superseded'
+        from database.conversation_disclosure import WAITING_NOTES
+        from database.conversations_v3_beside_deletion import wake_neighbours
+
+        # What the delete request had no time for.
+        waiting = [cid for cid, mark in markers.items() if (mark.to_dict() or {}).get(WAITING_NOTES)]
+        if waiting:
+            wake_neighbours(uid, waiting, firestore_client=client)
         if post_window:
             POST_WINDOW_SWEEPS.labels('conversation_deleted').inc()
         else:

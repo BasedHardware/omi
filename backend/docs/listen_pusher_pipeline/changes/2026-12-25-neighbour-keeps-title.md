@@ -6,26 +6,38 @@ every living conversation whose time touches such a span, on every read, and not
 `backend/database/conversations_v3_beside_deletion.py` now looks once at each living conversation on the same
 recordings, right after the claims are released:
 
-- **The deletion cuts into its time.** Lines that touch deleted time leave its stored transcript (the reader already hid
-  them). Title, summary, app results and other text made from them are removed, and the notes pass writes title and
-  summary again from the lines that remain. A media, background or very short conversation gets a title from its own
-  first words. The old text is never reused: one outline names all conversations of a stretch, and nothing stored
-  proves which words a title came from.
-- **Its time is untouched.** It keeps both. Only a title that holds a word of the deleted conversation, and none of its
-  own, is written again.
+- **The deletion cuts into its time.** Lines that touch deleted time leave its stored transcript. Title, summary, app
+  results and other text made from them are removed, and title and summary are written again from the lines that
+  remain. A media, background or very short conversation gets a title from its own first words.
+- **Its time is untouched.** It keeps both, unless they hold a word of the deleted conversation that is not its own.
 - **Its notes were already written again after an earlier deletion**, and it loses no line now. It keeps both.
 
-New fields, none of which holds text:
+**When.** The new notes start only after the deletion has erased the conversation. The end of the deletion wakes them;
+if it has no time or fails, the delayed purge of the same deletion does. Until then the conversation stays hidden, as
+before. What the notes and the outline read about other conversations leaves out those with a deletion marker.
+
+**What a rewrite does not do.** It writes title and summary only: no webhook, no notification, no export, no new tasks
+or memories. The owner's title, summary, tasks and events stay as they are. A conversation that never had notes gets
+its first ones as usual.
+
+**Time.** The delete request waits at most 2 seconds for this step before the erasure and 1 second after it. What does
+not fit stays hidden.
+
+New fields, none of which holds readable text:
 
 | Field | On | Meaning |
 |---|---|---|
 | `v3_clean_of_deletions` | conversation | Deletions whose words are in none of its text. The reader shows title and summary beside these only. |
-| `v3_beside_deleted_spans` | recording | Deleted time heard by another device of the neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
-| `v3_deleted_line_ids` | recording | Deleted lines inside time a neighbour owns, which no deleted span covers. The outline skips them. |
+| `v3_notes_after_erasure` | conversation | Deletions its notes still wait for. `policy.processing_due` is false while it is set. |
+| `v3_rewrite_was_quiet` | conversation | These notes replace earlier ones. Holds the value `v3_quiet_repair` gets back when they are stored. |
+| `v3_notes_beside` | deletion marker | The conversations to wake once the erasure is done. |
+| `v3_beside_deleted_spans` | recording | Deleted time on another recording of a neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
+| `v3_deleted_lines` | recording | Deleted lines inside time a neighbour owns: id, time and a keyed hash. The outline skips them. |
 
-Locked, backfilled, private and Go-finalized conversations, and long transcripts stored in parts that would lose a line,
-are skipped and stay hidden as before. A failed write also leaves the conversation hidden and is counted as
-`omi_fallback_total{from="rewrite",to="hidden"}`. A deletion under a legal hold releases no claim, so nothing here runs.
+The line marks are written in the same commit as the claims, and both recording fields belong to `SOURCE_FENCE_FIELDS`.
 
-Conversations hidden by earlier deletions stay hidden until such a deletion is repeated or another one touches them.
+Conversations this step may not edit are skipped and stay hidden as before. Skips are silent; a failure, or deleted
+words that cannot be read, count as `omi_fallback_total{from="rewrite",to="hidden"}`. A deletion under a legal hold
+releases no claim, so nothing here runs.
+
 There is no flag and no backfill. Tests: `backend/tests/unit/test_conversations_v3_beside_deletion.py`.

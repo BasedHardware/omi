@@ -340,3 +340,19 @@ def test_admission_is_inside_the_run_deadline_and_debited_from_the_budget(
     assert seen['admission_deadline'] == limit  # admission is bounded from entry
     assert seen['run_deadline'] == limit  # not reset after admission
     assert seen['expired_at_budget_from_entry'] is True  # admission time was debited
+
+
+@pytest.mark.parametrize('waiting', [['kept'], []])
+def test_a_finished_purge_wakes_the_conversations_the_request_left_waiting(
+    monkeypatch, owner, tombstone_db, gate_client, armed, dispatch, waiting
+):
+    from database import conversations_v3_beside_deletion as beside
+    from database.conversation_disclosure import WAITING_NOTES
+
+    woken = []
+    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids, firestore_client: woken.append((uid, ids)))
+    owner.plane()
+    tombstone_db.docs[f'users/{UID}/deleted_conversations/c1'][WAITING_NOTES] = waiting
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert _run(armed, 1) == 'purged'
+    assert woken == ([(UID, ['c1'])] if waiting else [])

@@ -217,7 +217,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   ({String id, int serial})? _selectRequest;
   late final GlobalKey _homeTranscriptKey = GlobalKey();
   TabController? _controller;
-  ConversationTab selectedTab = ConversationTab.summary;
+  ConversationTab _selectedTab = ConversationTab.summary;
+  ConversationTab get selectedTab => _selectedTab;
+  set selectedTab(ConversationTab tab) {
+    _transcriptShownAt = tab == ConversationTab.transcript ? _transcriptShownAt ?? DateTime.now() : null;
+    _selectedTab = tab;
+  }
 
   // Callback to seek audio to transcript segment (start, end) in wall seconds
   Future<void> Function(double start, double end)? _seekToSegmentCallback;
@@ -269,6 +274,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// When the summary of this conversation first showed; leaving after [ValueMomentPaywall.summaryDwell]
   /// is the first-summary moment.
   DateTime? _summaryShownAt;
+
+  /// When the Transcript tab last came forward; null while another tab is on screen.
+  DateTime? _transcriptShownAt;
 
   // Search functionality
   bool _isSearching = false;
@@ -546,6 +554,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _scheduleSummaryOpen();
     final tab = _tabForIndex(_controller!.index);
     if (tab == selectedTab) return;
+    _offerProAfterTranscript(tab);
     setState(() {
       selectedTab = tab;
       PlatformManager.instance.analytics.conversationDetailTabChanged(switch (tab) {
@@ -553,6 +562,19 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         ConversationTab.summary => 'Summary',
       });
       if (_searchQuery.isNotEmpty) _updateSearchResults();
+    });
+  }
+
+  /// The reader moved to the Summary tab after reading the transcript. A tab the page chose itself
+  /// is not a choice of theirs. A tapped tab changes before the tap is reported ([_onDetailTabTap]),
+  /// so whose choice it was is read just after.
+  void _offerProAfterTranscript(ConversationTab tab) {
+    final since = _transcriptShownAt;
+    if (tab != ConversationTab.summary || since == null) return;
+    if (DateTime.now().difference(since) < ValueMomentPaywall.summaryDwell) return;
+    scheduleMicrotask(() {
+      if (!mounted || !_hasExplicitTabSelection && !_tabDragStartedOnTranscript) return;
+      unawaited(ValueMomentPaywall.proMoment(context, ProMoment.transcriptTab));
     });
   }
 
@@ -1002,6 +1024,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           ConnectivityProvider.showNoInternetDialog(context);
           break;
         }
+        if (ValueMomentPaywall.regeneratedBefore()) {
+          if (!await ValueMomentPaywall.proMoment(context, ProMoment.regenerateSummary)) break;
+          if (!mounted || provider.loadingReprocessConversation) break;
+        }
         // The Summary tab is the single progress and (with the v2 gate) failure surface, so a
         // request started from the ⋯ menu while Transcript is open moves there.
         _openSummaryTab();
@@ -1250,6 +1276,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// written first so a failure lands here, not as an unhandled error behind the sheet.
   Future<void> _exportTranscript(ConversationDetailProvider provider) async {
     if (_isSharing) return; // one export or share at a time, Try Again included
+    if (!await ValueMomentPaywall.proMoment(context, ProMoment.export) || !mounted || _isSharing) return;
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
     final origin = shareSheetOrigin(_shareButtonKey);
@@ -1877,6 +1904,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 }
               },
             );
+          case 'SEGMENT_EDIT_LIMIT':
+            OmiFeedback.error(context, context.l10n.transcriptEditLimitReached);
           case 'SEGMENT_EDIT_FAILED':
           case 'SUMMARY_EDIT_FAILED':
             OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);

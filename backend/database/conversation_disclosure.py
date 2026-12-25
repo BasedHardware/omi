@@ -17,8 +17,11 @@ NO_SPEECH_TITLE = 'No speech detected'
 CLEAN_OF = 'v3_clean_of_deletions'
 # On another recording of that conversation: what it heard in the deleted time. No builder pass reads it again.
 UNREAD = 'v3_beside_deleted_spans'
-# On a recording: ids of deleted lines inside time another conversation owns, which no deleted span covers.
-UNREAD_LINES = 'v3_deleted_line_ids'
+# On a recording: deleted lines inside time another conversation owns, which no deleted span covers
+# (conversations_v3_unread_lines).
+UNREAD_LINES = 'v3_deleted_lines'
+# On a deletion marker: the conversations whose notes wait until that deletion has erased everything.
+WAITING_NOTES = 'v3_notes_beside'
 
 
 @dataclass(frozen=True)

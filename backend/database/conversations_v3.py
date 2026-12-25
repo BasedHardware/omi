@@ -60,7 +60,7 @@ from database.conversations_v3_row_codec import (
 )
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
-from database.conversations_v3_beside_deletion import clean_neighbours
+from database.conversations_v3_beside_deletion import clean_neighbours, read_deleted
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
 from database.conversations_v3_home_owners import NeighbourUpdates, attach as attach_home_owners, validate_final_patches
 from database.conversations_v3_undo_removals import removal_ref
@@ -3167,6 +3167,7 @@ def release_claims(uid, row, *, firestore_client=None):
         return
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
+    gone = read_deleted(client, coll, uid, row['id'])
 
     @firestore.transactional
     def remove(tx):
@@ -3188,6 +3189,7 @@ def release_claims(uid, row, *, firestore_client=None):
             p['recording_id'] for p in current.get('recording_pieces') or []
         }
         snapshots = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
+        writes = []
         for rid, snapshot in snapshots:
             recording = snapshot.to_dict() or {}
             if not recording.get('recording'):
@@ -3220,23 +3222,31 @@ def release_claims(uid, row, *, firestore_client=None):
             if recording.get('v3_backfill_run') and row['id'] not in deleted_copies:
                 # Undo must see this deletion even when surviving claims cover the interval (no span).
                 deleted_copies.append(row['id'])
-            tx.update(
-                coll.document(rid),
-                {
-                    'claims': claims,
-                    'deleted_spans': spans,
-                    **({'v3_backfill_deleted_copies': deleted_copies} if deleted_copies else {}),
-                    # A backfill donor is a legacy conversation hidden only for the spot check: deleting
-                    # a backfilled copy never erases the donor's audio or tombstones it; undo restores it.
-                    'v3_audio_purge_pending': not claims
-                    and not recording.get('v3_pending')
-                    and not recording.get('v3_backfill_run')
-                    and recording.get('status') == 'completed',
-                },
+            writes.append(
+                (
+                    coll.document(rid),
+                    recording,
+                    {
+                        'claims': claims,
+                        'deleted_spans': spans,
+                        **({'v3_backfill_deleted_copies': deleted_copies} if deleted_copies else {}),
+                        # A backfill donor is a legacy conversation hidden only for the spot check: deleting
+                        # a backfilled copy never erases the donor's audio or tombstones it; undo restores it.
+                        'v3_audio_purge_pending': not claims
+                        and not recording.get('v3_pending')
+                        and not recording.get('v3_backfill_run')
+                        and recording.get('status') == 'completed',
+                    },
+                )
             )
+        # In the same commit as the claims, so that no pass reads the one without the other.
+        marks = gone.marks(row['id'], writes)
+        for (ref, _recording, patch), mark in zip(writes, marks):
+            tx.update(ref, {**patch, **mark})
         return ids
 
-    clean_neighbours(client, coll, uid, row['id'], remove(client.transaction()) or ())
+    ids = remove(client.transaction())
+    clean_neighbours(client, coll, uid, row['id'], ids or (), gone)
 
 
 # Fields the backfill conversion (and the claim/purge machinery that follows it) may write on a

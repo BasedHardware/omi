@@ -214,6 +214,21 @@ def _search_memories(uid: str, members: Sequence[Mapping[str, Any]], *, budget: 
     return list(found.values())
 
 
+# On a member: leave out what the account stores from this conversation itself.
+OWN_BACKGROUND_WITHHELD = 'own_background_withheld'
+
+
+def withheld_ids(members: Sequence[Mapping[str, Any]]) -> set[str]:
+    return {str(row['id']) for row in members if row.get(OWN_BACKGROUND_WITHHELD) and row.get('id')}
+
+
+def _without_own(members: Sequence[Mapping[str, Any]], memories: list[Any]) -> list[Any]:
+    from database.conversation_sources import memory_conversation_ids
+
+    own = withheld_ids(members)
+    return [m for m in memories if own.isdisjoint(memory_conversation_ids(m))] if own else memories
+
+
 def _list_memories(uid: str, budget: Any) -> list[Any]:
     from database._client import db
     from utils.memory.memory_service import MemoryService
@@ -293,10 +308,10 @@ def gather(
         # Only a successful empty search may use bounded default-visible list intake.
         budget.check()
         try:
-            memories = _search_memories(uid, members, budget=budget)
+            memories = _without_own(members, _search_memories(uid, members, budget=budget))
             budget.check()
             if not memories:
-                memories = _list_memories(uid, budget)
+                memories = _without_own(members, _list_memories(uid, budget))
             budget.check()
             block = relevant_memories(members, memories, uid=uid)
             budget.check()

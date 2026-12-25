@@ -92,7 +92,11 @@ def _claim_finalization_finish(tx, collection, stamp, now):
 def _live_scope(row):
     # Older fingerprints omit this input entirely and must miss even when a
     # previously applied correction has since been removed.
-    return {**{key: row.get(key) for key in _LIVE_INPUT_SCOPE}, 'user_corrections': row.get('user_corrections') or []}
+    # A missing cloud sync flag becomes on when a Go upload's audio is saved. No prompt reads it, so that is no change.
+    synced = row.get('private_cloud_sync_enabled')
+    scope = {key: row.get(key) for key in _LIVE_INPUT_SCOPE}
+    scope['private_cloud_sync_enabled'] = True if synced is None else synced
+    return {**scope, 'user_corrections': row.get('user_corrections') or []}
 
 
 def _live_summary_fingerprint(row):
@@ -269,6 +273,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        if current.get(policy.REWRITE_WAS_QUIET) is not None:
+            conversations.keep_task_lists(patch['structured'], current)
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
@@ -446,6 +452,7 @@ def settle_processing(
                     raise Conflict('processing_source_changed')
                 absorbed_landing = True
         written = bool(notes and not skipped and not row.get('deleted'))
+        rewrite = row.get(policy.REWRITE_WAS_QUIET) is not None
         armed = written and policy.created_eligible(
             {**row, 'v3_notes_written': True, 'v3_process_failed': False, 'v3_process_pending': False}
         )
@@ -507,7 +514,13 @@ def settle_processing(
                     else {}
                 ),
                 # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
-                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
+                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') and not rewrite else {}),
+                # Notes written again beside a deletion leave memories as they are, and end the quiet with themselves.
+                **(
+                    {'v3_quiet_repair': row[policy.REWRITE_WAS_QUIET], policy.REWRITE_WAS_QUIET: firestore.DELETE_FIELD}
+                    if rewrite and not skipped and not row.get('deleted')
+                    else {}
+                ),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
@@ -696,6 +709,8 @@ def claim_created(uid, cid, *, firestore_client=None):
         row = snapshot.to_dict() or {}
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
+        if row.get(policy.REWRITE_WAS_QUIET) is not None:
+            return None  # Still owed once the notes beside a deletion are written again.
         now = datetime.now(timezone.utc)
         if not policy.created_eligible(row):
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})

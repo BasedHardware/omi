@@ -268,3 +268,41 @@ def test_lake_failure_prevents_doc_delete(monkeypatch):
             'u', 'c', delete_conversation=lambda *args: events.append('delete')
         )
     assert events == ['outbox']
+
+
+@pytest.mark.parametrize('row', [{'v3_derived': True}, {'recording_pieces': [{}]}, {}])
+def test_conversations_beside_a_deleted_one_are_woken_after_the_last_erasure(monkeypatch, row):
+    from database import conversations_v3_beside_deletion as beside
+    from utils.other import lake_wipe
+
+    events = []
+    _stub_frame_delete(monkeypatch, events)
+    monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', lambda *args: events.append('lake'))
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db, 'get_conversation_raw_snapshot', lambda *args, **kwargs: row
+    )
+    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids: events.append(('wake', uid, ids)))
+    conversation_frame_evidence.delete_conversation_and_frame_evidence(
+        'u', 'c', delete_conversation=lambda *args: events.append('row')
+    )
+    assert events == ['outbox', 'lake', 'row', 'requests', *([('wake', 'u', ['c'])] if row else [])]
+
+
+def test_an_erasure_that_fails_wakes_nobody(monkeypatch):
+    from database import conversations_v3_beside_deletion as beside
+    from utils.other import lake_wipe
+
+    _stub_frame_delete(monkeypatch, [])
+    monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', lambda *args: None)
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda *args, **kwargs: {'v3_derived': True},
+    )
+    monkeypatch.setattr(beside, 'wake_neighbours', lambda *args: pytest.fail('woken before the erasure'))
+
+    def refuse(*_args):
+        raise RuntimeError('busy')
+
+    with pytest.raises(RuntimeError):
+        conversation_frame_evidence.delete_conversation_and_frame_evidence('u', 'c', delete_conversation=refuse)
