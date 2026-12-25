@@ -450,6 +450,7 @@ class ConsumerReason(StrEnum):
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
+    LATE_WORDS_OFF = 'late_words_off'
 
 
 class RampReason(StrEnum):

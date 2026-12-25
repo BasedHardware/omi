@@ -153,6 +153,8 @@ def _claim(
     # with the summary may request eager work.
     if _batch_eager(row):
         fields = (*fields, 'go_eager_revision')
+    if row.get('go_late'):
+        fields = (*fields, 'go_late')
     claim = Claim(
         kind=OutboxKind.ENRICHMENT,
         row_id=row_id,

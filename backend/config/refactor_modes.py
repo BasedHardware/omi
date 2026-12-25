@@ -209,6 +209,11 @@ def partial_playback_conflict_skip_enabled() -> bool:
     return default_on('PARTIAL_PLAYBACK_CONFLICT_SKIP_ENABLED')
 
 
+def go_late_notes_rebuild_enabled() -> bool:
+    """Off settles Go's request for new notes after late words without a model call."""
+    return default_on('GO_LATE_NOTES_REBUILD_ENABLED')
+
+
 def live_audio_hold_enabled() -> bool:
     """Keep live audio in memory and retry while a deletion gate refuses storage.
 

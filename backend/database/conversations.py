@@ -2421,6 +2421,13 @@ def persist_processing_result_with_lifecycle(
         if existing.get('user_overview'):
             write_data.setdefault('structured', {})['overview'] = existing['user_overview']
 
+        late = summary_delivery.late_rebuild(conversation_data['id'])
+        if late.get('keep_tasks') and isinstance(write_data.get('structured'), dict):
+            # The notes list the same tasks as before, because the rebuild makes no rows for new ones.
+            write_data['structured']['action_items'] = (existing.get('structured') or {}).get('action_items') or []
+        if late.get('quiet'):
+            write_data['go_late_quiet'] = True  # Read by the summary-ready push.
+
         _quality_processing_notes(uid, write_data, existing)
 
         structured = write_data.get('structured')
