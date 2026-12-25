@@ -93,7 +93,9 @@ export default function OrganizationsPage() {
 
     try {
       const { stripe_payment_id, ...withoutBilling } = formData;
-      await createOrganization(canBill ? formData : withoutBilling);
+      const { invitationSent } = await createOrganization(
+        canBill ? formData : withoutBilling
+      );
       // Only close dialog and reset form on success
       setIsCreateDialogOpen(false);
       setFormData({
@@ -104,10 +106,19 @@ export default function OrganizationsPage() {
         max_seats: undefined,
         stripe_payment_id: "",
       });
-      toast({
-        title: "Success",
-        description: "Organization created successfully",
-      });
+      if (invitationSent) {
+        toast({
+          title: "Success",
+          description: "Organization created successfully",
+        });
+      } else {
+        toast({
+          title: "Invitation not sent",
+          description: `The organization was created, but the invitation to ${formData.admin_email} could not be sent.`,
+          variant: "destructive",
+          duration: 6000,
+        });
+      }
     } catch (error) {
       // Show error but keep dialog open so user can fix the email
       toast({
@@ -465,7 +476,7 @@ export default function OrganizationsPage() {
                         ...editFormData,
                         max_seats: e.target.value
                           ? parseInt(e.target.value)
-                          : undefined,
+                          : null,
                       })
                     }
                     placeholder="Leave empty for unlimited"

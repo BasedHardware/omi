@@ -10,26 +10,37 @@ export const dynamic = "force-dynamic";
 // Function to fetch Stripe payment details
 async function fetchStripePaymentDetails(paymentId: string) {
   const stripe = getStripeRead();
+  let paymentIntent;
   try {
-    const paymentIntent = await stripe.paymentIntents.retrieve(paymentId);
-
-    // Calculate period end as 1 year from payment date (Unix timestamp)
-    const paymentDate = new Date(paymentIntent.created * 1000);
-    const periodEnd = new Date(paymentDate);
-    periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-
-    return {
-      subscription_id: paymentIntent.id, // Database field name
-      customer_id: paymentIntent.customer as string,
-      current_period_end: Math.floor(periodEnd.getTime() / 1000), // Unix timestamp (epoch seconds)
-      cancel_at_period_end: false, // One-time payments don't auto-cancel
-      plan: "unlimited",
-      status: "active",
-    };
+    paymentIntent = await stripe.paymentIntents.retrieve(paymentId, {
+      expand: ["latest_charge"],
+    });
   } catch (error) {
     console.error("Error fetching Stripe payment:", error);
     throw new Error("Invalid Stripe payment ID or payment not found");
   }
+
+  if (paymentIntent.status !== "succeeded") {
+    throw new Error("This Stripe payment has not been completed");
+  }
+  const charge = paymentIntent.latest_charge;
+  if (charge && typeof charge !== "string" && charge.refunded) {
+    throw new Error("This Stripe payment was refunded");
+  }
+
+  // Calculate period end as 1 year from payment date (Unix timestamp)
+  const paymentDate = new Date(paymentIntent.created * 1000);
+  const periodEnd = new Date(paymentDate);
+  periodEnd.setFullYear(periodEnd.getFullYear() + 1);
+
+  return {
+    subscription_id: paymentIntent.id, // Database field name
+    customer_id: paymentIntent.customer as string,
+    current_period_end: Math.floor(periodEnd.getTime() / 1000), // Unix timestamp (epoch seconds)
+    cancel_at_period_end: false, // One-time payments don't auto-cancel
+    plan: "unlimited",
+    status: "active",
+  };
 }
 
 export async function PATCH(
@@ -74,6 +85,7 @@ export async function PATCH(
 
     if (
       max_seats !== undefined &&
+      max_seats !== null && // null means unlimited
       (typeof max_seats !== "number" || max_seats < 0)
     ) {
       return authResult.json(
