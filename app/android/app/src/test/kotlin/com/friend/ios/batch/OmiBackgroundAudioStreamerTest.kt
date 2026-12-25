@@ -272,17 +272,17 @@ class OmiBackgroundAudioStreamerTest {
     }
 
     @Test fun `a server that closes each socket again takes nothing`() {
-        for (closesAfterMs in listOf(0L, 12_000L)) {
+        for (closesAfterMs in listOf(0L, 12_000L, 40_000L)) {
             val h = Harness()
             var openedAt = 0L
-            val reports = h.speak(60) {
+            val reports = h.speak(90) {
                 val socket = h.sockets.last()
                 if (socket.closed) return@speak
                 if (!socket.opened) { socket.open(); openedAt = h.time }
                 if (h.time - openedAt >= closesAfterMs) { socket.closeCleanly(1011); socket.closed = true }
             }
-            assertTrue("closed after $closesAfterMs ms: $reports reports", reports in 1..2)
-            if (closesAfterMs == 0L) assertTrue("Refusals keep the 3 second backoff", h.sockets.size in 15..22)
+            assertTrue("closed after $closesAfterMs ms: $reports reports", reports in 1..3)
+            if (closesAfterMs == 0L) assertTrue("Refusals keep the 3 second backoff", h.sockets.size in 25..32)
         }
     }
 
@@ -290,7 +290,7 @@ class OmiBackgroundAudioStreamerTest {
         val h = Harness()
         h.speak(25)
         h.sockets.single().open()
-        h.speak(31)
+        h.speak(46)
         // A frame between the server's close and its confirmation finds no taker.
         h.sockets.single().accept = false
         h.frame()
@@ -316,11 +316,15 @@ class OmiBackgroundAudioStreamerTest {
         refused.speak(10)
         refused.time -= 3_600_000
         assertEquals(1, refused.speak(25))
+        refused.sockets.single().refuse(500)
+        refused.time -= 3_600_000
+        refused.frame()
+        assertEquals("The next socket does not wait for the clock", 2, refused.sockets.size)
 
         val healthy = Harness().apply { time = 10_000_000 }
         healthy.speak(1)
         healthy.sockets.single().open()
-        healthy.speak(31)
+        healthy.speak(46)
         healthy.time -= 3_600_000
         healthy.speak(40)
         healthy.sockets.single().closeCleanly(1000)

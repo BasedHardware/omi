@@ -49,7 +49,8 @@ class OmiBackgroundAudioStreamer internal constructor(
         private const val RENEW_MIN_INTERVAL_MS = 30_000L
         private const val MAX_CACHED_TRANSCRIPT_MESSAGES = 200
         private const val UNDELIVERABLE_AFTER_MS = 30_000L
-        private const val KEPT_AFTER_MS = 30_000L
+        // The 20 second ping needs up to 40 seconds to notice that an open socket is dead.
+        private const val KEPT_AFTER_MS = 45_000L
         private val transcriptCacheLock = Any()
         private val cachedTranscriptMessages = ArrayDeque<String>()
         @Volatile
@@ -288,7 +289,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             activeSettings = settings
         }
         if ((connecting || connected) && socket != null) return
-        if (nowMs() - lastFailureAtMs < RECONNECT_BACKOFF_MS) return
+        if (nowMs() - lastFailureAtMs in 0L until RECONNECT_BACKOFF_MS) return
         if (awaitingRenewal(settings)) return
 
         val request = buildRequest(buildUrl(settings), settings)
