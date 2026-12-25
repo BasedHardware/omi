@@ -1952,6 +1952,322 @@
   },
   {
    "admission": null,
+   "case": "processing-old-row-pass-just-began/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    }
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-old-row-pass-just-began/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    }
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "processing-old-row-pass-began-long-ago/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    }
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-old-row-pass-began-long-ago/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    }
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "processing-old-row-pass-cleared/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": null
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": null
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-old-row-pass-cleared/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": null
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-13T23:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-13T22:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": null
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "processing-pass-began-before-capture-end/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-pass-began-before-capture-end/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "processing-pass-start-is-not-the-only-clock/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "row": {
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-pass-start-is-not-the-only-clock/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "row": {
+    "id": "c",
+    "status": "processing",
+    "structured": {},
+    "v3_process_started_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
    "case": "processing-v3-live-preview/show_held=false",
    "env": {},
    "kind": "list",

@@ -347,6 +347,63 @@ LIST_CASES = [
         {},
     ),
     (
+        'processing-old-row-pass-just-began',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'finished_at': ago(hours=14),
+            'arrival_at': ago(hours=13),
+            'v3_process_started_at': ago(minutes=5),
+            'structured': {},
+        },
+        None,
+        {},
+    ),
+    (
+        'processing-old-row-pass-began-long-ago',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'finished_at': ago(hours=14),
+            'arrival_at': ago(hours=13),
+            'v3_process_started_at': ago(hours=7),
+            'structured': {},
+        },
+        None,
+        {},
+    ),
+    (
+        'processing-old-row-pass-cleared',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'finished_at': ago(hours=14),
+            'arrival_at': ago(hours=13),
+            'v3_process_started_at': None,
+            'structured': {},
+        },
+        None,
+        {},
+    ),
+    (
+        'processing-pass-began-before-capture-end',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'finished_at': ago(hours=1),
+            'v3_process_started_at': ago(hours=9),
+            'structured': {},
+        },
+        None,
+        {},
+    ),
+    (
+        'processing-pass-start-is-not-the-only-clock',
+        {'id': 'c', 'status': 'processing', 'v3_process_started_at': ago(hours=9), 'structured': {}},
+        None,
+        {},
+    ),
+    (
         'processing-v3-live-preview',
         {
             'id': 'c',

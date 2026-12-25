@@ -32,6 +32,7 @@ from database.conversation_effect_fence import (
 from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
+from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
@@ -492,6 +493,7 @@ def settle_processing(
                 'v3_process_pending': False,
                 'v3_process_attempts': 0,
                 **({'v3_process_retry_after': None} if row.get('v3_process_retry_after') else {}),
+                **({PROCESS_STARTED_FIELD: None} if row.get(PROCESS_STARTED_FIELD) else {}),
                 'tile_state': 'done',
                 'v3_process_failed': False,
                 'v3_process_failure_reason': None,
@@ -1106,6 +1108,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     counts consecutive attempts on one content fingerprint: `settle_processing` clears it on
     success, so only a run of failures can reach the terminal outcome. Backfill callers can
     capture the fields changed by this attempt so a blocked admission can restore them.
+
+    ``PROCESS_STARTED_FIELD`` is when this run of claims began. Home times the wait from it. A claim
+    that repeats on the same content keeps it, so a stuck row still fails; settling or failing clears it.
     """
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
@@ -1154,6 +1159,12 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
+        claimed_again = (
+            not force
+            and isinstance(current.get(PROCESS_STARTED_FIELD), datetime)
+            # Parking a backfill attempt restores the old fingerprint, but its marker stays until it settles.
+            and (current.get('v3_process_fingerprint') == fingerprint or current.get('v3_backfill_process_pending'))
+        )
         patch = {
             'v3_process_fingerprint': fingerprint,
             'v3_process_attempts': attempts + 1,
@@ -1169,6 +1180,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         if backfill_prior is not None:
             backfill_prior.clear()
             backfill_prior.update({key: current.get(key, firestore.DELETE_FIELD) for key in patch})
+        if not claimed_again:
+            # Not in backfill_prior: a parked attempt that is claimed again is still the same wait.
+            patch[PROCESS_STARTED_FIELD] = datetime.now(timezone.utc)
         tx.update(ref, patch)
         return True
 
@@ -1191,6 +1205,7 @@ def failure_patch(*, retryable=True, reason='processing'):
         'v3_process_pending': False,
         'v3_process_failed': True,
         'v3_process_failure_reason': reason,
+        PROCESS_STARTED_FIELD: None,
     }
 
 

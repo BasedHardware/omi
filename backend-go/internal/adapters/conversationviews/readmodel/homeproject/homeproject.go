@@ -339,16 +339,19 @@ func (p *projector) classifyProvisional(row, structured map[string]any, showHeld
 	return stepNoise
 }
 
-// processingAnchor is the capture end, else creation, but never before the audio reached the server.
+// processingAnchor is the capture end, else creation, but never before the audio arrived or the
+// running notes pass began.
 func processingAnchor(row map[string]any) (time.Time, bool) {
-	captured, ok := asTime(row["finished_at"])
+	anchor, ok := asTime(row["finished_at"])
 	if !ok {
-		captured, ok = asTime(row["created_at"])
+		anchor, ok = asTime(row["created_at"])
 	}
-	if arrived, has := asTime(row["arrival_at"]); ok && has && arrived.After(captured) {
-		return arrived, true
+	for _, key := range []string{"arrival_at", "v3_process_started_at"} {
+		if at, has := asTime(row[key]); ok && has && at.After(anchor) {
+			anchor = at
+		}
 	}
-	return captured, ok
+	return anchor, ok
 }
 
 func (p *projector) olderThan(moment time.Time, seconds float64) bool {
