@@ -1072,6 +1072,8 @@ def handle_migration_requests(
     - If 'id' and 'type' are present, it migrates a single object.
     - Otherwise, it initiates the data migration process for a 'target_level'.
     """
+    if request.target_level != 'enhanced':
+        raise HTTPException(status_code=400, detail="Invalid target_level. Only migration to 'enhanced' is supported.")
     if isinstance(request, MigrationRequest):
         # This is for migrating a single object
         if request.type == 'conversation':
@@ -1099,11 +1101,6 @@ def handle_migration_requests(
             raise HTTPException(status_code=400, detail=f"Unknown object type for migration: {request.type}")
     elif isinstance(request, MigrationTargetRequest):
         # This is for starting the migration process
-        if request.target_level != 'enhanced':
-            raise HTTPException(
-                status_code=400, detail="Invalid target_level. Only migration to 'enhanced' is supported."
-            )
-
         set_migration_status(uid, request.target_level)
         return {'status': 'ok', 'message': 'Migration status set.'}
 
@@ -1126,6 +1123,8 @@ def handle_batch_migration_requests(
     batch_request: BatchMigrationRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
     """Migrates a batch of data objects to the target protection level."""
+    if any(req.target_level != 'enhanced' for req in batch_request.requests):
+        raise HTTPException(status_code=400, detail="Invalid target_level. Only migration to 'enhanced' is supported.")
     errors = []
 
     # Group requests by type and target_level
