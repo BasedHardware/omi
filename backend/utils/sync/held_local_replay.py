@@ -14,6 +14,8 @@ Constraints upheld:
 - Idempotency & duplicate prevention: repeat commits with the same ``client_session_id`` or
   already-committed ``segment_ids`` return ``already_committed`` with the original conversation id,
   and live-lane rejoins deduplicate overlapping/repeated segments deterministically.
+- Playback audio: with the owner's cloud sync on, each unit's audio joins the conversation before the
+  unit is superseded. Nothing reads its staged copy afterwards.
 - No quota or billing changes: never grants server STT credits or triggers server ASR.
 """
 
@@ -27,9 +29,12 @@ import time
 from typing import Any, Callable, Literal
 import uuid
 
+from google.api_core.exceptions import NotFound
+
 from database import conversation_tombstones
 from database import conversations as conversations_db
 from database import redis_db
+from database import users as users_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_recovery import deleted_head_update
 from models.conversation import Conversation
@@ -332,6 +337,7 @@ def default_persist_create(
     language: str,
     started_at: datetime | None,
     finished_at: datetime | None,
+    private_cloud_sync_enabled: bool = False,
     firestore_client: Any = None,
 ) -> dict[str, Any]:
     """Create or idempotently reuse a conversation keyed deterministically by ``client_session_id``."""
@@ -372,6 +378,7 @@ def default_persist_create(
         discarded=False,
         structured=Structured(title=title, overview=overview),
         transcript_segments=[TranscriptSegment(**seg) for seg in merged_segments],
+        private_cloud_sync_enabled=private_cloud_sync_enabled,
     )
     data = conv_obj.model_dump()
     data['recording'] = False
@@ -392,6 +399,40 @@ def default_persist_create(
         'segment_count': len(merged_segments),
         'title': title,
     }
+
+
+def _keeps_audio(job: dict[str, Any]) -> bool:
+    # A native-record unit was cut from audio its live conversation already stores.
+    binding = job.get('projection_binding') or {}
+    return bool(binding.get('private_cloud_sync_enabled')) and not binding.get('native_record')
+
+
+def store_replay_audio(uid: str, conversation_id: str, jobs: list[tuple[str, dict[str, Any]]], artifacts: Any) -> None:
+    """Copy the units' staged audio to the conversation, as projection does for a unit the server transcribed.
+
+    Chunk keys are stable, so a retried commit stores nothing twice. A storage failure that can pass raises:
+    the units stay held and the phone commits again.
+    """
+    from utils.batch_pipeline.projection import projection_exception_transient
+    from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
+    from utils.sync.merge_audio import store_sync_audio_chunk
+
+    row = conversations_db.get_conversation_raw_snapshot(
+        uid, conversation_id, field_paths=['private_cloud_sync_enabled', 'recording', 'v3_derived']
+    )
+    if not row or not row.get('private_cloud_sync_enabled'):
+        return
+    for segment_id, job in jobs:
+        try:
+            wav = artifacts.fetch_audio(WorkItem.from_dict({**job, 'segment_id': segment_id}))
+        except NotFound:
+            logger.warning('event=held_local_replay outcome=audio_missing')
+            continue
+        level = job['projection_binding'].get('data_protection_level') or 'enhanced'
+        store_sync_audio_chunk(
+            uid, conversation_id, float(job['capture_at']), wav, level, retry_on=projection_exception_transient
+        )
+    persist_sync_playback(uid, conversation_id, row)
 
 
 def replay_conversation_visible(uid: str, conversation_id: str) -> bool:
@@ -483,6 +524,7 @@ def commit_held_local_transcript(
     finished_at: datetime | None = None,
     language: str = 'en',
     store: Any,
+    artifacts: Any = None,
     persist_rejoin: Callable[..., dict[str, Any]] | None = None,
     persist_create: Callable[..., dict[str, Any]] | None = None,
     invalidate_cache: Callable[[str], None] | None = None,
@@ -569,6 +611,10 @@ def commit_held_local_transcript(
     )
     effective_end = finished_at or (datetime.fromtimestamp(max(capture_ends), timezone.utc) if capture_ends else None)
 
+    kept = [(seg_id, job) for seg_id, job in jobs if artifacts is not None and _keeps_audio(job)]
+    if kept and not users_db.get_user_private_cloud_sync_enabled(uid):
+        kept = []
+
     # Step 2: Persist / rejoin conversation FIRST. Any error leaves server held jobs untouched.
     rejoin_fn = persist_rejoin or default_persist_rejoin
     create_fn = persist_create or default_persist_create
@@ -598,10 +644,13 @@ def commit_held_local_transcript(
             language=language,
             started_at=effective_start,
             finished_at=effective_end,
+            private_cloud_sync_enabled=bool(kept),
         )
         rejoined_existing = False
 
     conversation_id = persisted['conversation_id']
+    if kept:
+        store_replay_audio(uid, conversation_id, kept, artifacts)
     commit_now = time.time() if now is None else now
 
     # Step 3: Atomically supersede the committed allowance_held units so server cannot double-process them.

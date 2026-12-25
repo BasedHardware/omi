@@ -139,6 +139,7 @@ def _run_download(uid: str, namespace: str, segment_id: str) -> bytes:
 
 
 def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> HeldLocalCommitResponse:
+    store = _store(namespace)
     res = commit_held_local_transcript(
         uid,
         segment_ids=body.segment_ids,
@@ -148,7 +149,8 @@ def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> HeldL
         started_at=body.started_at,
         finished_at=body.finished_at,
         language=body.language,
-        store=_store(namespace),
+        store=store,
+        artifacts=_artifacts(store),
     )
     return HeldLocalCommitResponse(
         conversation_id=res.conversation_id,

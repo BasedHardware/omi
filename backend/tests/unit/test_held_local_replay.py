@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
+import io
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
+import wave
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 from database import conversations as conversations_db
@@ -728,3 +732,94 @@ def test_unknown_explicit_target_for_sync_units_keeps_them_held(monkeypatch):
     payload = {**_commit_payload(['one']), 'target_conversation_id': 'missing'}
     assert client.post('/v2/sync-local-files/held-audio/commit', json=payload).status_code == 404
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
+
+
+@pytest.fixture
+def playback(monkeypatch):
+    """Real chunk policy over a recording upload; the listing that follows it is another module's."""
+    from utils.batch_pipeline import record_projection_rebuild
+    from utils.other import storage
+
+    saved = SimpleNamespace(chunks=[], projected=[], sync=True, error=None)
+
+    def upload(pcm, uid, cid, timestamp, level, **kwargs):
+        if saved.error is not None:
+            raise saved.error
+        saved.chunks.append((uid, cid, timestamp, level, len(pcm)))
+
+    monkeypatch.setattr(storage, 'upload_audio_chunk', upload)
+    monkeypatch.setattr(
+        record_projection_rebuild, 'persist_sync_playback', lambda uid, cid, _row: saved.projected.append((uid, cid))
+    )
+    monkeypatch.setattr(replay.users_db, 'get_user_private_cloud_sync_enabled', lambda _uid: saved.sync)
+    return saved
+
+
+def _wav(seconds: int) -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(16000)
+        audio.writeframes(b'\x01\x00' * 16000 * seconds)
+    return out.getvalue()
+
+
+def _synced_client(monkeypatch, *jobs):
+    store, conversations = _FakeBatchStore(), _FakeConversationStore()
+    for segment_id, job in jobs:
+        job['projection_binding']['private_cloud_sync_enabled'] = True
+        store.seed_job(segment_id, job)
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner-a'],
+        store=store,
+        artifacts=_FakeArtifacts({segment_id: _wav(2) for segment_id, _ in jobs}),
+        conv_store=conversations,
+        invalidated=[],
+    )
+    return client, store, conversations
+
+
+def test_replayed_words_keep_their_audio(monkeypatch, playback):
+    client, _, conversations = _synced_client(
+        monkeypatch,
+        ('seg-1', _sync_job('owner-a', capture_at=1797100000.0)),
+        ('seg-2', _sync_job('owner-a', capture_at=1797100020.0)),
+    )
+    response = client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['seg-1', 'seg-2']))
+    assert response.status_code == 200
+    cid = response.json()['conversation_id']
+    assert playback.chunks == [
+        ('owner-a', cid, 1797100000.0, 'enhanced', 64000),
+        ('owner-a', cid, 1797100020.0, 'enhanced', 64000),
+    ]
+    assert playback.projected == [('owner-a', cid)]
+    assert conversations.rows[('owner-a', cid)]['private_cloud_sync_enabled'] is True
+
+
+def test_storage_failure_keeps_the_units_held_for_the_next_commit(monkeypatch, playback):
+    client, store, conversations = _synced_client(monkeypatch, ('seg-1', _sync_job('owner-a', capture_at=1797100000.0)))
+    playback.error = ServiceUnavailable('storage down')
+    with pytest.raises(ServiceUnavailable):
+        client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['seg-1']))
+    assert store.tables['jobs']['seg-1']['state'] == 'allowance_held'
+    playback.error = None
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['seg-1'])).status_code == 200
+    assert store.tables['jobs']['seg-1']['state'] == 'privacy_blocked'
+    assert len(playback.chunks) == 1 and len(conversations.rows) == 1
+
+
+def test_replay_stores_no_audio_when_sync_is_off_or_the_live_lane_has_it(monkeypatch, playback):
+    client, _, conversations = _synced_client(
+        monkeypatch,
+        ('seg-1', _sync_job('owner-a', capture_at=1797100000.0)),
+        ('live-1', _live_job('owner-a', capture_at=1797100000.0, conversation_id='live')),
+    )
+    conversations.seed('owner-a', 'live', {'transcript_segments': [], 'private_cloud_sync_enabled': True})
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['live-1'])).status_code == 200
+    playback.sync = False
+    response = client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['seg-1']))
+    assert response.status_code == 200 and playback.chunks == []
+    saved = conversations.rows[('owner-a', response.json()['conversation_id'])]
+    assert saved['private_cloud_sync_enabled'] is False
