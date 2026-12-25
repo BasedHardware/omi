@@ -115,6 +115,13 @@ def _typesense_client() -> Any:
     return client
 
 
+def _typesense_search_client() -> Any:
+    """A read client that never retries; writes keep the SDK's retries."""
+    from utils.conversations.search import keyword_search_client
+
+    return keyword_search_client()
+
+
 def memories_collection_name() -> str:
     return os.getenv(ATOM_KEYWORD_COLLECTION_ENV, MEMORIES_COLLECTION).strip() or MEMORIES_COLLECTION
 
@@ -501,13 +508,12 @@ def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[Li
     if not plan:
         return None
     rows = recall_documents(
-        _typesense_client(),
+        _typesense_search_client(),
         memories_collection_name(),
         plan,
         query_by="content,entity_terms,predicate",
         filter_by=filter_by,
         include_fields="id,memory_id,content,entity_terms,predicate,created_at",
-        want=limit,
     )
     documents = [
         Document(
@@ -571,7 +577,7 @@ def keyword_search_memory_ids(
             "page": 1,
         }
         results = _payload_or_empty(
-            _typesense_client().collections[memories_collection_name()].documents.search(search_parameters)
+            _typesense_search_client().collections[memories_collection_name()].documents.search(search_parameters)
         )
         memory_ids: List[str] = []
         for hit in _payload_list(results.get("hits")):
