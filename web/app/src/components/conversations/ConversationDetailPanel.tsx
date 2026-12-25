@@ -439,7 +439,7 @@ export function ConversationDetailPanel({
   // of the whole segments array (each save reads the state left by the previous
   // one). `saveBatch` drives the "Saving X of N" progress UI.
   const saveQueueRef = useRef<
-    Array<{ segmentId: string; text: string; prevText: string }>
+    Array<{ convId: string; segmentId: string; text: string; prevText: string }>
   >([]);
   const processingRef = useRef(false);
   const [saveBatch, setSaveBatch] = useState<{
@@ -534,10 +534,9 @@ export function ConversationDetailPanel({
   }, [conversationId, conversation]);
 
   // Reset all edit/save state when switching to a different conversation so
-  // nothing leaks across (queued saves, progress, "edited" nudge, reprocessing).
+  // nothing leaks across (progress, "edited" nudge, reprocessing). Queued saves keep
+  // running: the user already saw those edits applied.
   useEffect(() => {
-    saveQueueRef.current = [];
-    processingRef.current = false;
     setSaveBatch({ total: 0, done: 0, savingId: null, failed: 0 });
     setTranscriptEdited(false);
     setIsReprocessing(false);
@@ -708,16 +707,13 @@ export function ConversationDetailPanel({
   const processSaveQueue = useCallback(async () => {
     if (processingRef.current) return;
     processingRef.current = true;
-    const convId = convIdRef.current;
     try {
       while (saveQueueRef.current.length > 0) {
-        // Abandon the batch if the user navigated to another conversation.
-        if (convIdRef.current !== convId) {
-          saveQueueRef.current = [];
-          break;
-        }
         const task = saveQueueRef.current.shift()!;
-        setSaveBatch((s) => ({ ...s, savingId: task.segmentId }));
+        const { convId } = task;
+        // Progress belongs to the conversation on screen, not one the user has left.
+        if (convIdRef.current === convId)
+          setSaveBatch((s) => ({ ...s, savingId: task.segmentId }));
         try {
           await updateSegmentText(convId, task.segmentId, task.text);
           if (convIdRef.current === convId) {
@@ -730,11 +726,13 @@ export function ConversationDetailPanel({
         } catch (error) {
           console.error('Failed to save transcript segment edit:', error);
           // Revert the optimistic change so the UI reflects the persisted truth.
-          if (convIdRef.current === convId)
+          if (convIdRef.current === convId) {
             applyOptimisticText(task.segmentId, task.prevText);
-          setSaveBatch((s) => ({ ...s, failed: s.failed + 1 }));
+            setSaveBatch((s) => ({ ...s, failed: s.failed + 1 }));
+          }
         } finally {
-          setSaveBatch((s) => ({ ...s, done: s.done + 1, savingId: null }));
+          if (convIdRef.current === convId)
+            setSaveBatch((s) => ({ ...s, done: s.done + 1, savingId: null }));
         }
       }
     } finally {
@@ -759,7 +757,12 @@ export function ConversationDetailPanel({
       if (!trimmed || trimmed === prevText) return;
 
       applyOptimisticText(segmentId, trimmed);
-      saveQueueRef.current.push({ segmentId, text: trimmed, prevText });
+      saveQueueRef.current.push({
+        convId: convIdRef.current,
+        segmentId,
+        text: trimmed,
+        prevText,
+      });
       // A new edit while the queue is idle starts a fresh batch (clears old errors).
       setSaveBatch((s) => {
         const fresh = s.total === s.done;
