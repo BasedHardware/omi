@@ -18,9 +18,6 @@ from utils.other.list_budget import (
     resolve_list_read_budget_seconds,
 )
 
-# For a Stripe read the plan screen can do without: half to connect, half to answer.
-OPTIONAL_READ_SECONDS = 4.0
-
 T = TypeVar('T')
 P = ParamSpec('P')
 

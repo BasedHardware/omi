@@ -79,10 +79,31 @@ class Stripe:
         self.during_end = None  # and while the plan is ended
         self.reads = 0  # how often the invoices were listed
         self.answer = None  # an event: Stripe answers only after it
-        for name in ('retrieve', 'modify', 'cancel'):
-            monkeypatch.setattr(stripe.Subscription, name, getattr(self, f'{name}_plan'))
-        for name in ('list', 'modify', 'retrieve', 'void_invoice'):
-            monkeypatch.setattr(stripe.Invoice, name, getattr(self, f'{name}_bill'))
+        self.schedule = None  # what is attached to the plan
+        calls = {
+            stripe.Subscription: ('plan', 'retrieve', 'modify', 'cancel'),
+            stripe.Invoice: ('bill', 'list', 'modify', 'retrieve', 'void_invoice'),
+            stripe.SubscriptionSchedule: ('schedule', 'retrieve'),
+        }
+        for kind, (suffix, *names) in calls.items():
+            for name in names:
+                monkeypatch.setattr(kind, name, getattr(self, f'{name}_{suffix}'))
+        for target, name, value in ((billing_reads, '_stripe_client', self.timed_client), (stripe, 'api_key', 'sk_x')):
+            monkeypatch.setattr(target, name, value)
+
+    def timed_client(self, timeout, _key):
+        """The plan read's own Stripe client: it gives up after ``timeout``."""
+
+        def bounded(read):
+            def call(*args, params):
+                if self.answer and not self.answer.wait(timeout):
+                    raise stripe.APIConnectionError('slow') from TimeoutError()
+                return read(*args, **params)
+
+            return call
+
+        invoices = SimpleNamespace(list=bounded(self.list_bill), retrieve=bounded(self.retrieve_bill))
+        return SimpleNamespace(invoices=invoices), TimeoutError
 
     def add(self, *bills):
         self.bills.update({b['id']: b for b in bills})
@@ -98,7 +119,7 @@ class Stripe:
 
     def modify_plan(self, _id, **params):
         self.writes.append(('plan', params))
-        self.sub.update(params)
+        self.sub.update({**params, 'metadata': {**self.sub['metadata'], **params.get('metadata', {})}})
         return self.retrieve_plan(_id)
 
     def cancel_plan(self, _id):
@@ -113,8 +134,6 @@ class Stripe:
 
     def list_bill(self, **_params):
         self.reads += 1
-        if self.answer:
-            self.answer.wait(30)
         self._maybe_fail('list_bill')
         return stripe.ListObject.construct_from({'data': list(self.bills.values())}, 'k')
 
@@ -131,6 +150,9 @@ class Stripe:
         self.bills[invoice_id].update(auto_advance=auto_advance)
         self.bills[invoice_id].setdefault('metadata', {}).update(metadata or {})
         return self.retrieve_bill(invoice_id)
+
+    def retrieve_schedule(self, _id, **_params):
+        return self.schedule
 
     def void_invoice_bill(self, *_args, **_params):
         pytest.fail('voided an invoice')
@@ -465,12 +487,16 @@ def test_a_fixed_term_ends_when_its_owner_cancels(world, monkeypatch):
     assert world.ended
 
 
-def test_a_plan_already_set_to_end_at_this_date_ends_when_its_owner_cancels(world):
-    """A schedule's last period: the cancel changes nothing at Stripe, so only the tap says that it was asked."""
-    world.add(bill('in_new', 'open'))
-    world.sub.update(cancel_at=END, canceled_at=START - 90 * DAY)
-    _plan, ended_unpaid = unpaid_cancellation.after_cancel('user-1', world.retrieve_plan('sub_1'))
-    assert ended_unpaid and world.ended and world.collecting() == []
+@pytest.mark.parametrize('cancelled', [True, False])
+def test_a_cancel_before_a_prepaid_year_stops_the_month_and_keeps_the_year(world, cancelled):
+    """Stripe sets ``cancel_at`` only in the last phase. Until then the plan looks as if it renews."""
+    year = {'start_date': END, 'end_date': END + 365 * DAY, 'coupon': next(iter(prepaid_year.COUPON_IDS)), 'items': []}
+    month = {'start_date': START, 'end_date': END, 'items': []}
+    world.schedule = {'phases': [month, year], 'end_behavior': 'cancel' if cancelled else 'release'}
+    world.sub['schedule'] = 'sub_sched_1'
+    world.add(bill('in_new'))
+    unpaid_cancellation.after_cancel('user-1', world.retrieve_plan('sub_1'))
+    assert not world.ended and world.collecting() == ([] if cancelled else ['in_new'])
 
 
 def test_an_emailed_invoice_is_still_owed(world, monkeypatch):
@@ -599,21 +625,25 @@ def test_unreadable_stripe_keeps_the_usual_wording(world, monkeypatch):
     assert unpaid_cancellation.notice('user-1', None, None) is None
 
 
-def test_a_slow_stripe_does_not_hold_up_the_plan_read(world, monkeypatch):
-    monkeypatch.setattr(unpaid_cancellation, 'OPTIONAL_READ_SECONDS', 0.2)
+def plan_read(world, seconds):
+    """The date inside the plan read, whose budget a slow answer would use up: a 503."""
+    request = SimpleNamespace(scope={}, state=SimpleNamespace(), headers={})
+    budget = ListReadBudget.for_request(request, route='plan', seconds=seconds, strict_documents=True)
+    date = unpaid_cancellation.shown_period_end('user-1', world.sub, END)
+    return asyncio.run(billing_reads.run_billing_read(budget, lambda: date))
+
+
+@pytest.mark.parametrize('seconds', [20, 1.5, 0.5])
+def test_a_slow_stripe_does_not_fail_or_hold_up_the_plan_read(world, monkeypatch, seconds):
+    monkeypatch.setattr(unpaid_cancellation, 'OPTIONAL_READ_SECONDS', 0.6)
     world.add(bill('in_new'))
-    world.answer = threading.Event()
-    loop = asyncio.new_event_loop()  # asyncio.run would wait for the slow thread
-    shown = loop.run_until_complete(unpaid_cancellation.shown_period_end('user-1', world.sub, END))
-    assert shown == END
-    world.answer.set()
-    loop.close()
+    world.answer = threading.Event()  # never comes, so asyncio.run returns only if the thread gives up too
+    assert plan_read(world, seconds) == END
+    assert [r['to_mode'] for r in world.reports] == ['renewal_date_shown']
 
 
 @pytest.mark.parametrize('rows', [{}, None])
 def test_a_slow_switch_does_not_fail_the_plan_read(world, rows):
-    """The switch is read inside the plan read, whose Firestore budget a slow answer would use up: a 503."""
-
     def get(_document, *, timeout=None, retry=None):
         raise DeadlineExceeded('slow')
 
@@ -622,12 +652,7 @@ def test_a_slow_switch_does_not_fail_the_plan_read(world, rows):
     if rows is None:
         world.switches = SimpleNamespace(collection=lambda _: SimpleNamespace(document=lambda _: slow))
     world.add(bill('in_new'))
-    request = SimpleNamespace(scope={}, state=SimpleNamespace(), headers={})
-    budget = ListReadBudget.for_request(request, route='plan', seconds=20, strict_documents=True)
-    read = billing_reads.run_billing_read(
-        budget, lambda: unpaid_cancellation.shown_period_end('user-1', world.sub, END)
-    )
-    assert asyncio.run(read) == END
+    assert plan_read(world, 20) == END
 
 
 @pytest.mark.parametrize('settled', ['paid long ago', 'already cancelled', 'in its trial'])

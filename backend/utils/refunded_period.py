@@ -16,6 +16,8 @@ payment came back. Only a free month still owed after such a period asks (``util
 
 import stripe
 
+from utils.billing_reads import stripe_read
+
 DAY = 86400
 
 
@@ -57,7 +59,7 @@ def period_refunded(stripe_sub, invoice) -> bool:
         return False
     charge = invoice.get('charge')
     if isinstance(charge, str):
-        charge = stripe.Charge.retrieve(charge) if charge else None
+        charge = stripe_read(stripe.Charge.retrieve, 'charges', 'retrieve', charge) if charge else None
     refunded = (charge.get('amount_refunded') or 0) if charge is not None else 0
     returned = max(refunded, invoice.get('post_payment_credit_notes_amount') or 0)
     if not ended_early(stripe_sub):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import stripe
 
 from utils import cancel_grace, refunded_period
-from utils.billing_reads import OPTIONAL_READ_SECONDS, stripe_read
+from utils.billing_reads import stripe_read
 
 # A ``once`` Shopify-term coupon can sit only on an invoice line, where Stripe gives the discount as an id; two or
 # more discounts on the invoice itself are ids as well.
@@ -27,7 +27,6 @@ def with_discounts(stripe_sub: dict) -> dict:
         'subscriptions',
         'retrieve',
         stripe_sub['id'],
-        max_timeout=OPTIONAL_READ_SECONDS,
         expand=['discounts'],
     )
     return {**stripe_sub, 'discounts': live.get('discounts') or []}
@@ -48,7 +47,6 @@ def grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | 
                 'invoices',
                 'retrieve',
                 latest,
-                max_timeout=OPTIONAL_READ_SECONDS,
                 expand=INVOICE_EXPAND,
             )
         except stripe.InvalidRequestError as e:

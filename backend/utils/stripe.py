@@ -13,7 +13,7 @@ from database import redis_db
 from database.checkout_intents import AccountChanged
 from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
 from utils import local_currency, subscription_schedule_discounts
-from utils.billing_reads import OPTIONAL_READ_SECONDS, stripe_read
+from utils.billing_reads import stripe_read
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -437,9 +437,14 @@ def _read_schedule(schedule_id: str) -> Mapping:
         'subscription_schedules',
         'retrieve',
         schedule_id,
-        max_timeout=OPTIONAL_READ_SECONDS,
         expand=_SCHEDULE_EXPAND,
     )
+
+
+def schedule_ends(subscription: Mapping) -> bool:
+    """A cancelled plan with a later phase, a prepaid year for example. Stripe shows its end date only in that phase."""
+    schedule = subscription.get('schedule')
+    return bool(schedule) and _read_schedule(_schedule_id(schedule)).get('end_behavior') == 'cancel'
 
 
 def has_prepaid_year(subscription: Mapping, now: int) -> bool:
