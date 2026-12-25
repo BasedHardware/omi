@@ -65,6 +65,7 @@ class _GoalLinkBlockState extends State<GoalLinkBlock> {
             label: l10n.chatBlockGoal,
             summary: l10n.goalsLoadFailed,
             actionTitle: l10n.tryAgain,
+            actionIcon: Icons.refresh,
             actionKey: Key('chat-block-goalLink-${block.id}-retry'),
             onAction: () => unawaited(_load(provider)),
           );

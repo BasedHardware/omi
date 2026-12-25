@@ -133,6 +133,7 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
               label: l10n.chatBlockTask,
               summary: lookup.message(context),
               actionTitle: l10n.tryAgain,
+              actionIcon: Icons.refresh,
               actionKey: Key('chat-block-taskCard-${widget.block.id}-retry'),
               onAction: () => _find(++_requestGeneration),
             );

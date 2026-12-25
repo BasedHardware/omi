@@ -89,6 +89,7 @@ class _MemoryLinkBlockState extends State<MemoryLinkBlock> {
             label: l10n.chatBlockMemory,
             summary: l10n.couldNotLoadMemories,
             actionTitle: l10n.tryAgain,
+            actionIcon: Icons.refresh,
             actionKey: Key('chat-block-memoryLink-${widget.block.id}-retry'),
             onAction: () => unawaited(_hydrate(++_requestGeneration)),
           );

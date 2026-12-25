@@ -228,6 +228,16 @@ void main() {
     expect(find.byKey(const Key('chat-block-taskCard-block-task-retry')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-taskCard-block-task-unavailable')), findsNothing);
     expect(find.byKey(const Key('chat-block-taskCard-block-task-toggle')), findsNothing);
+
+    // A retry shows refresh; only a button that opens something elsewhere shows the arrow.
+    for (final (button, icon) in [
+      ('taskCard-block-task-retry', Icons.refresh),
+      ('memoryLink-block-memory-retry', Icons.refresh),
+      ('captureLink-block-capture-open', Icons.open_in_new),
+    ]) {
+      final shown = find.descendant(of: find.byKey(Key('chat-block-$button')), matching: find.byType(Icon));
+      expect(tester.widget<Icon>(shown).icon, icon, reason: button);
+    }
   });
 
   testWidgets('tapping the task checkbox toggles it through the tasks provider', (tester) async {

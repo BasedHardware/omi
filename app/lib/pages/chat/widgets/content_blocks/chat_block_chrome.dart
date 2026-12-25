@@ -195,6 +195,7 @@ class ChatBlockLinkCard extends StatelessWidget {
     required this.actionTitle,
     required this.actionKey,
     required this.onAction,
+    this.actionIcon = Icons.open_in_new,
     this.isOpening = false,
     this.footer,
   });
@@ -205,6 +206,7 @@ class ChatBlockLinkCard extends StatelessWidget {
   final String actionTitle;
   final Key actionKey;
   final VoidCallback? onAction;
+  final IconData actionIcon;
   final bool isOpening;
   final Widget? footer;
 
@@ -225,7 +227,7 @@ class ChatBlockLinkCard extends StatelessWidget {
             child: OmiButton.tertiary(
               key: actionKey,
               label: actionTitle,
-              icon: Icons.open_in_new,
+              icon: actionIcon,
               size: OmiButtonSize.compact,
               isLoading: isOpening,
               onPressed: isOpening ? null : onAction,
