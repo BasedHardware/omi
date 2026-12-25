@@ -11,10 +11,6 @@ import requests
 
 DEFAULT_TIMEOUT = 10.0
 
-# A single-use OAuth state is short-lived: it is issued when the setup page
-# renders and must be spent before Notion redirects back, within minutes.
-STATE_TOKEN_TTL_SECONDS = 600
-
 
 def _safe_json(resp: requests.Response) -> dict:
     try:
@@ -140,7 +136,7 @@ class NotionClient:
     def _browser_digest(browser: str) -> str:
         return hashlib.sha256(browser.encode("utf-8")).hexdigest()
 
-    def issue_state_token(self, uid: str, browser: str, grant: dict, ttl: int = STATE_TOKEN_TTL_SECONDS) -> str:
+    def issue_state_token(self, uid: str, browser: str, grant: dict, ttl: int) -> str:
         """Issue a single-use OAuth state bound to ``uid`` and ``browser``, expiring after ``ttl`` seconds.
 
         The state is a random token; the record it names lives server-side and
@@ -188,8 +184,8 @@ class NotionClient:
             return None
         return record
 
-    def get_oauth_url(self, uid: str, browser: str, grant: dict):
-        state = self.issue_state_token(uid, browser, grant)
+    def get_oauth_url(self, uid: str, browser: str, grant: dict, ttl: int):
+        state = self.issue_state_token(uid, browser, grant, ttl)
         return f"{self.auth_url}&state={requests.utils.quote(state, safe='')}"
 
     def get_database(self, database_id: str, access_token: str, timeout: float = DEFAULT_TIMEOUT):

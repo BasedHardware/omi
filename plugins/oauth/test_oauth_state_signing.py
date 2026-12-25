@@ -146,10 +146,11 @@ _stub_db_and_models()
 import hashlib
 import hmac
 
-from oauth.client import STATE_TOKEN_TTL_SECONDS, NotionClient
+from oauth.client import NotionClient
 
 BROWSER = "browser-secret"
-GRANT = {"nonce": "setup-link", "exp": 0}
+GRANT = {"nonce": "setup-link", "deadline": 0}
+TTL = 600
 
 
 def make_client(secret="test-secret-123"):
@@ -179,27 +180,26 @@ class StateIssuanceTests(unittest.TestCase):
 
     def test_issued_state_is_random_per_issue(self):
         """Two issues for the same uid must never produce the same state."""
-        first = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
-        second = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
+        first = self.client.issue_state_token("uid-abc", BROWSER, GRANT, TTL)
+        second = self.client.issue_state_token("uid-abc", BROWSER, GRANT, TTL)
         self.assertNotEqual(first, second)
 
     def test_state_token_carries_no_uid(self):
         """The state is an opaque token; the uid lives only in the server-side record."""
         uid = "uid-abc-sensitive"
-        token = self.client.issue_state_token(uid, BROWSER, GRANT)
+        token = self.client.issue_state_token(uid, BROWSER, GRANT, TTL)
         self.assertNotIn(uid, token)
         self.assertNotIn(":", token)
 
     def test_issued_state_is_expiry_bound(self):
         """Issued records must carry a TTL so unused states age out of the store."""
-        token = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
-        self.assertEqual(self.store.recorded_ttl(token), STATE_TOKEN_TTL_SECONDS)
-        self.assertGreater(STATE_TOKEN_TTL_SECONDS, 0)
+        token = self.client.issue_state_token("uid-abc", BROWSER, GRANT, TTL)
+        self.assertEqual(self.store.recorded_ttl(token), TTL)
 
     def test_record_tampering_is_rejected(self):
         """A record whose payload was altered in the store must not validate."""
         uid = "victim-uid"
-        token = self.client.issue_state_token(uid, BROWSER, GRANT)
+        token = self.client.issue_state_token(uid, BROWSER, GRANT, TTL)
         record = self.store.records[token]["value"]
         payload, _, mac = record.rpartition(".")
         forged_payload = payload.replace("victim-uid", "attacker-uid")
@@ -209,7 +209,7 @@ class StateIssuanceTests(unittest.TestCase):
     def test_foreign_secret_record_is_rejected(self):
         """A record MAC'd under a different secret must not validate."""
         attacker = make_client(secret="attacker-known-secret")
-        token = attacker.issue_state_token("victim-uid", BROWSER, GRANT)
+        token = attacker.issue_state_token("victim-uid", BROWSER, GRANT, TTL)
         self.store.records[token] = self.store.records.pop(token)
         self.assertIsNone(self.client.consume_state_token(token, BROWSER))
 
@@ -222,14 +222,14 @@ class StateConsumptionTests(unittest.TestCase):
 
     def test_consume_roundtrip_then_single_use(self):
         """First consume returns the bound uid; the state is then spent."""
-        token = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
+        token = self.client.issue_state_token("uid-abc", BROWSER, GRANT, TTL)
         record = self.client.consume_state_token(token, BROWSER)
         self.assertEqual((record["uid"], record["grant"]), ("uid-abc", GRANT))
         self.assertIsNone(self.client.consume_state_token(token, BROWSER))
 
     def test_state_of_another_browser_is_rejected(self):
         for other in ("other-browser", "", None):
-            token = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
+            token = self.client.issue_state_token("uid-abc", BROWSER, GRANT, TTL)
             self.assertIsNone(self.client.consume_state_token(token, other))
 
     def test_legacy_deterministic_state_is_rejected(self):
@@ -248,7 +248,7 @@ class StateConsumptionTests(unittest.TestCase):
 
     def test_roundtrip_supports_colon_in_uid(self):
         uid = "ns:uid-abc"
-        token = self.client.issue_state_token(uid, BROWSER, GRANT)
+        token = self.client.issue_state_token(uid, BROWSER, GRANT, TTL)
         self.assertEqual(self.client.consume_state_token(token, BROWSER)["uid"], uid)
 
 

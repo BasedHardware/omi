@@ -8,9 +8,11 @@ Run: bash scripts/run-plugin-notion-setup-tests.sh
 from __future__ import annotations
 
 import copy
+import html
 import json
 import os
 import sys
+import time
 import types
 import unittest
 from contextlib import chdir
@@ -46,17 +48,22 @@ class FakeRedis:
     def __init__(self):
         self.store = {}
 
-    def set(self, key, value, *, nx=False, ex=None):
-        if nx and key in self.store:
+    def _live(self, key):
+        return key in self.store and time.time() < self.store[key][1]
+
+    def set(self, key, value, *, nx, ex):
+        if nx and self._live(key):
             return None
-        self.store[key] = value
+        self.store[key] = (value, time.time() + ex)
         return True
 
     def setex(self, key, ttl, value):
-        self.store[key] = value.encode()
+        self.store[key] = (value.encode(), time.time() + ttl)
 
     def getdel(self, key):
-        return self.store.pop(key, None)
+        value = self.store[key][0] if self._live(key) else None
+        self.store.pop(key, None)
+        return value
 
 
 class FakeApp(types.SimpleNamespace):
@@ -116,6 +123,19 @@ class NotionSetupAuthTests(unittest.TestCase):
     def link(self, url=SETUP, uid=UID, scope='setup'):
         return plugin_transport(APP_ID).setup_url(url, uid, scope)
 
+    def clock(self):
+        """Hold the time still. Returns a setter for the seconds since the clock started."""
+        start = int(time.time())
+        patcher = patch('time.time', return_value=start)
+        now = patcher.start()
+        self.addCleanup(patcher.stop)
+        return lambda seconds: setattr(now, 'return_value', start + seconds)
+
+    def assert_expired(self, page):
+        self.assertEqual(page.status_code, 401)
+        self.assertIn('link expired', page.text)
+        self.assertNotIn('Connect with Notion', page.text)
+
     def state(self, page):
         self.assertEqual(page.status_code, 200, page.text)
         href = page.text.split('<a href="')[1].split('"')[0].replace('&amp;', '&')
@@ -161,6 +181,67 @@ class NotionSetupAuthTests(unittest.TestCase):
         self.assertIn('Something went wrong', page.text)
         self.assertNotEqual(self.state(page), state)
         self.assertIn('Notion is connected', self.finish(browser, self.state(page)).text)
+
+    def test_declining_in_notion_offers_another_try(self):
+        browser = self.browser()
+        declined = {'state': self.state(browser.get(self.link())), 'error': 'access_denied'}
+        page = browser.get('/auth/notion/callback', params=declined)
+        self.assertIn("Notion wasn't connected. You can try again.", html.unescape(page.text))
+        self.assertEqual(self.saved, {})
+        self.assertIn('Notion is connected', self.finish(browser, self.state(page)).text)
+        self.assertEqual(browser.get('/auth/notion/callback', params=declined).status_code, 401)
+
+    # --- One link, one deadline ---
+
+    def test_a_second_tab_cannot_replace_the_connection(self):
+        at, browser = self.clock(), self.browser()
+        link = self.link()
+        at(300)
+        first, second, third = (self.state(browser.get(link)) for _ in range(3))
+        at(320)
+        self.assertIn('Notion is connected', self.finish(browser, first).text)
+        for seconds, state in ((630, second), (1799, third)):
+            at(seconds)
+            self.assert_expired(self.finish(browser, state, code='other'))
+        self.assertEqual(self.saved[UID]['key'], 'token-for-code')
+
+    def test_setup_can_finish_until_the_deadline_and_not_after(self):
+        at, browser = self.clock(), self.browser()
+        link = self.link()
+        at(600)
+        first, second = (self.state(browser.get(link)) for _ in range(2))
+        at(1800)
+        self.assert_expired(self.finish(browser, first))
+        self.assertEqual(self.saved, {})
+        at(1799)
+        self.assertIn('Notion is connected', self.finish(browser, second).text)
+
+    def test_a_retry_page_does_not_extend_the_deadline(self):
+        at, browser = self.clock(), self.browser()
+        state = self.state(browser.get(self.link()))
+        at(1790)
+        with patch.object(notion_client, 'get_access_token', return_value={'error': {'status': 400}}):
+            retry = self.state(self.finish(browser, state))
+        at(1800)
+        self.assert_expired(self.finish(browser, retry))
+        self.assertEqual(self.saved, {})
+
+    def test_the_deadline_can_pass_while_notion_answers(self):
+        at = self.clock()
+        exchange = notion_client.get_access_token
+        for answer in (exchange, lambda code: {'error': {'status': 400}}):
+            at(0)
+            browser = self.browser()
+            state = self.state(browser.get(self.link()))
+            at(1799)
+
+            def slow(code):
+                at(1801)
+                return answer(code)
+
+            with patch.object(notion_client, 'get_access_token', side_effect=slow):
+                self.assert_expired(self.finish(browser, state))
+        self.assertEqual(self.saved, {})
 
     # --- Setup ---
 
@@ -236,6 +317,18 @@ class NotionSetupAuthTests(unittest.TestCase):
                 query = urlsplit(url).query
                 answer = self.browser().get(f'{STATUS}?{query}')
                 self.assertEqual((answer.status_code, answer.json()), (200, {'is_setup_completed': True}))
+
+    def test_status_is_unavailable_when_the_backend_signs_with_a_key_we_lack(self):
+        for kid in ('k2', 'k1'):  # a new key, and other key material under a known name
+            with self.subTest(kid):
+                with patch.dict(os.environ, config_for(kid, K2)):
+                    probe = self.link(STATUS, scope='status')
+                    with patch('time.time', return_value=1):
+                        expired = self.link(STATUS, scope='status')
+                self.assertEqual(self.browser().get(probe).status_code, 503)
+                for harmless in (expired, probe + f'?uid={UID}'):
+                    answer = self.browser().get(harmless)
+                    self.assertEqual((answer.status_code, answer.json()), (200, {'is_setup_completed': True}))
 
     def test_signed_status_tells_the_truth(self):
         self.saved[UID] = {'key': 'key', 'db': 'database'}

@@ -136,10 +136,12 @@ its plugin endpoints.
 The Notion CRM setup page and status route on the same service take only links
 signed for `OMI_NOTION_CRM_APP_ID`; there is no unsigned mode. The page ties its
 OAuth state to a host-only cookie, so the redirect URI configured in Notion must
-use the host of the registered setup link. A setup grant is spent when the
-connection is saved. An unproven status request always gets
-`{"is_setup_completed": true}`, whatever the account, because installed apps show
-any other answer as a broken connection. Register the app in
+use the host of the registered setup link. A setup grant saves one connection, and
+everything started from it ends 30 minutes after the link was issued. An unproven
+status request always gets `{"is_setup_completed": true}`, whatever the account,
+because installed apps show any other answer as a broken connection. The exception
+is an unexpired proof signed with a key the service lacks: it gets 503, so the
+backend does not enable the app while the keys are out of step. Register the app in
 `OMI_PLUGIN_TRANSPORT_JSON`, roll the issuing backend and confirm signed links
 arrive before deploying this check. To undo, restore the previous plugins
 revision before removing the registration.

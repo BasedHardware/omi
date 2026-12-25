@@ -9,12 +9,14 @@ from models import Conversation, EndpointResponse
 try:
     from .client import get_notion, DEFAULT_TIMEOUT
     from .notion_setup_auth import (
-        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, remember_browser, spend_grant,
+        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, refuse_missing_key, remember_browser,
+        seconds_left, spend_grant,
     )
 except (ImportError, ValueError):
     from oauth.client import get_notion, DEFAULT_TIMEOUT
     from oauth.notion_setup_auth import (
-        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, remember_browser, spend_grant,
+        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, refuse_missing_key, remember_browser,
+        seconds_left, spend_grant,
     )
 
 router = APIRouter()
@@ -25,6 +27,7 @@ templates = Jinja2Templates(directory="templates")
 PRIVATE_PAGE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 UPDATE_APP = 'Please update the Omi app, then open Notion setup from Omi again.'
 LINK_EXPIRED = 'This setup link expired. Open Notion setup from the Omi app again.'
+NOT_CONNECTED = "Notion wasn't connected. You can try again."
 
 
 def _setup_link_error(request: Request, message: str):
@@ -38,11 +41,14 @@ def _setup_link_error(request: Request, message: str):
 
 
 def _setup_page(request: Request, uid: str, grant: dict, error_message: str | None = None):
+    left = seconds_left(grant)
+    if left <= 0:
+        return _setup_link_error(request, LINK_EXPIRED)
     browser = browser_secret(request)
     response = templates.TemplateResponse(
         request=request,
         name="setup_notion_crm.html",
-        context={"oauth_url": get_notion().get_oauth_url(uid, browser, grant), "error_message": error_message},
+        context={"oauth_url": get_notion().get_oauth_url(uid, browser, grant, left), "error_message": error_message},
         headers=PRIVATE_PAGE,
     )
     remember_browser(response, browser)
@@ -63,7 +69,7 @@ async def setup_notion_crm(request: Request, uid: str = '', omi_token: str = '')
 
 
 @router.get('/auth/notion/callback', response_class=HTMLResponse, tags=['notion'])
-async def callback_auth_notion_crm(request: Request, state: str, code: str):
+async def callback_auth_notion_crm(request: Request, state: str = '', code: str = ''):
     """
     Callback from Notion Oauth.
     """
@@ -75,6 +81,8 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
     if not started:
         return _setup_link_error(request, LINK_EXPIRED)
     uid, grant = started["uid"], started["grant"]
+    if not code:  # The person declined, or Notion sent an error instead of a code.
+        return _setup_page(request, uid, grant, NOT_CONNECTED)
 
     # Get access token
     oauth_ok = get_notion().get_access_token(code)
@@ -130,9 +138,11 @@ def is_setup_completed(request: Request, uid: str = '', omi_token: str = ''):
     account. It is "completed" because installed apps show a refusal or a "no" as a broken
     connection: phone builds before Oct 23 2026 ask without the proof when the page opens, and
     later ones ask with an expired one when it is resumed. Enabling the app is decided by the
-    backend's own signed check, never by this answer.
+    backend's own signed check, never by this answer: when that check is signed with a key this
+    service lacks, the answer is 503, which the backend refuses.
     """
     if launch_claims(request, uid, omi_token, 'status') is None:
+        refuse_missing_key(omi_token)
         return {'is_setup_completed': True}
     notion_api_key = get_notion_crm_api_key(uid)
     notion_database_id = get_notion_database_id(uid)
