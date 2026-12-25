@@ -74,6 +74,33 @@ class BaseBatchAudioWriterTest {
         assertArrayEquals(byteArrayOf(1, 0, 0, 0, 42), complete.readBytes())
     }
 
+    @Test fun `an interrupted file is published without opening another`() {
+        val dir = temporaryFolder.root
+        val pending = File(dir, "audio_test_1.bin.part")
+        pending.writeBytes(byteArrayOf(1, 0, 0, 0, 42, 3, 0)) // one whole frame and a torn header
+        val writer = Writer(dir, Faults(), mutableListOf())
+        writer.recoverInterrupted(dir.path)
+        assertFalse(pending.exists())
+        assertArrayEquals(byteArrayOf(1, 0, 0, 0, 42), File(dir, "audio_test_1.bin").readBytes())
+
+        assertTrue(writer.open("audio_test_2.bin.part"))
+        assertTrue(writer.append(43))
+        writer.recoverInterrupted(dir.path) // never under an open file
+        assertTrue(File(dir, "audio_test_2.bin.part").exists())
+        writer.stop("test")
+    }
+
+    @Test fun `a missing directory leaves recovery for the next file`() {
+        val dir = File(temporaryFolder.root, "later")
+        val writer = Writer(dir, Faults(), mutableListOf())
+        writer.recoverInterrupted(dir.path)
+        dir.mkdirs()
+        val pending = File(dir, "audio_test_1.bin.part")
+        pending.writeBytes(byteArrayOf(1, 0, 0, 0, 42))
+        writer.recoverInterrupted(dir.path)
+        assertFalse(pending.exists())
+    }
+
     @Test fun `same-name reopen can retry repair and append without publishing torn data`() {
         val dir = temporaryFolder.root
         val faults = Faults()

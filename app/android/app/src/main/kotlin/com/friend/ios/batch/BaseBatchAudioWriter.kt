@@ -76,6 +76,17 @@ abstract class BaseBatchAudioWriter internal constructor(
         synchronized(lock) { closeCurrentLocked(reason) }
     }
 
+    /** Publish what an earlier process left unfinished. Opening the next file does this too, but
+     *  after offline capture is turned off there may be no next file. */
+    fun recoverInterrupted(dirPath: String = stringPref("batchAudioDir")) {
+        synchronized(lock) {
+            val dir = File(dirPath)
+            if (recovered || isOpenLocked || dirPath.isEmpty() || !dir.isDirectory) return
+            recovered = true
+            recoverStalePartFiles(dir)
+        }
+    }
+
     // ── File lifecycle (caller holds [lock]) ──
 
     /**
