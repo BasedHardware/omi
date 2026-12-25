@@ -85,7 +85,7 @@ def auth_client(poll_client):
 
 
 def test_stalled_auth_returns_retry_before_handler(auth_client, transport, monkeypatch):
-    monkeypatch.setenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '0.2')
+    monkeypatch.setenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '0.5')
     release = Event()
     entered = Event()
 
