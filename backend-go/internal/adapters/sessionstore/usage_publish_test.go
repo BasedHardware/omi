@@ -288,8 +288,8 @@ func TestHeldAudioWaitsForACurrentDecision(t *testing.T) {
 	}
 }
 
-// A failed file gives its seconds back. When the phone sends it again and it is transcribed after all, its
-// speech is published as used, so it must be taken off what Go has left too.
+// A failed file gives its seconds back. When the phone sends it again it takes them again, or other audio would
+// use them too, and its speech, which is published as used, would never be taken off what Go has left.
 func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
@@ -321,11 +321,15 @@ func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
 		t.Fatalf("reserved %v after the failure, want 1", got)
 	}
 	admitWithMetadata(t, s, "free", 1000, 100, `{}`, edge) // the phone's second try
+	if got := reservedSeconds(t, s, "free", month); got != 101 {
+		t.Fatalf("reserved %v for the second try, want 101", got)
+	}
 	run(session.Modulate, func(a queue.Admitting, l Lease) error {
 		_, err := s.Settle(t.Context(), a, l.Chunk.Key, l.Reservation(), session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)})
 		return err
 	})
-	if used, got := speechOf(t, s, "free"), reservedSeconds(t, s, "free", month); used != 30 || got != 31 {
-		t.Fatalf("published %v and reserved %v, want 30 and 31", used, got)
+	admitWithMetadata(t, s, "free", 5000, 1, `{}`, edge) // gives back what the speech did not use
+	if used, got := speechOf(t, s, "free"), reservedSeconds(t, s, "free", month); used != 30 || got != 32 {
+		t.Fatalf("published %v and reserved %v, want 30 and 32", used, got)
 	}
 }

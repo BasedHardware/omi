@@ -136,6 +136,26 @@ const settleReservedSQL = `WITH done AS (
  UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-(SELECT COALESCE(sum(refund),0) FROM marked))
  WHERE uid=$1 AND request_key=$3 AND EXISTS (SELECT FROM marked)`
 
+// retakeSQL finds what a failed chunk gave back, and lets settling correct it again.
+const retakeSQL = `UPDATE session_chunks SET metadata=metadata-'free_settled'
+ WHERE uid=$1 AND chunk_key=$2 AND metadata ? 'free_settled' AND metadata ? 'free_reserved'
+ RETURNING metadata->>'free_period',(metadata->>'free_reserved')::float8`
+
+// retake reserves a failed chunk's seconds again when it gets another try, under the tenant lock.
+// Without them other audio takes its place, and its speech is published but never taken off.
+func retake(ctx context.Context, tx pgx.Tx, uid, key string) error {
+	var period string
+	var seconds float64
+	err := tx.QueryRow(ctx, retakeSQL, uid, key).Scan(&period, &seconds)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return reserve(ctx, tx, uid, grantKey+period, period, "processing", seconds)
+}
+
 // bindClaim attaches the edge's decision. "Funded" holds in any month: it has
 // no amount to charge. A seconds claim is for the month the edge read, which is
 // this month or, for a proof that crossed midnight UTC at month end, the last.
