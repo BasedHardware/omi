@@ -140,7 +140,7 @@ def settle(uid: str, rid: str, judge: Callable, *, firestore_client) -> Any:
         deletions = read(tx, client, uid, [rid])[rid]
         row = snapshot.to_dict() if snapshot.exists else None
         verdict = judge(row, snapshot.update_time, (wait.to_dict() or {}).get('marked_at'), deletions)
-        if verdict.arm:
+        if verdict.arm and row is not None:
             patch: dict[str, Any] = {'v3_audio_purge_pending': True}
             if row.get('status') != 'completed' or row.get('v3_pending'):
                 # Nobody finished this recording and it has been quiet for long: it ends here.
