@@ -72,8 +72,10 @@ SAFE_FIELDS = frozenset(
         'summary_due_at',
         'v3_live_title_state',
         'demand_enrichment_applied_hash',
-        'demand_enrichment_steps',
         'demand_memories',
+        'demand_app',
+        'derived_effects_transcript_sha256',
+        'go_eager_applied_revision',
     }
 )
 

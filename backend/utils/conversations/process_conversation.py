@@ -2434,17 +2434,15 @@ def apply_settled_enrichment(
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
         return
 
-    def save_tasks() -> None:
-        involved = people if people is not None else _conversation_people(uid, conversation)
-        _save_action_items(uid, conversation, involved, ProcessingTrigger.SYNC_UPDATE)
-
     def save_vector() -> None:
         if save_structured_vector(uid, conversation) is False:
             raise RuntimeError('conversation vector is not ready')
 
     source = {'effect_source': effect_source} if effect_source is not None else {}
     step('memories', partial(extract_memories, uid, conversation, **source))
-    step('tasks', save_tasks)
+    if people is None:
+        people = _conversation_people(uid, conversation)
+    step('tasks', partial(_save_action_items, uid, conversation, people, ProcessingTrigger.SYNC_UPDATE))
     if include_vector:
         step('vector', save_vector)
 
@@ -2460,15 +2458,12 @@ def apply_eager_sync_enrichment(
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
         return
     people = _conversation_people(uid, conversation)
-    language = conversation.language or 'en'
-    step(
-        'apps',
-        lambda: trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people, language_code=language),
-    )
+    options = {'is_reprocess': True, 'people': people, 'language_code': conversation.language or 'en'}
+    step('app', partial(trigger_conversation_apps, uid, conversation, **options))
     apply_settled_enrichment(
         uid, conversation, include_vector=False, people=people, effect_source=effect_source, step=step
     )
-    update_goal_progress(uid, conversation, effect_source=effect_source)
+    step('goals', partial(update_goal_progress, uid, conversation, effect_source=effect_source))
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 

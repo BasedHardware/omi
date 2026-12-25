@@ -354,7 +354,7 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     if effects_only:
         worlds['c'].update(finalization_engine='go', finalization_owner_epoch=1)
         monkeypatch.setattr(conversations, 'get_conversation', lambda uid, cid: worlds[cid])
-        monkeypatch.setattr(conversations, 'update_demand_enrichment', checkpoint)
+        monkeypatch.setattr(conversations, 'record_demand_enrichment_checkpoint', checkpoint)
         monkeypatch.setattr(
             lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(id='c', model_dump=lambda **_: {})
         )
@@ -417,8 +417,7 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
         assert deliver(tasks[-1]['task_token'], now + 1) == 'stale'
         apply_effects.assert_called_once()
         assert apply_effects.call_args.args[1].id == 'c'
-        checkpoint.assert_called_once()
-        assert checkpoint.call_args.args[2]({}) == {lazy_enrichment.CHECKPOINT: 'effects-input'}
+        checkpoint.assert_called_once_with('u', 'c', 'effects-input')
     else:
         assert calls == ['process', 'process']
 

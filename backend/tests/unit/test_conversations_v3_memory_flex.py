@@ -151,7 +151,7 @@ def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypa
         lambda row: SimpleNamespace(finished_at=finished, model_dump=lambda **_: {}),
     )
     monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda conversation: 'digest')
-    monkeypatch.setattr(lazy_enrichment.conversations_db, 'update_demand_enrichment', lambda *a: None)
+    monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', lambda *a: None)
     monkeypatch.setattr(
         processor,
         'apply_settled_enrichment',

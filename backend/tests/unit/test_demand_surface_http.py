@@ -48,6 +48,24 @@ def test_surface_lease_requires_authentication(endpoint):
     report.assert_not_called()
 
 
+def test_enrichment_checkpoint_is_a_blind_update_and_never_recreates(endpoint):
+    from database import conversations
+    from google.api_core.exceptions import NotFound
+
+    client, ref = Mock(), Mock()
+    client.collection.return_value.document.return_value.collection.return_value.document.return_value = ref
+    assert conversations.record_demand_enrichment_checkpoint(
+        'synthetic-owner', 'conversation', 'digest', firestore_client=client
+    )
+    ref.get.assert_not_called()
+    ref.set.assert_not_called()
+    ref.update.assert_called_once_with({'demand_enrichment_applied_hash': 'digest'})
+    ref.update.side_effect = NotFound('removed')
+    assert not conversations.record_demand_enrichment_checkpoint(
+        'synthetic-owner', 'conversation', 'digest', firestore_client=client
+    )
+
+
 def test_surface_auth_retains_security_fences_without_registration_or_recovery(endpoint, monkeypatch):
     from types import SimpleNamespace
 

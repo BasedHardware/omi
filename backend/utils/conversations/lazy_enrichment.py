@@ -3,56 +3,49 @@
 from utils.conversations.layer import read_product as read_product_conversation
 import hashlib
 import json
-import logging
 import time
-
-from google.api_core.exceptions import FailedPrecondition
+from contextlib import suppress
+from functools import partial
 
 from config import historical_tier
 from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.sync import processing_hold
 
 from database import conversations as conversations_db
-from database.conversation_effect_fence import (
-    ConversationEffectFenced,
-    ConversationEffectSource,
-    ConversationEffectSourceChanged,
-)
+from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
 from models.memory_contracts import MemoryExtractionError
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.silent_redrive import is_silent_redrive
 from utils.observability.fallback import record_fallback
 
-logger = logging.getLogger(__name__)
-
 CHECKPOINT = 'demand_enrichment_applied_hash'
-# {'source': words hash, 'state': below, 'attempts': calls for these words, 'calls': calls ever, 'retry_at': seconds}
-MEMORIES = 'demand_memories'
-OWED, DONE, GIVEN_UP = 'owed', 'done', 'given_up'
-# {'apps' | 'tasks' | 'vector': hash of the input it finished}
-STEPS = 'demand_enrichment_steps'
 
-# A hard limit on paid memory calls: 8 for the same words, over about 19 hours, and 40 in a conversation's whole life.
-MEMORY_RETRY_WAITS = tuple(minutes * 60 for minutes in (5, 15, 45, 120, 240, 360, 360, 5))
-MAX_MEMORY_CALLS = len(MEMORY_RETRY_WAITS)
-MAX_MEMORY_CALLS_EVER = 40
+
+# One record per kind of paid call: {'source': hash of the input last tried, 'tried': {input hash: calls}, 'retry_at',
+# 'done' | 'given_up': the input that ended so}. Memories also keep 'finished': {'tasks' | 'vector' | 'goals': input
+# hash}, so that a retry skips them. A mark names its input, so a late write can never close a newer version.
+MEMORIES, APP = 'demand_memories', 'demand_app'
+
+# The most calls of each kind: 8 for the same input, over about 19 hours, and 40 in a conversation's whole life.
+RETRY_WAITS = tuple(minutes * 60 for minutes in (5, 15, 45, 120, 240, 360, 360, 5))
+MAX_CALLS_EVER = 40
 SOURCE_CHANGED_SECONDS = 120
-
-
-def _hash(value) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def fingerprint(conversation) -> str:
     # Only effective inputs, not processing/engagement timestamps or this checkpoint.
     row = conversation.model_dump(mode='json')
     fields = ('transcript_segments', 'structured', 'photos', 'source', 'language')
-    return _hash({key: row.get(key) for key in fields})
+    return hashlib.sha256(json.dumps({key: row.get(key) for key in fields}, sort_keys=True).encode()).hexdigest()
+
+
+def _hash(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def _words(row: dict) -> str:
-    """What the memory extractor reads. It never reads the notes or tasks, nor a translation that lands later."""
+    """What the memory extractor reads: not the notes or tasks, nor a translation that lands later."""
     segments = [
         {key: value for key, value in segment.items() if key != 'translations'}
         for segment in row.get('transcript_segments') or []
@@ -61,148 +54,136 @@ def _words(row: dict) -> str:
     return _hash([segments, row.get('photos'), row.get('source'), row.get('language'), text])
 
 
-def _notes(row: dict) -> str:
-    """The notes that make tasks. Ticking a task off is not a reason to write the tasks again."""
-    structured = dict(row.get('structured') or {})
-    ticks = {'completed', 'completed_at', 'updated_at'}
-    structured['action_items'] = [
-        {key: value for key, value in item.items() if key not in ticks} for item in structured.get('action_items') or []
-    ]
-    return _hash([_words(row), structured])
-
-
 class _CallLimit(Exception):
-    """No paid memory call is left for this conversation."""
-
-
-class _Settled(Exception):
-    """Another worker finished these memories first."""
+    """No paid call of this kind is left for this input."""
 
 
 class _Progress:
-    """Which parts of one settled version are finished, so that a repeat runs only what is missing.
+    """What one settled version still needs. A paid call is counted on the exact row that was read, before it is made."""
 
-    A paid memory call is written down before it is made. A crash, a second worker or an edit can then
-    neither hide a call nor bring the next one forward.
-    """
-
-    def __init__(self, uid: str, conversation, row: dict, source: ConversationEffectSource):
-        self.uid, self.conversation, self.row, self.source = uid, conversation, row, source
+    def __init__(self, uid: str, conversation_id: str, conversation, row: dict):
+        self.uid, self.id, self.conversation, self.row = uid, conversation_id, conversation, row
         dumped = conversation.model_dump(mode='json')
         # Hashed up front: the steps may change the conversation object.
-        self.digest = fingerprint(conversation)
-        self.words, notes = _words(dumped), _notes(dumped)
-        self.inputs = {'apps': notes, 'tasks': notes, 'vector': self.digest}
-        self.finished = row.get(STEPS) or {}
-        self.memories = self._same_words(row.get(MEMORIES) or {})
-        self.claimed = False
+        self.digest, self.words = fingerprint(conversation), _words(dumped)
+        self.notes = _hash([self.words, dumped.get('structured')])
+        self.version = row.get('updated_at')
+        self.marks: dict = {}
         self.owed_until: float | None = None
+        self.refused: Exception | None = None
 
-    def _same_words(self, stored: dict) -> dict:
-        return stored if stored.get('source') == self.words else {}
+    def _record(self, field: str) -> dict:
+        return self.row.get(field) or {}
 
     @property
     def owes_memories(self) -> bool:
-        return self.memories.get('state') == OWED
+        record = self._record(MEMORIES)
+        return record.get('source') == self.words and self.words not in (record.get('done'), record.get('given_up'))
 
-    def _write(self, change) -> dict:
-        return conversations_db.update_demand_enrichment(self.uid, self.source, change)
+    def _update(self, patch: dict) -> None:
+        self.version = conversations_db.update_unchanged_conversation(self.uid, self.id, self.version, patch)
+
+    def _claim(self, field: str, source: str) -> None:
+        stored = self._record(field)
+        same, tried = stored.get('source') == source, stored.get('tried') or {}
+        if same and stored.get('done') != source and stored['retry_at'] > time.time():
+            raise processing_hold.ProcessingDeferred('paid_call_unanswered', stored['retry_at'])
+        calls = tried.get(source, 0)
+        if calls >= len(RETRY_WAITS) or sum(tried.values()) >= MAX_CALLS_EVER:
+            limit = {'to_mode': 'given_up', 'reason': 'provider_5xx', 'outcome': 'exhausted'}
+            record_fallback(component='other', from_mode=field, **limit)
+            raise _CallLimit
+        record = {'source': source, 'tried': {**tried, source: calls + 1}, 'retry_at': time.time() + RETRY_WAITS[calls]}
+        if same and 'finished' in stored:
+            record['finished'] = stored['finished']
+        self._update({field: record})
+        self.row[field] = record
 
     def step(self, name: str, run) -> None:
         if name == 'memories':
             self._extract(run)
-        elif self.finished.get(name) != self.inputs[name]:
-            run()
-            done: dict = {f'{STEPS}.{name}': self.inputs[name]}
-            if name == 'apps':
-                # The app's text replaces the stored one, so this write needs the exact row that was read.
-                done['apps_results'] = [result.dict() for result in self.conversation.apps_results]
-                done['suggested_summarization_apps'] = self.conversation.suggested_summarization_apps
-                try:
-                    conversations_db.record_batch_enrichment(self.uid, self.source, self.row['updated_at'], done)
-                except FailedPrecondition as error:
-                    raise ConversationEffectSourceChanged('conversation changed while its app ran') from error
-            else:
-                self._write(lambda _stored: done)
+        elif name == 'app':
+            self._run_app(run)
+        else:
+            source = self.digest if name == 'vector' else self.notes
+            finished = self.marks.setdefault('finished', dict(self._record(MEMORIES).get('finished') or {}))
+            if finished.get(name) != source:
+                run()
+                finished[name] = source
 
-    def _claim(self) -> None:
-        def claim(stored):
-            mine = self._same_words(stored)
-            if mine.get('state') in (DONE, GIVEN_UP):
-                raise _Settled
-            if mine.get('state') == OWED and mine['retry_at'] > time.time():
-                raise processing_hold.ProcessingDeferred('memory_unavailable', mine['retry_at'])
-            attempts, calls = mine.get('attempts', 0), stored.get('calls', 0)
-            if attempts >= MAX_MEMORY_CALLS or calls >= MAX_MEMORY_CALLS_EVER:
-                raise _CallLimit
-            return {
-                MEMORIES: {
-                    'source': self.words,
-                    'state': OWED,
-                    'attempts': attempts + 1,
-                    'calls': calls + 1,
-                    'retry_at': time.time() + MEMORY_RETRY_WAITS[attempts],
-                }
-            }
+    def _run_app(self, run) -> None:
+        if self._record(APP).get('done') == self.notes:
+            return
 
-        self.memories = self._write(claim)[MEMORIES]
-        self.claimed = True
+        def claim():
+            try:
+                self._claim(APP, self.notes)
+            except Exception as error:
+                self.refused = error  # the app runner reports a failure without raising it
+                raise
 
-    def _settle(self, state: str) -> None:
-        def settle(stored):
-            if not self._same_words(stored) and stored.get('calls', 0) < MAX_MEMORY_CALLS_EVER:
-                return {}  # a newer version of the words owns the record now
-            return {MEMORIES: {**stored, 'source': self.words, 'state': state, 'retry_at': None}}
-
-        self._write(settle)
-        self.owed_until = None
-        if state == GIVEN_UP:
-            logger.warning('event=demand_enrichment outcome=memories_given_up conversation_id=%s', self.conversation.id)
-            record_fallback(
-                component='other',
-                from_mode='demand_memory_extraction',
-                to_mode='given_up',
-                reason='provider_5xx',
-                outcome='exhausted',
-            )
+        run(resumable_effect_authorizer=claim)
+        if isinstance(self.refused, _CallLimit):
+            return
+        if self.refused is not None:
+            raise self.refused
+        results = {
+            'apps_results': [result.dict() for result in self.conversation.apps_results],
+            'suggested_summarization_apps': self.conversation.suggested_summarization_apps,
+        }
+        called = self._record(APP).get('source') == self.notes
+        if called:
+            results[f'{APP}.done'] = self.notes
+        if called or any((self.row.get(key) or []) != value for key, value in results.items()):
+            self._update(results)
 
     def _extract(self, run) -> None:
-        if self.memories.get('state') in (DONE, GIVEN_UP):
+        record = self._record(MEMORIES)
+        if self.words in (record.get('done'), record.get('given_up')):
             return
-        if self.owes_memories and self.memories['retry_at'] > time.time():
-            self.owed_until = self.memories['retry_at']
+        if self.owes_memories and record['retry_at'] > time.time():
+            self.owed_until = record['retry_at']
             return
         try:
             try:
-                run(raise_when_extractor_unavailable=True, before_model_call=self._claim)
+                claim = partial(self._claim, MEMORIES, self.words)
+                run(raise_when_extractor_unavailable=True, before_model_call=claim)
             except MemoryExtractionError:
-                if not self.claimed:
-                    self._claim()  # a model that cannot even be reached must not be tried for ever
-                if self.memories['attempts'] >= MAX_MEMORY_CALLS or self.memories['calls'] >= MAX_MEMORY_CALLS_EVER:
-                    raise _CallLimit
-                self.owed_until = self.memories['retry_at']
+                if self._record(MEMORIES) == record:
+                    claim()  # a model that cannot even be reached must not be tried for ever
+                self.owed_until = self._record(MEMORIES)['retry_at']
                 return
         except _CallLimit:
-            self._settle(GIVEN_UP)
-            return
-        except _Settled:
-            self.owed_until = None
-            return
-        except processing_hold.ProcessingDeferred as error:  # another worker made this call
-            self.owed_until = error.available_at
+            self.marks['given_up'] = self.words
             return
         if self.owes_memories:
-            self._settle(DONE)
+            self.marks['done'] = self.words
 
-    def finish(self, fields: dict | None = None) -> None:
-        """Close this version, or leave only its memories owed and ask to come back for them."""
-        patch = dict(fields or {})
-        if self.owed_until is None:
-            patch[CHECKPOINT] = self.digest
-        if patch:
-            self._write(lambda _stored: patch)
+    def _marks(self) -> dict:
+        return {f'{MEMORIES}.{name}': value for name, value in self.marks.items()}
+
+    def keep(self, source: ConversationEffectSource) -> None:
+        """After a failure, remember the parts that did finish."""
+        if any(self.marks.values()):
+            with suppress(ConversationEffectFenced):
+                conversations_db.record_batch_enrichment(self.uid, source, None, self._marks())
+
+    def close(self, source: ConversationEffectSource, eager: dict | None) -> None:
+        """Finish this version, or leave its memories owed and come back for them.
+
+        While they are owed no finished mark is written, so that a worker on the previous release does them too.
+        """
         if self.owed_until is not None:
-            raise processing_hold.ProcessingDeferred('memory_unavailable', self.owed_until)
+            self.keep(source)
+            raise processing_hold.ProcessingDeferred('paid_call_unanswered', self.owed_until)
+        if 'finished' not in self._record(MEMORIES):
+            self.marks.pop('finished', None)  # nothing was ever retried: the checkpoint is enough
+        if eager is not None:
+            patch = {**eager, CHECKPOINT: self.digest, **self._marks()}
+            conversations_db.record_batch_enrichment(self.uid, source, None, patch)
+        else:
+            # Every value names the input it closes, so this needs no version check and costs no read.
+            conversations_db.record_demand_enrichment_checkpoint(self.uid, self.id, self.digest, **self._marks())
 
 
 def enrich_settled(
@@ -216,7 +197,6 @@ def enrich_settled(
         not row
         or row.get('deleted')
         or row.get('discarded')
-        or row.get('sync_merged_into')
         or is_silent_redrive(row)
         or historical_tier.is_historical(row)
     ):
@@ -235,10 +215,7 @@ def enrich_settled(
         # before tasks/memories may consume it (including while budget-paused).
         raise processing_hold.ProcessingDeferred('sync_hold', time.time() + 120)
     conversation = deserialize_conversation(row)
-    source = ConversationEffectSource(
-        conversation_id, row.get('sync_content_revision'), row.get('finalization_owner_epoch')
-    )
-    progress = _Progress(uid, conversation, row, source)
+    progress = _Progress(uid, conversation_id, conversation, row)
     if eager_revision is not None:
         if row.get('id') != conversation_id or row.get('uid', uid) != uid or not row.get('summary_completed_at'):
             return
@@ -246,34 +223,35 @@ def enrich_settled(
             return
         if row.get('go_eager_applied_revision') == eager_revision and not progress.owes_memories:
             return
-    elif row.get(CHECKPOINT) == progress.digest:
+    elif row.get(CHECKPOINT) == progress.digest and not progress.owes_memories:
         return
+    source = ConversationEffectSource(
+        conversation_id, row.get('sync_content_revision'), row.get('finalization_owner_epoch')
+    )
     try:
         if eager_revision is not None:
-            _apply_eager(uid, conversation, row, eager_revision, progress)
+            _apply_eager(uid, conversation, source, progress)
             return
         # Durable background work: memory extraction may try Flex first (gateway Standard reserve on fallback).
         with background_flex(getattr(conversation, 'finished_at', None), features=MEMORY_FEATURES, after_deadline=True):
             apply_settled_enrichment(uid, conversation, step=progress.step)
-        progress.finish()
+        progress.close(source, None)
     except ConversationEffectFenced as error:
         # The conversation changed or went away while this ran. The next wake reads what is there then.
         raise processing_hold.ProcessingDeferred('source_changed', time.time() + SOURCE_CHANGED_SECONDS) from error
+    except Exception as error:
+        if not isinstance(error, processing_hold.ProcessingDeferred):
+            progress.keep(source)
+        raise
 
 
-def _apply_eager(uid, conversation, row, revision, progress):
-    from utils.conversations.process_conversation import apply_eager_sync_enrichment, apply_settled_enrichment
+def _apply_eager(uid, conversation, source, progress):
+    from utils.conversations.process_conversation import apply_eager_sync_enrichment
     from utils.conversations.reprocess_contract import (
         DERIVED_EFFECTS_TRANSCRIPT_FIELD,
         derived_effects_transcript_digest,
     )
 
-    if row.get('go_eager_applied_revision') == revision:  # only the memories are still owed
-        apply_settled_enrichment(
-            uid, conversation, include_vector=False, effect_source=progress.source, step=progress.step
-        )
-        progress.finish()
-        return
     transcript = derived_effects_transcript_digest(conversation.transcript_segments)
-    apply_eager_sync_enrichment(uid, conversation, effect_source=progress.source, step=progress.step)
-    progress.finish({DERIVED_EFFECTS_TRANSCRIPT_FIELD: transcript, 'go_eager_applied_revision': revision})
+    apply_eager_sync_enrichment(uid, conversation, effect_source=source, step=progress.step)
+    progress.close(source, {DERIVED_EFFECTS_TRANSCRIPT_FIELD: transcript, 'go_eager_applied_revision': source.revision})

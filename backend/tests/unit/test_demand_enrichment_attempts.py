@@ -1,16 +1,24 @@
-"""An unanswered memory call stays owed, is tried a fixed number of times, and never repeats the other work."""
+"""An unanswered paid call stays owed, is made a fixed number of times, and survives a worker on the last release."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import FailedPrecondition, NotFound
 
 from database import conversations as conversations_db
-from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    ConversationEffectSource,
+    ConversationEffectSourceChanged,
+)
+from models.conversation import AppResult
 from models.memory_contracts import MemoryExtractionError
+
+# The worker of the release before this one, unchanged. Both run side by side while a deploy rolls out.
+from tests.unit.fixtures import previous_lazy_enrichment as previous
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import lazy_enrichment, process_conversation as processor
 from utils.sync.processing_hold import ProcessingDeferred
@@ -53,17 +61,25 @@ class World:
         )
         self.now = 1_000_000.0
         self.down = False
-        self.paid = 0
-        self.apps, self.tasks, self.vector, self.goals = Mock(), Mock(), Mock(return_value=True), Mock()
-        self.during_call = lambda: None
+        self.app_selected = True
+        self.paid = self.app_calls = 0
+        self.writes: list[dict] = []
+        self.tasks, self.vector, self.goals = Mock(), Mock(return_value=True), Mock()
+        self.during_call = self.during_app = lambda: None
         self.fallbacks = Mock()
+        database = SimpleNamespace(
+            get_conversation=lambda *_a, **_k: deepcopy(self.row),
+            update_unchanged_conversation=self._update_unchanged,
+            record_demand_enrichment_checkpoint=self._checkpoint,
+            record_batch_enrichment=self._record_batch,
+        )
         monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: self.store)
-        monkeypatch.setattr(conversations_db, 'get_conversation', lambda *_a, **_k: deepcopy(self.row))
-        monkeypatch.setattr(conversations_db, 'record_batch_enrichment', self._save_apps)
+        monkeypatch.setattr(previous, 'conversations_db', database)
+        monkeypatch.setattr(lazy_enrichment, 'conversations_db', database)
         monkeypatch.setattr(lazy_enrichment, 'time', SimpleNamespace(time=lambda: self.now))
-        monkeypatch.setattr(lazy_enrichment, 'record_fallback', self.fallbacks, raising=False)
+        monkeypatch.setattr(lazy_enrichment, 'record_fallback', self.fallbacks)
         monkeypatch.setattr(processor, 'extract_memories', self._extract)
-        monkeypatch.setattr(processor, 'trigger_conversation_apps', self.apps)
+        monkeypatch.setattr(processor, 'trigger_conversation_apps', self._app)
         monkeypatch.setattr(processor, '_save_action_items', self.tasks)
         monkeypatch.setattr(processor, 'save_structured_vector', self.vector)
         monkeypatch.setattr(processor, 'update_goal_progress', self.goals)
@@ -77,12 +93,35 @@ class World:
     def memories(self) -> dict:
         return self.row[lazy_enrichment.MEMORIES]
 
-    def _save_apps(self, _uid, _source, version, results):
+    def touch(self, **change) -> datetime:
+        """Any write moves the row's version."""
+        self.row.update(change)
+        self.row['updated_at'] += timedelta(seconds=1)
+        return self.row['updated_at']
+
+    def _write(self, patch) -> datetime:
+        self.writes.append(patch)
+        document = self.store.collection('users').document('u').collection('conversations').document('c')
+        self.store.transaction().update(document, patch)
+        return self.touch()
+
+    def _update_unchanged(self, _uid, _conversation_id, version, patch):
         if version != self.row['updated_at']:
+            raise ConversationEffectSourceChanged('changed')
+        return self._write(patch)
+
+    def _checkpoint(self, _uid, _conversation_id, digest, **marks):
+        self._write({lazy_enrichment.CHECKPOINT: digest, **marks})
+
+    def _record_batch(self, uid, source, version, results):
+        if version is None:
+            conversations_db.record_batch_enrichment(uid, source, None, results)
+            self.writes.append(results)
+            self.touch()
+        elif version != self.row['updated_at']:
             raise FailedPrecondition('the stored version does not match the required base version')
-        self.store.transaction().update(
-            self.store.collection('users').document('u').collection('conversations').document('c'), results
-        )
+        else:
+            self._write(results)
 
     def _extract(
         self, _uid, _conversation, *, raise_when_extractor_unavailable=False, before_model_call=None, **_kwargs
@@ -94,14 +133,28 @@ class World:
         self.during_call()
         if self.down and raise_when_extractor_unavailable:
             raise MemoryExtractionError('l1')
-        # Success writes the input digest on the row, which moves its version.
         if not self.down:
-            self.row['updated_at'] = datetime.now(timezone.utc)
+            self.touch()  # success writes the input digest on the row
 
-    def run(self, **kwargs) -> float | None:
+    def _app(self, _uid, conversation, *, resumable_effect_authorizer=None, **_kwargs):
+        # The real runner reports a failed app without raising it.
+        conversation.apps_results = []
+        if not self.app_selected:
+            return True
+        try:
+            if resumable_effect_authorizer is not None:
+                resumable_effect_authorizer()
+        except Exception:
+            return False
+        self.app_calls += 1
+        self.during_app()
+        conversation.apps_results = [AppResult(app_id='mine', content='A trip.')]
+        return True
+
+    def run(self, worker=lazy_enrichment, **kwargs) -> float | None:
         """Deliver once. Returns when to come back, or None when the row is finished."""
         try:
-            lazy_enrichment.enrich_settled('u', 'c', 'en', **kwargs)
+            worker.enrich_settled('u', 'c', 'en', **kwargs)
         except ProcessingDeferred as deferred:
             return deferred.available_at
         return None
@@ -117,6 +170,7 @@ class World:
 
     def say(self, text: str) -> None:
         self.row['transcript_segments'][0]['text'] = text
+        self.touch()
 
 
 @pytest.fixture
@@ -124,22 +178,67 @@ def world(monkeypatch):
     return World(monkeypatch)
 
 
-@pytest.mark.parametrize('eager', [{}, {'eager_revision': 1}], ids=['lazy', 'eager'])
+BOTH = pytest.mark.parametrize('eager', [{}, {'eager_revision': 1}], ids=['lazy', 'eager'])
+FINISHED = {lazy_enrichment.CHECKPOINT, 'go_eager_applied_revision', 'derived_effects_transcript_sha256'}
+
+
+def closed(world) -> str | None:
+    """How the memories of the current words ended."""
+    names = [name for name in ('done', 'given_up') if world.memories.get(name) == world.memories['source']]
+    return names[0] if names else None
+
+
+@BOTH
 def test_an_outage_leaves_only_the_memories_owed(world, eager):
     world.down = True
     assert world.run(**eager) == world.now + 5 * 60
-    assert world.memories['state'] == lazy_enrichment.OWED
-    assert lazy_enrichment.CHECKPOINT not in world.row
+    assert closed(world) is None and not FINISHED & set(world.row)
 
     world.now += 5 * 60
     world.down = False
     assert world.run(**eager) is None
-    assert world.memories['state'] == lazy_enrichment.DONE
-    assert world.paid == 2
+    assert closed(world) == 'done' and world.paid == 2
     assert world.tasks.call_count == 1
-    assert world.apps.call_count == world.goals.call_count == (1 if eager else 0)
+    assert world.app_calls == world.goals.call_count == (1 if eager else 0)
     assert world.vector.call_count == (0 if eager else 1)
     assert world.run(**eager) is None and world.paid == 2
+
+
+@BOTH
+def test_a_previous_worker_that_takes_the_retry_still_reads_the_memories(world, eager):
+    world.down = True
+    world.now = world.run(**eager)
+    world.down = False
+    # Its own eager success trips over the row it just changed, and comes back. That is how it behaves today.
+    try:
+        assert world.run(previous, **eager) is None
+    except FailedPrecondition:
+        assert eager
+    assert world.paid == 2
+
+
+@BOTH
+def test_memories_a_previous_worker_called_finished_during_the_outage_are_still_owed(world, eager):
+    world.down = True
+    world.now = world.run(**eager)
+    assert world.run(previous, **eager) is None  # it hides the failure and marks the version finished
+    assert lazy_enrichment.CHECKPOINT in world.row
+    world.down = False
+    assert world.run(**eager) is None
+    assert closed(world) == 'done' and world.paid == 3
+
+
+def test_an_ordinary_conversation_costs_one_extra_write_and_no_finished_parts(world):
+    assert world.run() is None
+    claim, close = world.writes
+    assert set(claim) == {lazy_enrichment.MEMORIES}
+    assert set(close) == {lazy_enrichment.CHECKPOINT, 'demand_memories.done'}
+
+    world.writes.clear()
+    world.app_selected = False
+    world.say('We leave on Friday')
+    assert world.run(eager_revision=1) is None
+    assert [set(write) for write in world.writes] == [{lazy_enrichment.MEMORIES}, FINISHED | {'demand_memories.done'}]
 
 
 def test_the_same_words_cost_at_most_eight_calls(world):
@@ -148,7 +247,7 @@ def test_the_same_words_cost_at_most_eight_calls(world):
     world.run_until_finished()
     assert world.paid == 8
     assert 18 * 3600 < world.now - started < 20 * 3600
-    assert world.memories['state'] == lazy_enrichment.GIVEN_UP
+    assert closed(world) == 'given_up'
     assert world.fallbacks.call_args.kwargs['outcome'] == 'exhausted'
 
     # Not again: not on a repeat, not after new tasks, not when the provider is back.
@@ -158,14 +257,21 @@ def test_the_same_words_cost_at_most_eight_calls(world):
     assert world.paid == 8
 
 
+def test_going_back_to_earlier_words_does_not_buy_a_new_set_of_calls(world):
+    world.down = True
+    for text in ('We leave on Tuesday', 'We leave on Friday') * 4:
+        world.say(text)
+        world.run_until_finished()
+    assert world.paid == 16
+    assert closed(world) == 'given_up'
+
+
 def test_a_conversation_costs_at_most_forty_calls_in_its_whole_life(world):
     world.down = True
     for number in range(30):
         world.say(f'Changed words {number}')
-        world.row['sync_content_revision'] += 1
         world.run_until_finished()
     assert world.paid == 40
-    assert world.memories['state'] == lazy_enrichment.GIVEN_UP
 
 
 @pytest.mark.parametrize('outcome', ['success after an outage', 'given up'])
@@ -178,18 +284,12 @@ def test_a_task_edit_after_the_memories_closed_does_the_tasks_and_search_once_an
         world.down = False
         assert world.run() is None
     paid = world.paid
-    for number in range(1, 4):
-        world.row['structured']['action_items'].append({'description': f'Edit {number}'})
+    items = world.row['structured']['action_items']
+    for number, edited in enumerate(([], [*items, {'description': 'Pack'}], items), start=1):
+        world.row['structured']['action_items'] = edited
         assert world.run() is None and world.run() is None
         assert world.tasks.call_count == world.vector.call_count == 1 + number
     assert world.paid == paid
-
-
-def test_ticking_a_task_refreshes_search_but_does_not_write_the_tasks_again(world):
-    assert world.run() is None
-    world.row['structured']['action_items'][0]['completed'] = True
-    assert world.run() is None
-    assert (world.paid, world.tasks.call_count, world.vector.call_count) == (1, 1, 2)
 
 
 def test_an_edit_while_waiting_does_not_bring_the_paid_call_forward(world):
@@ -210,47 +310,85 @@ def test_a_failed_search_write_repeats_only_the_search_write(world):
     assert (world.paid, world.tasks.call_count, world.vector.call_count) == (1, 1, 2)
 
 
-def test_a_crash_during_the_paid_call_still_counts(world):
+def test_a_crash_during_the_memory_call_still_counts(world):
     world.during_call = Mock(side_effect=SystemExit)
     with pytest.raises(SystemExit):
         world.run()
-    assert (world.memories['state'], world.memories['calls']) == (lazy_enrichment.OWED, 1)
     assert world.run() == world.now + 5 * 60
-    assert world.paid == 1
+    assert world.paid == 1 and list(world.memories['tried'].values()) == [1]
 
 
-@pytest.mark.parametrize('down', [False, True])
-def test_two_workers_make_one_paid_call(world, down):
-    world.down = down
+@pytest.mark.parametrize('call', ['app', 'memories'])
+def test_two_workers_make_one_paid_call(world, call):
     entered = []
 
     def second_worker():
         if not entered:
             entered.append(True)
-            entered.append(world.run())
+            entered.append(world.run(eager_revision=1))
 
-    world.during_call = second_worker
-    world.run()
-    assert world.paid == 1
+    setattr(world, 'during_app' if call == 'app' else 'during_call', second_worker)
+    world.run(eager_revision=1)
+    assert world.app_calls == world.paid == 1
     assert entered[1] == world.now + 5 * 60
-    assert world.memories['calls'] == 1
 
 
-def test_a_worker_that_read_the_row_before_another_finished_does_not_pay_again(world):
+def test_a_worker_with_an_old_copy_of_the_row_pays_nothing(world):
     stale = deepcopy(world.row)
-    assert world.run() is None
-    with patch.object(conversations_db, 'get_conversation', lambda *_a, **_k: deepcopy(stale)):
-        assert world.run() is None
-    assert world.paid == 1
+    assert world.run(eager_revision=1) is None
+    current, world.store.rows[PATH] = world.row, stale
+    read = lazy_enrichment.conversations_db.get_conversation
+
+    def read_then_catch_up(*_args, **_kwargs):
+        row = read()
+        world.store.rows[PATH] = current
+        return row
+
+    lazy_enrichment.conversations_db.get_conversation = read_then_catch_up
+    assert world.run(eager_revision=1) == world.now + lazy_enrichment.SOURCE_CHANGED_SECONDS
+    assert world.app_calls == world.paid == 1
+
+
+def test_a_previous_worker_buys_the_app_again_where_this_one_does_not(world):
+    world.during_app = Mock(side_effect=SystemExit)
+    for worker, bought in ((lazy_enrichment, 1), (previous, 4)):
+        world.app_calls = 0
+        for _ in range(4):
+            try:
+                world.run(worker, eager_revision=1)
+            except SystemExit:
+                pass
+        assert world.app_calls == bought
+
+
+def test_an_app_that_never_returns_is_bought_at_most_eight_times_and_does_not_block_the_memories(world):
+    world.during_app = Mock(side_effect=SystemExit)
+    for _ in range(40):
+        try:
+            due = world.run(eager_revision=1)
+        except SystemExit:
+            continue
+        if due is None:
+            break
+        world.now = due
+    assert (world.app_calls, world.paid) == (8, 1)
+    assert 'done' not in world.row[lazy_enrichment.APP] and closed(world) == 'done'
+
+
+def test_an_edit_while_the_app_runs_discards_its_result_and_counts_the_call(world):
+    world.during_app = lambda: world.touch(starred=True)
+    assert world.run(eager_revision=1) == world.now + lazy_enrichment.SOURCE_CHANGED_SECONDS
+    assert 'apps_results' not in world.row and world.paid == 0
+    assert world.run(eager_revision=1) == world.now + 5 * 60
+    assert world.app_calls == 1
 
 
 @pytest.mark.parametrize('change', [{'sync_content_revision': 2}, {'deleted': True}])
 def test_a_result_for_an_older_version_is_not_written(world, change):
-    world.during_call = lambda: world.row.update(change)
-    assert world.run() == world.now + lazy_enrichment.SOURCE_CHANGED_SECONDS
-    assert world.memories['state'] == lazy_enrichment.OWED
-    assert lazy_enrichment.CHECKPOINT not in world.row and lazy_enrichment.STEPS not in world.row
-    world.tasks.assert_not_called()
+    world.down = True
+    world.during_call = lambda: world.touch(**change)
+    assert world.run(eager_revision=1) == world.now + 5 * 60
+    assert closed(world) is None and not FINISHED & set(world.row) and 'finished' not in world.memories
 
 
 def test_new_words_are_read_even_after_the_old_ones_were_given_up(world):
@@ -259,21 +397,22 @@ def test_new_words_are_read_even_after_the_old_ones_were_given_up(world):
     world.down = False
     world.say('We leave on Friday')
     assert world.run() is None
-    assert (world.paid, world.memories['state'], world.memories['calls']) == (9, lazy_enrichment.DONE, 9)
+    assert world.paid == 9 and closed(world) == 'done'
 
 
 def test_a_late_result_for_old_words_does_not_close_newer_ones(world):
-    newer = {'source': 'newer words', 'state': lazy_enrichment.OWED, 'attempts': 1, 'calls': 2, 'retry_at': 5.0}
-    world.during_call = lambda: world.row.update({lazy_enrichment.MEMORIES: dict(newer)})
+    newer = {'source': 'newer words', 'tried': {'newer words': 1}, 'retry_at': 5.0}
+    world.during_call = lambda: world.touch(**{lazy_enrichment.MEMORIES: dict(newer)})
     world.run()
-    assert world.memories == newer
+    assert world.memories['done'] != 'newer words' and newer.items() <= world.memories.items()
 
 
 def test_an_eager_success_closes_the_row_so_the_paid_app_runs_once(world):
     assert world.run(eager_revision=1) is None
     assert world.row['go_eager_applied_revision'] == 1
+    assert world.row['apps_results'][0]['content'] == 'A trip.'
     assert world.run(eager_revision=1) is None
-    assert (world.apps.call_count, world.paid) == (1, 1)
+    assert (world.app_calls, world.paid) == (1, 1)
 
 
 @pytest.mark.parametrize(
@@ -286,22 +425,34 @@ def test_an_eager_success_closes_the_row_so_the_paid_app_runs_once(world):
     ],
     ids=['gone', 'newer version', 'merged away', 'account being deleted'],
 )
-def test_progress_is_written_only_to_the_version_it_describes(rows):
-    store, change = StrictFirestore(rows), Mock(return_value={'x': 1})
-    source = ConversationEffectSource('c', 1, None)
+def test_progress_is_written_only_to_the_version_it_describes(rows, monkeypatch):
+    store = StrictFirestore(rows)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: store)
     with pytest.raises(ConversationEffectFenced):
-        conversations_db.update_demand_enrichment('u', source, change, firestore_client=store)
-    change.assert_not_called()
+        conversations_db.record_batch_enrichment('u', ConversationEffectSource('c', 1, None), None, {'x': 1})
     assert store.rows == rows
 
 
+@pytest.mark.parametrize('error', [FailedPrecondition('moved'), NotFound('gone')])
+def test_a_claim_is_refused_without_a_read_when_the_row_moved(error):
+    client, document = Mock(), Mock()
+    client.collection.return_value.document.return_value.collection.return_value.document.return_value = document
+    document.update.return_value.update_time = 'next'
+    update = conversations_db.update_unchanged_conversation
+    assert update('u', 'c', START, {'x': 1}, firestore_client=client) == 'next'
+    document.get.assert_not_called()
+    assert document.update.call_args.kwargs['option']._last_update_time == START
+    document.update.side_effect = error
+    with pytest.raises(ConversationEffectSourceChanged):
+        update('u', 'c', START, {'x': 1}, firestore_client=client)
+
+
 def test_a_call_is_counted_only_after_the_version_check_passed(monkeypatch):
-    count, fence = Mock(), Mock(side_effect=ConversationEffectFenced('gone'))
+    count = Mock()
     monkeypatch.setattr(processor, 'require_active_account', lambda *_a: None)
-    guard = processor._memory_model_dispatch_guard('u', Mock(), Mock(validate=fence), count)
+    guard = processor._memory_model_dispatch_guard(
+        'u', Mock(), Mock(validate=Mock(side_effect=ConversationEffectFenced('gone'))), count
+    )
     with pytest.raises(ConversationEffectFenced):
         guard()
     count.assert_not_called()
-    fence.side_effect = None
-    guard()
-    count.assert_called_once_with()

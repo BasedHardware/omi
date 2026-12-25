@@ -234,7 +234,6 @@ class StrictFirestoreDocument:
                 _STT_DISPATCH_FIELDS,
                 ["is_locked"],
                 ['v3_memory_pending'],
-                ['demand_memories'],
                 ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
                 [
                     'v3_memory_pending',

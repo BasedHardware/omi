@@ -2056,8 +2056,8 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     monkeypatch.setattr(process_conversation, '_get_structured', notes)
     monkeypatch.setattr(
         lazy_enrichment.conversations_db,
-        'update_demand_enrichment',
-        lambda uid, source, change: row.update(change({})),
+        'record_demand_enrichment_checkpoint',
+        lambda uid, cid, digest: row.update({lazy_enrichment.CHECKPOINT: digest}),
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')

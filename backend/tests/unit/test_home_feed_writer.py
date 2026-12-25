@@ -79,7 +79,9 @@ def test_live_title_claim_leaves_home_ready_but_publication_invalidates_it():
 def test_enrichment_progress_does_not_rebuild_home():
     progress = update(
         demand_memories=Value(map_value={}),
-        demand_enrichment_steps=Value(map_value={}),
+        demand_app=Value(map_value={}),
+        derived_effects_transcript_sha256=Value(string_value='digest'),
+        go_eager_applied_revision=Value(integer_value=1),
         demand_enrichment_applied_hash=Value(string_value='digest'),
     )
     assert writer.augment_home_writes([progress]) == [progress]
