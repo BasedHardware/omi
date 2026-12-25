@@ -3805,14 +3805,13 @@ _SUGGESTED_APP_HYDRATION_CONCURRENCY = 3
 
 
 def _hydrate_suggested_app(app_id: str, uid: str) -> Optional[App]:
-    """One suggested app with full data (similar to /v1/apps), or None when unavailable."""
+    """One suggested app as GET /v1/apps/{app_id} shows it to this user, or None when unavailable."""
     # Function-scope for the same isolation reason as _validate_reprocess_app_selection.
-    from utils.apps import get_available_app_by_id_with_reviews, get_is_user_paid_app
+    from utils.apps import app_for_viewer, get_available_app_by_id_with_reviews, get_is_user_paid_app
 
-    app_data = get_available_app_by_id_with_reviews(app_id, uid)
-    if not app_data:
+    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
+    if not app:
         return None
-    app = App(**app_data)
     # Add user-specific data
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
 
