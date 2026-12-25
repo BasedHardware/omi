@@ -88,6 +88,9 @@ class AppProvider extends BaseProvider {
   bool isLoading = false;
   bool isSearching = false;
 
+  /// The last search could not reach the server, so an empty result does not mean no such app.
+  bool searchFailed = false;
+
   // Share an in-flight load with callers that arrive while the Apps tab is
   // being initialized. This prevents a rebuild or deep link from starting a
   // second catalog request while preserving explicit later refreshes.
@@ -352,6 +355,7 @@ class AppProvider extends BaseProvider {
       if (revisionBeingSearched != _latestSearchRevision) {
         return;
       }
+      searchFailed = false;
 
       searchResults = List.of(result.apps);
       final comparator = _getSortComparator();
@@ -366,6 +370,7 @@ class AppProvider extends BaseProvider {
         );
       }
     } catch (e) {
+      searchFailed = true;
       filterApps();
     }
   }

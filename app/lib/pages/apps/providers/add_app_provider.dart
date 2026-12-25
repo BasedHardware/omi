@@ -83,6 +83,9 @@ class AddAppProvider extends ChangeNotifier {
 
   bool isLoading = false;
   bool isUpdating = false;
+
+  /// What the edit form is built from did not load; the form would drop the app's own settings.
+  bool prepareFailed = false;
   bool isSubmitting = false;
   bool isValid = false;
   bool hasChanges = false;
@@ -97,6 +100,7 @@ class AddAppProvider extends ChangeNotifier {
   // API Keys
   List<AppApiKey> apiKeys = [];
   bool isLoadingApiKeys = false;
+  bool apiKeysFailed = false;
 
   void setAppProvider(AppProvider provider) {
     appProvider = provider;
@@ -207,6 +211,7 @@ class AddAppProvider extends ChangeNotifier {
   }
 
   Future prepareUpdate(App app) async {
+    prepareFailed = false;
     setIsLoading(true);
     // Reset all form state first. The provider is reused across the add/update flows,
     // and prepareUpdate only seeds optional fields (integration, scopes, prompts) when
@@ -220,6 +225,11 @@ class AddAppProvider extends ChangeNotifier {
     }
     if (paymentPlans.isEmpty) {
       await getPaymentPlans();
+    }
+    if (capabilities.isEmpty || categories.isEmpty || (app.paymentPlan != null && paymentPlans.isEmpty)) {
+      prepareFailed = true;
+      setIsLoading(false);
+      return;
     }
     setAppCategory(app.category);
     setPaymentPlan(app.paymentPlan);
@@ -1115,8 +1125,10 @@ class AddAppProvider extends ChangeNotifier {
 
     try {
       apiKeys = await _listApiKeysServer(appId);
+      apiKeysFailed = false;
     } catch (e) {
-      print('Error loading provider API keys: $e');
+      apiKeysFailed = true;
+      Logger.debug('Error loading provider API keys: $e');
     } finally {
       isLoadingApiKeys = false;
       notifyListeners();

@@ -1216,9 +1216,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     // Get the selected app and send initial message if needed
     var app = appProvider.getSelectedApp();
-    if (messageProvider.messages.isEmpty) {
-      messageProvider.sendInitialAppMessage(app);
-    }
+    messageProvider.greetIfEmpty(app);
   }
 }
 

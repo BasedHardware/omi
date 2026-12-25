@@ -133,7 +133,7 @@ class _AddAppPageState extends State<AddAppPage> {
             await paymentProvider.getPaymentMethodsStatus();
 
             if (app != null && mounted && context.mounted) {
-              if (app.isPaid && paymentProvider.activeMethod == null) {
+              if (app.isPaid && !paymentProvider.statusFailed && paymentProvider.activeMethod == null) {
                 await _startEarningSheet(context);
               } else {
                 Navigator.pop(context);

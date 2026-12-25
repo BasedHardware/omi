@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/chat_sessions.dart';
+import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/chat_session.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/message_provider.dart';
@@ -39,6 +41,14 @@ class FakeSessions extends ChatSessionsApi {
 
   @override
   Future<ApiResult<String>> title(String id, List<ServerMessage> messages) async => const ApiSuccess('Title');
+}
+
+class _GreetingProvider extends MessageProvider {
+  _GreetingProvider(ChatSessionsApi api) : super(sessionsApi: api);
+  int greetings = 0;
+
+  @override
+  Future<void> sendInitialAppMessage(App? app) async => greetings++;
 }
 
 void main() {
@@ -357,5 +367,31 @@ void main() {
     expect(sessionProvider.isLoadingMessages, isFalse);
     expect(sessionProvider.historyProblem?.kind, ApiProblemKind.decode);
     expect(sessionProvider.messages.single.id, 'past', reason: 'a failed refresh keeps the visible transcript');
+  });
+
+  test('an unreadable history is not greeted like an empty chat', () async {
+    final provider = _GreetingProvider(FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw const ChatHistoryUnavailable();
+    addTearDown(provider.dispose);
+    await provider.refreshMessages();
+    await provider.greetIfEmpty(null);
+    expect(provider.historyProblem?.kind, ApiProblemKind.transport);
+    expect(provider.greetings, 0);
+
+    provider.legacyMessagesLoader = ({appId, dropdownSelected = false}) async => [];
+    await provider.refreshMessages();
+    await provider.greetIfEmpty(null);
+    expect(provider.historyProblem, isNull);
+    expect(provider.greetings, 1);
+  });
+
+  test('a failed read shows the saved chat without an error', () async {
+    SharedPreferencesUtil().cachedMessages = [message('saved')];
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw const ChatHistoryUnavailable();
+    addTearDown(provider.dispose);
+    await provider.refreshMessages();
+    expect(provider.messages.map((m) => m.id), ['saved']);
+    expect(provider.historyProblem, isNull);
   });
 }

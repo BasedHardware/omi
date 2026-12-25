@@ -77,6 +77,12 @@ Future<List<ServerMessage>> parseMessageHistory(String body) {
   );
 }
 
+/// The history could not be read, which is not the same as a chat with no messages.
+class ChatHistoryUnavailable implements Exception {
+  const ChatHistoryUnavailable();
+}
+
+/// Throws [ChatHistoryUnavailable] when the server did not answer with a history.
 Future<List<ServerMessage>> getMessagesServer({
   String? appId,
   bool dropdownSelected = false,
@@ -91,7 +97,7 @@ Future<List<ServerMessage>> getMessagesServer({
     method: 'GET',
     body: '',
   );
-  if (response == null) return [];
+  if (response == null) throw const ChatHistoryUnavailable();
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     var messages = await parseMessageHistory(body);
@@ -109,7 +115,7 @@ Future<List<ServerMessage>> getMessagesServer({
     }
     return messages;
   }
-  return [];
+  throw const ChatHistoryUnavailable();
 }
 
 Future<List<ServerMessage>> clearChatServer({String? appId, String? chatSessionId}) async {

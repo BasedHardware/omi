@@ -28,6 +28,7 @@ import 'package:omi/pages/settings/day_page_sections.dart';
 import 'package:omi/pages/settings/recap_metric_pages.dart';
 import 'package:omi/services/recap_events.dart';
 import 'package:omi/utils/daily_summary_journey.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/share_links.dart';
 import 'package:omi/utils/share_sheet.dart';
@@ -62,6 +63,7 @@ class DailySummaryDetailPage extends StatefulWidget {
 class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with SingleTickerProviderStateMixin {
   DailySummary? _summary;
   bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isSharing = false;
   bool _isDeleting = false;
   bool _isRegenerating = false;
@@ -109,7 +111,18 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
       return;
     }
 
-    final summary = await getDailySummary(widget.summaryId);
+    final DailySummary? summary;
+    try {
+      summary = await getDailySummary(widget.summaryId);
+    } catch (e) {
+      Logger.debug('Daily summary did not load: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+      return;
+    }
     if (mounted) {
       setState(() {
         _summary = summary;
@@ -136,7 +149,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
       body: _isLoading
           ? const OmiLoadingState()
           : _summary == null
-              ? _buildNotFound()
+              ? (_loadFailed ? _buildLoadFailed() : _buildNotFound())
               : _buildContent(),
     );
   }
@@ -194,6 +207,8 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
 
       if (conversation != null) {
         routeToPage(context, ConversationDetailPage(conversation: conversation));
+      } else {
+        OmiFeedback.error(context, context.l10n.somethingWentWrong);
       }
     } catch (e) {
       if (!mounted) return;
@@ -318,6 +333,29 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     if (confirmed == true) {
       await _deleteRecap();
     }
+  }
+
+  Widget _buildLoadFailed() {
+    return SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const OmiBackButton(),
+          Expanded(
+            child: OmiErrorState(
+              message: context.l10n.checkConnectionTryAgain,
+              onRetry: () {
+                setState(() {
+                  _isLoading = true;
+                  _loadFailed = false;
+                });
+                _loadSummary();
+              },
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildNotFound() {

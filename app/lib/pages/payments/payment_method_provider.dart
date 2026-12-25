@@ -89,13 +89,16 @@ class PaymentMethodProvider extends ChangeNotifier {
     }
   }
 
+  /// The last status read failed, so nothing here says whether a method is connected.
+  bool statusFailed = false;
+
   Future getPaymentMethodsStatus() async {
     final generation = _sessionGeneration;
     _isLoading = true;
     notifyListeners();
     var res = await fetchPaymentMethodsStatus();
     if (generation != _sessionGeneration) return;
-    _isLoading = false;
+    statusFailed = res == null;
     if (res != null) {
       _payPalConnectionState = getPaymentConnectionState(res['paypal']);
       _stripeConnectionState = getPaymentConnectionState(res['stripe']);

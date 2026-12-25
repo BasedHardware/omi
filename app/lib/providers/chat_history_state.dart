@@ -228,6 +228,13 @@ mixin ChatHistoryState on ChangeNotifier {
     notifyListeners();
   }
 
+  void _showCachedMessagesIfEmpty() {
+    if (messages.isEmpty) {
+      messages = SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList();
+    }
+    hasCachedMessages = messages.isNotEmpty;
+  }
+
   /// Explicit sessions never consume the legacy cache, which has no session/app ownership key.
   Future<void> refreshMessages({bool dropdownSelected = false}) async {
     if (chatMutationInProgress) {
@@ -280,12 +287,8 @@ mixin ChatHistoryState on ChangeNotifier {
         historyProblem = null;
         // The legacy cache has no session/app key. Never use it in an explicitly selected thread.
         if ((appId ?? '').isEmpty && !dropdownSelected) {
-          if (messages.isEmpty) {
-            messages = SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList();
-          } else {
-            SharedPreferencesUtil().cachedMessages = messages;
-          }
-          hasCachedMessages = messages.isNotEmpty;
+          if (messages.isNotEmpty) SharedPreferencesUtil().cachedMessages = messages;
+          _showCachedMessagesIfEmpty();
         }
       }
     } catch (e) {
@@ -300,8 +303,15 @@ mixin ChatHistoryState on ChangeNotifier {
       if (appScopedRead) {
         messages = [];
         hasCachedMessages = false;
+      } else {
+        _showCachedMessagesIfEmpty();
       }
-      historyProblem = const ApiProblem(ApiProblemKind.decode);
+      // A read that failed over a transcript that is still on screen keeps that transcript.
+      historyProblem = e is! ChatHistoryUnavailable
+          ? const ApiProblem(ApiProblemKind.decode)
+          : messages.isEmpty
+              ? const ApiProblem(ApiProblemKind.transport)
+              : null;
       notifyListeners();
       return;
     }
