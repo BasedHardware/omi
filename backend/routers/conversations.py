@@ -3535,9 +3535,7 @@ async def _browse_speaker_conversations(
         raise HTTPException(
             status_code=503, detail="Saved conversation access could not be restored. Please retry."
         ) from error
-    browse_results['items'] = [
-        transcribing_hold.project(v3_sync_repeats.as_served(row)) for row in browse_results['items']
-    ]
+    browse_results['items'] = [transcribing_hold.project(row) for row in browse_results['items']]
     redact_conversations_for_list(browse_results['items'])
     finish_list_budget(response, budget)
     return browse_results
