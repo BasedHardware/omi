@@ -11,7 +11,7 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 from utils import funded_processing
 from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
-from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT
+from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT, late_rebuild, late_reminder_passed
 from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
 import os
@@ -280,7 +280,7 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
@@ -2406,7 +2406,7 @@ def _deliver_written_action_items(
     for action_item in saved_items:
         if identity.reconcile_kept_reminder(uid, action_item['id'], action_item, sync_action_item_reminder):
             continue
-        if action_item.get('due_at'):
+        if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
                 action_item_id=action_item['id'],
@@ -2496,6 +2496,13 @@ def _save_action_items(
     if finalization_job_id is None:
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
+        if finalization_job_id is None and late_rebuild(conversation.id).get('keep_tasks'):
+            # Late words rebuilt notes that already had tasks. The new wording would copy them or bring back
+            # deleted ones, so all stay as they are. A task first spoken in the late words is missed.
+            now = datetime.now(timezone.utc)
+            items = action_items_for_write(uid, conversation, now, conversation_capture.canonical_conversation_fields)
+            count_left_alone(uid, conversation, items)
+            return
         if not _proposes_task_candidates(conversation):
             _write_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
@@ -3622,19 +3629,23 @@ def _process_conversation_steps(
             require_request_budget()
             if known_deleted(uid, conversation.id):
                 return
+            # Late words refresh the Omi notes only. A template summary is the owner's choice, and may hold
+            # their edits, so it stays. It then lacks the late words until they run the template again.
+            keep_template = bool(late_rebuild(conversation.id)) and any(r.content for r in conversation.apps_results)
             try:
-                trigger_conversation_apps(
-                    uid,
-                    conversation,
-                    is_reprocess=is_reprocess,
-                    app_id=app_id,
-                    explicit_app=explicit_app,
-                    usage_attribution=app_usage_attribution,
-                    language_code=language_code,
-                    people=people,
-                    replace_selected_result=user_reprocess,
-                    first_party_only=first_party_only and not app_id,
-                )
+                if not keep_template:
+                    trigger_conversation_apps(
+                        uid,
+                        conversation,
+                        is_reprocess=is_reprocess,
+                        app_id=app_id,
+                        explicit_app=explicit_app,
+                        usage_attribution=app_usage_attribution,
+                        language_code=language_code,
+                        people=people,
+                        replace_selected_result=user_reprocess,
+                        first_party_only=first_party_only and not app_id,
+                    )
             except ExplicitAppSelectionFailedError as error:
                 # Fail closed without stranding the bundle: the write-back below still
                 # persists apps_results exactly as it does today (opt-in clears a stale
