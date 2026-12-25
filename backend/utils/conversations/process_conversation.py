@@ -282,7 +282,7 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import count_left_alone, drop_known, preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
@@ -2338,7 +2338,9 @@ def _write_action_items(
     if not action_items_data:
         return
 
-    old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id)
+    # A merged conversation is new. Any task it has already is one its owner touched in a source.
+    replaces = trigger is not ProcessingTrigger.MERGE
+    old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id) if replaces else []
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
@@ -2347,7 +2349,8 @@ def _write_action_items(
         if deleted_after_wait(uid, conversation.id):
             return
         delete_action_item_vectors_batch(uid, old_ids)
-    action_items_db.delete_action_items_for_conversation(uid, conversation.id)
+    if replaces:
+        action_items_db.delete_action_items_for_conversation(uid, conversation.id)
     try:
         for item in old_items:
             # Replaced rows may own client reminders, cancelled only by the deletion data
@@ -2512,6 +2515,8 @@ def _save_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
             )
             return
+        if trigger is ProcessingTrigger.MERGE:
+            drop_known(uid, conversation)
         # Proposals have per-item idempotency keys, so partial attempts can repeat.
         _propose_action_items(uid, conversation, people, retryable=finalization_job_id is not None)
     if finalization_job_id is not None:

@@ -3,7 +3,8 @@
 Existing rows never enter task-app delivery or reminder rescheduling. This includes
 Apple-linked tasks: preserving their original IDs and fields avoids replacement's
 last-writer-wins problem. Delivery of newly added rows is claimed once, not retried
-on an ambiguous provider outcome. The legacy writer handles all other triggers.
+on an ambiguous provider outcome. The legacy writer handles all other triggers, and a
+manual merge that brought no tasks along.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any, Callable
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
-from database import action_item_refresh as refresh_db
+from database import action_item_refresh as refresh_db, action_items as action_items_db
 from utils.conversations.action_item_extraction import filter_extracted_items
 from utils.conversations.export_marker import may_send_tasks
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -53,17 +54,25 @@ def count_left_alone(uid: str, conversation: Any, items: list[dict]) -> None:
 
 
 def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:
-    if trigger not in (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE):
+    if trigger not in (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE, ProcessingTrigger.MERGE):
         return False
-    if not action_item_refresh_preserve_enabled():
+    # Always on for a manual merge: the other writer would repeat the tasks its owner brought along.
+    merged = trigger is ProcessingTrigger.MERGE
+    if not merged and not action_item_refresh_preserve_enabled():
         _emit({'disabled': 1})
         return False
-    result = refresh_db.reconcile(
-        uid,
-        conversation.id,
-        filter_extracted_items(uid, items),
-        expected_revision=getattr(conversation, 'sync_content_revision', None),
-    )
+    try:
+        result = refresh_db.reconcile(
+            uid,
+            conversation.id,
+            filter_extracted_items(uid, items),
+            expected_revision=getattr(conversation, 'sync_content_revision', None),
+            any_revision=merged,
+        )
+    except refresh_db.RefreshConversationUnavailable:
+        if merged:
+            return True  # Deleted by now, so it gets none.
+        raise
     if result is None:
         return False
     _emit(result['counts'])
@@ -117,3 +126,23 @@ def transfer_donor(uid: str, donor_id: str, survivor_id: str) -> None:
     result = refresh_db.reconcile(uid, survivor_id, [], expected_revision=None, donor_id=donor_id)
     if result is not None:
         _emit(result['counts'])
+
+
+def carry_touched(uid: str, source_id: str, target_id: str) -> list[dict]:
+    """Keep what the owner did with a source's tasks through a manual merge.
+
+    Returns the merged notes' own copies of them, which are hidden now and still have reminders and vectors.
+    """
+    moved, copies = refresh_db.carry_touched(uid, source_id, target_id)
+    for row in moved:
+        if row.get('completed') and not row.get('deleted'):
+            task = {**row, 'conversation_id': target_id}  # The merged notes may list it as open.
+            action_items_db.mirror_completion_to_conversation(uid, row['id'], True, task)
+    return copies
+
+
+def drop_known(uid: str, conversation: Any) -> None:
+    """Leave out of the notes in hand what a task the conversation has, or had, already says."""
+    items = conversation.structured.action_items
+    new = refresh_db.are_new(uid, conversation.id, [{'description': item.description} for item in items])
+    conversation.structured.action_items = [item for item, is_new in zip(items, new) if is_new]

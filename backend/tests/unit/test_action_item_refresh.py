@@ -15,7 +15,7 @@ from google.api_core.exceptions import Aborted
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
-from database.action_item_refresh_policy import RECEIPT, key
+from database.action_item_refresh_policy import RECEIPT, kept_wordings, key
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.conversations import action_item_refresh as flow, export_marker
@@ -197,6 +197,69 @@ def test_repeated_refresh_preserves_all_state_and_adds_once(world, trigger):
     assert world.store.rows[task_path('original')] == original
     assert len(world.external) == 1
     assert len([p for p in world.store.rows if p[-2] == 'action_items']) == 2
+
+
+def test_a_manual_merge_repeats_none_of_the_tasks_it_brought_whatever_the_switch_says(world, monkeypatch):
+    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'false')
+    world.store.rows[conv_path('survivor')]['sync_content_revision'] = 2  # Late words have joined since.
+    world.write(['Send report', 'Book room'], Trigger.MERGE)
+    texts = [row['description'] for path, row in world.store.rows.items() if path[-2] == 'action_items']
+    assert sorted(texts) == ['Book room', 'Send report']
+    world.store.rows[conv_path('survivor')]['deleted'] = True
+    before = deepcopy(world.store.rows)
+    world.write(['Call Ann'], Trigger.MERGE)
+    assert world.store.rows == before
+
+
+def test_a_merged_desktop_conversation_suggests_only_what_no_task_says(world, monkeypatch):
+    proposed = []
+    monkeypatch.setattr(pc, 'exclude_from_derived', lambda *a, **k: False)
+    monkeypatch.setattr(
+        pc, '_propose_action_items', lambda uid, conversation, people, **k: proposed.append(conversation.structured)
+    )
+    notes = SimpleNamespace(action_items=[SimpleNamespace(description=text) for text in ('Send report', 'Book room')])
+    merged = SimpleNamespace(id='survivor', source=pc.ConversationSource.desktop, structured=notes)
+    pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
+    assert [[task.description for task in structured.action_items] for structured in proposed] == [['Book room']]
+
+
+A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay the rent', 'Send Ann the contract'))
+
+
+@pytest.mark.parametrize(
+    'rows, kept, listed, receipt, wordings',
+    [
+        (
+            {'a': 'Send the draft', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {},
+            {A: ['a']},
+        ),
+        # Reworded in the task list: its first wording is left in the notes only.
+        (
+            {'a': 'Send Ann the contract', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {},
+            {A: ['a'], D: ['a']},
+        ),
+        # Nothing is known of a wording without a task, unless a task was reworded.
+        ({'a': 'Water the plants'}, ['a'], ['Send the draft', 'Water the plants'], {}, {B: ['a']}),
+        ({}, [], ['Send the draft'], {}, {}),
+        # A receipt remembers older wordings, and tasks removed since. The untouched task's own go with it.
+        (
+            {'a': 'Send the draft', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {A: ['a'], D: ['a'], B: ['b'], C: ['gone']},
+            {A: ['a'], D: ['a'], C: ['gone']},
+        ),
+    ],
+)
+def test_the_wordings_a_merge_must_not_repeat(rows, kept, listed, receipt, wordings):
+    rows = {task_id: {'description': text, 'source': 'conversation'} for task_id, text in rows.items()}
+    assert kept_wordings(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}) == wordings
 
 
 def test_edits_and_hard_deletion_after_enrollment_are_not_recreated(world):

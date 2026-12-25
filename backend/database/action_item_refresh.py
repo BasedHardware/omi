@@ -8,6 +8,7 @@ stale work. Any error aborts; callers must not fall through to destructive repla
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Callable
 
 from google.cloud import firestore
@@ -21,12 +22,18 @@ from database.conversation_effect_fence import conversation_tombstoned
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
-from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
+from database.action_item_refresh_policy import LIMIT, RECEIPT, kept_wordings, plan, repeats
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
 
 UNDONE = Counter(
     'omi_merge_rollback_tasks_total',
     'Tasks of a merge that rolled back. kept_unknown: its owner touched it, and it does not say whose words it repeats.',
+    ['outcome'],
+)
+CARRIED = Counter(
+    'omi_merge_carried_tasks_total',
+    'Tasks a manual merge kept because their owner touched them, and the new copies of them that it hid. '
+    'kept_unknown: nothing was written to it since, but it does not say who wrote it.',
     ['outcome'],
 )
 
@@ -98,12 +105,21 @@ def has_unmatched(uid: str, conversation_id: str, items: list[dict]) -> bool:
     return plan(conversation_id, rows, items, receipt, receipt.get('generation', 0))[3]['added_new'] > 0
 
 
+def are_new(uid: str, conversation_id: str, items: list[dict]) -> list[bool]:
+    """For each item, whether no task the conversation has or had says the same."""
+    conversation, rows = _membership(uid, conversation_id, rows=True)
+    receipt = conversation.get(RECEIPT) or {}
+    generation = receipt.get('generation', 0)
+    return [plan(conversation_id, rows, [item], receipt, generation)[3]['added_new'] > 0 for item in items]
+
+
 def reconcile(
     uid: str,
     conversation_id: str,
     items: list[dict],
     *,
     expected_revision: int | None,
+    any_revision: bool = False,
     donor_id: str | None = None,
     firestore_client: Any = None,
 ) -> dict | None:
@@ -122,7 +138,8 @@ def reconcile(
         ):
             successor = conversation.get('sync_merged_into') if conversation else None
             raise RefreshConversationUnavailable(successor if isinstance(successor, str) and successor else None)
-        if donor_id is None and conversation.get('sync_content_revision') != expected_revision:
+        checks_revision = donor_id is None and not any_revision
+        if checks_revision and conversation.get('sync_content_revision') != expected_revision:
             raise RefreshRevisionChanged()
         control = typed_doc(user.collection('task_intelligence_control').document('state').get(transaction=transaction))
         generation = int(control.get('account_generation', 0))
@@ -242,10 +259,15 @@ def _nobody_touched(snapshot: Any, row: dict) -> bool:
     """The notes wrote this task, and nothing was written to it since.
 
     Its own ``created_at`` and ``updated_at`` cannot tell: the notes stamp the first before the writer stamps the
-    second. An export writes to it too, so an exported one counts as touched.
+    second. An export writes to it too, so an exported one counts as touched. A delivery claim is the only later
+    write that leaves ``updated_at`` alone.
     """
-    from_notes = row.get('source') == 'conversation' and not row.get('candidate_id')
-    return from_notes and snapshot.create_time == snapshot.update_time
+    if row.get('source') != 'conversation' or row.get('candidate_id'):
+        return False
+    updated_at = row.get('updated_at')
+    if row.get('refresh_delivery') and isinstance(updated_at, datetime):
+        return updated_at <= snapshot.create_time
+    return snapshot.create_time == snapshot.update_time
 
 
 def undo_merge(
@@ -282,3 +304,63 @@ def undo_merge(
             going.append(dict(row, id=ref.id))
     bump_action_items_list_version(uid)
     return going
+
+
+def carry_touched(
+    uid: str, source_id: str, target_id: str, *, firestore_client: Any = None
+) -> tuple[list[dict], list[dict]]:
+    """Move the tasks its owner made their own from a merged source to the merged conversation. Safe to repeat.
+
+    The rest came from the source's notes alone and go with it. A task its owner removed moves too: the merged
+    notes must not write it again. Returns the moved tasks, and the merged notes' own copies of them, now hidden.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    tasks = user.collection('action_items')
+    source_ref, target_ref = (user.collection('conversations').document(cid) for cid in (source_id, target_id))
+
+    def of(conversation_id: str, transaction: Any) -> dict[str, tuple[Any, dict]]:
+        query = tasks.where(filter=FieldFilter('conversation_id', '==', conversation_id))
+        return {snapshot.id: (snapshot, typed_doc(snapshot)) for snapshot in query.stream(transaction=transaction)}
+
+    def with_ids(rows: dict[str, dict]) -> list[dict]:
+        return [dict(row, id=task_id) for task_id, row in rows.items()]
+
+    def write(space_tx):
+        transaction = space_tx.transaction
+        source, target = (typed_doc(ref.get(transaction=transaction)) for ref in (source_ref, target_ref))
+        if not target or target.get('deleted') or conversation_tombstoned(transaction, client, uid, target_id):
+            return {}, {}, 0  # Deleting the merged conversation takes its tasks, these too.
+        control = typed_doc(user.collection('task_intelligence_control').document('state').get(transaction=transaction))
+        generation = int(control.get('account_generation', 0))
+        old, new = of(source_id, transaction), of(target_id, transaction)
+        rows = {task_id: row for task_id, (_, row) in old.items()}
+        moved = {task_id: row for task_id, (snapshot, row) in old.items() if not _nobody_touched(snapshot, row)}
+        own = {task_id: row for task_id, (snapshot, row) in new.items() if _nobody_touched(snapshot, row)}
+        listed = [task.get('description') for task in (source.get('structured') or {}).get('action_items') or []]
+        receipt: dict[str, Any] = target.get(RECEIPT) or {'generation': generation}
+        keys = kept_wordings(rows, moved, listed, source.get(RECEIPT) or {})
+        if not moved and not keys:
+            return {}, {}, 0
+        ledger = {identity: list(ids) for identity, ids in (receipt.get('keys') or {}).items()}
+        for identity, ids in keys.items():
+            ledger[identity] = list(dict.fromkeys([*ids, *ledger.get(identity, [])]))
+        copies = {task_id: row for task_id, row in own.items() if repeats(row, keys, moved)}
+        for task_id, row in moved.items():
+            patch = {'conversation_id': target_id, 'account_generation': generation}
+            if row.get('refresh_delivery') == 'pending':
+                patch['refresh_delivery'] = 'transferred'  # As in ``plan``: a moved task is never a new one.
+            space_tx.action_items.stage_write('update', task_id, patch)
+        for task_id in copies:
+            space_tx.action_items.stage_write('update', task_id, {'deleted': True})
+        transaction.update(target_ref, {RECEIPT: {**receipt, 'keys': ledger}})
+        unwritten = [task_id for task_id in moved if old[task_id][0].create_time == old[task_id][0].update_time]
+        return moved, copies, sum(moved[task_id].get('source') in (None, 'legacy') for task_id in unwritten)
+
+    moved, copies, unknown = FirestoreSpaceStore(uid, firestore_client=client).run(write)
+    CARRIED.labels('kept_unknown').inc(unknown)
+    CARRIED.labels('kept').inc(len(moved) - unknown)
+    CARRIED.labels('copy_hidden').inc(len(copies))
+    if moved or copies:
+        bump_action_items_list_version(uid)
+    return with_ids(moved), with_ids(copies)

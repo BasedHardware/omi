@@ -129,3 +129,26 @@ def test_committed_merge_announces_the_merged_conversation_once_transfer_succeed
         ('merge_completed', merged_id),
     ]
     fail.assert_not_called()
+
+
+def test_the_owners_tasks_move_before_the_new_ones_are_written(monkeypatch, no_regional_merge_routes):
+    events, fail = _install(monkeypatch, lambda: True)
+
+    def keep(uid, source_id, target_id):
+        events.append(('keep', source_id, target_id))
+        if source_id == 'c1':
+            raise RuntimeError('store unavailable')  # Removing the source tries again.
+
+    monkeypatch.setattr(merge, '_keep_touched_tasks', keep)
+
+    merge.perform_merge_async('u1', ['c1', 'c2'])
+
+    merged_id = next(event[1] for event in events if event[0] == 'transfer')
+    assert events[:4] == [
+        ('transfer', merged_id),
+        ('keep', 'c1', merged_id),
+        ('keep', 'c2', merged_id),
+        ('created_webhook', merged_id),
+    ]
+    assert ('delete', 'c1') in events
+    fail.assert_not_called()

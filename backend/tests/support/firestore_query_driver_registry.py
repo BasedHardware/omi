@@ -4361,7 +4361,7 @@ def _refresh_seed(client, combo, trial):
 _add(
     DriverEntry(
         'database.action_item_refresh.reconcile',
-        base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None},
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None, 'any_revision': False},
         domains={'donor_id': [None, 'donor-1']},
         setup=_refresh_seed,
         patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
@@ -4383,6 +4383,20 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.action_item_refresh.carry_touched',
+        base={'uid': UID, 'source_id': 'donor-1', 'target_id': 'conv-1'},
+        setup=_refresh_seed,
+        patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_item_refresh.are_new',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
+    )
+)
+_add(
+    DriverEntry(
         'database.action_item_refresh.has_unmatched',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
     )
@@ -4390,8 +4404,12 @@ _add(
 _add(
     CoveredByEntry(
         'database.action_item_refresh._membership',
-        ('database.action_item_refresh.keeps_tasks', 'database.action_item_refresh.has_unmatched'),
-        'One transactional snapshot of the conversation and its task rows; both callers run it.',
+        (
+            'database.action_item_refresh.keeps_tasks',
+            'database.action_item_refresh.has_unmatched',
+            'database.action_item_refresh.are_new',
+        ),
+        'One transactional snapshot of the conversation and its task rows; all callers run it.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.action_item_refresh._membership'],
     )

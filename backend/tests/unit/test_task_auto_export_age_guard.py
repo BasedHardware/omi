@@ -166,7 +166,8 @@ def test_automatic_processing_creates_no_tasks_for_conversations_that_ended_over
     before = created_skips(trigger)
     process_conversation._write_action_items('uid-1', conversation(**times), trigger)
     assert writer.created == ([1] if created else [])
-    assert deleted.called is created  # a skipped conversation's existing tasks are never replaced
+    # A skipped conversation's existing tasks are never replaced, nor are those that came with a merge.
+    assert deleted.called is (created and trigger is not ProcessingTrigger.MERGE)
     assert created_skips(trigger) == before + (0 if created else 1)
 
 

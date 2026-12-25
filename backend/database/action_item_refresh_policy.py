@@ -54,6 +54,39 @@ def protected_donor(row: dict, aliases: list[str]) -> bool:
     return not created or not updated or updated != created
 
 
+def kept_wordings(
+    rows: dict[str, dict], kept: dict[str, dict], listed: list[object], receipt: dict
+) -> dict[str, list[str]]:
+    """Every wording of a source's kept tasks and of those its owner removed: the merged notes must not repeat them.
+
+    ``rows`` are all tasks of the source, ``listed`` the descriptions in its notes. Notes keep the first wording of a
+    task its owner reworded in the task list. With such a task, a listed wording that no task has counts as its.
+    """
+    keys: dict[str, list[str]] = {}
+    enroll(keys, kept)
+    for identity, task_ids in (receipt.get('keys') or {}).items():
+        known = [task_id for task_id in task_ids if task_id in kept or task_id not in rows]
+        if known:
+            keys[identity] = list(dict.fromkeys([*keys.get(identity, []), *known]))
+    noted = {key(description) for description in listed} - {''}
+    from_notes = {
+        task_id: key(row.get('description')) for task_id, row in kept.items() if row.get('source') == 'conversation'
+    }
+    reworded = [task_id for task_id, identity in from_notes.items() if identity not in noted]
+    if reworded:
+        for identity in noted - {key(row.get('description')) for row in rows.values()}:
+            keys.setdefault(identity, list(reworded))
+    return keys
+
+
+def repeats(row: dict, keys: dict[str, list[str]], kept: dict[str, dict]) -> bool:
+    """Whether a task says the same as a kept one."""
+    words = tokens(row.get('description'))
+    return key(row.get('description')) in keys or any(
+        near_duplicate_tokens(words, tokens(other.get('description'))) for other in kept.values()
+    )
+
+
 def plan(
     conversation_id: str,
     rows: dict[str, dict],
