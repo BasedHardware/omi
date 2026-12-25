@@ -59,6 +59,22 @@ actor ConversationFinalizationService {
     reason: TranscriptionFinalizationReason,
     allowCloudForceProcess: Bool = false
   ) async {
+    guard let account = OwnerBoundWork.accountToBind() else { return }
+    await OwnerBoundWork.$account.withValue(account) {
+      await finalizeOwnedSession(id: sessionId, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
+    }
+  }
+
+  func recoverPendingFinalizations() async {
+    guard let account = OwnerBoundWork.accountToBind() else { return }
+    await OwnerBoundWork.$account.withValue(account) { await recoverOwnedFinalizations() }
+  }
+
+  private func finalizeOwnedSession(
+    id sessionId: Int64,
+    reason: TranscriptionFinalizationReason,
+    allowCloudForceProcess: Bool
+  ) async {
     do {
       guard let session = try await TranscriptionStorage.shared.getSession(id: sessionId) else {
         return
@@ -69,7 +85,7 @@ actor ConversationFinalizationService {
     }
   }
 
-  func recoverPendingFinalizations() async {
+  private func recoverOwnedFinalizations() async {
     do {
       let sessions = try await TranscriptionStorage.shared.getSessionsNeedingFinalization(maxRetries: maxRetries)
       let exhaustedLocalFallbackSessions = try await TranscriptionStorage.shared
@@ -384,7 +400,8 @@ actor ConversationFinalizationService {
   }
 
   private func makeProductionSummarizer() async -> ConversationChunkSummarizer? {
-    guard let queue = await RewindDatabase.shared.getDatabaseQueue() else { return nil }
+    guard let queue = await RewindDatabase.shared.getDatabaseQueue(), (try? OwnerBoundWork.require()) != nil
+    else { return nil }
     return ConversationChunkSummarizer(
       runtime: LocalInferenceRuntime.makeDefault(),
       store: GRDBLocalProjectionStore(queue: queue)
@@ -1021,7 +1038,8 @@ actor ConversationFinalizationService {
   }
 
   private func flushMeetingCompletionNotifications() {
-    guard !pendingMeetingCompletionConversationIDs.isEmpty else {
+    guard !pendingMeetingCompletionConversationIDs.isEmpty, (try? OwnerBoundWork.require()) != nil else {
+      pendingMeetingCompletionConversationIDs.removeAll()
       meetingCompletionNotificationTask = nil
       return
     }

@@ -113,12 +113,14 @@ actor APIClient {
     includeBYOK: Bool = true,
     expectedAuthOwnerId: String? = nil
   ) async throws -> [String: String] {
-    try await transport.buildHeaders(
+    let headers = try await transport.buildHeaders(
       requireAuth: requireAuth,
       forceRefreshAuth: forceRefreshAuth,
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: expectedAuthOwnerId
     )
+    try OwnerBoundWork.require()
+    return headers
   }
 
   /// Executes a fresh public-only lookup through the desktop chat endpoint.
@@ -748,6 +750,7 @@ actor APIClient {
   /// so never let that response flow into the new owner's local state.
   nonisolated func validateExpectedOwner(_ authPolicy: RequestAuthPolicy) throws {
     try ScreenTaskWorkAuthority.require()
+    try OwnerBoundWork.require()
     if let authorizationSnapshot = authPolicy.authorizationSnapshot {
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else {
         throw AuthError.userChangedDuringRequest

@@ -27,7 +27,8 @@ class TranscriptionRetryService: @unchecked Sendable {
     log("TranscriptionRetryService: Starting retry timer (interval: \(retryInterval)s)")
     retryTimer = Timer.scheduledTimer(withTimeInterval: retryInterval, repeats: true) { [weak self] _ in
       Task {
-        await self?.processRetryQueue()
+        guard let account = OwnerBoundWork.accountToBind() else { return }
+        await OwnerBoundWork.$account.withValue(account) { await self?.processRetryQueue() }
       }
     }
   }
@@ -51,6 +52,11 @@ class TranscriptionRetryService: @unchecked Sendable {
   /// Recover pending transcriptions on app launch
   /// Call this after database initialization
   func recoverPendingTranscriptions() async {
+    guard let account = OwnerBoundWork.accountToBind() else { return }
+    await OwnerBoundWork.$account.withValue(account) { await recoverOwnedTranscriptions() }
+  }
+
+  private func recoverOwnedTranscriptions() async {
     log("TranscriptionRetryService: Checking for pending transcriptions...")
 
     do {

@@ -46,9 +46,12 @@ private struct TransientDBError: Error {}
 final class TranscriptSessionPersistenceTests: XCTestCase {
   private var testUserId = ""
   private var userDir: URL?
+  private var owner: RuntimeOwnerAuthorityTestFixture?
 
   override func setUp() async throws {
     testUserId = "transcript-session-persistence-\(UUID().uuidString)"
+    owner = RuntimeOwnerAuthorityTestFixture()
+    await owner?.establish(authOwnerID: testUserId)
     await RewindDatabase.shared.close()
     await TranscriptionStorage.shared.invalidateCache()
     RewindDatabase.currentUserId = testUserId
@@ -82,6 +85,7 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     await RewindDatabase.shared.close()
     await TranscriptionStorage.shared.invalidateCache()
     RewindDatabase.currentUserId = nil
+    await owner?.restore()
     if let userDir {
       try? FileManager.default.removeItem(at: userDir)
     }
