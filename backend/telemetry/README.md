@@ -191,7 +191,7 @@ Do not sum longer ranges: the same phone and the same waiting file report every 
 
 | State | Files on the phone |
 |---|---|
-| `stopped_sync_off` | never sent again: the server said cloud sync is off for the account |
+| `stopped_sync_off` | not sent while cloud sync is off for the account. Sent after it is turned on if the phone stored proof of the file, which this count does not tell |
 | `stopped_privacy_or_deleted` | never sent again: the server gave its privacy refusal, which is also its answer for a deleted recording |
 | `stopped_own_key` | never sent again: the recording belongs to an own-key or custom provider setup |
 | `stopped_age` | never sent again: a 503 at least 72 hours after the first refusal, only with `mobile-wal-temporary-503-retry-off` |
