@@ -15,7 +15,8 @@ abstract class Env {
     'OMI_FIREBASE_AUTH_EMULATOR_PORT',
     defaultValue: '9099',
   );
-  static late final EnvFields _instance;
+  // Not final: Try Again runs start-up, and so [init], a second time in the same process.
+  static late EnvFields _instance;
   static String? _apiBaseUrlOverride;
   static bool isTestFlight = false;
 

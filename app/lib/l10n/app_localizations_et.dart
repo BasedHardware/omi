@@ -3232,6 +3232,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get public => 'Avalik';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Selle transkriptsiooni muudatuste piirarv on täis. Sinu muudatust ei salvestatud.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvestamine ebaõnnestus. Kontrolli ühendust.';
 
   @override
@@ -13274,7 +13278,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialHeadline => 'Nii töötab sinu tasuta prooviperiood.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, hoitud igavesti';
+  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, Pro-ga alati avatud';
 
   @override
   String get paywallTrialSlideSummariesBody =>

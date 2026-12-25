@@ -3237,6 +3237,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get public => 'Публічна';
 
   @override
+  String get transcriptEditLimitReached => 'Для цієї розшифровки досягнуто ліміту правок. Вашу зміну не збережено.';
+
+  @override
   String get failedToSaveCheckConnection => 'Не вдалося зберегти. Перевірте підключення.';
 
   @override
@@ -13309,7 +13312,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get paywallTrialHeadline => 'Ось як працює ваша безкоштовна пробна версія.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Необмежені підсумки, збережені назавжди';
+  String get paywallTrialSlideSummariesTitle => 'Необмежені підсумки, завжди відкриті в Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

@@ -23,7 +23,10 @@ final class PrivateCloudSyncSettingTests: XCTestCase {
     _ = await reads.next()
     XCTAssertEqual(setting.phase, .loading)
 
-    await setting.save(false) { _ in XCTFail("An unread setting must not send a write") }
+    await setting.save(
+      false,
+      write: { _ in XCTFail("An unread setting must not send a write") },
+      read: { throw Unavailable() })
     completeRead.yield(false)
     await load.value
     XCTAssertEqual(setting.phase, .ready(false))
@@ -84,12 +87,18 @@ final class PrivateCloudSyncSettingTests: XCTestCase {
     let (writeResult, completeWrite) = AsyncStream<Void>.makeStream()
     var stored = true
     let save = Task {
-      await setting.save(false) { value in
-        signalWriteStarted.yield(value)
-        var results = writeResult.makeAsyncIterator()
-        _ = await results.next()
-        stored = value
-      }
+      await setting.save(
+        false,
+        write: { value in
+          signalWriteStarted.yield(value)
+          var results = writeResult.makeAsyncIterator()
+          _ = await results.next()
+          stored = value
+        },
+        read: {
+          XCTFail("A confirmed write needs no read")
+          return stored
+        })
     }
     var writes = writeStarted.makeAsyncIterator()
     let pendingValue = await writes.next()
@@ -100,7 +109,10 @@ final class PrivateCloudSyncSettingTests: XCTestCase {
       XCTFail("A refresh during a write could read the old setting")
       return stored
     }
-    await setting.save(true) { _ in XCTFail("No second write while saving") }
+    await setting.save(
+      true,
+      write: { _ in XCTFail("No second write while saving") },
+      read: { throw Unavailable() })
 
     completeWrite.yield(())
     await save.value
@@ -115,12 +127,41 @@ final class PrivateCloudSyncSettingTests: XCTestCase {
     XCTAssertEqual(setting.phase, .loadFailed)
 
     await setting.load { true }
-    await setting.save(false) { _ in throw Unavailable() }
+    await setting.save(false, write: { _ in throw Unavailable() }, read: { throw Unavailable() })
     XCTAssertEqual(setting.phase, .saveFailed(true))
 
     var attemptedValue: Bool?
-    await setting.save(false) { attemptedValue = $0 }
+    await setting.save(false, write: { attemptedValue = $0 }, read: { throw Unavailable() })
     XCTAssertEqual(attemptedValue, false)
     XCTAssertEqual(setting.phase, .ready(false))
+  }
+
+  func testChangeSavedWithoutAnAnswerIsReady() async {
+    for value in [true, false] {
+      let setting = PrivateCloudSyncSetting()
+      var stored = !value
+      await setting.load { stored }
+      await setting.save(
+        value,
+        write: {
+          stored = $0
+          throw Unavailable()
+        },
+        read: { stored })
+      XCTAssertEqual(setting.phase, .ready(value))
+    }
+  }
+
+  func testUnsavedChangeShowsWhatTheServerHas() async {
+    let setting = PrivateCloudSyncSetting()
+    await setting.load { true }
+    await setting.save(false, write: { _ in throw Unavailable() }, read: { true })
+    XCTAssertEqual(setting.phase, .saveFailed(true))
+
+    // Another device has turned it off since this one last asked.
+    await setting.save(false, write: { _ in throw Unavailable() }, read: { false })
+    XCTAssertEqual(setting.phase, .ready(false))
+    await setting.save(true, write: { _ in throw Unavailable() }, read: { false })
+    XCTAssertEqual(setting.phase, .saveFailed(false))
   }
 }
