@@ -2892,27 +2892,44 @@ def set_action_item_status(
     return {"status": "Ok"}
 
 
+def _tasks_of_row(row, description: str, other_rows: list, tasks: List[dict]) -> List[dict]:
+    """The standalone tasks behind one conversation row: its linked task, else those with its wording.
+
+    When another row still has the same wording, only one of those tasks belongs to this row.
+    """
+    linked = [task for task in tasks if row.target_task_id and task['id'] == row.target_task_id]
+    if linked:
+        return linked
+    taken = {other.target_task_id for other in other_rows if other.target_task_id}
+    same = [task for task in tasks if task.get('description') == description and task['id'] not in taken]
+    if any(other.description == description and not other.target_task_id for other in other_rows):
+        same.sort(key=lambda task: bool(task.get('completed')) != bool(row.completed))
+        return same[:1]
+    return same
+
+
 @router.patch(
     "/v1/conversations/{conversation_id}/action-items/{action_item_idx}",
     response_model=ConversationStatusResponse,
     tags=['conversations'],
 )
 def update_action_item_description(
-    conversation_id: str, data: UpdateActionItemDescriptionRequest, uid=Depends(auth.get_current_user_uid)
+    conversation_id: str,
+    data: UpdateActionItemDescriptionRequest,
+    request: Request,
+    uid=Depends(auth.get_current_user_uid),
 ):
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
     conversation = deserialize_conversation(conversation)
     action_items = conversation.structured.action_items
 
-    found_item = False
-    for item in action_items:
-        if item.description == data.old_description:
-            item.description = data.description
-            found_item = True
-            break
-
-    if not found_item:
+    matches = [idx for idx, item in enumerate(action_items) if item.description == data.old_description]
+    if not matches:
         raise HTTPException(status_code=404, detail=f"Action item with description '{data.old_description}' not found")
+    # The index says which of several equal rows was edited; a stale one falls back to the wording.
+    idx = next((idx for idx in matches if str(idx) == request.path_params['action_item_idx']), matches[0])
+    edited_item = action_items[idx]
+    edited_item.description = data.description
 
     conversations_db.update_conversation_action_items(
         uid, conversation_id, [action_item.model_dump() for action_item in action_items]
@@ -2921,9 +2938,9 @@ def update_action_item_description(
     # Mirror description update in the standalone action_items collection
     try:
         existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        for ai in existing_items:
-            if ai.get('description') == data.old_description:
-                action_items_db.update_action_item(uid, ai['id'], {'description': data.description})
+        other_items = action_items[:idx] + action_items[idx + 1 :]
+        for ai in _tasks_of_row(edited_item, data.old_description, other_items, existing_items):
+            action_items_db.update_action_item(uid, ai['id'], {'description': data.description})
     except Exception as e:
         logger.error(f'Failed to mirror action item description update: {e}')
     return {"status": "Ok"}
@@ -2938,7 +2955,10 @@ def delete_action_item(data: DeleteActionItemRequest, conversation_id: str, uid=
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
     conversation = deserialize_conversation(conversation)
     action_items = conversation.structured.action_items
-    updated_action_items = [item for item in action_items if not (item.description == data.description)]
+    # Equal rows are told apart by their tick; delete one of them, never all.
+    matches = [idx for idx, item in enumerate(action_items) if item.description == data.description]
+    matches.sort(key=lambda idx: bool(action_items[idx].completed) != data.completed)
+    updated_action_items = [item for idx, item in enumerate(action_items) if idx not in matches[:1]]
     conversations_db.update_conversation_action_items(
         uid, conversation_id, [action_item.model_dump() for action_item in updated_action_items]
     )
@@ -2948,20 +2968,25 @@ def delete_action_item(data: DeleteActionItemRequest, conversation_id: str, uid=
         from utils.notifications import sync_action_item_reminder
 
         existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        for ai in existing_items:
-            if ai.get('description') == data.description:
-                action_items_db.delete_action_item(uid, ai['id'])
-                delete_action_item_vector(uid, ai['id'])
-                # The deleted row may own a client-scheduled reminder; the client only
-                # cancels it on the deletion data message, so send one here too (#5085).
-                if ai.get('due_at') and not ai.get('completed'):
-                    sync_action_item_reminder(
-                        user_id=uid,
-                        action_item_id=ai['id'],
-                        description='',
-                        completed=True,
-                        due_at=None,
-                    )
+        # With no row left to match, the tasks that still carry the wording go, as before.
+        removed_tasks = (
+            _tasks_of_row(action_items[matches[0]], data.description, updated_action_items, existing_items)
+            if matches
+            else [ai for ai in existing_items if ai.get('description') == data.description]
+        )
+        for ai in removed_tasks:
+            action_items_db.delete_action_item(uid, ai['id'])
+            delete_action_item_vector(uid, ai['id'])
+            # The deleted row may own a client-scheduled reminder; the client only
+            # cancels it on the deletion data message, so send one here too (#5085).
+            if ai.get('due_at') and not ai.get('completed'):
+                sync_action_item_reminder(
+                    user_id=uid,
+                    action_item_id=ai['id'],
+                    description='',
+                    completed=True,
+                    due_at=None,
+                )
     except Exception as e:
         logger.error(f'Failed to mirror action item deletion: {e}')
     return {"status": "Ok"}

@@ -218,6 +218,29 @@ func TestStructured(t *testing.T) {
 	}
 }
 
+func TestEqualTasksAreEditedOneAtATime(t *testing.T) {
+	f := open(t, nil)
+	f.seed(t, "id", row{"structured": row{"action_items": []any{
+		row{"description": "call", "completed": false, "target_task_id": "open"},
+		row{"description": "call", "completed": true, "target_task_id": "done"},
+		row{"description": "call", "completed": false, "target_task_id": "later"},
+	}}})
+	words := func() (out []string) {
+		for _, v := range list(obj(f.read(t, "id")["structured"])["action_items"]) {
+			out = append(out, str(obj(v)["target_task_id"])+":"+str(obj(v)["description"]))
+		}
+		return out
+	}
+	f.send(t, "PATCH", "id/action-items/2", `{"old_description":"call","description":"call at noon"}`, 200)
+	if got := words(); !slices.Equal(got, []string{"open:call", "done:call", "later:call at noon"}) || !slices.Equal(f.ports.ids, []string{"later"}) {
+		t.Fatal(got, f.ports.ids)
+	}
+	f.send(t, "DELETE", "id/action-items", `{"description":"call","completed":true}`, 200)
+	if got := words(); !slices.Equal(got, []string{"open:call", "later:call at noon"}) || !slices.Equal(f.ports.ids, []string{"done"}) {
+		t.Fatal(got, f.ports.ids)
+	}
+}
+
 func TestVisibility(t *testing.T) {
 	client := redistest.Open(t, os.Getenv)
 	f := open(t, Redis{Client: client})
