@@ -31,7 +31,7 @@ func deferredReason(route, reason string) bool {
 func classifiedReasons() []string {
 	return []string{
 		reasonUnsupported, reasonUnprovable, reasonWireUnproven, reasonRefillNonTimestamp,
-		reasonWireInvalid, reasonVisibleRaises, reasonHomeRaises,
+		reasonWireInvalid, reasonVisibleRaises, reasonHomeRaises, reasonMarkerUnread,
 	}
 }
 
