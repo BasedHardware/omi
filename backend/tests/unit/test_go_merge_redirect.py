@@ -226,7 +226,7 @@ def test_an_owners_deletion_owes_the_notice_without_a_binding(monkeypatch, row, 
     assert writer.set.called is owed
 
 
-@pytest.mark.parametrize('conversation_id', [' padded', 'x' * 257])
+@pytest.mark.parametrize('conversation_id', [' padded', 'x' * 257, 'two\nlines'])
 def test_an_id_go_refuses_owes_no_notice(monkeypatch, conversation_id):
     monkeypatch.setattr(purge, 'workerd_url', lambda: 'https://workerd')
     writer = MagicMock()

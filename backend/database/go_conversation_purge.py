@@ -41,6 +41,15 @@ def merged_cloud_sync(rows) -> bool:
     return any(flags) or (unset and False not in flags)
 
 
+def go_refuses_id(conversation_id) -> bool:
+    """Go holds nothing under such an ID and never answers for it."""
+    return (
+        conversation_id != conversation_id.strip()
+        or len(conversation_id.encode()) > MAX_ID_BYTES
+        or any(character in conversation_id for character in '/\x00\r\n')
+    )
+
+
 def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
     """Owe workerd the notice. A deletion by the owner owes it for every row.
 
@@ -48,8 +57,8 @@ def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
     """
     if not (row.get(GO_SESSION_BINDING) or owner_deleted and workerd_url()):
         return
-    if conversation_id != conversation_id.strip() or len(conversation_id.encode()) > MAX_ID_BYTES:
-        return  # Go refuses such an ID, so it holds nothing under it and the notice would never be answered.
+    if go_refuses_id(conversation_id):
+        return
     from database.conversation_batch_purge_jobs import COLLECTION
 
     # Older dispatchers query due_at/post_window_due_at. Coalescers query uid.
