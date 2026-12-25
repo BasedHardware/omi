@@ -1,3 +1,5 @@
+import 'package:awesome_notifications/awesome_notifications_platform_interface.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -22,7 +24,7 @@ void main() {
   Future<void> Function()? whileReading;
   var allowed = true;
 
-  ActionItemsProvider provider() {
+  ActionItemsProvider provider({TaskReminders? reminders}) {
     synced = [];
     cancelled = [];
     final p = ActionItemsProvider(
@@ -60,14 +62,15 @@ void main() {
       },
       deleteActionItemRequest: (_) async => true,
       bulkDeleteActionItemsRequest: (ids) async => ids,
-      taskReminders: TaskReminders(
-        sync: (item) async {
-          synced.add(item);
-          return allowed;
-        },
-        cancel: (id) async => cancelled.add(id),
-        scheduled: () async => Set.of(scheduled),
-      ),
+      taskReminders: reminders ??
+          TaskReminders(
+            sync: (item) async {
+              synced.add(item);
+              return allowed;
+            },
+            cancel: (id) async => cancelled.add(id),
+            scheduled: () async => Set.of(scheduled),
+          ),
     );
     addTearDown(p.dispose);
     return p;
@@ -282,5 +285,73 @@ void main() {
       await p.repairReminders();
       expect(reads, 1);
     });
+  });
+
+  group('a task cancelled or replaced elsewhere, still marked not completed', () {
+    late Set<int> device; // notification ids waiting on the phone
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('awesome_notifications');
+
+    setUp(() {
+      final waiting = <int, Map<Object?, Object?>>{};
+      device = {};
+      AwesomeNotificationsPlatform.operatingSystem = 'android';
+      AwesomeNotificationsPlatform.resetInstance();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'createNewNotification':
+            final id = ((call.arguments as Map)['content'] as Map)['id'] as int;
+            waiting[id] = Map.of(call.arguments as Map);
+            device.add(id);
+          case 'cancelNotification':
+            waiting.remove(call.arguments);
+            device.remove(call.arguments);
+          case 'listAllSchedules':
+            return waiting.values.toList();
+          case final m when m.endsWith('TimeZoneIdentifier'):
+            return 'UTC';
+        }
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    });
+
+    for (final status in ['cancelled', 'superseded']) {
+      Future<ActionItemsProvider> withReminder() async {
+        rows = [
+          ActionItemWithMetadata(id: 'a', description: 'A', completed: false, dueAt: soon),
+          ActionItemWithMetadata(id: 'b', description: 'B', completed: false, dueAt: soon),
+        ];
+        final p = provider(
+          reminders: TaskReminders(
+            sync: ActionItemNotificationHandler.syncReminder,
+            cancel: ActionItemNotificationHandler.cancelNotification,
+            scheduled: ActionItemNotificationHandler.scheduledTaskIds,
+          ),
+        );
+        await p.ensureLoaded();
+        await pumpEventQueue();
+        expect(device, hasLength(2));
+        rows = [rows[0].copyWith(status: status), rows[1]];
+        return p;
+      }
+
+      final onlyB = {ActionItemNotificationHandler.notificationIdFor('b')};
+
+      test('loses its reminder when the list refreshes ($status)', () async {
+        final p = await withReminder();
+        await p.fetchActionItems();
+        await pumpEventQueue();
+        expect(device, onlyB);
+      });
+
+      test('loses its reminder on return to the app, even from a partial answer ($status)', () async {
+        final p = await withReminder();
+        hasMore = true;
+        await p.repairReminders();
+        await pumpEventQueue();
+        expect(device, onlyB);
+      });
+    }
   });
 }

@@ -34,12 +34,15 @@ class ActionItemNotificationHandler {
     return local.isAfter(now ?? DateTime.now()) ? local : null;
   }
 
+  /// A cancelled or replaced task keeps `completed: false`; only its status tells.
+  static bool isOpen(ActionItemWithMetadata item) => !item.completed && item.status == 'active';
+
   /// Schedules or cancels the on-device reminder so it matches [item]: an open task
   /// with a future due time has one, anything else has none. False when the reminder
   /// could not be scheduled (notifications not allowed, or an error), so a later sync retries.
   static Future<bool> syncReminder(ActionItemWithMetadata item) async {
     final dueAt = item.dueAt;
-    if (item.completed || item.status != 'active' || dueAt == null || reminderTimeFor(dueAt) == null) {
+    if (!isOpen(item) || dueAt == null || reminderTimeFor(dueAt) == null) {
       await cancelNotification(item.id);
       return true;
     }
@@ -179,7 +182,8 @@ class ActionItemNotificationHandler {
 
   /// Messages can arrive out of order after the phone was offline: a reminder sent before its task
   /// was finished must not come back. Keeps the ids whose last applied message is not newer than
-  /// [sentAt]. Uncached preferences, because the background handler runs in its own isolate.
+  /// [sentAt], which for copied tasks is when the server read them. Uncached preferences, because the
+  /// background handler runs in its own isolate.
   static Future<List<String>> _dropSuperseded(Iterable<String> ids, int? sentAt) async {
     if (sentAt == null) return ids.toList();
     try {
@@ -232,11 +236,11 @@ class TaskReminders {
   final Future<bool> Function(ActionItemWithMetadata item) _sync;
   final Future<void> Function(String id) _cancel;
   final Future<Set<String>?> Function() _scheduled;
-  final Map<String, (bool, DateTime?, String)> _synced = {};
+  final Map<String, (bool, String, DateTime?, String)> _synced = {};
 
   void sync(Iterable<ActionItemWithMetadata> items) {
     for (final item in items) {
-      final state = (item.completed, item.dueAt, item.description);
+      final state = (item.completed, item.status, item.dueAt, item.description);
       if (_synced[item.id] == state) continue;
       _synced[item.id] = state;
       unawaited(_sync(item).then((ok) {
@@ -281,7 +285,7 @@ class TaskReminders {
       return;
     }
     final (due, complete) = read;
-    final open = due.where((item) => !item.completed).toList();
+    final open = due.where(ActionItemNotificationHandler.isOpen).toList();
     bool untouched(String id) => _synced[id] == before[id];
     for (final item in open.where((item) => untouched(item.id))) {
       // Nothing to arm; syncing it would only dismiss a reminder already on screen.
@@ -289,8 +293,9 @@ class TaskReminders {
       if (!scheduled.contains(item.id)) _synced.remove(item.id);
       sync([item]);
     }
-    if (!complete) return;
+    // A partial answer still speaks for the closed tasks in it, not for the ones it left out.
     final openIds = {for (final item in open) item.id};
-    scheduled.where((id) => !openIds.contains(id) && untouched(id)).forEach(cancel);
+    final closed = complete ? scheduled : scheduled.intersection({for (final item in due) item.id});
+    closed.where((id) => !openIds.contains(id) && untouched(id)).forEach(cancel);
   }
 }
