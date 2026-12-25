@@ -37,7 +37,7 @@ from tests.unit.test_record_wal_rollover import (
 from tests.unit.test_record_wal_settle import RATE, voice, wav
 from utils.batch_pipeline import capture_decode, live_upload as live
 from utils.batch_pipeline import refused_speech as measure
-from utils.sync.capture_manifest import issue_capture_manifest
+from utils.sync.capture_manifest import RECOVERY_HEADER, issue_capture_manifest, issue_coverage_recovery_handle
 from utils.sync.segment_split import _cleanup_files
 
 
@@ -101,12 +101,14 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(measure, 'offline_pcm_speech_segments', detector)
     monkeypatch.setattr(measure, 'submit_with_context', inline)
 
-    def post(seconds=30.0, sid=ORIGIN, skew=0, device='12345678', status=409, measuring=False):
+    def post(seconds=30.0, sid=ORIGIN, skew=0, device='12345678', status=409, measuring=False, grant=False):
         name, body = f'audio_omi_pcm16_16000_1_fs160_{rollover.start}.bin', packed(voice(seconds, seed=3))
         claims = [dict(name=name, sha256=hashlib.sha256(body).hexdigest())]
         before = deepcopy(rollover.rows)
         arrival = time()
         stamp = {} if skew is None else {'X-Request-Start-Time': str(arrival + skew)}
+        if grant:
+            stamp[RECOVERY_HEADER] = issue_coverage_recovery_handle(UID, f'android_{device}', CID, claims[0])
         monkeypatch.setattr(router, 'started_at', MagicMock(get=lambda: arrival))
         response = client.post(
             '/v2/sync-local-files',
@@ -673,7 +675,7 @@ def test_unmatched_audio_that_names_no_recording_is_skipped_and_said_so(unproven
     'case', ['switch', 'sample', 'busy', 'keep', 'folder', 'link', 'detector', 'submit', 'too_large']
 )
 def test_the_count_never_changes_the_answer_to_unmatched_audio(unproven, monkeypatch, case):
-    expected = unproven.send(sid=LATEST).json()
+    expected = unproven.send(sid=LATEST)
     unproven.markers.clear()
     unproven.seen.clear()
     unproven.waits.clear()
@@ -706,7 +708,8 @@ def test_the_count_never_changes_the_answer_to_unmatched_audio(unproven, monkeyp
         name = dict(detector='offline_pcm_speech_segments', submit='submit_with_context')[case]
         monkeypatch.setattr(measure, name, broken)
     before = totals()
-    assert unproven.send(sid=LATEST).json() == expected
+    response = unproven.send(sid=LATEST)
+    assert (response.content, response.headers) == (expected.content, expected.headers)
     outcome = {
         'switch': None,
         'sample': None,
@@ -754,6 +757,49 @@ def test_an_open_recovery_or_an_original_the_server_holds_is_not_counted(unprove
     before = totals()
     assert unproven.send(sid=LATEST, status=None).status_code == status
     assert unproven.checks and not unproven.seen and not added(before)
+
+
+def test_an_upload_with_a_recovery_grant_is_not_counted(unproven, monkeypatch):
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    before = totals()
+    unproven.send(sid=LATEST, grant=True)
+    assert unproven.checks == [[False]] and not unproven.seen and not added(before)
+
+
+def test_an_original_the_server_took_before_is_not_counted_while_its_recording_is_open(unproven, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+    row = dict(unproven.rows[ROW_PATH], record_wal_handoff_present=True, record_audio_closed=False)
+    unproven.rows[ROW_PATH] = row
+
+    def provenance(*args, snapshot_out, **kwargs):
+        snapshot_out.update(row)
+        return True
+
+    monkeypatch.setattr(router, '_capture_matches_server_conversation', provenance)
+    before = totals()
+    unproven.send(sid=LATEST)
+    assert not unproven.checks and not unproven.seen and not added(before)
+    assert not config.refused_speech_dir(os.getpid()).exists()
+
+
+def test_the_phone_clock_is_corrected_for_unmatched_audio_too(unproven):
+    server_start = unproven.start - 120
+    unproven.rows[UNIT].update(capture_at=server_start, duration_seconds=30.0)
+    before = totals()
+    unproven.send(sid=LATEST, skew=120)
+    assert unproven.bounds == [(server_start, server_start + 30)] and not unproven.seen
+    assert added(before) == {('unproven', 'paid', 'new', 'covered'): 30.0, ('unproven', 'measured'): 1.0}
+
+
+def test_unmatched_audio_beside_a_neighbor_held_by_go_is_skipped(unproven):
+    neighbor = 'neighbor'
+    record, _ = measure.record_identity(UID, neighbor)
+    unproven.rows[(*ROW_PATH[:-1], neighbor)] = dict(unproven.rows[ROW_PATH], id=neighbor)
+    unproven.rows[ledger_path(record)] = dict(engine='go', kind='native_record')
+    unproven.generation_ids.append(neighbor)
+    before = totals()
+    unproven.send(sid=LATEST)
+    assert added(before) == {('unproven', 'unclear_go_held'): 1.0} and not unproven.seen
 
 
 def test_the_links_outlive_the_answer_until_the_measurement_ends(unproven, monkeypatch):

@@ -157,6 +157,7 @@ class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
     retry_coverage: tuple[str, str, int] | None = None
     coverage_wait: bool = False
+    coverage_checked: bool = False
     coverage_wait_conversation: str | None = None
     handoff_held: bool = False
     awaiting_recovery: bool = False
@@ -231,6 +232,7 @@ def _pending(
         response.headers['X-Omi-Record-Retry'] = 'missing-jobs-v1'
     response.wait_reason = reason
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+    response.coverage_checked = response.coverage_wait and path == 'coverage'
     return response
 
 
@@ -1317,7 +1319,12 @@ async def _registered_record_response(
                 # A missing observation can delay parking, never issue a grant.
                 response.awaiting_recovery = time() < coverage_recovery_park_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
-        if kept and getattr(response, 'coverage_wait', False) and not (response.awaiting_recovery or handoff_held):
+        if (
+            kept
+            and isinstance(response, _WaitResponse)
+            and response.coverage_checked
+            and not (response.awaiting_recovery or handoff_held)
+        ):
             refused_speech.launch(
                 clock=measurement_clock,
                 store=store,
