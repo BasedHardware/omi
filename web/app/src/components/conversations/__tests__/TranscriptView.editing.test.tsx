@@ -53,3 +53,25 @@ it('hands over every segment of the clicked block', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Speaker 1' }));
   expect(onSpeakerClick).toHaveBeenCalledWith(segments[0], ['one', 'two']);
 });
+
+it('lets the user scroll during playback and follows again later', () => {
+  vi.useFakeTimers();
+  const segments = [segment('one', 0), segment('two', 1.5, 1), segment('three', 3, 2)];
+  const { container, rerender } = render(
+    <TranscriptView segments={segments} currentTime={0.1} />,
+  );
+  const scroll = vi.mocked(Element.prototype.scrollIntoView);
+  expect(scroll).toHaveBeenCalledTimes(1);
+  // Time updates inside one block do not pull the page back.
+  rerender(<TranscriptView segments={segments} currentTime={0.4} />);
+  expect(scroll).toHaveBeenCalledTimes(1);
+
+  fireEvent.wheel(container.firstElementChild!);
+  rerender(<TranscriptView segments={segments} currentTime={1.6} />);
+  expect(scroll).toHaveBeenCalledTimes(1);
+
+  vi.advanceTimersByTime(5000);
+  rerender(<TranscriptView segments={segments} currentTime={3.1} />);
+  expect(scroll).toHaveBeenCalledTimes(2);
+  vi.useRealTimers();
+});
