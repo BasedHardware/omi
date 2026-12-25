@@ -1,9 +1,12 @@
 """Bounded, retryable erasure of top-level batch state and referenced objects."""
 
 from collections.abc import Callable, Iterable, Set as AbstractSet
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import math
+import os
 from config.batch_pipeline import scheduler_control_key
 from typing import Any
 
@@ -30,6 +33,23 @@ from database.batch_pipeline_detach import detach_job as _detach_job
 
 NAMESPACES = ('batch_pipeline_prod', 'batch_pipeline_dev')
 PAGE_SIZE = 100
+
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _log_purge_substep(substep: str, collection_family: str):
+    try:
+        yield
+    except Exception as exc:
+        logger.warning(
+            'event=account_erasure_firestore_substep_failed substep=%s collection_family=%s error_type=%s revision=%s',
+            substep,
+            collection_family,
+            type(exc).__name__,
+            os.getenv('K_REVISION') or 'unknown',
+        )
+        raise
 
 
 def _belongs(data: dict, conversation_id: str | None) -> bool:
@@ -371,7 +391,8 @@ def purge_batch_owner(
             return 0  # This intent already completed or a newer purge owns cleanup.
         generation = protection_generation
     elif conversation_id is None:
-        generation, opened_at_version = begin_privacy_purge(client, uid, blocked=reason == 'deleted')
+        with _log_purge_substep('batch_privacy_begin', PRIVACY_COLLECTION):
+            generation, opened_at_version = begin_privacy_purge(client, uid, blocked=reason == 'deleted')
     else:
         tombstone = (
             client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
@@ -486,26 +507,28 @@ def purge_batch_owner(
         # recorded as finished; a failure raises and the caller retries, even outside shadow mode.
         purge_jobstore_owner(namespace, uid)
     if conversation_id is None:
-        finish_privacy_purge(client, uid, generation, opened_at_version=opened_at_version)
+        with _log_purge_substep('batch_privacy_finish', PRIVACY_COLLECTION):
+            finish_privacy_purge(client, uid, generation, opened_at_version=opened_at_version)
     scope = 'conversation' if conversation_id is not None else reason
     PURGE_COMPLETED.labels(scope).inc()
     PURGE_ROWS.labels(scope).inc(deleted)
     return deleted
 
 
+def _ring_contains_any(control: dict[str, Any], queue_keys: AbstractSet[str]) -> bool:
+    rings = control.get('rings')
+    if not isinstance(rings, dict):
+        return False
+    return any(value in queue_keys for ring in rings.values() if isinstance(ring, list) for value in ring)
+
+
 def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin: bool = False) -> None:
+    queue_keys = {f'{priority}_{key}' for priority in range(4)}
+    owner_ref = client.collection(f'{namespace}_owners').document(key)
+
     @firestore.transactional
-    def remove(transaction):
-        control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
-        snapshot = control_ref.get(transaction=transaction)
-        control = snapshot.to_dict() or {'rings': {}}
-        owner_ref = client.collection(f'{namespace}_owners').document(key)
+    def remove_owner_state(transaction):
         pin = pin_fields(owner_ref.get(transaction=transaction).to_dict() or {}) if preserve_pin else {}
-        queue_keys = {f'{priority}_{key}' for priority in range(4)}
-        for priority, ring in control.get('rings', {}).items():
-            control['rings'][priority] = [value for value in ring if value not in queue_keys]
-        if snapshot.exists:
-            transaction.set(control_ref, control)
         for queue_key in queue_keys:
             transaction.delete(client.collection(f'{namespace}_queues').document(queue_key))
         if pin:
@@ -514,9 +537,46 @@ def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin
             transaction.delete(owner_ref)
         transaction.delete(client.collection(f'{namespace}_merge_holds').document(key))
 
-    remove(client.transaction())
+    with _log_purge_substep('batch_owner_fairness_owner', f'{namespace}_owners'):
+        remove_owner_state(client.transaction())
+
+    control_id = scheduler_control_key(key)
+    control_ref = client.collection(f'{namespace}_control').document(control_id)
+    control_changed = False
+
+    with _log_purge_substep('batch_owner_fairness_control', f'{namespace}_control'):
+        # Privacy purge already fenced new admissions for this owner. Avoid locking or
+        # rewriting the shared hot scheduler shard when none of this owner's queues are
+        # in its rings (prevents cross-owner 409 contention and expired transactions, #27996).
+        initial_snapshot = control_ref.get()
+        if initial_snapshot.exists and _ring_contains_any(initial_snapshot.to_dict() or {}, queue_keys):
+
+            @firestore.transactional
+            def remove_control_entries(transaction):
+                snapshot = control_ref.get(transaction=transaction)
+                if not snapshot.exists:
+                    return False
+                control = snapshot.to_dict() or {'rings': {}}
+                rings = control.get('rings')
+                if not isinstance(rings, dict):
+                    return False
+                changed = False
+                for priority, ring in rings.items():
+                    if not isinstance(ring, list):
+                        continue
+                    filtered = [value for value in ring if value not in queue_keys]
+                    if len(filtered) != len(ring):
+                        rings[priority] = filtered
+                        changed = True
+                if changed:
+                    transaction.set(control_ref, control)
+                return changed
+
+            control_changed = bool(remove_control_entries(client.transaction()))
+
     queues = [('queues', f'{priority}_{key}') for priority in range(4)]
-    mirror_refresh(namespace, [('control', scheduler_control_key(key)), ('owners', key), *queues])
+    refreshes = ([('control', control_id)] if control_changed else []) + [('owners', key), *queues]
+    mirror_refresh(namespace, refreshes)
 
 
 def _write_erased_result(transaction: Any, result_ref: Any, result: dict, owner_ref: Any, owner: dict) -> None:

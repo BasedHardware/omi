@@ -467,3 +467,178 @@ def test_sync_store_reuses_only_the_current_transaction_snapshots(monkeypatch, t
         assert reads[tombstone] == 2
     finally:
         reset_read_scope(scope)
+
+
+class _FairnessTxn:
+    def __init__(self, rows: dict[str, dict], log: list[tuple[str, str]]):
+        self._rows = rows
+        self._log = log
+
+    def set(self, ref, value):
+        self._log.append(('set', ref.path))
+        self._rows[ref.path] = dict(value)
+
+    def delete(self, ref):
+        self._log.append(('delete', ref.path))
+        self._rows.pop(ref.path, None)
+
+
+class _FairnessRef:
+    def __init__(self, rows: dict[str, dict], path: str):
+        self._rows = rows
+        self.path = path
+
+    def collection(self, name: str):
+        return _FairnessRef(self._rows, f'{self.path}/{name}')
+
+    document = collection
+
+    def get(self, transaction=None):
+        data = self._rows.get(self.path)
+        return SimpleNamespace(
+            exists=data is not None,
+            to_dict=lambda: (
+                {k: ({rk: list(rv) for rk, rv in v.items()} if isinstance(v, dict) else v) for k, v in data.items()}
+                if data is not None
+                else None
+            ),
+        )
+
+
+def test_purge_owner_fairness_skips_control_transaction_when_owner_absent_from_rings(monkeypatch):
+    from config.batch_pipeline import scheduler_control_key
+
+    key = privacy_owner_key('uid-no-rings')
+    shard = scheduler_control_key(key)
+    control_path = f'batch_pipeline_prod_control/{shard}'
+    owner_path = f'batch_pipeline_prod_owners/{key}'
+    rows = {
+        control_path: {'rings': {'0': ['0_other-owner'], '1': []}},
+        owner_path: {'active': True},
+        f'batch_pipeline_prod_queues/0_{key}': {'depth': 0},
+        f'batch_pipeline_prod_merge_holds/{key}': {'held': True},
+    }
+    tx_logs: list[list[tuple[str, str]]] = []
+
+    def new_tx():
+        log: list[tuple[str, str]] = []
+        tx_logs.append(log)
+        return _FairnessTxn(rows, log)
+
+    client = SimpleNamespace(
+        collection=lambda name: _FairnessRef(rows, name),
+        transaction=new_tx,
+    )
+    refreshes = MagicMock()
+    monkeypatch.setattr(purge.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(purge, 'mirror_refresh', refreshes)
+
+    purge._purge_owner_fairness(client, 'batch_pipeline_prod', key)
+
+    # Only the owner-scoped transaction ran; the shared scheduler shard was never locked or rewritten.
+    assert len(tx_logs) == 1
+    assert all(path != control_path for _op, path in tx_logs[0])
+    assert owner_path not in rows
+    assert f'batch_pipeline_prod_queues/0_{key}' not in rows
+    assert f'batch_pipeline_prod_merge_holds/{key}' not in rows
+    assert rows[control_path] == {'rings': {'0': ['0_other-owner'], '1': []}}
+    refreshed_tables = [table for table, _doc_id in refreshes.call_args.args[1]]
+    assert 'control' not in refreshed_tables
+    assert 'owners' in refreshed_tables
+
+
+def test_purge_owner_fairness_removes_owner_entries_in_separate_control_transaction(monkeypatch):
+    from config.batch_pipeline import scheduler_control_key
+
+    key = privacy_owner_key('uid-in-rings')
+    shard = scheduler_control_key(key)
+    control_path = f'batch_pipeline_prod_control/{shard}'
+    owner_path = f'batch_pipeline_prod_owners/{key}'
+    rows = {
+        control_path: {'rings': {'0': ['0_other-owner', f'0_{key}'], '2': [f'2_{key}']}},
+        owner_path: {'active': True},
+        f'batch_pipeline_prod_queues/0_{key}': {'depth': 1},
+    }
+    tx_logs: list[list[tuple[str, str]]] = []
+
+    def new_tx():
+        log: list[tuple[str, str]] = []
+        tx_logs.append(log)
+        return _FairnessTxn(rows, log)
+
+    client = SimpleNamespace(
+        collection=lambda name: _FairnessRef(rows, name),
+        transaction=new_tx,
+    )
+    refreshes = MagicMock()
+    monkeypatch.setattr(purge.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(purge, 'mirror_refresh', refreshes)
+
+    purge._purge_owner_fairness(client, 'batch_pipeline_prod', key)
+
+    # Owner cleanup and shared control shard cleanup run in separate transactions.
+    assert len(tx_logs) == 2
+    assert all(path != control_path for _op, path in tx_logs[0])
+    assert tx_logs[1] == [('set', control_path)]
+    assert rows[control_path] == {'rings': {'0': ['0_other-owner'], '2': []}}
+    assert ('control', shard) in refreshes.call_args.args[1]
+
+
+def test_purge_owner_fairness_logs_substep_and_collection_family_on_contention(monkeypatch, caplog):
+    from google.api_core.exceptions import Aborted
+    from config.batch_pipeline import scheduler_control_key
+
+    key = privacy_owner_key('uid-contended')
+    shard = scheduler_control_key(key)
+    control_path = f'batch_pipeline_prod_control/{shard}'
+    rows = {control_path: {'rings': {'0': [f'0_{key}']}}}
+    tx_count = [0]
+
+    def new_tx():
+        tx_count[0] += 1
+        if tx_count[0] == 2:
+            raise Aborted('Too much contention on these documents')
+        return _FairnessTxn(rows, [])
+
+    client = SimpleNamespace(
+        collection=lambda name: _FairnessRef(rows, name),
+        transaction=new_tx,
+    )
+    monkeypatch.setattr(purge.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(purge, 'mirror_refresh', MagicMock())
+
+    with caplog.at_level('WARNING', logger='database.batch_pipeline_purge'):
+        with pytest.raises(Aborted, match='Too much contention'):
+            purge._purge_owner_fairness(client, 'batch_pipeline_prod', key)
+
+    assert any(
+        'event=account_erasure_firestore_substep_failed' in rec.message
+        and 'substep=batch_owner_fairness_control' in rec.message
+        and 'collection_family=batch_pipeline_prod_control' in rec.message
+        and 'error_type=Aborted' in rec.message
+        and 'uid-contended' not in rec.message
+        for rec in caplog.records
+    )
+
+
+def test_purge_user_subtree_logs_substep_and_collection_family_on_failure(monkeypatch, caplog):
+    from google.api_core.exceptions import InvalidArgument
+
+    client, recursive = MagicMock(), MagicMock()
+    monkeypatch.setattr(
+        'database.batch_pipeline_purge.purge_batch_owner',
+        MagicMock(side_effect=InvalidArgument('The referenced transaction has expired or is no longer valid')),
+    )
+
+    with caplog.at_level('WARNING', logger='database.user_data_deletion'):
+        with pytest.raises(InvalidArgument, match='transaction has expired'):
+            purge_user_subtree('uid-expired-tx', client, recursive)
+
+    assert any(
+        'event=account_erasure_firestore_substep_failed' in rec.message
+        and 'substep=purge_batch_owner' in rec.message
+        and 'collection_family=batch_pipeline' in rec.message
+        and 'error_type=InvalidArgument' in rec.message
+        and 'uid-expired-tx' not in rec.message
+        for rec in caplog.records
+    )
