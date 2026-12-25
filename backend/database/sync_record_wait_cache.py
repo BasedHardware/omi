@@ -88,8 +88,11 @@ def claim_gap_fill_marker(record_key: str, wal_key: str, ttl: int) -> bool:
         return True
 
 
-def claim_refused_speech_marker(content_id: str) -> bool:
-    """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count."""
+def claim_refused_speech_marker(content_id: str) -> bool | None:
+    """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count.
+
+    None: the day is full. The marker is dropped, so a retry on another day may be measured.
+    """
     key = hashlib.sha256(content_id.encode()).hexdigest()
     try:
         client = _marker_client()
@@ -99,9 +102,26 @@ def claim_refused_speech_marker(content_id: str) -> bool:
         day = f'sync:refused_speech:count:{int(time.time()) // 86400}'
         with client.pipeline() as pipe:
             count, _ = pipe.incr(day).expire(day, 2 * 86400).execute()
-        return count <= MAX_DAILY_SAMPLES
+        if count > MAX_DAILY_SAMPLES:
+            client.delete(f'sync:refused_speech:v1:{key}')
+            return None
+        return True
     except Exception:
         return False
+
+
+def refused_speech_person(uid: str) -> int | None:
+    """A number that only tells the sampled accounts apart, in order of first use. It says nothing about who they are."""
+    key = f'sync:refused_speech:person:v1:{hashlib.sha256(uid.encode()).hexdigest()}'
+    try:
+        client = _marker_client()
+        if client.get(key) is None:
+            number = client.incr('sync:refused_speech:people:v1')
+            client.expire('sync:refused_speech:people:v1', 60 * 86400)
+            client.set(key, number, ex=30 * 86400, nx=True)
+        return int(client.get(key))
+    except Exception:
+        return None
 
 
 def cached_coverage_wait(key: str) -> bool:

@@ -727,7 +727,9 @@ async def registered_record_response(
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
-        return _custody_conflict(response.wait_reason)
+        response = _custody_conflict(response.wait_reason)
+    if isinstance(response, JSONResponse):
+        setattr(response, 'go_pinned', replay_pin is not None)
     return response
 
 
@@ -953,6 +955,23 @@ async def _registered_record_response(
                 session_id=recording_session_id,
                 artifacts=lambda: artifacts_for(store),
             )
+            if (
+                replay_pin is not None
+                and recording_session_id
+                and record_wal_device_shadow.same_platform(row.get('client_device_id'), client_device_id)
+            ):
+                refused_speech.launch(
+                    clock=measurement_clock,
+                    store=store,
+                    uid=uid,
+                    sid=recording_session_id,
+                    cid=conversation_id,
+                    source=source,
+                    device=row['client_device_id'],
+                    content_id=content_id,
+                    paths=paths,
+                    go='changed',
+                )
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
@@ -1146,7 +1165,7 @@ async def _registered_record_response(
             upload_response_attribution.mark_rollover(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
-            if binding and replay_pin is None:
+            if binding:
                 refused_speech.launch(
                     clock=measurement_clock,
                     store=store,
@@ -1157,6 +1176,7 @@ async def _registered_record_response(
                     device=client_device_id,
                     content_id=content_id,
                     paths=paths,
+                    go=None if replay_pin is None else 'same',
                 )
             return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:

@@ -4,25 +4,35 @@ Runs detached, after the route has decided its 409, on short-lived hard links to
 the answer, stores or sends audio, or starts transcription: units are compared by time only, and speech is found
 by the local CPU detector. Estimate phone skew at request arrival and count remaining edge uncertainty separately.
 One file runs at a time per process. Busy, unclear or failed files are skipped.
+
+Accounts pinned to Go are sampled by account and reported apart, as one log line per file with a reason for each skip.
+The counters cover only accounts not pinned to Go.
 """
 
 from datetime import datetime, timezone
+import json
 import logging
 import os
 from pathlib import Path
 import shutil
+import sys
 import threading
 import time
 
 from prometheus_client import Counter
 
-from config.batch_pipeline_refused_speech import MAX_DOCUMENT_READS, refused_speech_dir, refused_speech_selected
+from config.batch_pipeline_refused_speech import (
+    MAX_DOCUMENT_READS,
+    go_refused_speech_selected,
+    refused_speech_dir,
+    refused_speech_selected,
+)
 from config.record_audio import record_identity
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from database import users as users_db
 from database.batch_pipeline_privacy import read_batch_owner_snapshot
 from database.record_wal_duplicate import AuthorityReads, PointReads
-from database.sync_record_wait_cache import claim_refused_speech_marker
+from database.sync_record_wait_cache import claim_refused_speech_marker, refused_speech_person
 from database.sync_recording_lineage import get_recording_generations
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.record_gap_fill import RATE, source_units, wav_pcm
@@ -56,14 +66,31 @@ files = Counter(
     'omi_record_wal_handoff_refused_speech_files_total', 'Sampled refused uploads by measurement outcome', ['outcome']
 )
 cpu = Counter('omi_record_wal_handoff_refused_speech_cpu_seconds_total', 'Thread CPU spent on the measurement')
-for _outcome in ('measured', 'repeat', 'busy', 'too_large', 'unclear', 'failed'):
+for _outcome in ('measured', 'repeat', 'daily_limit', 'busy', 'too_large', 'unclear', 'failed'):
     files.labels(_outcome)
 
 _slot = threading.BoundedSemaphore(1)
 
 
 class _Unclear(Exception):
-    """The record cannot say which time is covered, or its owner removed or restricted it."""
+    """The record cannot say which time is covered, or its owner removed or restricted it. ``args`` may say which."""
+
+
+def _report(go, outcome, *, uid=None, plan=None, age=None, kinds=()) -> None:
+    """Count one file. ``go`` is None for an account not pinned to Go, else ``same`` or ``changed`` for its phone id."""
+    if go is None:
+        files.labels(outcome).inc()
+        for kind, value in kinds:
+            seconds.labels(plan, age, kind).inc(value)
+        return
+    event = {'event': 'refused_speech_go', 'severity': 'INFO', 'outcome': outcome, 'phone_id': go}
+    if uid is not None and outcome != 'repeat':  # a Redis call, so ``launch`` on the event loop passes no uid
+        event['person'] = refused_speech_person(uid)
+    if kinds:
+        event.update(plan=plan, age=age, **{kind: round(value, 1) for kind, value in kinds})
+    # A bare JSON line reaches Cloud Logging as jsonPayload. No id, trace, text or audio.
+    sys.stdout.write(json.dumps(event, separators=(',', ':'), sort_keys=True) + '\n')
+    sys.stdout.flush()
 
 
 def uncovered(start: float, end: float, spans, *, minimum: float = MIN_GAP_SECONDS) -> list[tuple[float, float]]:
@@ -113,7 +140,7 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tup
         firestore_client=store.client,
     )
     if len(rows) > MAX_GENERATIONS:
-        raise _Unclear
+        raise _Unclear('many_conversations')
     overlapping = {row['id'] for row in rows}
     keys = {cid, *overlapping}
 
@@ -142,28 +169,32 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tup
                 or row.get('client_device_id') != device
                 or any(row.get(k) for k in ('deleted', 'discarded', 'is_locked', 'sync_merged_into'))
             ):
-                raise _Unclear
+                raise _Unclear('restricted')
             segments = tx.get('intakes', 'bp_' + record_identity(uid, key)[0]).get('segment_ids', [])
             # An overlapping conversation without native units is transcribed elsewhere, not missing.
             if key in overlapping and not segments:
-                raise _Unclear
+                raise _Unclear('no_units')
             for job in (tx.get('jobs', segment) for segment in segments):
                 left = job.get('capture_at')
                 length = job.get('duration_seconds')
                 if left is None or length is None:
-                    raise _Unclear
+                    raise _Unclear('no_units')
                 if left < end and left + length > start:
                     if job.get('state') != 'committed':
-                        raise _Unclear
+                        raise _Unclear('unfinished')
+                    # Go commits a unit even when some of its segments failed, and does not say which.
+                    if (job.get('go_native_record') or {}).get('failed_segments'):
+                        raise _Unclear('go_partial')
                     spans.append((left, left + length))
         return spans
 
     return store.run_read_only(read)
 
 
-def measure(store, uid, sid, cid, source, device, content_id, offset, paths) -> str:
-    if not claim_refused_speech_marker(content_id):
-        return 'repeat'
+def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths) -> str:
+    claimed = claim_refused_speech_marker(content_id)
+    if not claimed:
+        return 'daily_limit' if claimed is None else 'repeat'
     deadline = time.monotonic() + DEADLINE_SECONDS
     planned = 0.0
     for path in paths:
@@ -190,44 +221,47 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, paths) -> 
                 speech += span['duration']
                 edge_speech += span['duration'] - _overlap(left + span['start'], left + span['end'], certain)
     now = time.time()
-    labels = _plan_class(uid, now), 'new' if now - end <= NEW_AUDIO_SECONDS else 'older'
-    for kind, value in (
+    plan, age = _plan_class(uid, now), 'new' if now - end <= NEW_AUDIO_SECONDS else 'older'
+    kinds = (
         ('covered', total - missing),
         ('speech', speech - edge_speech),
         ('non_speech', missing - speech - edge + edge_speech),
         ('edge_speech', edge_speech),
         ('edge_non_speech', edge - edge_speech),
-    ):
-        seconds.labels(*labels, kind).inc(max(0.0, value))
+    )
+    kinds = tuple((kind, max(0.0, value)) for kind, value in kinds)
+    _report(go, 'measured', uid=uid, plan=plan, age=age, kinds=kinds)
     return 'measured'
 
 
 @no_provider_call
-def _run(*args) -> None:
+def _run(store, uid, *args) -> None:
     started = time.thread_time()
-    outcome = 'failed'
+    outcome, go = 'failed', args[-2]
     try:
-        outcome = measure(*args)
-    except _Unclear:
-        outcome = 'unclear'
+        outcome = measure(store, uid, *args)
+    except _Unclear as error:
+        outcome = 'unclear' if go is None else f"unclear_{error.args[0] if error.args else 'audio'}"
     except ArtifactReadLimit:
         outcome = 'too_large'
     except Exception as error:
         logger.info('event=refused_speech outcome=failed exception_type=%s', type(error).__name__)
     finally:
-        files.labels(outcome).inc()
+        if outcome != 'measured':
+            _report(go, outcome, uid=uid)
         cpu.inc(time.thread_time() - started)
 
 
-def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths) -> None:
+def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, go=None) -> None:
     """Link one sampled upload and measure it detached. Never raises.
 
     Synchronous on purpose: with no await, a cancelled request cannot stop between taking the slot and handing the
     files over. The future's callback then owns cleanup, and it also runs when the pool drops the task at shutdown.
     A killed process leaves its links to die with its container's disk; if they survive, the next launch removes them.
-    Links that cannot be made skip the file; nothing is copied.
+    Links that cannot be made skip the file; nothing is copied. ``go`` is described in ``_report``.
     """
-    if not refused_speech_selected(content_id) or not device:
+    selected = refused_speech_selected(content_id) if go is None else go_refused_speech_selected(uid, content_id)
+    if not selected or not device:
         return
     # Late file ends predate receipt even on fast phones. Use the app's send timestamp
     # against server arrival, never worker time. WAL names have whole-second precision.
@@ -236,10 +270,10 @@ def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths) ->
     except (ValueError, TypeError):
         offset = None
     if offset is None or not abs(offset) <= CLOCK_SKEW_SECONDS:
-        files.labels('unclear').inc()
+        _report(go, 'unclear' if go is None else 'unclear_clock')
         return
     if not _slot.acquire(blocking=False):
-        files.labels('busy').inc()
+        _report(go, 'busy')
         return
     directory = refused_speech_dir(os.getpid())
 
@@ -249,7 +283,7 @@ def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths) ->
 
     try:
         if sum(os.path.getsize(path) for path in paths) > MAX_BYTES:
-            files.labels('too_large').inc()
+            _report(go, 'too_large')
             finish()
             return
         directory.mkdir(parents=True)
@@ -257,11 +291,11 @@ def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths) ->
         for path, link in zip(paths, links):
             os.link(path, link)
         future = submit_with_context(
-            sync_executor, _run, store, uid, sid, cid, source, device, content_id, round(offset), links
+            sync_executor, _run, store, uid, sid, cid, source, device, content_id, round(offset), go, links
         )
     except Exception as error:
         finish()
-        files.labels('failed').inc()
+        _report(go, 'failed')
         logger.info('event=refused_speech outcome=not_started exception_type=%s', type(error).__name__)
         return
     future.add_done_callback(finish)

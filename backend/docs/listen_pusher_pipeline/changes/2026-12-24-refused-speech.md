@@ -12,5 +12,17 @@ estimate. Report speech within ten seconds of a covered edge separately.
 
 Redis deduplicates content for 14 days and admits up to 3,000 samples per UTC day. Each sample has a
 20-document budget across lineage, privacy, intakes, jobs and plan reads. Skip incomplete samples.
-Set `RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false` to stop new measurements independently. Remove
-the measurement after a full weekday of data, by 2026-12-31.
+## Accounts pinned to Go
+
+The counters cover only accounts not pinned to Go. Pinned accounts are sampled by account: 1%, then 30% of their files.
+Each file writes one `refused_speech_go` log line instead: outcome, phone id `same` or `changed`, the seconds, and a
+number that only tells sampled accounts apart. It holds no id, trace, text or audio.
+
+`changed` means the phone's device id is the only mismatch; that upload is measured against its own recording. A unit
+that Go committed with failed segments is skipped as `unclear_go_partial`. Limits and the off switch are shared.
+
+`sync_upload_decision` also says `go_pinned` on both refusals, so request logs can give each group's hours. An early
+answer that skips the full route must let `go_account_selected` accounts through.
+
+Set `RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false` to stop new measurements independently. Remove the measurement, the
+log field and the switch by 2027-01-08.
