@@ -13,8 +13,9 @@ import (
 
 // ExistingChildren returns the named documents that exist in a single
 // owner's child collection. Unlike point reads, a sparse page pays for
-// matches (at least one read per query), not every missing ID.
-func (t *Tx) ExistingChildren(parent Ref, collection string, refs []Ref) (map[Ref]map[string]any, error) {
+// matches (at least one read per query), not every missing ID. Named fields
+// are read in place of whole documents.
+func (t *Tx) ExistingChildren(parent Ref, collection string, refs []Ref, fields ...string) (map[Ref]map[string]any, error) {
 	if !validSegment(collection) || len(refs) == 0 || len(refs) > maxPageRows {
 		return nil, ErrPath
 	}
@@ -29,7 +30,7 @@ func (t *Tx) ExistingChildren(parent Ref, collection string, refs []Ref) (map[Re
 			values = append(values, t.store.client.Doc(ref.path))
 		}
 		rows, err := t.ScanChildren(parent, GroupScan{
-			Collection: collection, FullDocument: true, Limit: len(batch),
+			Collection: collection, FullDocument: len(fields) == 0, Fields: fields, Limit: len(batch),
 			Filters: []Filter{{Field: firestore.DocumentID, Operator: "in", Value: values}},
 		})
 		if err != nil {

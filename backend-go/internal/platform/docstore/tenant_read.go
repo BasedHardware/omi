@@ -192,6 +192,32 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 	return decodeSnapshots(ordered, len(ids))
 }
 
+// ExistingFields reads the named fields of a direct subcollection's documents by ID, in the
+// snapshot that passed the fence. A missing document has no entry.
+func (t TenantReadTx) ExistingFields(collection string, ids []string, fields ...string) (map[string]map[string]any, error) {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]Ref, len(ids))
+	for i, id := range ids {
+		if refs[i], err = Doc("users", t.tx.owner, collection, id); err != nil {
+			return nil, err
+		}
+	}
+	found, err := t.tx.ExistingChildren(parent, collection, refs, fields...)
+	if err != nil {
+		return nil, err
+	}
+	rows := make(map[string]map[string]any, len(found))
+	for i, id := range ids {
+		if row, ok := found[refs[i]]; ok {
+			rows[id] = row
+		}
+	}
+	return rows, nil
+}
+
 // BatchAdmission is the projection used to distinguish a plan hold from active work.
 type BatchAdmission struct {
 	Conversation string  `firestore:"conversation_id"`

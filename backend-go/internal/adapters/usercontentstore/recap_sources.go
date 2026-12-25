@@ -10,9 +10,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
-// sharedRecap reads a shared recap and the deletion markers of its sources in one snapshot. One
-// deleted source hides the whole recap, as visible_records does
-// (backend/database/conversation_sources.py): the headline and overview mix every source.
+// sharedRecap reads a shared recap and its sources in one snapshot. One source that is gone hides
+// the whole recap: the headline and overview mix every source.
 func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (record, error) {
 	var row record
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
@@ -28,19 +27,49 @@ func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (re
 		if row["visibility"] != "shared" || playback.Quarantined(row) || row["hidden"] == true {
 			return usercontent.ErrMissing
 		}
-		for chunk := range slices.Chunk(recapSources(row), 100) {
-			markers, markerErr := tx.GetMany("deleted_conversations", chunk)
-			if markerErr != nil {
-				return markerErr
-			}
-			// A marker left by a merge hides the recap too: it names the source, not the survivor.
-			if slices.ContainsFunc(markers, func(m docstore.Snapshot) bool { return m.Exists }) {
-				return usercontent.ErrMissing
-			}
+		gone, readErr := sourceGone(tx, recapSources(row))
+		if readErr == nil && gone {
+			return usercontent.ErrMissing
 		}
-		return nil
+		return readErr
 	})
 	return row, err
+}
+
+// sourceGone reports whether one of these conversations has a deletion marker, is hidden or is no
+// longer stored. A merge by hand removes its sources without a marker. An automatic one points a
+// source at the conversation that holds its words now, so that conversation is checked instead.
+func sourceGone(tx docstore.TenantReadTx, ids []string) (bool, error) {
+	seen := make(map[string]bool)
+	for len(ids) > 0 {
+		var merged []string
+		for chunk := range slices.Chunk(ids, 100) {
+			markers, err := tx.GetMany("deleted_conversations", chunk)
+			if err != nil {
+				return false, err
+			}
+			// A marker left by a merge counts too: it names the source, not the survivor.
+			if slices.ContainsFunc(markers, func(m docstore.Snapshot) bool { return m.Exists }) {
+				return true, nil
+			}
+			rows, err := tx.ExistingFields("conversations", chunk, "deleted", "sync_merged_into")
+			if err != nil {
+				return false, err
+			}
+			for _, id := range chunk {
+				row, stored := rows[id]
+				if into, ok := row["sync_merged_into"].(string); ok && into != "" {
+					merged = append(merged, into)
+				} else if !stored || row["deleted"] == true {
+					return true, nil
+				}
+				seen[id] = true
+			}
+		}
+		slices.Sort(merged)
+		ids = slices.DeleteFunc(slices.Compact(merged), func(id string) bool { return seen[id] })
+	}
+	return false, nil
 }
 
 // recapSources lists each conversation a recap names once, from the fields _summary_sources
