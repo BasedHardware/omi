@@ -88,6 +88,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   RingStatus? get ringStatus => _ringStatus;
 
   BtDevice? connectedDevice;
+
+  /// The connected device whose sound the app has started to stream. [connectedDevice] is set before that.
+  String? get capturedDeviceId => _capturedDeviceId;
+  String? _capturedDeviceId;
   BtDevice? pairedDevice;
 
   /// The last connection of this run and who was signed in for it.
@@ -516,6 +520,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     } else {
       _recordPendantLoss();
     }
+    if (isNewConnection || device == null) _capturedDeviceId = null;
     connectedDevice = device;
     pairedDevice = device;
     if (device != null) _connectedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
@@ -1629,6 +1634,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     updateConnectingStatus(false);
     await captureProvider?.streamDeviceRecording(device: normalizedDevice);
     if (!_isCurrent(generation)) return;
+    if (connectedDevice?.id == device.id) {
+      _capturedDeviceId = device.id;
+      notifyListeners();
+    }
 
     await getDeviceInfo();
     if (!_isCurrent(generation)) return;

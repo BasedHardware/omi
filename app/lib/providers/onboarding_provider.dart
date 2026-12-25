@@ -88,6 +88,16 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// A tap-to-connect is connected and in its settle, before it persists the device and calls
   /// goNext. [isConnected] stays true afterwards, so it cannot tell a settling attempt apart.
   bool get isSettlingConnection => _connectSettleTimer != null;
+
+  /// A connect that does not run through [handleTap] (an Apple Watch) holds the pairing screens as a tapped
+  /// device does, until null: one connect at a time.
+  void holdPairing(BtDevice? device) {
+    if (_isDisposed) return;
+    isClicked = device != null;
+    connectingToDeviceId = device?.id;
+    notifyListeners();
+  }
+
   int _scanEpoch = 0;
   bool _reportNativeScanBlocks = false;
   final OnboardingPermissionDecisionLog _permissionDecisions = OnboardingPermissionDecisionLog();
