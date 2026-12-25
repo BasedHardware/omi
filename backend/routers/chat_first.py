@@ -4,6 +4,7 @@ The local kernel owns its journal. This route validates capability and
 canonical references only; it never creates, updates, or syncs a chat row.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 from typing import Annotated, Any
 
@@ -93,6 +94,7 @@ def _entity_available(uid: str, block: ChatFirstJournalBlockSpec) -> bool:
             and capture.get('source') == 'omi'
             and not capture.get('discarded', False)
             and not capture.get('is_locked', False)
+            and not history_gate.hides(uid, capture)
         )
     if isinstance(block, ConversationLinkSpec):
         conversation = read_product_conversation(
@@ -108,6 +110,7 @@ def _entity_available(uid: str, block: ChatFirstJournalBlockSpec) -> bool:
             and (conversation.get('external_data') or {}).get('conversation_role') == 'meeting'
             and not conversation.get('discarded', False)
             and not conversation.get('is_locked', False)
+            and not history_gate.hides(uid, conversation)
             and conversation.get('status') == 'completed'
         )
     if isinstance(block, MemoryLinkSpec):
@@ -142,6 +145,7 @@ def _entity_available(uid: str, block: ChatFirstJournalBlockSpec) -> bool:
         and capture.get('source') == 'omi'
         and not capture.get('discarded', False)
         and not capture.get('is_locked', False)
+        and not history_gate.hides(uid, capture)
     )
 
 

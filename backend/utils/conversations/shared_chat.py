@@ -181,6 +181,8 @@ def resolve_shared_public_conversation(
         raise SharedConversationUnavailable()
     if lookup_tombstone(uid, conversation_id):
         raise SharedConversationUnavailable()
+    if history_gate.hides(uid, conversation):
+        raise SharedConversationUnavailable()
 
     return ResolvedSharedConversation(uid=uid, conversation=conversation)
 

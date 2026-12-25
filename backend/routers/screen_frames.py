@@ -8,6 +8,7 @@ bucket. There is no client-supplied verdict anywhere in this router.
 """
 
 from __future__ import annotations
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 
 import hashlib
@@ -353,6 +354,7 @@ def adjudicate_screen_frames(
 )
 def get_conversation_screenshots(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     conversation = _get_owned_conversation(uid, conversation_id)
+    history_gate.require_readable(uid, conversation)
     window = _trusted_content_window(conversation)
     trusted = {'trusted_selection_fingerprint': _selection_fingerprint(*window) if window else None}
     # Opportunistic, bounded: bytes the other environment recorded as undeletable in this
@@ -453,6 +455,8 @@ def get_shared_conversation_screenshots(conversation_id: str):
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
     if not screen_frames_db.get_conversation_screenshot_sharing_enabled(conversation):
+        return EMPTY_FRAME_SET
+    if history_gate.hides(uid, conversation):
         return EMPTY_FRAME_SET
 
     # The owner's account-level gate (contract §9): off hides existing frames here

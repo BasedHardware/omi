@@ -69,7 +69,7 @@ from models.sync_job_status import (
 )
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
-from utils.conversations import end_checkpoint
+from utils.conversations import end_checkpoint, history_gate
 from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
@@ -638,6 +638,7 @@ def precache_conversation_audio_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     return sync_playback.precache_audio_files(
         uid,
@@ -669,6 +670,7 @@ def get_audio_signed_urls_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     result = sync_playback.get_audio_signed_urls(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
@@ -742,6 +744,7 @@ def download_audio_file_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     # An archived phone file is separate from the live playback timeline.
     if audio_file_id.startswith(record_wal_handoff.JOB_PREFIX):

@@ -85,8 +85,9 @@ def hydrate_chunk_texts(
     """Attach verbatim text to chunk references returned by vector search."""
     if not (conv_ids := list({r['conversation_id'] for r in rows if r.get('conversation_id')})):
         return []
-    conversations = conversations_db.get_conversations_by_id(
-        uid, conv_ids, read_site=FirestoreReadSite.TRANSCRIPT_CHUNK_HYDRATION
+    conversations = history_gate.apply(
+        uid,
+        conversations_db.get_conversations_by_id(uid, conv_ids, read_site=FirestoreReadSite.TRANSCRIPT_CHUNK_HYDRATION),
     )
     chunks_by_conv: Dict[str, Dict[int, str]] = {}
     meta_by_conv: Dict[str, Dict[str, Any]] = {}

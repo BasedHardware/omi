@@ -2900,6 +2900,8 @@ def get_public_shared_conversation_bounded(
                 'recording',
                 'deleted',
                 'is_locked',
+                'created_at',
+                'status',
                 *PAIRING_FIELDS,
                 'v3_recording_ids',
                 'transcript_segments_compressed',
@@ -2932,7 +2934,12 @@ def get_public_shared_conversation_bounded(
 
     visibility = raw.get('visibility')
     is_locked = raw.get('is_locked', False)
-    public_conversation: Dict[str, Any] = {'visibility': visibility, 'is_locked': is_locked}
+    public_conversation: Dict[str, Any] = {
+        'visibility': visibility,
+        'is_locked': is_locked,
+        'created_at': raw.get('created_at'),
+        'status': raw.get('status'),
+    }
     if not isinstance(visibility, str) or visibility not in {'shared', 'public'} or is_locked:
         return public_conversation
     try:
