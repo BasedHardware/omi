@@ -85,6 +85,32 @@ void main() {
     }
   }
 
+  /// A new app process: status deadlines live in memory, so they start empty.
+  LocalWalSyncImpl process() => LocalWalSyncImpl(
+        _Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        jobStatusFetcher: answer,
+        uploadGate: SyncUploadGate(
+          limiter: SyncRateLimiter.instance,
+          fairUseStatusLoader: () async => {'stage': 'none'},
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
+            uploaded.addAll(files.map((f) => f.path.split('/').last));
+            return UploadFilesResult.queued('new-job', pollAfterMs: 3000);
+          },
+        ),
+      );
+
   int requests() => asked.values.fold(0, (sum, times) => sum + times.length);
   File file(Wal wal) => File('${dir.path}/${wal.filePath}');
 
@@ -99,37 +125,13 @@ void main() {
     SyncRateLimiter.instance
       ..clear()
       ..clockForTesting = () => now;
-    SyncJobPoller.instance.resetForTesting(clock: () => now);
     dir = await Directory.systemTemp.createTemp('held_backlog_poll_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => dir.path,
     );
     await WalFileManager.init();
-    sync = LocalWalSyncImpl(
-      _Listener(),
-      now: () => now,
-      persistWals: (_) async {},
-      jobStatusFetcher: answer,
-      uploadGate: SyncUploadGate(
-        limiter: SyncRateLimiter.instance,
-        fairUseStatusLoader: () async => {'stage': 'none'},
-        uploader: (
-          files, {
-          onUploadProgress,
-          conversationId,
-          captureEvidence,
-          recordingSessionId,
-          audioStartSeconds,
-          audioEndSeconds,
-          claimLiveCapture = false,
-          geolocation,
-        }) async {
-          uploaded.addAll(files.map((f) => f.path.split('/').last));
-          return UploadFilesResult.queued('new-job', pollAfterMs: 3000);
-        },
-      ),
-    );
+    sync = process();
     final wals = List.generate(oldUploads, old);
     for (final wal in wals) {
       await file(wal).writeAsBytes([1, 2, 3]);
@@ -141,7 +143,6 @@ void main() {
     SyncRateLimiter.instance
       ..clear()
       ..clockForTesting = null;
-    SyncJobPoller.instance.resetForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
@@ -156,7 +157,7 @@ void main() {
     expect(requests(), oldUploads, reason: 'the long hint holds; no 3 s or 20 s cadence');
 
     // A new process forgets the deadlines: one more round, then quiet again.
-    SyncJobPoller.instance.resetForTesting(clock: () => now);
+    sync = process()..testWals = sync.testWals;
     await passes(const Duration(minutes: 20));
     expect(requests(), 2 * oldUploads);
     await passes(const Duration(hours: 3, minutes: 30));
