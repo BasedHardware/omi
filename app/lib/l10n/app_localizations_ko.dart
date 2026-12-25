@@ -15842,6 +15842,39 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => '안전하게 보관 중 · 처리 일시 중지';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이전 메모 $count개',
+      one: '이전 메모 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30일 이상 지남 · 삭제되지 않음';
+
+  @override
+  String get olderNotesTitle => '30일이 지난 메모';
+
+  @override
+  String get olderNotesPlan => '무료 요금제는 최근 30일의 메모를 보여줍니다. Pro를 사용하면 이전 메모가 다시 표시됩니다.';
+
+  @override
+  String get freeHistoryNoticeTitle => '이전 메모를 보려면 Pro가 필요합니다';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date부터 무료 요금제는 최근 $days일의 메모를 보여줍니다. 이전 메모는 숨겨지며 삭제되지 않습니다. Pro를 사용하면 모두 다시 표시됩니다. 설정의 $page에서 언제든지 모두 내보낼 수 있습니다.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return '삭제된 것은 없습니다. 설정의 $page에서 모두 내보낼 수 있습니다.';
+  }
+
+  @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';
 
   @override

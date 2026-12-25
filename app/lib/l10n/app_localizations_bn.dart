@@ -16069,6 +16069,39 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'নিরাপদে রাখা আছে · প্রক্রিয়াকরণ স্থগিত';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি পুরোনো নোট',
+      one: '১টি পুরোনো নোট',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '৩০ দিনের বেশি পুরোনো · মুছে ফেলা হয়নি';
+
+  @override
+  String get olderNotesTitle => '৩০ দিনের বেশি পুরোনো';
+
+  @override
+  String get olderNotesPlan => 'ফ্রি প্ল্যানে শেষ ৩০ দিনের নোট দেখা যায়। Pro পুরোনোগুলো আবার দেখায়।';
+
+  @override
+  String get freeHistoryNoticeTitle => 'পুরোনো নোটের জন্য Pro লাগবে';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date থেকে ফ্রি প্ল্যানে শেষ $days দিনের নোট দেখা যাবে। পুরোনো নোট লুকানো থাকে, মুছে ফেলা হয় না। Pro সেগুলো সব আবার দেখায়। আপনি যেকোনো সময় সেটিংসে $page থেকে সবকিছু এক্সপোর্ট করতে পারেন।';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'কিছুই মুছে ফেলা হয়নি। আপনি সেটিংসে $page থেকে সবকিছু এক্সপোর্ট করতে পারেন।';
+  }
+
+  @override
   String get homeTakingLonger => 'সাধারণের চেয়ে বেশি সময় নিচ্ছে';
 
   @override

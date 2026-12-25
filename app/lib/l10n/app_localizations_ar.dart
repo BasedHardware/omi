@@ -15983,6 +15983,39 @@ class AppLocalizationsAr extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · المعالجة متوقفة مؤقتًا';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ملاحظات أقدم',
+      one: 'ملاحظة أقدم واحدة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'عمرها أكثر من 30 يومًا · لم تُحذف';
+
+  @override
+  String get olderNotesTitle => 'أقدم من 30 يومًا';
+
+  @override
+  String get olderNotesPlan => 'تعرض الخطة المجانية ملاحظات آخر 30 يومًا. تعيد Pro عرض الملاحظات الأقدم.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'الملاحظات الأقدم ستحتاج إلى Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'بدءًا من $date، تعرض الخطة المجانية ملاحظات آخر $days يومًا. تُخفى الملاحظات الأقدم ولا تُحذف. تعيد Pro عرضها كلها. يمكنك تصدير كل شيء في أي وقت من الإعدادات، ضمن $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'لم يُحذف أي شيء. يمكنك تصدير كل شيء من الإعدادات، ضمن $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'يستغرق وقتًا أطول من المعتاد';
 
   @override

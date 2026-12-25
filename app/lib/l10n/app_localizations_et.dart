@@ -16072,6 +16072,39 @@ class AppLocalizationsEt extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Turvaliselt salvestatud · töötlemine peatatud';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count vanemat märget',
+      one: '1 vanem märge',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Üle 30 päeva vana · pole kustutatud';
+
+  @override
+  String get olderNotesTitle => 'Vanemad kui 30 päeva';
+
+  @override
+  String get olderNotesPlan => 'Tasuta pakett näitab viimase 30 päeva märkmeid. Pro näitab vanemaid uuesti.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vanemate märkmete jaoks on vaja Prod';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Alates $date näitab tasuta pakett viimase $days päeva märkmeid. Vanemad märkmed on peidetud, mitte kustutatud. Pro näitab neid kõiki uuesti. Saad kõik igal ajal eksportida seadetes jaotises $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Midagi pole kustutatud. Saad kõik eksportida seadetes jaotises $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Võtab tavapärasest rohkem aega';
 
   @override

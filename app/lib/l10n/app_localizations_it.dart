@@ -16158,6 +16158,40 @@ class AppLocalizationsIt extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Al sicuro · elaborazione in pausa';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count note meno recenti',
+      one: '1 nota meno recente',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Oltre 30 giorni fa · non eliminata';
+
+  @override
+  String get olderNotesTitle => 'Più vecchie di 30 giorni';
+
+  @override
+  String get olderNotesPlan =>
+      'Il piano gratuito mostra le note degli ultimi 30 giorni. Pro mostra di nuovo quelle meno recenti.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Per le note meno recenti servirà Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Dal $date il piano gratuito mostra le note degli ultimi $days giorni. Le note meno recenti sono nascoste, non eliminate. Pro le mostra di nuovo tutte. Puoi esportare tutto in qualsiasi momento in Impostazioni, in $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nulla è stato eliminato. Puoi esportare tutto in Impostazioni, in $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Richiede più tempo del solito';
 
   @override
