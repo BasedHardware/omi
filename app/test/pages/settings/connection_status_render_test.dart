@@ -1,6 +1,5 @@
 // Connection rows in Settings, drawn in light, dark and large text on a small phone.
 // Write the PNGs with `--dart-define=OMI_RENDER_OUTPUT=<dir>`.
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
