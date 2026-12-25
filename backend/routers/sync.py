@@ -1572,6 +1572,26 @@ async def sync_local_files_v2(
             audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
+            late_admit=(
+                partial(
+                    accept_batch_upload,
+                    uid=uid,
+                    job_id=job_id,
+                    paths=paths,
+                    lane=lane_decision.lane.value,
+                    recording_age_seconds=lane_decision.maximum_age_seconds,
+                    source=source.value,
+                    should_lock=should_lock,
+                    conversation_id=None,
+                    client_device_id=client_device_context.client_device_id,
+                    client_platform=client_device_context.platform,
+                    byok_enabled=byok_enabled,
+                    allowance_claim=partial(go_session_intake.allowance_claim, claim_allowance, claim_period),
+                    policy=batch_policy,
+                )
+                if early_capture_received_at is None and capture_clock_policy is None
+                else None
+            ),
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             # Only an exact, addressable upload can later prepare a grant. Never
             # treat a rejected recovery header as a fresh wait.
@@ -1700,27 +1720,6 @@ async def sync_local_files_v2(
                     rollover_s1=rollover_s1,
                     rollover_unsigned=unsigned if rollover_s1 else None,
                     evidence=intake_evidence,
-                    late_admit=(
-                        partial(
-                            accept_batch_upload,
-                            uid=uid,
-                            job_id=job_id,
-                            paths=paths,
-                            lane=lane_decision.lane.value,
-                            recording_age_seconds=lane_decision.maximum_age_seconds,
-                            source=source.value,
-                            should_lock=should_lock,
-                            conversation_id=None,
-                            client_device_id=client_device_context.client_device_id,
-                            client_platform=client_device_context.platform,
-                            byok_enabled=byok_enabled,
-                            allowance_claim=partial(go_session_intake.allowance_claim, claim_allowance, claim_period),
-                            routing_pin=routing_pin,
-                            policy=batch_policy,
-                        )
-                        if session_pin and early_capture_received_at is None and capture_clock_policy is None
-                        else None
-                    ),
                     **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
                 )
                 if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):

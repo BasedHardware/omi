@@ -16,6 +16,10 @@ With the switch `late_rollover_upload` on for an account in Go custody (`to_go` 
 5. Otherwise only the missing speech goes through the ordinary Go admission, as a conversation of its own, under the
    usual allowance. Ownership, deletion, privacy and the switch are checked again right before it is sent.
 
+Speech is also not sent where a recording could already have it without a finished unit: where it has words
+(`has_words`), or where live sound is stored under `raw-live/` (`live_sound`). Words heard live stay in a recording
+wherever no unit replaced them (`live_projection.replace_record`), so a missing unit does not prove missing words.
+
 Anything else keeps the 409: units that have expired (45 days), an unfinished or failed Go piece, a phone clock more
 than 5 s off, speech inside a closed recording of the same phone, or another conversation that cannot be compared.
 

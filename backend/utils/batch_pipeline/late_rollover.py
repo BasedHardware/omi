@@ -13,7 +13,7 @@ Go's log is the lasting record; the claim on the files only covers two requests 
 """
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
@@ -46,10 +46,12 @@ from utils.batch_pipeline.recording_coverage import (
     MAX_AUDIO_SECONDS,
     MIN_GAP_SECONDS,
     Unclear,
+    live_sound_spans,
     phone_clock_offset,
     staged_seconds,
     uncovered,
     unit_spans,
+    word_spans,
 )
 from utils.capture.batch_coverage import covered_response
 from utils.conversations.v3 import triggers as v3_triggers
@@ -108,7 +110,9 @@ OUTCOMES = (
     'go_held',
     'go_unavailable',
     'go_unfinished',
+    'has_words',
     'inside_recording',
+    'live_sound',
     'many_conversations',
     'no_units',
     'not_stored',
@@ -132,7 +136,9 @@ seconds = Counter(
 )
 for _outcome in OUTCOMES:
     uploads.labels(_outcome)
-for _kind in ('covered', 'sent', 'silent', 'leftover', 'inside_recording', 'refused'):
+# Missing speech the phone keeps, because sending it could double words or grow a finished recording.
+KEPT_SPEECH = ('has_words', 'inside_recording', 'live_sound')
+for _kind in ('covered', 'sent', 'silent', 'leftover', *KEPT_SPEECH, 'refused'):
     seconds.labels(_kind)
 
 
@@ -160,6 +166,7 @@ class Found:
     unproven: tuple[Span, ...]  # another conversation was recorded then, and nothing shows if it is this audio
     recordings: tuple[tuple[float, float, bool], ...]  # Go adds a chunk to these; True: only when inside them
     neighbours: tuple[str, ...]
+    live: dict[str, dict] = field(default_factory=dict, compare=False, repr=False)  # rows recorded live near the files
 
 
 def enabled(uid: str) -> bool:
@@ -234,7 +241,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
         )
         if account_recording_policy_denies(snapshots['user']):
             raise Refused('restricted')
-        covered, unproven, recordings, neighbours = [], [], [], []
+        covered, unproven, recordings, neighbours, live = [], [], [], [], {}
         for key in sorted(ids):
             row, span = snapshots['conversations'][key], _row_span(snapshots['conversations'][key])
             same_phone = _same_phone(row, upload)
@@ -260,6 +267,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
                     raise Refused('unfinished')
                 held = None
                 if row.get('record_lane_owner') == OWNER:
+                    live[key] = row
                     if touches and tx.get('content', f'{uid}/{record_identity(uid, key)[0]}').get('engine') == 'go':
                         raise Refused('go_held')  # Go does not say which audio of a recording it holds has failed
                     held = unit_spans(tx, uid, key, low, high)
@@ -270,7 +278,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
                     unproven.append(span)
             elif touches:
                 unproven.append(span)
-        return Found(generation, tuple(covered), tuple(unproven), tuple(recordings), tuple(neighbours))
+        return Found(generation, tuple(covered), tuple(unproven), tuple(recordings), tuple(neighbours), live)
 
     found = upload.store.run_read_only(read)
     heard, waiting = _go_pieces(upload, (upload.cid, *found.neighbours), low, high)
@@ -339,7 +347,6 @@ def _check_target(upload: Upload, cuts: list[Span], found: Found, arrived_at: fl
     for start, end in cuts:
         for left, right, closed in found.recordings:
             if left <= end and right >= start and not (closed and (start < left or end > right)):
-                seconds.labels('inside_recording').inc(_total(cuts))
                 raise Refused('inside_recording')
     if arrived_at - min(start for start, _ in cuts) <= DAY_SECONDS:
         return
@@ -347,6 +354,14 @@ def _check_target(upload: Upload, cuts: list[Span], found: Found, arrived_at: fl
         raise Refused('wait_for_quiet')
     if not v3_triggers.admits_new(upload.uid, {'source': upload.source}):
         raise Refused('not_v3')
+
+
+def _check_doubles(upload: Upload, cuts: list[Span], found: Found) -> None:
+    """Refuse speech that a live recording may already have, though no finished unit holds it."""
+    if any(_touches(span, cuts) for row in found.live.values() for span in word_spans(upload.uid, row)):
+        raise Refused('has_words')
+    if any(_touches(span, cuts) for key in found.live for span in live_sound_spans(upload.uid, key)):
+        raise Refused('live_sound')
 
 
 async def accept(
@@ -415,6 +430,7 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
         sent = [_span(at, pcm) for at, pcm in cuts]
         if cuts:
             await run_blocking(db_executor, _check_target, upload, sent, found, clock[1])
+            await run_blocking(storage_executor, _check_doubles, upload, sent, found)
         keys = [go_session.chunk_key(upload.uid.encode(), audio_unit(at, pcm).wav, at) for at, pcm in cuts]
         # A session is named after its first chunk, so these are the conversations whose deletion must erase the files.
         links = [*found.neighbours, *(f'bss_{key}' for key in keys)]
@@ -427,8 +443,10 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
             response = covered_response()
         else:
             response = await _send(upload, late_id, cuts, files, found, admit)
-    except BaseException:
+    except BaseException as error:
         seconds.labels('refused').inc(total)
+        if isinstance(error, (Refused, Unclear)) and error.args[0] in KEPT_SPEECH:
+            seconds.labels(error.args[0]).inc(_total(sent))
         raise
     seconds.labels('covered').inc(total - missing)
     seconds.labels('sent').inc(_total(sent))
@@ -441,19 +459,22 @@ async def _send(upload: Upload, late_id: str, cuts, files, found: Found, admit) 
 
     def decode(maximum: float):
         nonlocal refusal
-        for at, pcm in cuts:
-            unit: AudioUnit = audio_unit(at, pcm)
-            if unit.duration_seconds > maximum:
-                refusal = 'too_large'
-                raise Refused(refusal)
-            yield unit
-        # Nothing has left yet. Ownership, deletion, privacy, the switch and what is there must all still hold.
-        refusal = 'changed'
-        if not enabled(upload.uid) or compare(upload, files) != found:
-            raise Refused(refusal)
-        refusal = 'admission_refused'
+        try:
+            for at, pcm in cuts:
+                unit: AudioUnit = audio_unit(at, pcm)
+                if unit.duration_seconds > maximum:
+                    raise Refused('too_large')
+                yield unit
+            # Nothing has left yet. Ownership, deletion, privacy, the switch and what is there must all still hold.
+            now = compare(upload, files)
+            if not enabled(upload.uid) or now != found:
+                raise Refused('changed')
+            _check_doubles(upload, [_span(at, pcm) for at, pcm in cuts], now)
+        except (Refused, Unclear) as error:
+            refusal = error.args[0]
+            raise
 
-    response = await admit(content_id=late_id, decode=decode)
+    response = await admit(content_id=late_id, decode=decode, routing_pin=upload.pin)
     if response is None or response.status_code >= 300:
         raise Refused(refusal)
     handoff_committed()

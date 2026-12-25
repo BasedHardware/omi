@@ -1,16 +1,23 @@
 """Which time of an upload the finished units of a recording already hold. Compares times, never audio or words."""
 
+from itertools import chain
+import math
 from pathlib import Path
+import time
 
 from config.record_audio import record_identity
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
+from database.conversations import decode_transcript_segments_verified
 from utils.batch_pipeline.record_wal_sample import staged_provenance
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import wal_packets
+from utils.other.raw_live_source import regional_objects
+from utils.other.storage import get_private_cloud_sync_bucket
 
 MAX_AUDIO_SECONDS = 1200  # decoded audio held in memory
 # A shorter hole is a unit boundary, not evidence of missing audio.
 MIN_GAP_SECONDS = 2.0
+MAX_LIVE_PIECES = 4096
 
 
 class Unclear(Exception):
@@ -68,3 +75,36 @@ def unit_spans(tx, uid, cid, start: float, end: float) -> list[tuple[float, floa
                 raise Unclear('unfinished')
             spans.append((left, left + length))
     return spans if segments else None
+
+
+def word_spans(uid, row) -> list[tuple[float, float]]:
+    """When one recording has words. Words heard live stay where no unit replaced them (live_projection.replace_record)."""
+    segments = row.get('transcript_segments')
+    if not segments:
+        return []
+    words = decode_transcript_segments_verified(uid, segments, bool(row.get('transcript_segments_compressed')))
+    if any(word.get('audio_alignment') == 'unplaced' for word in words):
+        raise Unclear('has_words')
+    origin = row['started_at'].timestamp()
+    return [(origin + word['start'], origin + word['end']) for word in words]
+
+
+def live_sound_spans(uid, cid) -> list[tuple[float, float]]:
+    """When the server stored live sound of one recording, finished units or not.
+
+    A piece is counted from its first to its last frame, pauses included, so this only shows where sound may be.
+    """
+    deadline = time.monotonic() + 10
+    bucket = get_private_cloud_sync_bucket()
+    stored = bucket.list_blobs(prefix=f'raw-live/{uid}/{cid}/', timeout=10, retry=None)
+    routed = regional_objects(bucket, uid, cid, deadline=deadline, limit=MAX_LIVE_PIECES)
+    spans = []
+    for blob in chain(stored, (found for _, found, _ in routed)):
+        try:
+            span = tuple(float(blob.metadata[key]) for key in ('capture_start', 'capture_end'))
+        except (KeyError, TypeError, ValueError):
+            raise Unclear('live_sound') from None
+        if not all(map(math.isfinite, span)) or len(spans) >= MAX_LIVE_PIECES or time.monotonic() >= deadline:
+            raise Unclear('live_sound')
+        spans.append(span)
+    return spans
