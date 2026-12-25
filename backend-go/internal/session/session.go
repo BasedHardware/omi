@@ -108,6 +108,8 @@ type Chunk struct {
 	SpeechSeconds float64
 	Paid          bool
 	Kind          Kind
+	// HeldCopy says that an upload reuses a stored copy under a hold.
+	HeldCopy bool
 	// ResultRevision is the session revision that added the result, zero when unknown.
 	ResultRevision int64
 }

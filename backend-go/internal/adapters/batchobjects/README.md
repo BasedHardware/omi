@@ -12,4 +12,5 @@ means the copy is gone (`TestStoredFindsOnlyTheExactGeneration`).
 
 `Restage` is the one write that replaces a copy. A new upload that reopens a
 failed chunk puts its audio over the generation the failed attempt left, and
-only that one. `TestRestageReplacesOnlyTheEndedCopy` covers the races.
+only that one. A copy under a hold cannot be replaced and does not end with its age,
+so it is reused. `TestRestageReplacesOnlyTheEndedCopy` covers the races.

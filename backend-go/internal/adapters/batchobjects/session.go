@@ -49,22 +49,24 @@ func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key
 
 // Restage puts a new attempt's audio in place of the copy an ended attempt left.
 // The bucket deletes a copy by its age, so reusing that one would leave the new
-// attempt less time than a first upload has. Any other copy belongs to another
-// upload of the same audio and is reused.
-func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ended session.ObjectRef, audio []byte) (session.ObjectRef, error) {
+// attempt less time than a first upload has. A copy under a hold is not deleted by
+// age and cannot be replaced, so it is reused. Any other copy belongs to another
+// upload of the same audio and is reused too.
+func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ended session.ObjectRef, audio []byte) (session.ObjectRef, bool, error) {
 	if a.Err() != nil || !validSessionKey(key) || s.Objects == nil {
-		return session.ObjectRef{}, ErrObjectRef
+		return session.ObjectRef{}, false, ErrObjectRef
 	}
 	var replace int64
 	current, err := s.Objects.Get(s.Bucket, s.prefix(a.Tenant(), key)+"audio").Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); err != nil && (!ok || failure.Code != http.StatusNotFound) {
-		return session.ObjectRef{}, ErrStorageCall
+		return session.ObjectRef{}, false, ErrStorageCall
 	}
-	if err == nil && current.Generation == ended.Generation {
+	held := err == nil && current.TemporaryHold
+	if err == nil && current.Generation == ended.Generation && !held {
 		replace = ended.Generation
 	}
 	ref, _, err := s.stage(ctx, a, key, audio, replace)
-	return ref, err
+	return ref, held && ref.Generation == current.Generation, err
 }
 
 // stage writes the audio only while the name still holds generation replace, zero
