@@ -14,6 +14,7 @@
 | The hold read also takes `go_session_erase_gates/{uid}`, which rejects a new hold until the erase has committed. It blocks no other writer | `TestEraseHoldsItsGateUntilItCommits` in workerd and `test_live_session_erase_gate_rejects_only_a_new_hold` in backend |
 | A gate covers about five seconds of work. A larger purge continues in a new slice with a new hold read | `TestLargePurgeReadsTheHoldForEverySlice` |
 | A gate left by a crash, or kept because a delete's result is unknown, expires after 20 seconds. It delays only its own owner | `TestLeftoverEraseGateDelaysOnlyItsOwner` and `TestUnknownDeleteLeavesTheGateToExpire` in workerd |
+| Purging a piece cancels the receipt of every upload that brought it. An upload that only covered the piece (SCA-10803) keeps its receipt while a piece of its own is left, so the phone can still retry that audio | `TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio` in workerd |
 | A purge that publication inferred erases only after the conversation itself is confirmed deleted or the owner's queue is erased. An account deletion that can be cancelled is neither | `TestGracePurgeThenCancelKeepsEverything`, `TestGracePurgeThenWipeErases` and `TestErasedQueueFinishesTheRemainingPurge` in workerd |
 | A row that waits or fails is backed off with its reason and does not stop later rows or later kinds of cleanup | `TestStuckPurgeDoesNotStopLaterCleanup` in workerd |
 | A refusal under a legal hold keeps a transcribed chunk's audio until the hold is released | `TestCompletedChunkAudioIsErasedAfterARefusal` in workerd |
