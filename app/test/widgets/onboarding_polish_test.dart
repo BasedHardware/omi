@@ -93,13 +93,17 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
   @override
   void cancelActiveScan() {}
   @override
   bool get pairingBlockNeedsSettings => false;
   @override
   Future<bool> recheckPermissionBlock() async => false;
+  @override
+  Future<bool> maySearch() async => true;
+  @override
+  bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
 }
 
 class PairingHomeProvider extends HomeProvider {
@@ -205,8 +209,7 @@ void main() {
     }
   });
 
-  testWidgets('a Bluetooth permission block leads with Open Settings; Try Again and the guide stay under it',
-      (tester) async {
+  testWidgets('a permission block leads with Open Settings; Try Again and the guide stay under it', (tester) async {
     viewport(tester);
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       for (final reason in Reason.values) {
@@ -225,7 +228,11 @@ void main() {
             platform: platform));
         // MaterialApp animates the theme (and its platform) between iterations.
         await tester.pump(const Duration(milliseconds: 300));
-        final permission = reason == Reason.bluetoothPermissionDenied || reason == Reason.nearbyDevicesDenied;
+        final permission = const {
+          Reason.bluetoothPermissionDenied,
+          Reason.nearbyDevicesDenied,
+          Reason.locationPermissionMissing, // Android 11 and older search only with it
+        }.contains(reason);
         final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
         final retry = tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry')));
         expect(tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_guide'))).variant,
