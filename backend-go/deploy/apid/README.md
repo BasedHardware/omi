@@ -1054,7 +1054,10 @@ write_map() {
      `OMI_LIST_LEAN_SKIP_ENABLED`, `HOME_NEUTRAL_MINIMUM_TITLES` and C4's four Home switches;
    - `DELETION_MARKER_FOUND_CACHE` not set to a false word (its unset default is on);
    - a `HomeConfig` key, `FSR_CONVERSATION_CURSOR_TTL_SECONDS`, `FSR_DELETION_NEGATIVE_TTL_SECONDS` or
-     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal);
+     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal).
+     `OMI_HOME_VISIBILITY_INDEX_ENABLED` and `OMI_HOME_VISIBILITY_INDEX_PERCENT` are only reported
+     for the capture poll and the detail reads, which never consult them. They still refuse a wave
+     that routes a broader `GET /v1/conversations`;
    - a mirrored `FIRESTORE_READ_LEVERS` entry (`conversation_list_cursor`,
      `conversation_list_bookmark`, `conversation_list_bookmark_shadow`, `deletion_marker_cache`)
      that is partial (1-99: Go has no per-uid cohort hash) or differs from apid's. apid without the
