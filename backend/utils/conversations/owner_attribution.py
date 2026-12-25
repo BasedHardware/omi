@@ -239,8 +239,16 @@ def speaker_role_projection(
     )
 
 
+# Scripts written without spaces between words: Thai, Lao, Myanmar, Khmer, kana and Han. Each character stands alone,
+# so a phrase cut from the middle of a sentence compares the way a phrase of spaced words does.
+UNSPACED_CHARACTER = re.compile(
+    '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]'
+)
+
+
 def normalized_evidence_quote(value: str) -> str:
-    return re.sub(r'[\W_]+', ' ', str(value or '').casefold()).strip()
+    words = re.sub(r'[\W_]+', ' ', str(value or '').casefold())
+    return ' '.join(UNSPACED_CHARACTER.sub(r' \g<0> ', words).split())
 
 
 def grounded_quote_segments(quotes: Sequence[str], segments: Sequence[Any]) -> Optional[list[Any]]:
