@@ -10426,6 +10426,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName からアップデート完了の確認が届きませんでした。少し待ってから、もう一度試してバージョンを確認してください。';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'このアップデートは現在利用できません。後でもう一度お試しください。';
 
   @override

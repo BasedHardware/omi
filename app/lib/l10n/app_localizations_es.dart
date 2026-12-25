@@ -10620,6 +10620,11 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName no confirmó que la actualización haya terminado. Espera un momento y vuelve a intentarlo para comprobar su versión.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Esta actualización no está disponible ahora. Inténtalo más tarde.';
 
   @override

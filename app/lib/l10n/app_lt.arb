@@ -3356,6 +3356,7 @@
     "startUpdate": "Pradėti atnaujinimą",
     "otaNotSupported": "Šios programinės aparatinės įrangos negalima atnaujinti per „Wi-Fi“.",
     "otaConnectFailed": "Nepavyko prisijungti prie {deviceName}. Laikykite jį įjungtą ir netoli, tada bandykite dar kartą.",
+    "otaUnconfirmed": "{deviceName} nepatvirtino, kad naujinimas baigtas. Šiek tiek palaukite, tada bandykite dar kartą, kad patikrintumėte versiją.",
     "otaUpdateUnavailable": "Šis atnaujinimas dabar nepasiekiamas. Bandykite vėliau.",
     "otaStarting": "Pradedamas atnaujinimas…",
     "otaStartFailed": "Nepavyko pradėti atnaujinimo. Patikrinkite „Wi-Fi“ pavadinimą ir slaptažodį ir bandykite dar kartą.",

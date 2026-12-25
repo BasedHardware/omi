@@ -3356,6 +3356,7 @@
     "startUpdate": "Start oppdatering",
     "otaNotSupported": "Denne fastvaren kan ikke oppdateres over Wi-Fi.",
     "otaConnectFailed": "Kunne ikke koble til {deviceName}. Hold den påslått og i nærheten, og prøv igjen.",
+    "otaUnconfirmed": "{deviceName} har ikke bekreftet at oppdateringen er ferdig. Vent litt, og prøv igjen for å sjekke versjonen.",
     "otaUpdateUnavailable": "Denne oppdateringen er ikke tilgjengelig nå. Prøv igjen senere.",
     "otaStarting": "Starter oppdatering…",
     "otaStartFailed": "Kunne ikke starte oppdateringen. Sjekk Wi-Fi-navnet og passordet, og prøv igjen.",

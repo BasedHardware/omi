@@ -10589,6 +10589,11 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName har ikke bekreftet at oppdateringen er ferdig. Vent litt, og prøv igjen for å sjekke versjonen.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Denne oppdateringen er ikke tilgjengelig nå. Prøv igjen senere.';
 
   @override

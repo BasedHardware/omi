@@ -3356,6 +3356,7 @@
     "startUpdate": "Bắt đầu cập nhật",
     "otaNotSupported": "Không thể cập nhật firmware này qua Wi-Fi.",
     "otaConnectFailed": "Không thể kết nối với {deviceName}. Hãy bật thiết bị và để gần, rồi thử lại.",
+    "otaUnconfirmed": "{deviceName} chưa xác nhận rằng bản cập nhật đã hoàn tất. Hãy đợi một lát, rồi thử lại để kiểm tra phiên bản.",
     "otaUpdateUnavailable": "Bản cập nhật này hiện chưa có. Hãy thử lại sau.",
     "otaStarting": "Đang bắt đầu cập nhật…",
     "otaStartFailed": "Không thể bắt đầu cập nhật. Hãy kiểm tra tên và mật khẩu Wi-Fi rồi thử lại.",

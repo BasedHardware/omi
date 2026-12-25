@@ -3398,6 +3398,7 @@
     "startUpdate": "Start opdatering",
     "otaNotSupported": "Denne firmware kan ikke opdateres via Wi-Fi.",
     "otaConnectFailed": "Kunne ikke oprette forbindelse til {deviceName}. Hold den tændt og tæt på, og prøv igen.",
+    "otaUnconfirmed": "{deviceName} har ikke bekræftet, at opdateringen er færdig. Vent et øjeblik, og prøv igen for at tjekke versionen.",
     "otaUpdateUnavailable": "Denne opdatering er ikke tilgængelig lige nu. Prøv igen senere.",
     "otaStarting": "Starter opdatering…",
     "otaStartFailed": "Opdateringen kunne ikke startes. Tjek Wi-Fi-navn og adgangskode, og prøv igen.",

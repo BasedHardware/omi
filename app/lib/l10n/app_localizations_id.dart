@@ -10593,6 +10593,11 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName belum mengonfirmasi bahwa pembaruan selesai. Tunggu sebentar, lalu coba lagi untuk memeriksa versinya.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Pembaruan ini belum tersedia saat ini. Coba lagi nanti.';
 
   @override

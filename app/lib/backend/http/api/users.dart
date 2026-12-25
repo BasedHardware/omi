@@ -616,22 +616,15 @@ Future<Map<String, String>?> getAvailableLanguages() async {
   }
 }
 
+/// Null when the account has no language yet. Throws when it could not be read: the app asks an account
+/// without a language to choose one, and that choice replaces the saved one.
 Future<String?> getUserPrimaryLanguage() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/users/language', headers: {}, method: 'GET', body: '');
-  if (response == null) return null;
+  if (response == null || response.statusCode != 200) throw Exception('Failed to load the primary language');
   Logger.debug('getUserPrimaryLanguage response: ${response.body}');
-
-  try {
-    final jsonResponse = wire.GeneratedUserLanguageResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    // Return null if language is null or empty
-    if (jsonResponse.language == null || jsonResponse.language == '') {
-      return null;
-    }
-    return jsonResponse.language;
-  } catch (e) {
-    Logger.debug('Error parsing getUserPrimaryLanguage response: $e');
-    return null;
-  }
+  final language =
+      wire.GeneratedUserLanguageResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>).language;
+  return language == null || language.isEmpty ? null : language;
 }
 
 /// Returns the server-decided `single_language_mode` on success, null on

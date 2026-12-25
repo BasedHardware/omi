@@ -3356,6 +3356,7 @@
     "startUpdate": "Avvia aggiornamento",
     "otaNotSupported": "Questo firmware non può essere aggiornato tramite Wi-Fi.",
     "otaConnectFailed": "Impossibile connettersi a {deviceName}. Tienilo acceso e vicino, poi riprova.",
+    "otaUnconfirmed": "{deviceName} non ha confermato il completamento dell'aggiornamento. Attendi un momento, poi riprova per controllare la versione.",
     "otaUpdateUnavailable": "Questo aggiornamento non è disponibile al momento. Riprova più tardi.",
     "otaStarting": "Avvio dell'aggiornamento…",
     "otaStartFailed": "Impossibile avviare l'aggiornamento. Controlla nome e password del Wi-Fi, poi riprova.",

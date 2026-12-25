@@ -5154,8 +5154,10 @@ class CaptureController extends ChangeNotifier
             throw UnsupportedError('Phone capture was retired'),
         };
 
+  /// Only a person's Finish gets here, from the app or a system surface: Home shows both as Finishing.
   Future<void> _processConversationBody(String? liveConversationId, DateTime? tappedAt) async {
-    await forceProcessingCurrentConversation(liveConversationId: liveConversationId, tappedAt: tappedAt);
+    await forceProcessingCurrentConversation(
+        manualFinish: true, liveConversationId: liveConversationId, tappedAt: tappedAt);
     await _processInFlight;
   }
 }

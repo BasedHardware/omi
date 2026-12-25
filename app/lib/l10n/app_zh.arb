@@ -3356,6 +3356,7 @@
     "startUpdate": "开始更新",
     "otaNotSupported": "此固件无法通过 Wi-Fi 更新。",
     "otaConnectFailed": "无法连接到 {deviceName}。请保持设备开启并靠近，然后重试。",
+    "otaUnconfirmed": "{deviceName} 未确认更新已完成。请稍等片刻，然后重试以检查其版本。",
     "otaUpdateUnavailable": "此更新暂不可用。请稍后重试。",
     "otaStarting": "正在开始更新…",
     "otaStartFailed": "无法开始更新。请检查 Wi-Fi 名称和密码，然后重试。",

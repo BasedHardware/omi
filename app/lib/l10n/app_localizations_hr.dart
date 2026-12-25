@@ -10624,6 +10624,11 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nije potvrdio da je ažuriranje završeno. Pričekajte malo pa pokušajte ponovno kako biste provjerili verziju.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Ovo ažuriranje trenutačno nije dostupno. Pokušajte kasnije.';
 
   @override

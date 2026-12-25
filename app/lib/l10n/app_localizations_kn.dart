@@ -10621,6 +10621,11 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'ಅಪ್‌ಡೇಟ್ ಮುಗಿದಿದೆ ಎಂದು $deviceName ದೃಢೀಕರಿಸಿಲ್ಲ. ಸ್ವಲ್ಪ ಕಾಯಿರಿ, ನಂತರ ಅದರ ಆವೃತ್ತಿಯನ್ನು ಪರಿಶೀಲಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'ಈ ಅಪ್‌ಡೇಟ್ ಈಗ ಲಭ್ಯವಿಲ್ಲ. ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override

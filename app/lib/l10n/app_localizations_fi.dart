@@ -10592,6 +10592,11 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ei vahvistanut päivityksen valmistumista. Odota hetki ja tarkista versio yrittämällä uudelleen.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Tämä päivitys ei ole juuri nyt saatavilla. Yritä myöhemmin uudelleen.';
 
   @override

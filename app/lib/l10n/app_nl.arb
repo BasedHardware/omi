@@ -3356,6 +3356,7 @@
     "startUpdate": "Update starten",
     "otaNotSupported": "Deze firmware kan niet via wifi worden bijgewerkt.",
     "otaConnectFailed": "Kan geen verbinding maken met {deviceName}. Houd het aan en in de buurt en probeer het opnieuw.",
+    "otaUnconfirmed": "{deviceName} heeft niet bevestigd dat de update klaar is. Wacht even en probeer het opnieuw om de versie te controleren.",
     "otaUpdateUnavailable": "Deze update is nu niet beschikbaar. Probeer het later opnieuw.",
     "otaStarting": "Update wordt gestart…",
     "otaStartFailed": "Kan de update niet starten. Controleer de wifinaam en het wachtwoord en probeer het opnieuw.",

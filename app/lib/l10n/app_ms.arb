@@ -3356,6 +3356,7 @@
     "startUpdate": "Mulakan Kemas Kini",
     "otaNotSupported": "Perisian tegar ini tidak boleh dikemas kini melalui Wi-Fi.",
     "otaConnectFailed": "Tidak dapat menyambung ke {deviceName}. Pastikan ia hidup dan dekat, kemudian cuba lagi.",
+    "otaUnconfirmed": "{deviceName} belum mengesahkan bahawa kemas kini selesai. Tunggu sebentar, kemudian cuba lagi untuk menyemak versinya.",
     "otaUpdateUnavailable": "Kemas kini ini tidak tersedia sekarang. Cuba lagi nanti.",
     "otaStarting": "Memulakan kemas kini…",
     "otaStartFailed": "Tidak dapat memulakan kemas kini. Semak nama dan kata laluan Wi-Fi, kemudian cuba lagi.",

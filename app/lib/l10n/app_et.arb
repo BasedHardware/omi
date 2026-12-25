@@ -3356,6 +3356,7 @@
     "startUpdate": "Alusta värskendamist",
     "otaNotSupported": "Seda püsivara ei saa Wi-Fi kaudu värskendada.",
     "otaConnectFailed": "Seadmega {deviceName} ei saanud ühendust. Hoia see sisse lülitatuna ja lähedal ning proovi uuesti.",
+    "otaUnconfirmed": "{deviceName} ei kinnitanud, et värskendus on lõppenud. Oota hetk ja proovi siis uuesti, et versiooni kontrollida.",
     "otaUpdateUnavailable": "See värskendus pole praegu saadaval. Proovi hiljem uuesti.",
     "otaStarting": "Värskenduse alustamine…",
     "otaStartFailed": "Värskendust ei õnnestunud alustada. Kontrolli Wi-Fi nime ja parooli ning proovi uuesti.",

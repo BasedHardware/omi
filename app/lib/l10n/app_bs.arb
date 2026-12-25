@@ -10693,6 +10693,7 @@
     "startUpdate": "Pokreni ažuriranje",
     "otaNotSupported": "Ovaj firmver se ne može ažurirati preko Wi-Fi mreže.",
     "otaConnectFailed": "Povezivanje s uređajem {deviceName} nije uspjelo. Držite ga uključenim i blizu, pa pokušajte ponovo.",
+    "otaUnconfirmed": "{deviceName} nije potvrdio da je ažuriranje završeno. Sačekajte malo, pa pokušajte ponovo da provjerite verziju.",
     "otaUpdateUnavailable": "Ovo ažuriranje trenutno nije dostupno. Pokušajte kasnije.",
     "otaStarting": "Pokretanje ažuriranja…",
     "otaStartFailed": "Ažuriranje nije moguće pokrenuti. Provjerite naziv i lozinku Wi-Fi mreže, pa pokušajte ponovo.",

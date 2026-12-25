@@ -10618,6 +10618,11 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName neapstiprināja, ka atjaunināšana ir pabeigta. Brīdi uzgaidiet un mēģiniet vēlreiz, lai pārbaudītu versiju.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Šis atjauninājums pašlaik nav pieejams. Mēģiniet vēlāk.';
 
   @override

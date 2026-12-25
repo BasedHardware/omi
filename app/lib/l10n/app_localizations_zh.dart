@@ -10407,6 +10407,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName 未确认更新已完成。请稍等片刻，然后重试以检查其版本。';
+  }
+
+  @override
   String get otaUpdateUnavailable => '此更新暂不可用。请稍后重试。';
 
   @override

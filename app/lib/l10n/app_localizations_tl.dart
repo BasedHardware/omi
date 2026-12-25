@@ -10680,6 +10680,11 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'Hindi kinumpirma ng $deviceName na tapos na ang update. Maghintay sandali, saka subukang muli para tingnan ang bersyon nito.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Hindi available ang update na ito ngayon. Subukang muli mamaya.';
 
   @override

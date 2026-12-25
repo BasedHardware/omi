@@ -10693,6 +10693,7 @@
     "startUpdate": "Začni posodobitev",
     "otaNotSupported": "Te strojne programske opreme ni mogoče posodobiti prek Wi-Fi.",
     "otaConnectFailed": "Povezave z napravo {deviceName} ni bilo mogoče vzpostaviti. Naj bo vklopljena in blizu, nato poskusite znova.",
+    "otaUnconfirmed": "{deviceName} ni potrdil, da je posodobitev končana. Počakajte trenutek in poskusite znova, da preverite različico.",
     "otaUpdateUnavailable": "Ta posodobitev trenutno ni na voljo. Poskusite pozneje.",
     "otaStarting": "Zaganjanje posodobitve…",
     "otaStartFailed": "Posodobitve ni bilo mogoče zagnati. Preverite ime in geslo Wi-Fi ter poskusite znova.",

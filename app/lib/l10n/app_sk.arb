@@ -3356,6 +3356,7 @@
     "startUpdate": "Spustiť aktualizáciu",
     "otaNotSupported": "Tento firmvér nie je možné aktualizovať cez Wi-Fi.",
     "otaConnectFailed": "K zariadeniu {deviceName} sa nepodarilo pripojiť. Nechajte ho zapnuté a nablízku a skúste to znova.",
+    "otaUnconfirmed": "{deviceName} nepotvrdil dokončenie aktualizácie. Chvíľu počkajte a potom to skúste znova, aby ste overili verziu.",
     "otaUpdateUnavailable": "Táto aktualizácia teraz nie je k dispozícii. Skúste to neskôr.",
     "otaStarting": "Spúšťa sa aktualizácia…",
     "otaStartFailed": "Aktualizáciu sa nepodarilo spustiť. Skontrolujte názov a heslo Wi-Fi a skúste to znova.",

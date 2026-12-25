@@ -3356,6 +3356,7 @@
     "startUpdate": "업데이트 시작",
     "otaNotSupported": "이 펌웨어는 Wi-Fi로 업데이트할 수 없습니다.",
     "otaConnectFailed": "{deviceName}에 연결하지 못했습니다. 전원을 켠 채 가까이에 두고 다시 시도하세요.",
+    "otaUnconfirmed": "{deviceName}에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요.",
     "otaUpdateUnavailable": "이 업데이트는 지금 사용할 수 없습니다. 나중에 다시 시도하세요.",
     "otaStarting": "업데이트 시작 중…",
     "otaStartFailed": "업데이트를 시작하지 못했습니다. Wi-Fi 이름과 비밀번호를 확인한 후 다시 시도하세요.",

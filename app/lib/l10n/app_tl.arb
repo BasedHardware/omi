@@ -10693,6 +10693,7 @@
     "startUpdate": "Simulan ang Update",
     "otaNotSupported": "Hindi maa-update ang firmware na ito sa Wi-Fi.",
     "otaConnectFailed": "Hindi makakonekta sa {deviceName}. Panatilihin itong naka-on at malapit, saka subukang muli.",
+    "otaUnconfirmed": "Hindi kinumpirma ng {deviceName} na tapos na ang update. Maghintay sandali, saka subukang muli para tingnan ang bersyon nito.",
     "otaUpdateUnavailable": "Hindi available ang update na ito ngayon. Subukang muli mamaya.",
     "otaStarting": "Sinisimulan ang update…",
     "otaStartFailed": "Hindi masimulan ang update. Tingnan ang pangalan at password ng Wi-Fi, saka subukang muli.",

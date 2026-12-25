@@ -3356,6 +3356,7 @@
     "startUpdate": "Update starten",
     "otaNotSupported": "Diese Firmware kann nicht über WLAN aktualisiert werden.",
     "otaConnectFailed": "Keine Verbindung zu {deviceName}. Lass es eingeschaltet und in der Nähe und versuche es erneut.",
+    "otaUnconfirmed": "{deviceName} hat nicht bestätigt, dass das Update abgeschlossen ist. Warte einen Moment und versuche es dann erneut, um die Version zu prüfen.",
     "otaUpdateUnavailable": "Dieses Update ist gerade nicht verfügbar. Versuche es später erneut.",
     "otaStarting": "Update wird gestartet…",
     "otaStartFailed": "Das Update konnte nicht gestartet werden. Prüfe WLAN-Name und Passwort und versuche es erneut.",

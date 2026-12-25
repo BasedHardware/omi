@@ -3356,6 +3356,7 @@
     "startUpdate": "Spustit aktualizaci",
     "otaNotSupported": "Tento firmware nelze aktualizovat přes Wi-Fi.",
     "otaConnectFailed": "K zařízení {deviceName} se nepodařilo připojit. Nechte ho zapnuté a poblíž a zkuste to znovu.",
+    "otaUnconfirmed": "{deviceName} nepotvrdil dokončení aktualizace. Chvíli počkejte a pak to zkuste znovu, abyste ověřili verzi.",
     "otaUpdateUnavailable": "Tato aktualizace teď není k dispozici. Zkuste to později.",
     "otaStarting": "Spouštění aktualizace…",
     "otaStartFailed": "Aktualizaci se nepodařilo spustit. Zkontrolujte název a heslo Wi-Fi a zkuste to znovu.",

@@ -3356,6 +3356,7 @@
     "startUpdate": "Pornește actualizarea",
     "otaNotSupported": "Acest firmware nu poate fi actualizat prin Wi-Fi.",
     "otaConnectFailed": "Nu s-a putut conecta la {deviceName}. Ține-l pornit și aproape, apoi încearcă din nou.",
+    "otaUnconfirmed": "{deviceName} nu a confirmat că actualizarea s-a încheiat. Așteaptă puțin, apoi încearcă din nou ca să verifici versiunea.",
     "otaUpdateUnavailable": "Această actualizare nu este disponibilă acum. Încearcă mai târziu.",
     "otaStarting": "Se pornește actualizarea…",
     "otaStartFailed": "Actualizarea nu a putut porni. Verifică numele și parola Wi-Fi, apoi încearcă din nou.",
