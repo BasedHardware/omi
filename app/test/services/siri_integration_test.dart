@@ -5,6 +5,8 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/http/api/memories.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -138,6 +140,21 @@ class _ColdOwnerHost extends SiriIndexApi {
 
   @override
   Future<List<SiriTelemetryRecord>> takeTelemetry() async => [];
+}
+
+class _RefreshHost extends _ColdOwnerHost {
+  _RefreshHost(super.owner);
+
+  @override
+  Future<bool> isEnabled() async => true;
+  @override
+  Future<SiriPendingRoute?> takePendingRoute() async => null;
+  @override
+  Future<void> reconcileTasks(String uid, List<SiriTask> rows, bool includeCompleted) async {}
+  @override
+  Future<void> reconcileConversations(String uid, List<SiriConversation> rows, int? coveredAfterMs) async {}
+  @override
+  Future<void> reconcileMemories(String uid, List<SiriMemory> rows) async {}
 }
 
 class _HungIndexHost extends SiriIndexApi {
@@ -631,6 +648,98 @@ void main() {
     expect(host.wipes, 1);
     expect(host.owner, 'owner-race');
     expect(host.publications, 1);
+  });
+
+  group('the daily owner-wide refresh', () {
+    late int requests;
+    late bool online;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      requests = 0;
+      online = true;
+    });
+
+    // A process start: nothing in memory, the native index and preferences as the last one left them.
+    void launch(FakeAsync time, _ColdOwnerHost host, {String uid = 'owner-race'}) {
+      final siri = SiriIntegration.forTest(
+        host,
+        uid,
+        coldStart: true,
+        sessionConfig: (user, token, generation) => SiriSessionConfig(
+          uid: user.uid,
+          generation: generation,
+          baseUrl: 'http://127.0.0.1:8977',
+          profile: 'local_dev',
+          appVersion: 'test',
+          appBuild: '0',
+          deviceIdHash: 'test',
+          token: token.token,
+          tokenExpiresAtMs: token.expirationTime?.millisecondsSinceEpoch,
+        ),
+        taskPageFetcher: ({required limit, required offset, required completed}) async {
+          requests++;
+          return const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false));
+        },
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async {
+          requests++;
+          return online
+              ? const ApiSuccess<List<ServerConversation>>([])
+              : const ApiFailure<List<ServerConversation>>(ApiProblem(ApiProblemKind.transport));
+        },
+        memoryPageFetcher: ({required limit, required offset, cursor}) async {
+          requests++;
+          return const GetMemoriesResult([], true);
+        },
+      );
+      requests = 0;
+      unawaited(siri.accountChanged(_RaceUser(uid)));
+      time.elapse(const Duration(seconds: 5));
+    }
+
+    test('runs once for an account however often the app starts that day', () {
+      fakeAsync((time) {
+        final host = _RefreshHost('owner-race');
+        launch(time, host);
+        expect(requests, 4);
+        launch(time, host);
+        expect(requests, 0);
+        time.elapse(const Duration(hours: 23));
+        launch(time, host);
+        expect(requests, 0);
+        time.elapse(const Duration(hours: 1));
+        launch(time, host);
+        expect(requests, 4);
+        expect(host.wipes, 0);
+      });
+    });
+
+    test('a page that never answered leaves the next launch to try again', () {
+      fakeAsync((time) {
+        final host = _RefreshHost('owner-race');
+        online = false;
+        launch(time, host);
+        online = true;
+        launch(time, host);
+        expect(requests, 4);
+        launch(time, host);
+        expect(requests, 0);
+      });
+    });
+
+    test('an index the phone emptied is filled again at once', () {
+      fakeAsync((time) {
+        final host = _RefreshHost('owner-race');
+        launch(time, host);
+        host.owner = null;
+        launch(time, host);
+        expect(host.wipes, 1);
+        expect(requests, 4);
+        launch(time, host, uid: 'owner-b');
+        expect(requests, 4);
+      });
+    });
   });
 
   test('thousands of rows that left the index are removed in one call, without wiping it', () {
