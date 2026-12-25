@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 from prometheus_client import Counter, Gauge
 
+from utils.other.audio_packs import CaptureDeleted
+
 UNRECEIPTED_SESSIONS = Counter(
     'omi_live_audio_unreceipted_sessions_total',
     'Live audio sessions ending with audio without a stored receipt',
@@ -22,14 +24,22 @@ class LiveAudioWindow:
     bucket_mode: str = 'unknown'
     reason: str = 'other'
     stored: bool = False
+    deleted: bool = False
+
+    @property
+    def missing(self) -> bool:
+        return not self.stored and not self.deleted
 
     def failed(self, error: BaseException) -> None:
         # Match names: importing database.legal_holds here would pull Cloud Tasks
         # into the GPU batch worker image, which shares this module.
         names = {cls.__name__ for cls in type(error).__mro__}
-        if names & {'CaptureDeleted', 'DestructiveOperationInProgress'} or (
+        # Both storage and the route reservation check this conversation's
+        # tombstone. An account-wide gate alone says nothing about this window.
+        self.deleted = isinstance(error, CaptureDeleted) or (
             isinstance(error, ValueError) and error.args == ('raw-live reservation refused by conversation deletion',)
-        ):
+        )
+        if self.deleted or 'DestructiveOperationInProgress' in names:
             self.reason = 'deletion_gate'
         elif isinstance(error, ValueError) and error.args == ('capture frames overlap',):
             self.reason = 'overlap'
@@ -37,7 +47,7 @@ class LiveAudioWindow:
             self.reason = 'write_error'
 
     def record_unreceipted(self) -> None:
-        if self.stored:
+        if not self.missing:
             return
         try:
             UNRECEIPTED_SESSIONS.labels(self.reason, self.bucket_mode).inc()

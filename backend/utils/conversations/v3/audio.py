@@ -13,6 +13,10 @@ from utils.conversations.v3.outline import utc, playback_origin
 from models.pre_pairing_quarantine import utc_datetime
 from utils.other.gcs_read_reuse import ReadMemo
 
+# The merge joins two chunks up to 1 ms apart without that gap, so a file can come out this much shorter per join
+# than the length its pieces were cut from.
+JOIN_SAMPLES = 16
+
 
 class V3PieceNotReady(RuntimeError):
     def __init__(self):
@@ -166,7 +170,7 @@ def build_artifact(uid, conversation):
         for left, right in part['intervals']:
             # Align slices to PCM16 sample boundaries, never encoder padding.
             a, b = int(left * playback.AUDIO_SAMPLE_RATE) * 2, int(right * playback.AUDIO_SAMPLE_RATE) * 2
-            if b > len(pcm):
+            if b > len(pcm) + JOIN_SAMPLES * 2 * (len(af['chunk_timestamps']) - 1):
                 raise V3PieceNotReady()
             clipped = pcm[a:b]
             if not clipped:

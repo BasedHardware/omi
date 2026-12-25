@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Release tooling only: when a staged Android rollout pauses and when it halts. Nothing in the app changes."
+}

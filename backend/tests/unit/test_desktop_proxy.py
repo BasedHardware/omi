@@ -997,7 +997,7 @@ async def test_vertex_embedding_validation_is_typed_at_proxy_boundary(monkeypatc
     _gateway_feature_mode(monkeypatch)
     _install_gateway_doubles(monkeypatch)
     response = await desktop_proxy._proxy(
-        make_request(b'{"contents":[]}'),
+        make_request(b'{"contents":[],"taskType":"RETRIEVAL_QUERY"}'),
         "models/gemini-embedding-001:embedContent",
         False,
         "user",

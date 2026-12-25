@@ -40,6 +40,26 @@ func TestWindows(t *testing.T) {
 	}
 }
 
+func TestAWindowEndsInAFileJoinedWithoutATinyGap(t *testing.T) {
+	first, second := make([]byte, 8000), make([]byte, 8000)
+	pcm, cursor, err := Join(nil, first, 1, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, _, err = Join(pcm, second, cursor, cursor+0.0006, true)
+	if err != nil || len(pcm) != 16000 {
+		t.Fatal(len(pcm), err)
+	}
+	file := Doc{"id": "f", "chunk_timestamps": []any{1.0, 1.2506}}
+	for right, want := range map[float64]error{0.5006: nil, 0.5026: ErrPending} {
+		var out Timeline
+		part := Part{File: file, Windows: []Interval{{0, right}}}
+		if err := out.Append(part, pcm); !errors.Is(err, want) || (want == nil && len(out.PCM) != len(pcm)) {
+			t.Fatal(right, len(out.PCM), err)
+		}
+	}
+}
+
 func TestPrivacy(t *testing.T) {
 	owner := Doc{}
 	alias := Doc{"recording_id": "r", "recording_file_id": "f", "id": "alias"}
