@@ -85,6 +85,23 @@ final class ChatPauseTests: XCTestCase {
     }
   }
 
+  /// An account whose month is lifted has no limit to show and stops for the day.
+  func testTheDailyStopOfALiftedAccountSaysTomorrowAndNeverUpgrade() throws {
+    let json = """
+      {"plan": "Omi Pro", "plan_type": "unlimited_v2", "unit": "questions", "used": 1400, "limit": null,
+       "percent": 0, "allowed": false, "is_overage_plan": false, "reset_at": 4102444800,
+       "chat_at_cap": {"state": "paused", "title": "Chat is paused", "body": "You've reached today's limit.",
+         "reset_at": 4102444800, "reset_line": "Chat is back tomorrow.", "trigger": "usage_budget"}}
+      """
+    let stopped = try JSONDecoder().decode(APIClient.ChatUsageQuota.self, from: Data(json.utf8))
+    let message = "Chat is paused. You've reached today's limit. Chat is back tomorrow."
+    XCTAssertTrue(limiter(stopped).isLimitReached)
+    XCTAssertEqual(limiter(stopped).limitReachedMessage, message)
+    XCTAssertEqual(bridgeError(stopped).localizedDescription, message)
+    XCTAssertEqual(popup(reason: "chat", stopped).body_text, "You've reached today's limit. Chat is back tomorrow.")
+    XCTAssertEqual(SettingsContentView.chatLimitText(stopped), message)
+  }
+
   // MARK: - Refused send
 
   func testRefusedSendText() throws {
