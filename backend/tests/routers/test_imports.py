@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import NotFound, ServiceUnavailable
 
 import database.conversations as conversations_db
 from models.import_job import ImportJob, ImportJobStatus, ImportSourceType
@@ -205,6 +206,12 @@ class _FakeUserDoc:
         assert name == 'conversations'
         return _FakeConversationsCollection(self._store)
 
+    def update(self, fields):
+        if self._store.owner is None:
+            raise NotFound('no owner row')
+        self._store.owner.update(fields)
+        self._store.docs_left_at_owner_write.append(len(self._store.docs))
+
 
 class _FakeUsersCollection:
     def __init__(self, store):
@@ -221,6 +228,8 @@ class _FakeFirestoreForSelectiveDelete:
         self.recorded_filters = []
         self.batch_commit_sizes = []
         self.queried_uids = []
+        self.owner = {}
+        self.docs_left_at_owner_write = []
 
     def collection(self, name):
         assert name == 'users'
@@ -261,6 +270,7 @@ class TestSelectiveDeleteLimitlessConversations:
             lambda *a, **k: tombstoned.append((a, k)),
         )
 
+        before = datetime.now(timezone.utc)
         result = conversations_db.delete_imported_limitless_conversations(UID, firestore_client=fake_db, batch_size=2)
 
         assert result["deleted_count"] == 3
@@ -279,6 +289,38 @@ class TestSelectiveDeleteLimitlessConversations:
         assert invalidated == [UID]
         # No deleted_conversations tombstones written
         assert tombstoned == []
+        # The owner's row says so instead, before the first row goes
+        assert set(fake_db.owner) == {conversations_db.LIMITLESS_IMPORTS_DELETED_AT}
+        assert before <= fake_db.owner[conversations_db.LIMITLESS_IMPORTS_DELETED_AT] <= datetime.now(timezone.utc)
+        assert fake_db.docs_left_at_owner_write == [len(docs)]
+
+    def test_owner_row_stays_as_it_is_when_nothing_was_imported(self):
+        fake_db = _FakeFirestoreForSelectiveDelete({"live": {"id": "live", "source": "limitless"}})
+
+        result = conversations_db.delete_imported_limitless_conversations(UID, firestore_client=fake_db)
+
+        assert result["deleted_count"] == 0
+        assert fake_db.owner == {}
+
+    def test_missing_owner_row_is_not_created_and_does_not_stop_the_deletion(self, monkeypatch):
+        fake_db = _FakeFirestoreForSelectiveDelete({"imp": {"id": "imp", "imported": True, "source": "limitless"}})
+        fake_db.owner = None
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", lambda uid: None)
+
+        result = conversations_db.delete_imported_limitless_conversations(UID, firestore_client=fake_db)
+
+        assert result["deleted_ids"] == ["imp"]
+        assert fake_db.docs == {}
+        assert fake_db.owner is None
+
+    def test_failed_owner_write_leaves_the_imports_in_place(self, monkeypatch):
+        fake_db = _FakeFirestoreForSelectiveDelete({"imp": {"id": "imp", "imported": True, "source": "limitless"}})
+        monkeypatch.setattr(_FakeUserDoc, "update", MagicMock(side_effect=ServiceUnavailable("later")))
+
+        with pytest.raises(ServiceUnavailable):
+            conversations_db.delete_imported_limitless_conversations(UID, firestore_client=fake_db)
+
+        assert set(fake_db.docs) == {"imp"}
 
     @pytest.mark.parametrize(
         "lineage_fields",

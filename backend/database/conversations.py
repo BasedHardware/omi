@@ -4416,6 +4416,10 @@ def _requires_full_conversation_delete(data: Mapping[str, Any]) -> bool:
     return False
 
 
+# On users/{uid}: when the owner last deleted their imports. The admin dashboard hides text by it.
+LIMITLESS_IMPORTS_DELETED_AT = 'limitless_imports_deleted_at'
+
+
 def delete_imported_limitless_conversations(
     uid: str,
     *,
@@ -4427,7 +4431,8 @@ def delete_imported_limitless_conversations(
     Queries ``users/{uid}/conversations`` using only the automatic single-field index
     ``imported == True`` and filters strictly in Python on ``imported is True``,
     ``source == 'limitless'``, and not ``sync_merged_into``. Does not write
-    ``deleted_conversations`` tombstones so users can cleanly re-import.
+    ``deleted_conversations`` tombstones so users can cleanly re-import. The owner's
+    row keeps the time instead, so that a reader can tell something was deleted.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     bounded_batch_size = max(1, min(int(batch_size), 500))
@@ -4459,6 +4464,10 @@ def delete_imported_limitless_conversations(
         delete_conversation(uid, cid)
 
     if batch_delete_refs:
+        try:  # update(), so that an erased account's row does not come back
+            client.collection('users').document(uid).update({LIMITLESS_IMPORTS_DELETED_AT: datetime.now(timezone.utc)})
+        except NotFound:
+            pass
         batch = client.batch()
         pending = 0
         for ref in batch_delete_refs:
