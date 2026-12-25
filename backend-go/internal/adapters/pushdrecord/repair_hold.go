@@ -15,10 +15,16 @@ func (paths RepairMembership) contains(uid, cid string) bool {
 	return ok
 }
 
+func (paths RepairMembership) reopenUnlessHeld(uid, cid string, patch row) {
+	if !paths.contains(uid, cid) {
+		patch[closedField] = false
+	}
+}
+
 // ParseRepairMembership rejects incomplete or stale pins before live custody starts.
 func ParseRepairMembership(revision, raw string) (RepairMembership, error) {
 	if revision == "" && raw == "" {
-		return nil, nil
+		return RepairMembership{}, nil
 	}
 	invalid := errors.New("invalid record repair hold configuration")
 	var manifest map[string]json.RawMessage
