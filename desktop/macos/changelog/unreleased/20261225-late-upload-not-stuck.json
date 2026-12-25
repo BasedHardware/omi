@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a late upload or a reprocessed conversation being called stuck as soon as its notes began"
+}

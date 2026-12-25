@@ -57,6 +57,10 @@ final class ProcessingConversationWatcher: ObservableObject {
 
   private var tasks: [String: Task<Void, Never>] = [:]
   private var stalledReported: Set<String> = []
+  /// Rows last seen in a state other than processing, and when one of them was processed again.
+  /// The server sends no such time: `arrival_at` keeps the first arrival.
+  private var settledIDs: Set<String> = []
+  private var restarts: [String: Date] = [:]
 
   init(
     fetch: @escaping Fetch,
@@ -110,12 +114,34 @@ final class ProcessingConversationWatcher: ObservableObject {
     settlingDerivedIDs.contains(conversationID)
   }
 
+  /// When this Mac last saw the conversation go back to processing, if it did.
+  func restartedAt(_ conversationID: String) -> Date? {
+    restarts[conversationID]
+  }
+
+  /// Reprocess was tapped: its wait starts now, also when the row already looked stuck.
+  func reprocessStarted(_ conversationID: String) {
+    restarts[conversationID] = now()
+    stalledReported.remove(conversationID)
+  }
+
+  /// The request failed, so the row offers Reprocess again. After a timeout the server may still
+  /// be working, and the new wait stands.
+  func reprocessFailed(_ conversationID: String, error: Error) {
+    guard (error as? URLError)?.code != .timedOut else { return }
+    restarts[conversationID] = nil
+  }
+
   /// Reconcile with the currently visible list: start following new
   /// processing rows, stop following rows that left the list or resolved
   /// through another path (a `memory_created` refresh, a reprocess).
   func sync(with conversations: [ServerConversation]) {
     let wanted = conversations.filter(Self.shouldWatch)
     let wantedIDs = Set(wanted.map(\.id))
+    for id in wantedIDs where settledIDs.remove(id) != nil {
+      reprocessStarted(id)
+    }
+    settledIDs.formUnion(conversations.map(\.id).filter { !wantedIDs.contains($0) })
     for (id, task) in tasks where !wantedIDs.contains(id) {
       task.cancel()
       tasks.removeValue(forKey: id)
@@ -159,7 +185,7 @@ final class ProcessingConversationWatcher: ObservableObject {
 
   private func resolve(_ fetched: ServerConversation) {
     let id = fetched.id
-    let elapsed = Int(ConversationProcessingProgress.elapsed(for: fetched, now: now()))
+    let elapsed = Int(ConversationProcessingProgress.elapsed(for: fetched, restartedAt: restarts[id], now: now()))
     let outcome = fetched.status == .failed ? "failed" : "completed"
     tasks.removeValue(forKey: id)
     if fetched.status == .completed {
@@ -179,7 +205,8 @@ final class ProcessingConversationWatcher: ObservableObject {
   }
 
   private func reportStalledIfNeeded(_ conversation: ServerConversation) {
-    let elapsed = ConversationProcessingProgress.elapsed(for: conversation, now: now())
+    let elapsed = ConversationProcessingProgress.elapsed(
+      for: conversation, restartedAt: restarts[conversation.id], now: now())
     guard ConversationProcessingProgress.phase(elapsed: elapsed) == .stalled,
       stalledReported.insert(conversation.id).inserted
     else { return }

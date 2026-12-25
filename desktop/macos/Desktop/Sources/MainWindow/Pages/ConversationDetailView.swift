@@ -1393,6 +1393,7 @@ struct ConversationDetailView: View {
 
     // Track reprocess
     AnalyticsManager.shared.conversationReprocessed(conversationId: conversation.id, appId: app.id)
+    AppState.current?.processingWatcher.reprocessStarted(conversation.id)
 
     // Mobile parity: the backend resolves reprocess targets from the enabled
     // slice (plus defaults), so a not-yet-enabled pick is enabled first —

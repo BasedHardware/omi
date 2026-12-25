@@ -76,7 +76,8 @@ struct ConversationRowView: View {
   }
 
   private func processingPhase(now: Date) -> ConversationProcessingPhase {
-    ConversationProcessingProgress.phase(for: conversation, now: now)
+    ConversationProcessingProgress.phase(
+      for: conversation, restartedAt: appState.processingWatcher.restartedAt(conversation.id), now: now)
   }
 
   /// Emoji tile, or a waveform while the conversation has no emoji of its
@@ -255,6 +256,7 @@ struct ConversationRowView: View {
     isReprocessing = true
 
     AnalyticsManager.shared.conversationReprocessedDefault(conversationId: conversation.id)
+    appState.processingWatcher.reprocessStarted(conversation.id)
 
     do {
       let refreshed = try await APIClient.shared.reprocessConversation(
@@ -272,6 +274,7 @@ struct ConversationRowView: View {
       }
       log("Reprocessed conversation \(conversation.id) → \(refreshed.structured.title)")
     } catch {
+      appState.processingWatcher.reprocessFailed(conversation.id, error: error)
       log("Failed to reprocess conversation \(conversation.id): \(error)")
       OmiToastCenter.shared.notice(
         "Couldn't redo the summary. Try again.", systemImage: "exclamationmark.triangle")
