@@ -1224,9 +1224,13 @@ struct ConversationDetailView: View {
         appState.conversations[listIndex], targets: targets, personId: optimisticID, isUser: isUser)
     }
     let previousAssignment = speakerAssignmentTail
+    // Leaving the page or naming a second speaker moves the generation. That ends this
+    // task's say over the screen, never the save: only an account change stops that.
+    let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    let ownerIsCurrent = { @MainActor in owner.map { RuntimeOwnerIdentity.isAuthorizationCurrent($0) } ?? false }
     let assignmentTask = Task { @MainActor in
       await previousAssignment?.value
-      guard generation == detailLoadGeneration, conversation.id == targetID else {
+      guard ownerIsCurrent() else {
         if let temporaryID { appState.people.removeAll { $0.id == temporaryID } }
         return
       }
@@ -1237,22 +1241,28 @@ struct ConversationDetailView: View {
       if let temporaryID {
         appState.people.removeAll { $0.id == temporaryID }
       }
-      guard generation == detailLoadGeneration, conversation.id == targetID else { return }
-      if let finalID, temporaryID != nil {
-        loadedConversation = AppState.assigningSpeaker(
-          displayConversation, targets: targets, personId: finalID, isUser: false)
+      guard ownerIsCurrent() else { return }
+      if let finalID, let temporaryID {
+        if displayConversation.id == targetID {
+          loadedConversation = AppState.replacingSpeaker(temporaryID, with: finalID, in: displayConversation)
+        }
         if let index = appState.conversations.firstIndex(where: { $0.id == targetID }) {
-          appState.conversations[index] = AppState.assigningSpeaker(
-            appState.conversations[index], targets: targets, personId: finalID, isUser: false)
+          appState.conversations[index] = AppState.replacingSpeaker(
+            temporaryID, with: finalID, in: appState.conversations[index])
         }
       }
       let success =
         newName == nil || finalID != nil
         ? await appState.assignSpeakerToSegments(
           conversationId: targetID, segmentIds: targets, personId: finalID, isUser: isUser,
-          isCurrent: { generation == detailLoadGeneration && conversation.id == targetID })
+          isCurrent: ownerIsCurrent)
         : false
-      guard generation == detailLoadGeneration, conversation.id == targetID else { return }
+      guard generation == detailLoadGeneration, conversation.id == targetID else {
+        if !success {
+          OmiToastCenter.shared.notice("Couldn't assign this speaker", systemImage: "exclamationmark.triangle")
+        }
+        return
+      }
       if !success {
         let assignedID = finalID ?? temporaryID ?? personId
         if let restored = SpeakerAssignmentSnapshot.rollback(

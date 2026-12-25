@@ -402,6 +402,15 @@ extension AppState {
     return updated
   }
 
+  /// Give segments shown under a placeholder person the id the server created for them.
+  static func replacingSpeaker(
+    _ placeholderId: String, with personId: String, in conversation: ServerConversation
+  ) -> ServerConversation {
+    let targets = conversation.transcriptSegments.filter { $0.personId == placeholderId }.map(\.id)
+    guard !targets.isEmpty else { return conversation }
+    return assigningSpeaker(conversation, targets: targets, personId: personId, isUser: false)
+  }
+
   /// The local SQLite cache survives restarts and carries assignments for pending sessions.
   /// - Returns: whether the SQLite write actually updated at least one segment.
   ///   False means nothing durable holds the assignment (no local session, no
