@@ -13,8 +13,16 @@ Needs Java and `tla2tools.jar` from the TLA+ project's releases (v1.8.0). The ja
 
     java -Xmx6g -cp tla2tools.jar tlc2.TLC -workers auto -config Play.cfg PlanLife.tla
 
-`Stripe.cfg` buys twice, `Play.cfg` replaces a purchase, `Mixed.cfg` uses both shops, and `Liveness.cfg` checks that
-nothing waits for ever.
+| Configuration | What it covers | States |
+|---|---|---|
+| `OneCard.cfg` | one card plan over two renewals, a repeated webhook, a worker that dies | 6,262,339 |
+| `Stripe.cfg` | two card purchases | 59,558,307 |
+| `Play.cfg` | two Google Play purchases, with replacement | 533,783 |
+| `Mixed.cfg` | a card and a Google Play purchase | 11,103,973 |
+| `Liveness.cfg` | nothing waits for ever, and deletion ends every charge | 85,771 |
+
+Four cores finish the largest in 13 minutes and the others in under three. All five hold, as do `OneCard.cfg` with
+`Prepaid = TRUE` and `Play.cfg` with two accounts or two workers. `-workers 1` guarantees the shortest order.
 
 ## What it found
 
@@ -22,9 +30,9 @@ Set the constant to `FALSE` to see the code before the fix, and the shortest ord
 
 | Constant | Broken promise | Shortest order | Test |
 |---|---|---|---|
-| `FixFirstBuy` | `PaidIsServed` | buy with a card for the first time, open the app before the webhook lands | `tests/unit/test_stripe_missing_customer.py` |
-| `FixGoGrant` | `SameAnswer` | redeem a prepaid grant | `convstore_test.go`, `entitlements/rules/plan_test.go` |
-| `FixReplace` | `TakenAtOnce` | buy on Google Play, buy a replacement while the first period runs, open the app | `tests/unit/test_play_billing.py` |
+| `FixFirstBuy` (`OneCard.cfg`) | `PaidIsServed` | buy with a card for the first time, open the app before the webhook lands | `tests/unit/test_stripe_missing_customer.py` |
+| `FixGoGrant` (`OneCard.cfg` with `Prepaid = TRUE`) | `SameAnswer` | redeem a prepaid grant | `convstore_test.go`, `entitlements/rules/plan_test.go` |
+| `FixReplace` (`Play.cfg`) | `TakenAtOnce` | buy on Google Play, buy a replacement while the first period runs, open the app | `tests/unit/test_play_billing.py` |
 
 `FixReplace` corrects itself without the fix: the daily recheck ends the old row, which leaves the person on Free, and
 a later one takes the replacement. The app does not offer a Google Play subscriber a second purchase, so this
@@ -36,11 +44,11 @@ Each guard below is `TRUE` in the configurations. `FALSE` must break a promise; 
 
 | Constant | Broken promise |
 |---|---|
-| `StaleGuard`, `KeepNewer` | `PaidIsServed` |
-| `BindingGuard` (`Hooks = {h1, h2}`) | `StopsServed` |
-| `CheckoutGuard` | `PaidOnce` |
-| `StopUnpaid` | `NoLateCharge` |
-| `OwnerCheck` (`Users = {"a", "b"}`) | `OneAccount` |
+| `StaleGuard`, `KeepNewer` (`Stripe.cfg`) | `PaidIsServed` |
+| `BindingGuard` (`OneCard.cfg` with `Hooks = {h1, h2}`, `Lossy = FALSE`, `T = 1`, no deaths or repeats) | `StopsServed` |
+| `CheckoutGuard` (`Stripe.cfg`) | `PaidIsServed`; without that check, `PaidOnce` |
+| `StopUnpaid` (`OneCard.cfg`) | `NoLateCharge` |
+| `OwnerCheck` (`Play.cfg` with `Users = {"a", "b"}`) | `OneAccount` |
 | `LateBuyStops`, `DeletePlay` (`Liveness.cfg`) | `DeletedMeansFree` |
 
 ## What the results rest on
@@ -53,8 +61,14 @@ Each guard below is `TRUE` in the configurations. `FALSE` must break a promise; 
 - `BothSheets = TRUE` lets a card page and Google's sheet be open at once. Both can then be paid, and the cancel button
   leads only to Google. The server alerts and tells the person, and a person refunds one of them:
   `docs/runbooks/play-billing-double-charge.md`.
-- `RenewInWrite = TRUE` lets a renewal fall between one webhook's read and its write. The row can then end a period
-  early until the renewal's own event or the next app open.
+- With two webhook workers and one purchase every promise holds. Two purchases that are both refunded while a webhook for each is being handled can leave the
+  plan running to the end of its period. Nobody is charged for it.
+- What the app shows is not a variable. It is the server's answer from the last time it asked, so it can be out of date
+  until the app asks again. A person may cancel, change plan or open a checkout whatever it shows; only the server
+  refuses. The exception is Google's sheet, which the app does not open for a paid plan (`BothSheets` relaxes this).
+- `RenewInWrite = TRUE` lets a renewal fall between one webhook's read and its write. In `Stripe.cfg` the last webhook of
+  a refunded plan can then write the newer plan with its old end date, until the renewal's own event or the next app
+  open.
 - After deletion, a payment made on a page that was already open is cancelled by its webhook, so `DeletedMeansFree`
   needs that webhook to arrive.
 - A purchase takes longer than one worker run, and a worker run is much shorter than a billing period.

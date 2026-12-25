@@ -6,7 +6,7 @@
    write that another process can see, so a worker can die between any two of
    them. Paths are relative to the repository root. README.md has the results,
    the assumptions and what is left out. *)
-EXTENDS Naturals, FiniteSets, Sequences
+EXTENDS Naturals, FiniteSets
 
 CONSTANTS
   Subs, Tokens,    \* Stripe subscriptions and Google purchase tokens that may be bought
@@ -47,13 +47,12 @@ VARIABLES
   grant,    \* the end of users/a.subscription_promo, 0 when there is none
   hook,     \* per webhook worker: the event and what it read
   play,     \* per Google Play worker: the same, and its next step
-  app,      \* what the app of "a" shows
   seen,     \* the app has opened since something last changed outside
   acct,     \* "open", "closing", "closed"
   pays, repeats, deaths
 
 vars == <<now, sub, tok, cover, after, ev, note, row, linked, intent, ptr, owner, grant,
-          hook, play, app, seen, acct, pays, repeats, deaths>>
+          hook, play, seen, acct, pays, repeats, deaths>>
 stripeV == <<sub, ev>>
 googleV == <<tok, note>>
 moneyV  == <<cover, after, pays>>
@@ -74,7 +73,7 @@ Init ==
   /\ cover = [t \in Slots |-> 0] /\ after = FALSE /\ ev = {} /\ note = {}
   /\ row = [u \in Users |-> NoRow] /\ linked = FALSE /\ intent = FALSE
   /\ ptr = [u \in Users |-> NONE] /\ owner = [p \in Tokens |-> NONE] /\ grant = 0
-  /\ hook = [h \in Hooks |-> Idle] /\ play = [w \in Plays |-> Idle] /\ app = "free" /\ seen = TRUE /\ acct = "open"
+  /\ hook = [h \in Hooks |-> Idle] /\ play = [w \in Plays |-> Idle] /\ seen = TRUE /\ acct = "open"
   /\ pays = 0 /\ repeats = 0 /\ deaths = 0
 
 -----------------------------------------------------------------------------
@@ -89,7 +88,7 @@ Granted    == grant > now
 Paid(from, n, by) == [t \in Slots |-> IF t >= from /\ t < from + n THEN cover[t] + by ELSE cover[t]]
 Unpay(end) == [t \in Slots |-> IF t >= now /\ t < end /\ cover[t] > 0 THEN cover[t] - 1 ELSE cover[t]]
 Snap(s, r) == [s |-> s, st |-> r.st, end |-> r.end]
-Sorted(S)  == CHOOSE x \in S : TRUE
+Any(S)     == CHOOSE x \in S : TRUE
 
 -----------------------------------------------------------------------------
 (* STRIPE *)
@@ -110,12 +109,12 @@ Checkout(s, iv, st) ==
      IN /\ sub' = [sub EXCEPT ![s] = r] /\ ev' = ev \cup {Snap(s, r)}
         /\ cover' = IF st = "trial" THEN cover ELSE Paid(now, Months[iv], 1)
   /\ intent' = (intent \/ CheckoutGuard) /\ pays' = pays + 1 /\ seen' = FALSE
-  /\ UNCHANGED <<now, googleV, after, rowV, workV, app, acct, countV>>
+  /\ UNCHANGED <<now, googleV, after, rowV, workV, acct, countV>>
 
 StripeMoves(s, r, money, late) ==
   /\ sub' = [sub EXCEPT ![s] = r] /\ ev' = ev \cup {Snap(s, r)}
   /\ cover' = money /\ after' = (after \/ late) /\ seen' = FALSE
-  /\ UNCHANGED <<now, googleV, pays, rowV, intent, workV, app, acct, countV>>
+  /\ UNCHANGED <<now, googleV, pays, rowV, intent, workV, acct, countV>>
 
 Boundary(s) ==                                           \* the period ends; Stripe acts at once
   /\ Running(s) /\ sub[s].end = now /\ (NoHook \/ RenewInWrite)
@@ -155,7 +154,7 @@ Refund(s) ==
 HookReads(h, e) ==
   /\ hook[h] = Idle /\ e \in ev
   /\ hook' = [hook EXCEPT ![h] = [on |-> e, live |-> Snap(e.s, sub[e.s]), row |-> row["a"]]]
-  /\ UNCHANGED <<now, stripeV, googleV, moneyV, rowV, intent, play, app, seen, acct, countV>>
+  /\ UNCHANGED <<now, stripeV, googleV, moneyV, rowV, intent, play, seen, acct, countV>>
 
 PaidShape(x) == x.st \in {"trial", "active", "due"}      \* "due" keeps its plan while Stripe retries
 Projected(k) ==
@@ -164,7 +163,7 @@ Projected(k) ==
       x == IF StaleGuard /\ PaidShape(e) THEN k.live ELSE e
   IN IF PaidShape(x) THEN [src |-> x.s, end |-> x.end]
      ELSE IF KeepNewer /\ k.row.src \notin {NONE, e.s} /\ k.row.end > now THEN k.row
-     ELSE IF KeepNewer /\ others # {} THEN LET y == Sorted(others) IN [src |-> y, end |-> sub[y].end]
+     ELSE IF KeepNewer /\ others # {} THEN LET y == Any(others) IN [src |-> y, end |-> sub[y].end]
      ELSE [src |-> e.s, end |-> 0]                        \* Free, and still names the ended plan
 
 Answered(e) == \/ ev' = ev \ {e} /\ UNCHANGED repeats
@@ -184,10 +183,10 @@ HookWrites(h) ==
      THEN UNCHANGED <<sub, cover, ev, repeats, row, linked>>                       \* 503: delivered again
      ELSE /\ row' = [row EXCEPT !["a"] = Projected(k)] /\ linked' = TRUE
           /\ Answered(e) /\ UNCHANGED <<sub, cover>>
-  /\ UNCHANGED <<now, googleV, after, pays, intent, ptr, owner, grant, play, app, seen, acct, deaths>>
+  /\ UNCHANGED <<now, googleV, after, pays, intent, ptr, owner, grant, play, seen, acct, deaths>>
 HookDies(h) ==
   /\ hook[h] # Idle /\ deaths < MaxDeaths /\ hook' = [hook EXCEPT ![h] = Idle] /\ deaths' = deaths + 1
-  /\ UNCHANGED <<now, stripeV, googleV, moneyV, rowV, intent, play, app, seen, acct, repeats>>
+  /\ UNCHANGED <<now, stripeV, googleV, moneyV, rowV, intent, play, seen, acct, repeats>>
 
 -----------------------------------------------------------------------------
 (* GOOGLE PLAY *)
@@ -208,11 +207,11 @@ Buy(u, p) ==
                               ![p] = [st |-> "on", end |-> now + n, ack |-> FALSE, link |-> q, by |-> u]]
         /\ cover' = Paid(now + 1, n - 1, 1)
   /\ note' = note \cup {p} /\ pays' = pays + 1 /\ seen' = FALSE
-  /\ UNCHANGED <<now, stripeV, after, rowV, intent, workV, app, acct, countV>>
+  /\ UNCHANGED <<now, stripeV, after, rowV, intent, workV, acct, countV>>
 
 GoogleMoves(p, r, money) ==
   /\ tok' = [tok EXCEPT ![p] = r] /\ note' = note \cup {p} /\ cover' = money /\ seen' = FALSE
-  /\ UNCHANGED <<now, stripeV, after, pays, rowV, intent, workV, app, acct, countV>>
+  /\ UNCHANGED <<now, stripeV, after, pays, rowV, intent, workV, acct, countV>>
 GoogleBoundary(p) ==
   /\ tok[p].st \in {"on", "off"} /\ tok[p].end = now
   /\ \/ GoogleMoves(p, [tok[p] EXCEPT !.st = "exp"], cover) /\ tok[p].st = "off"
@@ -236,7 +235,7 @@ PlayReads(w, u, p, from) ==
   /\ play' = [play EXCEPT ![w] = [on |-> p, u |-> u, from |-> from, tok |-> tok[p], pc |-> "settle",
               card |-> u = "a" /\ linked /\ \E s \in Subs : Alive(s)]]
   /\ owner' = [owner EXCEPT ![p] = u] /\ note' = IF from = "note" THEN note \ {p} ELSE note
-  /\ UNCHANGED <<now, stripeV, tok, moneyV, row, linked, ptr, grant, intent, hook, app, seen, acct, countV>>
+  /\ UNCHANGED <<now, stripeV, tok, moneyV, row, linked, ptr, grant, intent, hook, seen, acct, countV>>
 
 Verdict(k) ==
   LET p == k.on
@@ -264,20 +263,20 @@ PlayWrites(w) == LET k == play[w] IN
                  /\ row' = IF ptr[k.u] = k.on /\ row[k.u].src = k.on
                            THEN [row EXCEPT ![k.u] = NoRow] ELSE row
   /\ seen' = (seen /\ (k.pc = "store" \/ Verdict(k) # "remove"))     \* the app asks again after a plan is taken away
-  /\ UNCHANGED <<now, stripeV, moneyV, linked, owner, grant, intent, hook, app, acct, countV>>
+  /\ UNCHANGED <<now, stripeV, moneyV, linked, owner, grant, intent, hook, acct, countV>>
 PlayDies(w) == LET k == play[w] IN
   /\ k # Idle /\ deaths < MaxDeaths /\ PlayDrop(w) /\ deaths' = deaths + 1
   /\ note' = IF k.from = "note" THEN note \cup {k.on} ELSE note              \* not answered: sent again
-  /\ UNCHANGED <<now, stripeV, tok, moneyV, rowV, intent, hook, app, seen, acct, repeats>>
+  /\ UNCHANGED <<now, stripeV, tok, moneyV, rowV, intent, hook, seen, acct, repeats>>
 
 -----------------------------------------------------------------------------
 (* PREPAID, READERS, APP *)
 
 (* backend/database/shopify_prepaid_grants.py claim and revoke_grant *)
 Redeem == Prepaid /\ acct = "open" /\ grant = 0 /\ now < T /\ grant' = Min(now + 2, T + 1) /\ seen' = FALSE
-  /\ UNCHANGED <<now, stripeV, googleV, moneyV, row, linked, ptr, owner, intent, workV, app, acct, countV>>
+  /\ UNCHANGED <<now, stripeV, googleV, moneyV, row, linked, ptr, owner, intent, workV, acct, countV>>
 Revoke == Granted /\ grant' = now /\ seen' = FALSE
-  /\ UNCHANGED <<now, stripeV, googleV, moneyV, row, linked, ptr, owner, intent, workV, app, acct, countV>>
+  /\ UNCHANGED <<now, stripeV, googleV, moneyV, row, linked, ptr, owner, intent, workV, acct, countV>>
 
 (* backend/database/users.py:2914 get_user_valid_subscription. The usage meter,
    chat, transcription and batch all ask it. *)
@@ -293,10 +292,9 @@ Findable == {s \in Subs : /\ Running(s) /\ sub[s].end > now
 AppOpens ==
   /\ acct = "open"
   /\ LET heals == ~RowLive("a") /\ Findable # {}
-         s == Sorted(Findable)
+         s == Any(Findable)
      IN /\ row' = IF heals THEN [row EXCEPT !["a"] = [src |-> s, end |-> sub[s].end]] ELSE row
         /\ linked' = (linked \/ heals)
-        /\ app' = IF heals \/ Server("a") THEN "paid" ELSE "free"
   /\ seen' = TRUE
   /\ UNCHANGED <<now, stripeV, googleV, moneyV, ptr, owner, grant, intent, workV, acct, countV>>
 
@@ -304,7 +302,7 @@ AppOpens ==
 (* DELETION: backend/services/users/account_deletion.py:771-797. The worker may
    die between the two cancels; the reconciler runs both again. *)
 AskDelete == acct = "open" /\ acct' = "closing" /\ seen' = FALSE
-  /\ UNCHANGED <<now, stripeV, googleV, moneyV, rowV, intent, workV, app, countV>>
+  /\ UNCHANGED <<now, stripeV, googleV, moneyV, rowV, intent, workV, countV>>
 DeleteStripe(s) == acct = "closing" /\ Alive(s)
   /\ StripeMoves(s, [sub[s] EXCEPT !.st = "ended", !.end = now, !.asked = TRUE], cover, FALSE)
 DeleteGoogle(p) == acct = "closing" /\ DeletePlay /\ tok[p].by = "a" /\ tok[p].st \in {"on", "hold"}
@@ -312,7 +310,7 @@ DeleteGoogle(p) == acct = "closing" /\ DeletePlay /\ tok[p].by = "a" /\ tok[p].s
 DeleteDone == acct = "closing" /\ (\A s \in Subs : ~Alive(s))
   /\ (DeletePlay => \A p \in Tokens : tok[p].by = "a" => tok[p].st \notin {"on", "hold"})
   /\ acct' = "closed" /\ row' = [row EXCEPT !["a"] = NoRow] /\ grant' = 0
-  /\ UNCHANGED <<now, stripeV, googleV, moneyV, linked, ptr, owner, intent, workV, app, seen, countV>>
+  /\ UNCHANGED <<now, stripeV, googleV, moneyV, linked, ptr, owner, intent, workV, seen, countV>>
 
 -----------------------------------------------------------------------------
 (* TIME. Stripe and Google finish a boundary before the next slot, a failed
@@ -328,13 +326,13 @@ Tick ==
   /\ tok' = [p \in Tokens |-> Expire(p)] /\ note' = note \cup {p \in Tokens : Lapsed(p)}
   /\ cover' = [t \in Slots |-> IF \E p \in Tokens : Lapsed(p) /\ t >= now /\ t < tok[p].end /\ cover[t] > 0
                                THEN cover[t] - 1 ELSE cover[t]]
-  /\ UNCHANGED <<stripeV, after, pays, rowV, intent, workV, app, acct, countV>>
+  /\ UNCHANGED <<stripeV, after, pays, rowV, intent, workV, acct, countV>>
 
 Lose ==
   /\ Lossy
   /\ \/ \E e \in ev : ev' = ev \ {e} /\ UNCHANGED note
      \/ \E p \in note : note' = note \ {p} /\ UNCHANGED ev
-  /\ UNCHANGED <<now, sub, tok, moneyV, rowV, intent, workV, app, seen, acct, countV>>
+  /\ UNCHANGED <<now, sub, tok, moneyV, rowV, intent, workV, seen, acct, countV>>
 
 Next ==
   \/ \E s \in Subs : \/ \E iv \in {"month", "year"} : Checkout(s, iv, "active")
@@ -393,7 +391,6 @@ PaidFor(u) == \/ u = "a" /\ (Granted \/ \E s \in Subs : Running(s) /\ sub[s].end
 (* 3: even when every message is lost, a plan ends on the date Stripe or Google gave *)
         EndsByDate   == \A u \in Users : RowLive(u) => row[u].end <= now + 2
 (* 4 *) SameAnswer   == \A u \in Users : Go(u) = Server(u)
-(* 4 *) AppAgrees    == (Settled /\ ev = {} /\ note = {}) => (app = "paid" => Server("a")) \/ now > 0
 (* 5 *) CanManage    == Settled => \A s \in Subs : (Alive(s) /\ ~sub[s].cap) => CancelRoute(s)
 (*   *) OneAccount   == \A p \in Tokens : Cardinality({u \in Users : row[u].src = p}) <= 1
 (* 6 *) DeletedMeansFree ==
