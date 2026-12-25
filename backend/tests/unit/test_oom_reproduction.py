@@ -246,21 +246,6 @@ class TestOOMReproduction(unittest.TestCase):
         self.assertLessEqual(max_b * per_file, per_batch_budget, "Capped batch must fit in per-batch budget")
         self.assertGreater((max_b + 1) * per_file, per_batch_budget, "B+1 should exceed per-batch budget")
 
-    def test_uncapped_exceeds_l4_vram(self):
-        """Verify 12 x 290s uncapped exceeds L4 VRAM -- proving the fix is necessary."""
-        per_file = _per_file_mb(FILE_DURATION_SEC)
-        total_needed = FILE_COUNT * per_file + L4_BASELINE_MB
-        available = L4_TOTAL_MB - L4_BASELINE_MB
-
-        self.assertGreater(
-            total_needed, L4_TOTAL_MB, f"12 x 290s should exceed L4: {total_needed:.0f} > {L4_TOTAL_MB} MiB"
-        )
-        self.assertGreater(
-            FILE_COUNT * per_file,
-            available,
-            f"12 x {per_file:.0f} = {FILE_COUNT * per_file:.0f} > {available:.0f} available",
-        )
-
     @patch('batch_engine.BatchEngine._get_audio_duration', return_value=FILE_DURATION_SEC)
     def test_oom_error_signature_matches_prod(self, _mock_dur):
         """Verify OOM error string matches prod signature."""

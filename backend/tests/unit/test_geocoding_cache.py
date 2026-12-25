@@ -42,19 +42,6 @@ class TestCacheKeyPrecision:
 
             mock_r.get.assert_called_once_with("geocode:37.785,-122.409")
 
-    def test_nearby_coords_same_cache_key(self):
-        """Two points <100m apart should share a cache key."""
-        # Both round to 37.785,-122.409
-        rounded_a = f"{37.78512:.3f},{-122.40932:.3f}"
-        rounded_b = f"{37.78519:.3f},{-122.40938:.3f}"
-        assert rounded_a == rounded_b
-
-    def test_distant_coords_different_cache_key(self):
-        """Two points >100m apart should have different cache keys."""
-        rounded_a = f"{37.785:.3f},{-122.409:.3f}"
-        rounded_b = f"{37.786:.3f},{-122.409:.3f}"
-        assert rounded_a != rounded_b
-
 
 class TestCacheHit:
     """When Redis has cached data, return it without calling Google API."""

@@ -223,34 +223,3 @@ class TestRecordDgUsageMs:
     def test_skips_when_disabled(self):
         fair_use_mod.record_dg_usage_ms('test-uid', 5000)
         _mock_redis.pipeline.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
-# Sync DG budget gate test
-# ---------------------------------------------------------------------------
-
-
-class TestSyncDgBudgetGate:
-    """Test the sync endpoint response structure when DG budget is exhausted."""
-
-    def test_sync_budget_exhausted_response_structure(self):
-        from starlette.responses import JSONResponse
-
-        import json
-
-        response = JSONResponse(
-            status_code=429,
-            content={
-                'new_memories': [],
-                'updated_memories': [],
-                'credits_exhausted': True,
-                'dg_budget_exhausted': True,
-                'skipped_segments': 5,
-            },
-        )
-
-        assert response.status_code == 429
-        body = json.loads(response.body)
-        assert body['credits_exhausted'] is True
-        assert body['dg_budget_exhausted'] is True
-        assert body['skipped_segments'] == 5

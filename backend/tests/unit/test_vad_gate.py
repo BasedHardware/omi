@@ -5,10 +5,12 @@ import struct
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+import routers.listen.receiver as receiver_module
 from utils.stt.safe_socket import KeepaliveConfig, SafeDeepgramSocket
 from utils.stt.vad_gate import (
     DgWallMapper,
@@ -1792,25 +1794,19 @@ class TestGateCreationIntegration:
             )
             assert vad_gate.mode == 'active'
 
-    def test_gate_init_failure_results_in_none(self):
-        """Mirror transcribe.py:752 — if VADStreamingGate() raises, vad_gate stays None."""
-        with patch('utils.stt.vad_gate.VAD_GATE_MODE', 'active'):
-            # Simulate construction failure (e.g. model load error)
-            vad_gate = None
-            try:
-                with patch.object(VADStreamingGate, '__init__', side_effect=RuntimeError('model load failed')):
-                    vad_gate = VADStreamingGate(
-                        sample_rate=16000,
-                        channels=1,
-                        mode='active',
-                        uid='test',
-                        session_id='sess',
-                    )
-            except Exception:
-                vad_gate = None
+    def test_a_gate_that_cannot_start_does_not_stop_the_session(self, monkeypatch):
+        """The listen session goes on without a gate when the VAD model cannot be loaded."""
+        gate_class = MagicMock(side_effect=RuntimeError('model load failed'))
+        monkeypatch.setattr(receiver_module, 'managed_chain_enabled', lambda host: False)
+        monkeypatch.setattr(receiver_module, 'should_initialize_vad_gate', lambda **kwargs: True)
+        monkeypatch.setattr(receiver_module, 'VADStreamingGate', gate_class)
+        request = SimpleNamespace(vad_gate_override=None, sample_rate=16000, uid='test')
+        session = SimpleNamespace(host=SimpleNamespace(request=request, session_id='sess'), vad_gate=None)
 
-            # Transcription should continue without gate
-            assert vad_gate is None
+        receiver_module.ListenReceiver._initialize_stt_vad_gate(session)
+
+        gate_class.assert_called_once()
+        assert session.vad_gate is None
 
     def test_gated_socket_wraps_main_not_profile(self):
         """GatedDeepgramSocket wraps main DG socket; profile socket has no gate."""
@@ -2173,19 +2169,6 @@ class TestProcessAudioDgRemapWiring:
         assert abs(received_segments[0]['start'] - 16.0) < 0.01
         assert abs(received_segments[0]['end'] - 17.0) < 0.01
         assert received_segments[0]['text'] == 'hello'
-
-    def test_no_remap_when_gate_is_none(self):
-        """Without vad_gate, stream_transcript should receive unmodified segments."""
-        received_segments = []
-        original_transcript = lambda segs: received_segments.extend(segs)
-
-        # No gate — call directly (no wrapping)
-        segments = [{'start': 6.0, 'end': 7.0, 'text': 'hello', 'speaker': 'SPEAKER_0'}]
-        original_transcript(segments)
-
-        assert len(received_segments) == 1
-        assert received_segments[0]['start'] == 6.0
-        assert received_segments[0]['end'] == 7.0
 
 
 @pytest.mark.slow

@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
-import pytest
 
 import database.memories as memories_db
 
@@ -177,17 +176,6 @@ class TestUserReviewFilterLogic:
             if memories_db._memory_passes_list_visibility(memory, include_invalidated=True)
         ]
         assert [m['id'] for m in kept] == ['active', 'gone']
-
-    def test_old_behavior_would_keyerror(self):
-        """
-        Verify that the old behavior (direct dict access) would raise KeyError.
-        This confirms the bug existed and our fix addresses it.
-        """
-        memories = [{'id': '1', 'content': 'test memory'}]  # no user_review field
-
-        with pytest.raises(KeyError):
-            # Old buggy code: memory['user_review']
-            _ = [memory for memory in memories if memory['user_review'] is not False]
 
 
 def test_get_memories_scoring_path_filters_user_review_in_python_not_firestore():

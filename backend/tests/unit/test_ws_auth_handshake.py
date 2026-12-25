@@ -13,7 +13,6 @@ import time. The module-scoped autouse fixture below installs ``firebase_admin``
 leaks to later test files. See ``backend/docs/test_isolation.md`` and DECISIONS D2.
 """
 
-import asyncio
 import importlib
 import os
 import sys
@@ -360,113 +359,6 @@ class TestWebSocketAuthWithRateLimit(WebSocketAuthTestCase):
                 pass
         self.assertEqual(ctx.exception.code, 4001)
         mock_lock.assert_not_called()
-
-
-class TestWebSocketCloseFrameBehavior(WebSocketAuthTestCase):
-    """Test that WebSocketException actually sends ASGI close message (vs HTTPException which doesn't)."""
-
-    def test_ws_exception_sends_close_message(self):
-        """Verify WebSocketException sends websocket.close ASGI message."""
-        from fastapi import WebSocketException
-
-        app = FastAPI()
-
-        def dep_ws():
-            raise WebSocketException(code=1008, reason="test rejection")
-
-        @app.websocket("/test")
-        async def handler(ws: WebSocket, _: str = Depends(dep_ws)):
-            await ws.accept()
-
-        sent_messages = []
-
-        async def run():
-            scope = {
-                'type': 'websocket',
-                'asgi': {'version': '3.0', 'spec_version': '2.3'},
-                'http_version': '1.1',
-                'scheme': 'ws',
-                'method': 'GET',
-                'path': '/test',
-                'raw_path': b'/test',
-                'query_string': b'',
-                'root_path': '',
-                'headers': [],
-                'client': ('127.0.0.1', 12345),
-                'server': ('testserver', 80),
-                'subprotocols': [],
-                'state': {},
-            }
-            recv_events = [{'type': 'websocket.connect'}]
-
-            async def receive():
-                if recv_events:
-                    return recv_events.pop(0)
-                await asyncio.sleep(3600)
-
-            async def send(msg):
-                sent_messages.append(msg)
-
-            await app(scope, receive, send)
-
-        asyncio.run(run())
-
-        # WebSocketException should produce a websocket.close message
-        close_messages = [m for m in sent_messages if m.get('type') == 'websocket.close']
-        self.assertEqual(
-            len(close_messages), 1, f"Expected 1 close message, got {len(close_messages)}: {sent_messages}"
-        )
-        self.assertEqual(close_messages[0]['code'], 1008)
-
-    def test_http_exception_sends_no_close_message(self):
-        """Verify HTTPException does NOT send any ASGI message (causes LB 5xx)."""
-        from fastapi import HTTPException
-
-        app = FastAPI()
-
-        def dep_http():
-            raise HTTPException(status_code=401, detail="unauthorized")
-
-        @app.websocket("/test")
-        async def handler(ws: WebSocket, _: str = Depends(dep_http)):
-            await ws.accept()
-
-        sent_messages = []
-
-        async def run():
-            scope = {
-                'type': 'websocket',
-                'asgi': {'version': '3.0', 'spec_version': '2.3'},
-                'http_version': '1.1',
-                'scheme': 'ws',
-                'method': 'GET',
-                'path': '/test',
-                'raw_path': b'/test',
-                'query_string': b'',
-                'root_path': '',
-                'headers': [],
-                'client': ('127.0.0.1', 12345),
-                'server': ('testserver', 80),
-                'subprotocols': [],
-                'state': {},
-            }
-            recv_events = [{'type': 'websocket.connect'}]
-
-            async def receive():
-                if recv_events:
-                    return recv_events.pop(0)
-                await asyncio.sleep(3600)
-
-            async def send(msg):
-                sent_messages.append(msg)
-
-            await app(scope, receive, send)
-
-        asyncio.run(run())
-
-        # HTTPException should produce NO websocket.close message — this is the bug
-        close_messages = [m for m in sent_messages if m.get('type') == 'websocket.close']
-        self.assertEqual(len(close_messages), 0, f"HTTPException should not send close frame, got: {sent_messages}")
 
 
 class TestListenEndpointNotAffectWebListen(WebSocketAuthTestCase):

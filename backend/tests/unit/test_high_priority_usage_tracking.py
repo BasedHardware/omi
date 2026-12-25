@@ -19,8 +19,6 @@ from pathlib import Path
 from unittest.mock import MagicMock, AsyncMock
 import asyncio
 
-import pytest
-
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
@@ -294,11 +292,6 @@ def _get_llm_stub(name, **_kwargs):
 
 
 clients_mod.get_llm = _get_llm_stub
-
-
-def test_get_llm_stub_rejects_unknown_features():
-    with pytest.raises(ValueError, match="Unexpected get_llm feature"):
-        _get_llm_stub("new-feature")
 
 
 def test_optional_stub_module_keeps_loaded_modules():
