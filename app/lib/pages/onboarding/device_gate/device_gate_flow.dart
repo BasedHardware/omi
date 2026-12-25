@@ -25,6 +25,7 @@ import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/device.dart';
@@ -226,7 +227,7 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
     final capture = context.read<CaptureProvider>();
     if (!capture.isPaused) return;
     try {
-      await capture.resumeCapture();
+      await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
     } catch (_) {
       if (!mounted) return;
       OmiFeedback.error(context, context.l10n.somethingWentWrong,
