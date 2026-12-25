@@ -607,9 +607,9 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
             hintText: context.l10n.enterPersonsName,
             filled: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-            fillColor: Colors.grey[900],
+            fillColor: OmiColors.surface2,
             border: const OutlineInputBorder(borderRadius: OmiRadius.smAll, borderSide: BorderSide.none),
-            hintStyle: const TextStyle(color: Colors.grey),
+            hintStyle: TextStyle(color: OmiColors.textTertiary),
             errorText: _duplicateNameError,
           ),
         ),
@@ -636,14 +636,14 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
         hintText: context.l10n.searchPeople,
         filled: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-        fillColor: Colors.grey[900],
+        fillColor: OmiColors.surface2,
         border: const OutlineInputBorder(borderRadius: OmiRadius.smAll, borderSide: BorderSide.none),
-        hintStyle: const TextStyle(color: Colors.grey),
-        prefixIcon: const Icon(Icons.search, size: 18, color: Colors.grey),
+        hintStyle: TextStyle(color: OmiColors.textTertiary),
+        prefixIcon: Icon(Icons.search, size: 18, color: OmiColors.textTertiary),
         suffixIcon: _personSearchQuery.isEmpty
             ? null
             : IconButton(
-                icon: const Icon(Icons.clear, size: 18, color: Colors.grey),
+                icon: Icon(Icons.clear, size: 18, color: OmiColors.textTertiary),
                 onPressed: () {
                   _searchController.clear();
                   setState(() => _personSearchQuery = '');
