@@ -173,6 +173,8 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -830,11 +832,19 @@ def process_in_progress_conversation(
     else:
         cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
     owner = (checkpoint or {}).get('conversation_id')
-    conversation = (
-        _get_valid_conversation_by_id(uid, owner, allow_recording=True)
-        if owner
-        else retrieve_in_progress_conversation(uid)
-    )
+    try:
+        conversation = (
+            _get_valid_conversation_by_id(uid, owner, allow_recording=True)
+            if owner
+            else retrieve_in_progress_conversation(uid)
+        )
+    except ConversationMarkersUnavailable as exc:
+        # The cut above is stored; the app sends the same End again on this answer.
+        raise HTTPException(
+            status_code=503,
+            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
+        ) from exc
     # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.

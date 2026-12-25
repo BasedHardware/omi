@@ -43,6 +43,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
+from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
@@ -3762,4 +3763,7 @@ def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:
 
     if not existing:
         existing = conversations_db.get_in_progress_conversation(uid)
+    # A delete writes its marker before the row says so. Speech added there would go with it.
+    if existing and deleted_ids(uid, (existing['id'],)):
+        return None
     return existing
