@@ -31,6 +31,7 @@ import type {
   OnboardingGraphNode,
   RewindFrame
 } from '../../shared/types'
+import type { ActionItemListOpts } from '../ipc/taskStore'
 import type { TaskSearchResult } from '../assistants/tasks/toolBackends'
 import { executeReadOnlySql } from '../assistants/core/readOnlySql'
 import { startOfDayOffset, startOfLocalDay } from '../../renderer/src/lib/localDay'
@@ -242,11 +243,7 @@ export function createSearchTasksExecutor(deps?: Partial<SearchTasksDeps>): Prod
 
 export interface TaskReadDeps {
   /** Local action-item list (the synced Windows mirror). `completed` omitted = both. */
-  getItems: (opts: {
-    completed?: boolean
-    limit?: number
-    offset?: number
-  }) => Promise<ActionItemRecord[]>
+  getItems: (opts: ActionItemListOpts) => Promise<ActionItemRecord[]>
 }
 
 function bindTaskReadDeps(deps?: Partial<TaskReadDeps>): TaskReadDeps {
@@ -280,7 +277,7 @@ function dateRange(
  * `get_action_items`. Reads the local synced action-item mirror with optional
  * `completed` + created/due date-range filters. Windows is local-first (the mirror
  * is kept in sync by taskSyncEngine), so this is a local read, not the backend call
- * Mac makes. Date filters narrow in-memory over the paged read.
+ * Mac makes. The dates are part of the query, so the limit counts matching tasks only.
  */
 export function createGetActionItemsExecutor(deps?: Partial<TaskReadDeps>): ProductToolExecutor {
   const d = bindTaskReadDeps(deps)
@@ -299,11 +296,15 @@ export function createGetActionItemsExecutor(deps?: Partial<TaskReadDeps>): Prod
     )
     if (due.error) return due.error
 
-    let items = await d.getItems({ completed, limit, offset })
-    if (created.from != null) items = items.filter((r) => r.createdAt >= created.from!)
-    if (created.to != null) items = items.filter((r) => r.createdAt <= created.to!)
-    if (due.from != null) items = items.filter((r) => r.dueAt != null && r.dueAt >= due.from!)
-    if (due.to != null) items = items.filter((r) => r.dueAt != null && r.dueAt <= due.to!)
+    const items = await d.getItems({
+      completed,
+      limit,
+      offset,
+      createdFrom: created.from,
+      createdTo: created.to,
+      dueFrom: due.from,
+      dueTo: due.to
+    })
 
     if (items.length === 0) return 'No matching tasks found.'
     const lines: string[] = [`Found ${items.length} task(s):`]

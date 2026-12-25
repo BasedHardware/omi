@@ -146,6 +146,21 @@ describe('action_items insert + read round-trip', () => {
     expect(done.map((r) => r.description)).toEqual(['completed'])
   })
 
+  it('getLocalActionItems applies date ranges before the limit, both ends included', () => {
+    for (let i = 0; i < 3; i++) {
+      insertLocalActionItemOn(db, ai({ description: `earlier ${i}`, sortOrder: i, dueAt: 100 }))
+    }
+    insertLocalActionItemOn(db, ai({ description: 'no due date', sortOrder: 5 }))
+    insertLocalActionItemOn(
+      db,
+      ai({ description: 'match', sortOrder: 9, dueAt: 5000, createdAt: 2000 })
+    )
+    const due = getLocalActionItemsOn(db, { limit: 2, dueFrom: 5000, dueTo: 5000 })
+    expect(due.map((r) => r.description)).toEqual(['match'])
+    const created = getLocalActionItemsOn(db, { limit: 2, createdFrom: 2000, createdTo: 2000 })
+    expect(created.map((r) => r.description)).toEqual(['match'])
+  })
+
   it('updateCompletionStatus + updateActionItemFields bump updated_at and change fields', () => {
     insertLocalActionItemOn(db, ai({ description: 't', backendId: 'be-1', backendSynced: false }))
     // insertLocal forces synced=0 but keeps backendId; give it one via a direct insert path:

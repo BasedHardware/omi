@@ -245,7 +245,9 @@ describe('get_action_items', () => {
     const getItems = vi.fn(async () => [action({ description: 'A', backendId: 'ba' })])
     const exec = createGetActionItemsExecutor({ getItems })
     const out = await exec({ completed: false, limit: 10, offset: 5 }, ctx())
-    expect(getItems).toHaveBeenCalledWith({ completed: false, limit: 10, offset: 5 })
+    expect(getItems).toHaveBeenCalledWith(
+      expect.objectContaining({ completed: false, limit: 10, offset: 5 })
+    )
     expect(out).toContain('Found 1 task(s):')
     expect(out).toContain('1. [ ] A (id: ba, due: none)')
   })
@@ -261,18 +263,25 @@ describe('get_action_items', () => {
     expect(out).toContain('Error: due_start_date must be ISO format')
   })
 
-  it('filters by due-date range in-memory', async () => {
-    const items = [
-      action({ description: 'soon', dueAt: Date.parse('2026-02-01T00:00:00Z') }),
-      action({ description: 'later', dueAt: Date.parse('2026-06-01T00:00:00Z') })
-    ]
-    const exec = createGetActionItemsExecutor({ getItems: vi.fn(async () => items) })
-    const out = await exec(
-      { due_start_date: '2026-01-01T00:00:00Z', due_end_date: '2026-03-01T00:00:00Z' },
+  it('passes the date ranges to the query, so the limit counts matching tasks only', async () => {
+    const getItems = vi.fn(async () => [])
+    await createGetActionItemsExecutor({ getItems })(
+      {
+        start_date: '2025-12-01T00:00:00Z',
+        due_start_date: '2026-01-01T00:00:00Z',
+        due_end_date: '2026-03-01T00:00:00Z'
+      },
       ctx()
     )
-    expect(out).toContain('soon')
-    expect(out).not.toContain('later')
+    expect(getItems).toHaveBeenCalledWith({
+      completed: undefined,
+      limit: 50,
+      offset: 0,
+      createdFrom: Date.parse('2025-12-01T00:00:00Z'),
+      createdTo: null,
+      dueFrom: Date.parse('2026-01-01T00:00:00Z'),
+      dueTo: Date.parse('2026-03-01T00:00:00Z')
+    })
   })
 })
 

@@ -79,6 +79,7 @@ import {
   applyStagedTaskRerankingOn,
   countActiveStagedTasksOn,
   searchStagedTasksFTSOn,
+  type ActionItemListOpts,
   type TaskStoreDb
 } from './taskStore'
 import {
@@ -2074,11 +2075,7 @@ export function insertLocalActionItem(input: ActionItemInput): ActionItemRecord 
   return insertLocalActionItemOn(taskStoreDb(), input)
 }
 
-export function getLocalActionItems(opts?: {
-  limit?: number
-  offset?: number
-  completed?: boolean
-}): ActionItemRecord[] {
+export function getLocalActionItems(opts?: ActionItemListOpts): ActionItemRecord[] {
   return getLocalActionItemsOn(taskStoreDb(), opts)
 }
 
