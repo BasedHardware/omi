@@ -379,14 +379,16 @@ allowance; without it, workerd reads the plan and releases nothing for an unpaid
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
-A chunk is not released when the owner's conversations already hold more than 2 s or a tenth of it: the app
+A chunk is not released when a live recording already has the words of more than 2 s or a tenth of it: the app
 streamed that audio live and sent it again as a file, and transcribing it would write the words twice. It is set
 aside: `failed`, with the repeated seconds in `metadata.already_recorded`, its stored copy untouched. Its upload still
-answers `allowance_held`, so the phone keeps its copy and does not send it again, and no release takes it. A
-conversation counts by its exact `chunk_spans`, or from start to end without them. A chunk whose capture time is a
-guess is not compared. One call reads 800 conversations; later chunks are `over_limit`. The log has the count, the
-repeated seconds and `left_seconds`, the audio in those chunks that no conversation has. To give one back on
-request, set its `already_recorded` to `0`: the next release takes it without comparing.
+answers `allowance_held`, so the phone keeps its copy and does not send it again, and no release takes it. Next to a
+chunk that failed it reads as failed too, because the phone sends an upload again only once it is over.
+A recording proves words only when every unit of its last seal landed (`capture_end.units_landed`), and only for its exact
+`chunk_spans`: stored audio can still wait for allowance. A chunk whose capture time is a guess is not compared. One
+call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
+log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
+one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
 The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
@@ -399,8 +401,9 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
 | Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
-| Audio the owner's conversations already hold is set aside, not released or charged; a gap, another source, a Home tile and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioWithAGuessedTimeIsNotCompared`, `TestRecordedLookupIsBoundedPerCall` in sessionstore |
-| Set-aside audio stays closed and held on the phone until an operator clears it | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded` |
+| Audio whose words a live recording already has is set aside, not released or charged; a gap, another source, audio whose units have not all landed and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioWithAGuessedTimeIsNotCompared` in sessionstore |
+| The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |
+| Set-aside audio stays closed and held on the phone until an operator clears it, and does not keep the phone from resending a failed neighbour | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded`, `TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour` |
 
 ## Session cleanup and publication failures
 

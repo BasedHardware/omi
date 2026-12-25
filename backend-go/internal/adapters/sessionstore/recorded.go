@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"math"
-	"path"
 	"slices"
 	"time"
 
@@ -35,9 +34,9 @@ const setAsideSQL = `UPDATE session_chunks c SET state='failed',settled_at=COALE
  WHERE c.uid=$1 AND c.chunk_key=r.chunk_key AND c.state IN ('pending','failed')`
 
 const (
-	// recordedReads bounds the conversations one release reads. The heaviest accounts
-	// have hundreds a day, and the route has five seconds.
-	recordedReads = 800
+	// recordedReads and recordedWindows bound the conversations and the queries of one
+	// release. The heaviest accounts have hundreds a day, and the route has five seconds.
+	recordedReads, recordedWindows = 800, 40
 	// longestRecording is how long before a chunk a conversation that reaches it may start.
 	longestRecording = 12 * 3600.0
 	// A chunk is a repeat when more than a tenth of it, or two seconds, is there already.
@@ -88,11 +87,15 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 		return nil, err
 	}
 	out := make(map[session.IdempotencyKey]float64, len(chunks))
+	compared := false
 	for _, c := range chunks {
-		if !c.dated {
+		switch {
+		case c.expired && !copies[stagedCopy{c.key, c.generation}]:
+		case !c.dated:
 			out[c.key] = 0
-		} else if c.at.end <= through {
-			out[c.key] = repeated(c.at, audio[c.source])
+		// The oldest goes by what was read, or one crowded half day would block the rest.
+		case c.at.end <= through || !compared:
+			out[c.key], compared = repeated(c.at, audio[c.source]), true
 		}
 	}
 	return out, nil
@@ -105,12 +108,16 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 	var through float64
 	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
 		audio, through = map[string][]span{}, math.Inf(1)
+		if len(windows) > recordedWindows {
+			through = windows[recordedWindows].start
+			windows = windows[:recordedWindows]
+		}
 		reads := 0
 		for _, w := range windows {
 			if err := tx.StreamChildren(docstore.Stream{
 				Collection: "conversations",
-				Fields: []string{"started_at", "finished_at", "source", "has_content", "v3_derived", "sync_batch_session_id",
-					"has_merged_sources", "external_data.merge_metadata", "audio_files"},
+				Fields: []string{"started_at", "source", "has_content", "record_sealed_at", "record_units_landed_seal_at",
+					"has_merged_sources", "audio_files"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, func(row docstore.ScanRow) (bool, error) {
@@ -133,25 +140,27 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 	return audio, through, err
 }
 
-// conversationAudio is the audio a conversation holds, whoever wrote it: a deleted or
-// merged one still had it. One without exact spans counts from its start to its end.
-// Home tiles repeat their recordings, one without content has no words to repeat, and
-// Go's own conversation has the chunk's neighbours, not the chunk.
+// conversationAudio is the exact audio whose words a live recording has, also once it is
+// deleted or merged into another. Stored audio is no proof of words: a unit can wait for
+// allowance while its recording already counts as having content. The proof is that every
+// unit of the last seal landed, as units_landed in capture_end.py reads it. A merged
+// survivor also lists the audio of others, which prove their own.
 func conversationAudio(row docstore.ScanRow) (source string, spans []span) {
 	f := row.Fields
-	ours := f["sync_batch_session_id"] == path.Base(row.Path) && f["has_merged_sources"] != true &&
-		as[map[string]any](f["external_data"])["merge_metadata"] == nil
-	if f["v3_derived"] == true || f["has_content"] == false || ours {
+	sealed, _ := epoch(f["record_sealed_at"])
+	landed, _ := epoch(f["record_units_landed_seal_at"])
+	if sealed <= 0 || landed != sealed || f["has_content"] != true || f["has_merged_sources"] == true {
 		return "", nil
 	}
 	for _, file := range as[[]any](f["audio_files"]) {
 		for _, held := range as[[]any](as[map[string]any](file)["chunk_spans"]) {
 			s := as[map[string]any](held)
-			spans = appendSpan(spans, s["start"], s["end"])
+			start, started := epoch(s["start"])
+			end, ended := epoch(s["end"])
+			if started && ended && end > start {
+				spans = append(spans, span{start, end})
+			}
 		}
-	}
-	if len(spans) == 0 {
-		spans = appendSpan(spans, f["started_at"], f["finished_at"])
 	}
 	return cmp.Or(as[string](f["source"]), "omi"), spans
 }
@@ -162,15 +171,6 @@ func as[T any](v any) (t T) {
 		t = typed
 	}
 	return t
-}
-
-func appendSpan(spans []span, start, end any) []span {
-	a, started := epoch(start)
-	b, ended := epoch(end)
-	if !started || !ended || b <= a {
-		return spans
-	}
-	return append(spans, span{a, b})
 }
 
 // epoch reads a stored time or number of seconds.
