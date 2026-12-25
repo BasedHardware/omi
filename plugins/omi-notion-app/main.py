@@ -805,13 +805,7 @@ async def tool_create_page(request: Request):
         elif parent_page_id:
             page_data["parent"] = {"page_id": parent_page_id}
         else:
-            # Get workspace ID from user's token info
-            tokens = get_notion_tokens(uid)
-            workspace_id = tokens.get("workspace_id") if tokens else None
-            if workspace_id:
-                page_data["parent"] = {"page_id": workspace_id}
-            else:
-                return ChatToolResponse(error="Please specify a parent page or database ID.")
+            page_data["parent"] = {"workspace": True}
 
         batches = plan_content_requests(content or "", page_data)
         result = await notion_api_request(uid, "POST", "/pages", json_data=batches[0])

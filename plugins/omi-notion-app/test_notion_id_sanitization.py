@@ -214,6 +214,15 @@ class EndpointIdSanitizationTests(unittest.TestCase):
             call_json = mock_req.call_args.kwargs.get("json_data", {})
             self.assertEqual(call_json.get("parent"), {"page_id": self.CLEAN_UUID})
 
+    def test_page_without_a_parent_goes_to_the_top_of_the_workspace(self):
+        request = Mock(json=AsyncMock(return_value={"uid": "test-uid", "title": "Ideas"}))
+        with patch.object(notion, "get_valid_access_token", return_value="token"), \
+             patch.object(notion, "get_notion_tokens", return_value={"workspace_id": self.CLEAN_UUID}), \
+             patch.object(notion, "notion_api_request", return_value={"id": "new-page-id"}) as mock_req, \
+             patch.object(notion, "append_content_batches", return_value=None):
+            self.assertIsNone(asyncio.run(notion.tool_create_page(request)).error)
+        self.assertEqual(mock_req.call_args.kwargs["json_data"]["parent"], {"workspace": True})
+
     def test_tool_query_database_sanitizes_database_id(self):
         request = Mock(json=AsyncMock(return_value={
             "uid": "test-uid",
