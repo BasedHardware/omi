@@ -694,7 +694,9 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               _buildSubscriptionInfo(context, provider),
               const BudgetUpsellBanner(),
               _buildFairUseBanner(),
-              if (stats == null)
+              if (stats == null && !provider.isLoading && provider.error != null)
+                OmiErrorState(message: provider.error!, onRetry: () => provider.fetchUsageStats(period: period))
+              else if (stats == null)
                 const OmiLoadingState()
               else if (zero)
                 _buildEmptyState()
