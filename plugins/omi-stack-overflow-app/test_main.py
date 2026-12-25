@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 # Provide lightweight stubs for third-party runtime dependencies so test_main.py
 # runs hermetically on any clean standard library Python environment without
@@ -422,6 +422,30 @@ class ToolEndpointsTests(unittest.TestCase):
             self.assertIn("No answers found for question ID 123", resp.result)
         finally:
             loop.close()
+
+    def test_backoff_keeps_the_answer_and_delays_the_next_call(self):
+        answers = [{"items": [{"question_id": 1}], "backoff": 10}, {"items": []}, {"items": []}]
+        client = AsyncMock()
+        client.get.side_effect = [Mock(json=Mock(return_value=answer)) for answer in answers]
+
+        async def scenario():
+            with patch("main._get_stack_client", AsyncMock(return_value=client)), \
+                 patch.dict(main._backoff_until, clear=True), \
+                 patch("main.time.monotonic", return_value=100.0) as clock:
+                first = await main._request_json("/questions/1/answers")
+                self.assertEqual(first["items"], [{"question_id": 1}])
+
+                clock.return_value = 103.0
+                with self.assertRaisesRegex(ValueError, "7 second backoff"):
+                    await main._request_json("/questions/2/answers")
+                await main._request_json("/search/advanced")  # another method is not paused
+                self.assertEqual(client.get.await_count, 2)
+
+                clock.return_value = 110.0
+                await main._request_json("/questions/2/answers")
+                self.assertEqual(client.get.await_count, 3)
+
+        asyncio.run(scenario())
 
     @patch("main._request_json", new_callable=AsyncMock)
     def test_get_top_answers_owner_none_endpoint(self, mock_request):
