@@ -222,18 +222,18 @@ final class LivePreviewCoverage {
       }
 
       final keep = spanKeep[lineIndex]!;
-      final remaining = [
+      final spans = [
         for (var spanIndex = 0; spanIndex < keep.length; spanIndex++)
-          if (keep[spanIndex]) line.spans[spanIndex].text,
+          if (keep[spanIndex]) line.spans[spanIndex],
       ];
-      final text = remaining.join(' ').trim();
+      final text = LivePreviewLine.textOf(spans);
       if (text.isNotEmpty) {
         result.add(LivePreviewLine(
           id: line.id,
           isFinal: line.isFinal,
           text: text,
-          startedAt: line.startedAt,
-          endedAt: line.endedAt,
+          startedAt: keep.first ? line.startedAt : spans.first.startedAt,
+          endedAt: keep.last ? line.endedAt : spans.last.endedAt,
           firstSeenAt: line.firstSeenAt,
         ));
       }
