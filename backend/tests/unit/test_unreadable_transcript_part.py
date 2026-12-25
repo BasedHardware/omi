@@ -9,11 +9,13 @@ import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
 from database import conversations as db
+from database import conversations_v3 as v3_store
 from database import transcript_multipart as tm
 from database import transcript_pointer
 from tests.unit.test_conversations_v3_unopened import PendingScan, account, candidate  # noqa: F401
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
 from tests.unit.test_go_written_multipart_transcript import _Store
+from tests.unit.test_home_hidden_run_pagination import call_route, home_request, routes  # noqa: F401
 from utils.conversations.v3 import service
 from utils.home_feed import list_transcript
 
@@ -75,9 +77,41 @@ def test_the_home_reader_publishes_every_readable_card(monkeypatch, lost, compac
     assert [count for _, count in published] == [1, 2, 3]
 
 
-def test_a_failed_part_read_still_fails_the_page(monkeypatch, lost):
+@pytest.mark.parametrize('compact, discarded', [(False, False), (True, False), (False, True)])
+def test_a_big_page_is_filled_past_the_unreadable_card(monkeypatch, lost, routes, compact, discarded):  # noqa: F811
+    """Released clients take a short page of this size for the end of the list."""
+    data = rows(140)
+    data[1].update(lost[0])
+    for row in data:
+        row.update(status='completed', updated_at=row['created_at'])
+    readable = [row['id'] for row in data if row['id'] != LOST]
+    query = CountingQuery(data)
+    monkeypatch.setattr(db, 'db', query)
+    if compact:
+        monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(b'u').hexdigest())
+        monkeypatch.setattr(db, 'indexed_list_reads_enabled', lambda: True)
+        monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
+    seen, offset, more = [], 0, 'true'
+    while more == 'true':
+        body, response = call_route(
+            routes,
+            request=home_request('legacy', compact=compact),
+            limit=100,
+            offset=offset,
+            include_discarded=discarded,
+        )
+        seen.append([row['id'] for row in body])
+        offset += int(response.headers['X-Omi-Conversation-Page-Size'])
+        more = response.headers['X-Omi-Has-More']
+    assert seen == [readable[:100], readable[100:]]
+
+
+def test_a_failed_part_read_still_fails_the_page_and_the_scan(monkeypatch, account, lost):  # noqa: F811
     """An outage is not a damaged card: a page without it would look complete."""
     page(monkeypatch, lost[0])
+    client = service.store.get_firestore_client()
+    scan = PendingScan([candidate(**lost[0]), candidate(id='fine')])
+    client.collection.return_value.document.return_value.collection.return_value = scan
 
     def unavailable(*_args, **_kwargs):
         raise ServiceUnavailable('synthetic')
@@ -85,9 +119,41 @@ def test_a_failed_part_read_still_fails_the_page(monkeypatch, lost):
     monkeypatch.setattr(_Store, 'get_all', unavailable)
     with pytest.raises(ServiceUnavailable):
         db.get_conversations_without_photos('u', limit=50)
+    with pytest.raises(ServiceUnavailable):
+        service.pending_processing('u')
 
 
-def test_the_card_itself_and_its_export_still_fail(monkeypatch, lost):
+def test_an_expired_part_read_is_not_a_damaged_card(monkeypatch, lost):
+    def expired(*_args, **_kwargs):
+        raise tm.MultipartReadExpired('synthetic')
+
+    monkeypatch.setattr(_Store, 'get_all', expired)
+    with pytest.raises(transcript_pointer.MultipartPointerReadExpired):
+        db.prepare_listed_conversation(lost[0], 'u')
+
+
+@pytest.mark.parametrize('kind', ['no parts', 'manifest'])
+def test_the_account_builder_keeps_going_past_an_unreadable_recording(lost, kind):
+    row = {**lost[0], 'started_at': 1}
+    if kind == 'manifest':
+        row['transcript_segments'] = {**row['transcript_segments'], 'parts': 'synthetic'}
+    snapshot = SimpleNamespace(id=LOST, exists=True, update_time=1, to_dict=lambda: dict(row))
+    assert v3_store.recording_input('u', snapshot)['_v3_unreadable'] is True
+
+
+def test_an_ended_recording_without_its_words_keeps_its_end_marker(lost):
+    assert db.end_record_repair('u', {**lost[0], db.v3_policy.END_RECORD: True}) is None
+
+
+def test_a_recap_that_replaces_a_stored_one_needs_every_conversation(monkeypatch, lost):
+    readable = page(monkeypatch, lost[0])
+    monkeypatch.setattr(db, 'get_conversation_photos', lambda **_: [])
+    assert [row['id'] for row in db.get_conversations('u')] == readable
+    with pytest.raises(ERROR):
+        db.get_conversations('u', complete=True)
+
+
+def test_a_direct_read_and_an_export_never_look_complete(monkeypatch, lost):
     with pytest.raises(ERROR):
         db.prepare_conversation_for_read(lost[0], 'u')
 

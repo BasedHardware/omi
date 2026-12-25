@@ -188,7 +188,7 @@ def test_one_unreadable_card_costs_lists_and_summaries_only_itself(plane):  # no
     assert listed() == [['first', 'last']] * 2
     assert sorted(row['id'] for row in service.pending_processing(plane.uid)) == ['first', 'last']
     assert ref.get().get('v3_process_pending') is True
-    # Reads of the conversation itself and the account export still say that words are missing.
+    # A read of the conversation itself never looks complete. A deleted one is not exported.
     with pytest.raises(UNREADABLE):
         conversations.get_conversation(plane.uid, 'long')
     with pytest.raises(UNREADABLE):
