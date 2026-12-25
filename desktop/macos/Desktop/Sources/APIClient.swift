@@ -1367,33 +1367,6 @@ extension APIClient {
     return goal
   }
 
-  /// Updates editable goal fields.
-  func updateGoal(goalId: String, title: String, currentValue: Double, targetValue: Double)
-    async throws -> Goal
-  {
-    struct UpdateGoalRequest: Encodable {
-      let title: String
-      let currentValue: Double
-      let targetValue: Double
-
-      enum CodingKeys: String, CodingKey {
-        case title
-        case currentValue = "current_value"
-        case targetValue = "target_value"
-      }
-    }
-
-    let request = UpdateGoalRequest(
-      title: title,
-      currentValue: currentValue,
-      targetValue: targetValue
-    )
-
-    let goal: Goal = try await patch("v1/goals/\(goalId)", body: request)
-    goalsCache = nil
-    return goal
-  }
-
   func getGoalsIncludingEnded() async throws -> [OmiAPI.GoalResponse] {
     try await get("v1/goals/all", queryItems: [URLQueryItem(name: "include_ended", value: "true")])
   }

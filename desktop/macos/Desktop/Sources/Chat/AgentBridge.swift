@@ -352,24 +352,6 @@ struct AgentContextRecentTurn: Equatable, Sendable {
   let origin: String
   let createdAtMs: Int
 
-  init(
-    turnId: String,
-    turnSeq: Int,
-    role: String,
-    content: String,
-    status: String,
-    origin: String,
-    createdAtMs: Int
-  ) {
-    self.turnId = turnId
-    self.turnSeq = turnSeq
-    self.role = role
-    self.content = content
-    self.status = status
-    self.origin = origin
-    self.createdAtMs = createdAtMs
-  }
-
   init?(dictionary: [String: Any]) {
     guard
       let turnId = dictionary["turnId"] as? String,
@@ -560,17 +542,6 @@ enum AgentQueryTerminalStatus: Equatable, Sendable {
     case "orphaned": self = .orphaned
     case "cancelled": self = .cancelled
     default: self = .invalid(wireValue)
-    }
-  }
-
-  var wireValue: String? {
-    switch self {
-    case .succeeded: return "succeeded"
-    case .failed: return "failed"
-    case .timedOut: return "timed_out"
-    case .orphaned: return "orphaned"
-    case .cancelled: return "cancelled"
-    case .invalid(let value): return value
     }
   }
 }
@@ -1061,10 +1032,6 @@ actor AgentBridge {
     lastKnownQuota = nil
   }
 
-  func stopAndWaitForExit() async {
-    await stop()
-  }
-
   func stop() async {
     if let stopTask {
       await stopTask.value
@@ -1246,18 +1213,6 @@ actor AgentBridge {
     await runtime.invalidateSurface(
       clientId: clientId,
       surface: surface,
-      authorizationSnapshot: authorization)
-  }
-
-  func importLegacyMainChatSessions(
-    _ entries: [LegacyMainChatSessionAliasEntry],
-    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
-  ) async throws -> LegacyMainChatSessionImportReceipt {
-    let authorization = try resolveAuthorization(authorizationSnapshot)
-    try await start(authorizationSnapshot: authorization)
-    return try await runtime.importLegacyMainChatSessions(
-      clientId: clientId,
-      entries: entries,
       authorizationSnapshot: authorization)
   }
 

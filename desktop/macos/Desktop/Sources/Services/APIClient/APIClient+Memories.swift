@@ -93,9 +93,6 @@ enum MemoryLayer: String, Codable, CaseIterable, Identifiable {
   }
 }
 
-/// Reversible alias during WS-G client rename.
-typealias MemoryTier = MemoryLayer
-
 struct MemoryLayerScope: Equatable {
   let tiers: [MemoryLayer]
   let requiresArchiveAcknowledgement: Bool
@@ -116,9 +113,6 @@ struct MemoryLayerScope: Equatable {
   var includesArchive: Bool { tiers.contains(.archive) }
   var sqlTierRawValues: [String] { tiers.map { $0.rawValue } }
 }
-
-/// Reversible alias during WS-G client rename.
-typealias MemoryTierScope = MemoryLayerScope
 
 private enum ServerMemoryAliasDecodeError {
   static func conflict(
@@ -1141,23 +1135,6 @@ extension APIClient {
     let _: MemoryStatusResponse = try await patch("v3/memories/\(id)/visibility", body: body)
   }
 
-  /// Updates memory read/dismissed status
-  func updateMemoryReadStatus(id: String, isRead: Bool? = nil, isDismissed: Bool? = nil)
-    async throws -> ServerMemory
-  {
-    struct UpdateReadRequest: Encodable {
-      let isRead: Bool?
-      let isDismissed: Bool?
-
-      enum CodingKeys: String, CodingKey {
-        case isRead = "is_read"
-        case isDismissed = "is_dismissed"
-      }
-    }
-    let body = UpdateReadRequest(isRead: isRead, isDismissed: isDismissed)
-    return try await patch("v3/memories/\(id)/read", body: body)
-  }
-
   /// Records the owner's verdict on a memory.
   ///
   /// `keep: false` is the reject signal: the backend hides the memory from default
@@ -1168,11 +1145,6 @@ extension APIClient {
       "v3/memories/\(id)/review?value=\(keep)",
       body: EmptyBody()
     )
-  }
-
-  /// Marks all memories as read
-  func markAllMemoriesRead() async throws {
-    let _: MemoryStatusResponse = try await post("v3/memories/mark-all-read", body: EmptyBody())
   }
 
   /// Layer/archive scoped bulk read-state mutations remain disabled until backend semantics exist.
@@ -1197,11 +1169,6 @@ extension APIClient {
       return
     }
     throw APIError.unsupportedTierScopedBulkMutation("visibility updates")
-  }
-
-  /// Deletes all memories
-  func deleteAllMemories() async throws {
-    try await delete("v3/memories")
   }
 
   /// Deletes all default-scope memories.

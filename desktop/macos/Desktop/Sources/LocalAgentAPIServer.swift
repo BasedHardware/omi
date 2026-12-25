@@ -412,24 +412,6 @@ final class LocalAgentAPIServer: @unchecked Sendable {
     return jsonResponse(payload)
   }
 
-  /// Strip Unicode format/control marks (bidi isolates apps like Telegram inject),
-  /// trailing message counters "(245236)", and leading unread badges "(2) ", so
-  /// near-identical consecutive window titles collapse into one timeline run.
-  private static func normalizeWindow(_ raw: String) -> String {
-    var w = String(
-      raw.unicodeScalars.filter { scalar in
-        let category = scalar.properties.generalCategory
-        return category != .format && category != .control
-      })
-    if let r = w.range(of: #"\s*\(\d{2,}\)\s*$"#, options: .regularExpression) {
-      w.removeSubrange(r)
-    }
-    if let r = w.range(of: #"^\(\d+\)\s*"#, options: .regularExpression) {
-      w.removeSubrange(r)
-    }
-    return w.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
   private func screenshotToolResponse(toolName: String, arguments: [String: Any]) async -> LocalHTTPResponse {
     guard let screenshotID = parseInt64(arguments["screenshot_id"] ?? arguments["id"]) else {
       return errorResponse("screenshot_id is required", statusCode: 400)

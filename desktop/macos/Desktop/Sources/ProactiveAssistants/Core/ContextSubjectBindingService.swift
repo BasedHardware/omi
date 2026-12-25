@@ -92,25 +92,6 @@ actor ContextSubjectBindingService {
         kind: kind, id: binding.subjectID, workstreamID: binding.workstreamID))
   }
 
-  func bindRecentContext(to subject: TaskContextSubject, now: Date = Date()) async {
-    guard
-      let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot(),
-      RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot),
-      let recent,
-      recent.authorizationSnapshot == authorizationSnapshot,
-      now.timeIntervalSince(recent.occurredAt) <= 90
-    else {
-      self.recent = nil
-      return
-    }
-    self.recent = nil
-    try? await upsert(
-      referenceHash: recent.referenceHash,
-      subject: subject,
-      now: now,
-      authorizationSnapshot: authorizationSnapshot)
-  }
-
   func resolveAndObserve(_ event: TaskLocalContextEvent) async {
     guard let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
     let matched = await resolve(event, authorizationSnapshot: authorizationSnapshot)

@@ -69,12 +69,6 @@ struct ChatAttachment: Identifiable, Equatable {
     mimeType.hasPrefix("video/")
   }
 
-  /// True once the backend has accepted the upload and returned an id.
-  var isUploaded: Bool {
-    if case .uploaded = state { return true }
-    return false
-  }
-
   var isSendableLocalResource: Bool {
     localFileURL != nil
   }
@@ -96,12 +90,6 @@ struct ChatAttachment: Identifiable, Equatable {
       }
     }
     return ChatAttachment(fileName: name, mimeType: mime, data: bytes, localFileURL: url)
-  }
-
-  /// Build a ChatAttachment from raw in-memory image bytes (e.g. a screenshot).
-  static func fromImageData(_ data: Data, suggestedName: String = "screenshot.png") -> ChatAttachment {
-    let mime = detectImageMime(data: data) ?? "image/png"
-    return ChatAttachment(fileName: suggestedName, mimeType: mime, data: data)
   }
 
   // MARK: - Helpers
@@ -135,21 +123,6 @@ struct ChatAttachment: Identifiable, Equatable {
     case "webm": return "video/webm"
     default: return "application/octet-stream"
     }
-  }
-
-  /// Sniff first bytes to detect image type when name/ext is unavailable.
-  private static func detectImageMime(data: Data) -> String? {
-    guard data.count >= 4 else { return nil }
-    let b = [UInt8](data.prefix(12))
-    if b.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
-    if b.starts(with: [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
-    if b.starts(with: [0x47, 0x49, 0x46]) { return "image/gif" }
-    if b.count >= 12, b[0] == 0x52, b[1] == 0x49, b[2] == 0x46, b[3] == 0x46,
-      b[8] == 0x57, b[9] == 0x45, b[10] == 0x42, b[11] == 0x50
-    {
-      return "image/webp"
-    }
-    return nil
   }
 }
 

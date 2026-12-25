@@ -241,19 +241,6 @@ public class ProactiveAssistantsPlugin: NSObject {
     log("ProactiveAssistantsPlugin initialized")
   }
 
-  // MARK: - Assistant Management
-
-  private func enableAssistant(identifier: String, enabled: Bool) {
-    switch identifier {
-    case "task-extraction":
-      TaskAssistantSettings.shared.isEnabled = enabled
-    case "memory-extraction":
-      MemoryAssistantSettings.shared.isEnabled = enabled
-    default:
-      log("Unknown assistant: \(identifier)")
-    }
-  }
-
   // MARK: - Public Monitoring Control
 
   /// Start monitoring with optional retry for transient permission failures
@@ -342,18 +329,6 @@ public class ProactiveAssistantsPlugin: NSObject {
       return
     }
     restart()
-  }
-
-  /// Repair LaunchServices registration when notification authorization fails with "not allowed".
-  /// The launch-disabled flag in LaunchServices prevents notification center registration.
-  /// Unregistering and re-registering clears the flag, then retries authorization.
-  static func repairNotificationRegistration() {
-    NotificationRegistrationRepair.repair(reason: "legacy_call_site", includeUnregister: true) { _ in
-      NotificationRegistrationRepair.requestAuthorizationRepairingLaunchServices(
-        reason: "legacy_call_site_retry",
-        previousStatus: "post_repair"
-      ) { _ in }
-    }
   }
 
   private func continueStartMonitoring(completion: @escaping (Bool, String?) -> Void) {
@@ -659,19 +634,6 @@ public class ProactiveAssistantsPlugin: NSObject {
     monitoringSessionStore.clear()
     AnalyticsManager.shared.monitoringStopped(summary: monitoringSummary)
     log("Proactive assistants stopped")
-  }
-
-  /// Toggle monitoring state
-  public func toggleMonitoring() {
-    if isMonitoring {
-      stopMonitoring()
-    } else {
-      startMonitoring { success, error in
-        if !success, let error = error {
-          logError("Failed to start monitoring: \(error)")
-        }
-      }
-    }
   }
 
   /// Check if screen recording permission is granted
@@ -1329,18 +1291,6 @@ public class ProactiveAssistantsPlugin: NSObject {
       object: nil,
       userInfo: event
     )
-  }
-
-  // MARK: - Utility Methods
-
-  /// Open screen recording preferences
-  public func openScreenRecordingPreferences() {
-    ScreenCaptureService.openScreenRecordingPreferences()
-  }
-
-  /// Trigger glow effect manually (for testing)
-  func triggerGlow(colorMode: GlowColorMode = .focused) {
-    OverlayService.shared.showGlowAroundActiveWindow(colorMode: colorMode)
   }
 
   // MARK: - CLI Test Triggers

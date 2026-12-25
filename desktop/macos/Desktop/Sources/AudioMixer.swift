@@ -51,8 +51,7 @@ class AudioMixer: @unchecked Sendable {
   // MARK: - Public Methods
 
   /// Start the mixer
-  /// - Parameter onChunk: Callback receiving mono (summed) or stereo (interleaved)
-  ///   16-bit PCM at 16kHz depending on `outputMode`.
+  /// - Parameter onChunk: Callback receiving mono (summed) 16-bit PCM at 16kHz.
   func start(onChunk: @escaping AudioChunkHandler) {
     bufferLock.lock()
     if isRunning {

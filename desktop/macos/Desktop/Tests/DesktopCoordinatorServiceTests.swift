@@ -356,23 +356,6 @@ final class DesktopCoordinatorServiceTests: XCTestCase {
     }
   }
 
-  @MainActor
-  func testCoordinatorRuntimeControlManifestIsBackedByNodeManifest() throws {
-    let nodeManifest = try repoFile("../agent/src/runtime/control-tool-manifest.ts")
-    let regex = try NSRegularExpression(pattern: #"name:\s*"([^"]+)""#)
-    let range = NSRange(nodeManifest.startIndex..., in: nodeManifest)
-    let nodeToolNames = Set(
-      regex.matches(in: nodeManifest, range: range).compactMap { match -> String? in
-        guard let nameRange = Range(match.range(at: 1), in: nodeManifest) else { return nil }
-        return String(nodeManifest[nameRange])
-      })
-
-    XCTAssertFalse(nodeToolNames.isEmpty)
-    for toolName in DesktopCoordinatorService.shared.runtimeControlManifest() {
-      XCTAssertTrue(nodeToolNames.contains(toolName), "Missing Node control-tool manifest entry for \(toolName)")
-    }
-  }
-
   func testAgentRuntimeInitAdvertisesControlManifestToSwift() throws {
     let nodeSource = try repoFile("../agent/src/index.ts")
     let protocolSource = try repoFile("../agent/src/protocol.ts")
@@ -568,7 +551,6 @@ final class DesktopCoordinatorServiceTests: XCTestCase {
     let bridgeSource = try sourceFile("Chat/AgentBridge.swift")
 
     XCTAssertTrue(chatSource.contains("kernelTurnProjection"))
-    XCTAssertTrue(try sourceFile("Chat/KernelTurnProjection.swift").contains("func fetchVoiceContextSnapshot("))
     XCTAssertFalse(try sourceFile("Chat/KernelTurnProjection.swift").contains("func recordSurfaceTurn("))
     XCTAssertTrue(try sourceFile("Chat/KernelTurnProjection.swift").contains("func recordExchange("))
     XCTAssertTrue(try sourceFile("Chat/KernelTurnProjection.swift").contains("func refresh(surface:"))

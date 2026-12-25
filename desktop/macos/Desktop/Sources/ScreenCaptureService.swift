@@ -185,19 +185,6 @@ final class ScreenCaptureService: Sendable {
     hasPermissionNow ? .alreadyGranted : .systemSettings
   }
 
-  /// Legacy synchronous permission probe. Keep this as a TCC preflight wrapper
-  /// so callers cannot accidentally make the UI depend on a child CLI process.
-  static func testCapturePermission() -> Bool {
-    checkPermission()
-  }
-
-  /// Test whether ScreenCaptureKit can enumerate shareable content.
-  /// Use this only for capture-engine diagnostics, not for the permission badge.
-  @available(macOS 14.0, *)
-  static func testCaptureCapability() async -> Bool {
-    await testScreenCaptureKitPermission()
-  }
-
   /// Open System Preferences to Screen Recording settings
   @MainActor
   static func openScreenRecordingPreferences() {
@@ -408,45 +395,6 @@ final class ScreenCaptureService: Sendable {
     }
   }
 
-  /// Test if ScreenCaptureKit specifically works (macOS 14+)
-  /// Returns true if ScreenCaptureKit consent is granted, false if declined
-  @available(macOS 14.0, *)
-  static func testScreenCaptureKitPermission() async -> Bool {
-    guard
-      ScreenRecordingPermissionPolicy.shouldInvokeScreenCaptureKit(
-        grantedAtLaunch: grantedAtProcessStart)
-    else {
-      return false
-    }
-    do {
-      _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-      return true
-    } catch {
-      log("ScreenCaptureKit test failed: \(error.localizedDescription)")
-      return false
-    }
-  }
-
-  /// Check if ScreenCaptureKit is in a broken state (TCC says yes, but SCK says no)
-  /// This happens when the user declines the ScreenCaptureKit dialog or after rebuilds
-  @available(macOS 14.0, *)
-  static func isScreenCaptureKitBroken() async -> Bool {
-    // If traditional TCC is granted but ScreenCaptureKit fails, it's broken
-    let tccGranted = CGPreflightScreenCaptureAccess()
-    if !tccGranted {
-      return false  // Not broken, just not granted
-    }
-    guard
-      ScreenRecordingPermissionPolicy.shouldInvokeScreenCaptureKit(
-        grantedAtLaunch: grantedAtProcessStart)
-    else {
-      return false  // Grant isn't live in this process; relaunch, don't probe SCK
-    }
-
-    let sckGranted = await testScreenCaptureKitPermission()
-    return !sckGranted  // Broken if TCC yes but SCK no
-  }
-
   /// Attempt soft recovery of screen capture permission without resetting TCC.
   /// Re-registers with Launch Services and re-requests ScreenCaptureKit consent.
   /// Returns true if capture works after recovery.
@@ -602,12 +550,6 @@ final class ScreenCaptureService: Sendable {
       automationPort: DesktopAutomationLaunchOptions.port,
       terminatingProcessIdentifier: ProcessInfo.processInfo.processIdentifier
     )
-  }
-
-  /// Get the window ID of the frontmost application's main window
-  private static func getActiveWindowID() -> CGWindowID? {
-    let (_, _, windowID) = getActiveWindowInfo()
-    return windowID
   }
 
   /// Resolve active window info asynchronously with timeout and cache fallback.
@@ -1215,18 +1157,6 @@ final class ScreenCaptureService: Sendable {
   }
 
   // MARK: - Synchronous Capture (Legacy)
-
-  /// Capture the active window and return as JPEG data (synchronous - legacy)
-  func captureActiveWindow() -> Data? {
-    guard let windowID = Self.getActiveWindowID() else {
-      log("No active window ID found")
-      return nil
-    }
-
-    log("Capturing window ID: \(windowID)")
-    // Use screencapture CLI (works on all macOS versions)
-    return captureWithScreencapture(windowID: windowID)
-  }
 
   /// Capture window using screencapture CLI
   private func captureWithScreencapture(windowID: CGWindowID) -> Data? {

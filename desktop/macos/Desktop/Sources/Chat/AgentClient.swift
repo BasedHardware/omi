@@ -155,10 +155,6 @@ enum AgentClient {
       await bridge.stop()
     }
 
-    func stopAndWaitForExit() async {
-      await bridge.stopAndWaitForExit()
-    }
-
     func invalidateSurface(_ surface: AgentSurfaceReference) async {
       await bridge.invalidateSurface(surface)
     }

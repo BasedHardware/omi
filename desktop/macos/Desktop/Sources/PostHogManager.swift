@@ -168,27 +168,7 @@ class PostHogManager {
     return "unknown"
   }
 
-  // MARK: - Screen Tracking
-
-  /// Track a screen view
-  func screen(_ screenName: String, properties: [String: Any]? = nil) {
-    guard isInitialized else { return }
-    PostHogSDK.shared.screen(screenName, properties: properties)
-  }
-
   // MARK: - Opt In/Out
-
-  /// Opt in to tracking
-  func optIn() {
-    guard isInitialized else { return }
-    PostHogSDK.shared.optIn()
-  }
-
-  /// Opt out of tracking
-  func optOut() {
-    guard isInitialized else { return }
-    PostHogSDK.shared.optOut()
-  }
 
   /// Check if tracking is opted out
   var hasOptedOut: Bool {
@@ -222,12 +202,6 @@ class PostHogManager {
     return OmiFlagStore.shared.value(flag)
   }
 
-  /// Get the JSON payload configured on a feature flag
-  func getFeatureFlagPayload(_ flag: String) -> Any? {
-    guard isInitialized else { return nil }
-    return OmiFlagStore.shared.payload(flag)
-  }
-
   /// Posted by OmiFlagStore when its resolved snapshot changes.
   static let featureFlagsDidLoad = Notification.Name("OmiFeatureFlagsDidLoad")
 
@@ -259,14 +233,6 @@ class PostHogManager {
 extension PostHogManager {
 
   // MARK: - Onboarding Events
-
-  func onboardingStepCompleted(step: Int, stepName: String) {
-    track(
-      "Onboarding Step \(stepName) Completed",
-      properties: [
-        "step": step
-      ])
-  }
 
   func onboardingCompleted() {
     track("Onboarding Completed")
@@ -525,25 +491,12 @@ extension PostHogManager {
     track("Permission Granted", properties: props)
   }
 
-  func permissionDenied(permission: String, extraProperties: [String: Any] = [:]) {
-    var props: [String: Any] = ["permission": permission]
-    for (key, value) in extraProperties {
-      props[key] = value
-    }
-    track("Permission Denied", properties: props)
-  }
-
   func permissionSkipped(permission: String, extraProperties: [String: Any] = [:]) {
     var props: [String: Any] = ["permission": permission]
     for (key, value) in extraProperties {
       props[key] = value
     }
     track("Permission Skipped", properties: props)
-  }
-
-  /// Track when ScreenCaptureKit broken state is detected
-  func screenCaptureBrokenDetected() {
-    track("Screen Capture Broken Detected", properties: [:])
   }
 
   /// Track when user clicks reset button or notification
@@ -606,13 +559,6 @@ extension PostHogManager {
   /// Track first launch with comprehensive system diagnostics
   func firstLaunch(diagnostics: [String: Any]) {
     track("First Launch", properties: diagnostics)
-  }
-
-  // MARK: - Page/Screen Views (PostHog specific)
-
-  func pageViewed(_ pageName: String) {
-    screen(pageName)
-    track("Page Viewed", properties: ["page": pageName])
   }
 
   // MARK: - Conversation Events
@@ -682,14 +628,6 @@ extension PostHogManager {
       ])
   }
 
-  func memoryShareButtonClicked(conversationId: String) {
-    track(
-      "Memory Share Button Clicked",
-      properties: [
-        "conversation_id": conversationId
-      ])
-  }
-
   func memoryListItemClicked(conversationId: String) {
     track(
       "Memory List Item Clicked",
@@ -750,14 +688,6 @@ extension PostHogManager {
 
   // MARK: - Navigation Events
 
-  func tabChanged(tabName: String) {
-    track(
-      "Tab Changed",
-      properties: [
-        "tab_name": tabName
-      ])
-  }
-
   func conversationDetailOpened(conversationId: String) {
     track(
       "Conversation Detail Opened",
@@ -767,13 +697,6 @@ extension PostHogManager {
   }
 
   // MARK: - Chat Events (Additional)
-
-  func chatAppSelected(appId: String?, appName: String?) {
-    var properties: [String: Any] = [:]
-    if let id = appId { properties["app_id"] = id }
-    if let name = appName { properties["app_name"] = name }
-    track("Chat App Selected", properties: properties.isEmpty ? nil : properties)
-  }
 
   func chatCleared() {
     track("Chat Cleared")
@@ -875,23 +798,6 @@ extension PostHogManager {
       "Rewind Screenshot Viewed",
       properties: [
         "timestamp": ISO8601DateFormatter().string(from: timestamp)
-      ])
-  }
-
-  func ffmpegResolved(source: String, path: String) {
-    track(
-      "FFmpeg Resolved",
-      properties: [
-        "source": source,
-        "path_kind": path.contains(".app/Contents/") ? "bundled" : "external",
-      ])
-  }
-
-  func rewindTimelineNavigated(direction: String) {
-    track(
-      "Rewind Timeline Navigated",
-      properties: [
-        "direction": direction
       ])
   }
 
@@ -1276,12 +1182,5 @@ extension PostHogManager {
         "from": oldMode,
         "to": newMode,
       ])
-  }
-
-  // MARK: - Settings State
-
-  /// Comprehensive all-settings snapshot (fired on app launch, at most once per day)
-  func allSettingsStateTracked(properties: [String: Any]) {
-    track("All Settings State", properties: properties)
   }
 }

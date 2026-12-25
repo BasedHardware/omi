@@ -1,17 +1,6 @@
 import AppKit
 import Foundation
 
-private func boundedDiagnosticTag(_ value: Any?) -> String {
-  switch value {
-  case let value as String:
-    return value
-  case let value as Bool:
-    return value ? "true" : "false"
-  default:
-    return "unknown"
-  }
-}
-
 enum MemoryPressureLevel: String, Equatable, Sendable {
   case nominal
   case warning
@@ -621,21 +610,5 @@ struct ResourceSnapshot {
 
   var summary: String {
     "Memory: \(memoryFootprintMB)MB/\(totalSystemRAM_MB / 1024)GB (\(String(format: "%.2f", memoryPercent))%), System RAM: \(String(format: "%.1f", systemMemoryPressure))% used, CPU: \(String(format: "%.1f", cpuUsage))%, Threads: \(threadCount)"
-  }
-
-  func asDictionary() -> [String: Any] {
-    return [
-      "memory_usage_mb": memoryUsageMB,
-      "memory_footprint_mb": memoryFootprintMB,
-      "peak_memory_mb": peakMemoryMB,
-      "memory_percent": memoryPercent,
-      "total_system_ram_mb": totalSystemRAM_MB,
-      "system_memory_pressure_percent": systemMemoryPressure,
-      "cpu_usage_percent": cpuUsage,
-      "disk_used_gb": diskUsedGB,
-      "disk_free_gb": diskFreeGB,
-      "thread_count": threadCount,
-      "timestamp": ISO8601DateFormatter().string(from: timestamp),
-    ]
   }
 }

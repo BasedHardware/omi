@@ -443,43 +443,6 @@ final class KernelTurnProjection {
   }
 
   @discardableResult
-  func recordTurn(
-    surface: AgentSurfaceReference,
-    message: ChatMessage,
-    origin: String,
-    status: KernelJournalTurnStatus,
-    continuityKey: String? = nil,
-    appId: String? = nil,
-    sessionId: String? = nil,
-    messageSource: String? = nil,
-    ownerID: String? = nil
-  ) async -> KernelJournalTurn? {
-    guard let lease = captureOwnerLease(ownerID: ownerID), let host else { return nil }
-    guard await host.ensureBridgeStartedForKernel(), isCurrent(lease), let client else { return nil }
-    do {
-      let turn = try await client.recordJournalTurn(
-        surface: surface,
-        ownerID: lease.ownerID,
-        turn: message.journalWrite(
-          origin: origin,
-          status: status,
-          continuityKey: continuityKey,
-          appId: appId,
-          sessionId: sessionId,
-          messageSource: messageSource
-        )
-      )
-      guard isCurrent(lease) else { return nil }
-      _ = await refresh(surface: surface, lease: lease, publishPartialResults: true)
-      guard isCurrent(lease) else { return nil }
-      return turn
-    } catch {
-      log("KernelTurnProjection: journal record failed (code=journal_record_failed)")
-      return nil
-    }
-  }
-
-  @discardableResult
   func updateTurn(
     surface: AgentSurfaceReference,
     message: ChatMessage,
@@ -1028,29 +991,6 @@ final class KernelTurnProjection {
     } catch {
       log("KernelTurnProjection: bounded legacy import failed (code=journal_legacy_import_failed)")
       return false
-    }
-  }
-
-  func fetchVoiceContextSnapshot(
-    surface: AgentSurfaceReference
-  ) async -> KernelVoiceContextSnapshot {
-    guard let lease = captureOwnerLease(), let host else {
-      return .empty
-    }
-    guard await host.ensureBridgeStartedForKernel(), isCurrent(lease), let client else {
-      return .empty
-    }
-    do {
-      let session = try await client.resolveSurfaceSession(surface)
-      guard isCurrent(lease) else { return .empty }
-      let snapshot = try await client.getContextSnapshot(
-        sessionId: session.sessionId,
-        surfaceKind: surface.surfaceKind)
-      guard isCurrent(lease) else { return .empty }
-      return Self.voiceContextSnapshot(from: snapshot, sessionId: session.sessionId)
-    } catch {
-      log("KernelTurnProjection: voice context snapshot fetch failed: \(error.localizedDescription)")
-      return .empty
     }
   }
 

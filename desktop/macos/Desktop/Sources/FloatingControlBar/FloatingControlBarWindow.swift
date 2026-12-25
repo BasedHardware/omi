@@ -4899,20 +4899,6 @@ class FloatingControlBarManager {
     return try await provider.prepareRealtimeVoiceContextSnapshot()
   }
 
-  func askChatLaneForSpokenAnswer(
-    prompt: String,
-    invocationID: String,
-    expectedOwnerID: String,
-    imageData: Data? = nil
-  ) async throws -> String {
-    guard let provider = historyChatProvider else { throw RealtimeChatLaneError.unavailable }
-    return try await provider.askChatLaneForSpokenAnswer(
-      prompt: prompt,
-      invocationID: invocationID,
-      expectedOwnerID: expectedOwnerID,
-      imageData: imageData)
-  }
-
   func cancelActiveRealtimeChatLaneInvocation() {
     historyChatProvider?.cancelActiveRealtimeChatLaneInvocation()
   }

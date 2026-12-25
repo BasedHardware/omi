@@ -443,23 +443,6 @@ final class CloudConnectorGuidanceOverlay {
     reduceMotion ? 1 : 0
   }
 
-  /// Interactive card with one copy button per connector field, for assisted cloud
-  /// setup where the provider's form needs values pasted one at a time. Secrets are
-  /// masked on screen but copy their real value.
-  func presentFieldCopyCard(
-    title: String,
-    subtitle: String,
-    fields: [CloudConnectorCopyField],
-    near anchor: CGRect?
-  ) {
-    presentFieldCopyCard(
-      title: title,
-      subtitle: subtitle,
-      sections: [CloudConnectorCopySection(id: "fields", title: "", fields: fields)],
-      near: anchor
-    )
-  }
-
   func presentFieldCopyCard(
     title: String,
     subtitle: String,

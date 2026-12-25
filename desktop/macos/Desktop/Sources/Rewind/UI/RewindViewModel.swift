@@ -773,26 +773,6 @@ class RewindViewModel: ObservableObject {
     }
   }
 
-  func selectNextScreenshot() {
-    guard let current = selectedScreenshot,
-      let currentIndex = screenshots.firstIndex(where: { $0.id == current.id }),
-      currentIndex < screenshots.count - 1
-    else { return }
-
-    selectedScreenshot = screenshots[currentIndex + 1]
-    AnalyticsManager.shared.rewindTimelineNavigated(direction: "next")
-  }
-
-  func selectPreviousScreenshot() {
-    guard let current = selectedScreenshot,
-      let currentIndex = screenshots.firstIndex(where: { $0.id == current.id }),
-      currentIndex > 0
-    else { return }
-
-    selectedScreenshot = screenshots[currentIndex - 1]
-    AnalyticsManager.shared.rewindTimelineNavigated(direction: "previous")
-  }
-
   // MARK: - Search Result Helpers
 
   /// Get a context snippet for the current search query on a screenshot

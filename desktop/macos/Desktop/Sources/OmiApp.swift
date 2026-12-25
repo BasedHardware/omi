@@ -761,45 +761,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVa
 
   // Dock icon is always visible — LSUIElement=false and activation policy stays .regular
 
-  /// Force-refresh the menu bar icon after activation policy changes.
-  /// Works around a macOS Sequoia bug where NSStatusBar items vanish
-  /// when switching to .accessory activation policy.
-  @MainActor private func refreshMenuBarIcon() {
-    guard let item = statusBarItem else {
-      // Status bar item was lost — recreate it
-      log("AppDelegate: [MENUBAR] refreshMenuBarIcon: statusBarItem is nil, recreating")
-      setupMenuBar()
-      return
-    }
-    // Re-assert visibility synchronously
-    item.isVisible = true
-    // Re-apply the icon to force the system to redraw
-    if let button = item.button {
-      if OMIApp.launchMode == .rewind {
-        if let icon = NSImage(
-          systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "Omi Rewind")
-        {
-          icon.isTemplate = true
-          button.image = icon
-        }
-      } else {
-        button.image = omiMenuBarIcon()
-      }
-    }
-    // Safety net: verify again after a short delay
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-      let button = self?.statusBarItem?.button
-      let isPhantom = button != nil && button!.frame.width == 0
-      if self?.statusBarItem?.isVisible != true || isPhantom {
-        log(
-          "AppDelegate: [MENUBAR] Icon still not visible/phantom after refresh (frame=\(button?.frame ?? .zero)), recreating"
-        )
-        self?.setupMenuBar()
-      }
-    }
-    log("AppDelegate: [MENUBAR] Refreshed status bar item after policy change")
-  }
-
   /// Set up menu bar icon using NSStatusBar (more reliable than SwiftUI MenuBarExtra)
   @MainActor private func setupMenuBar() {
     log(

@@ -299,10 +299,6 @@ protocol DesktopAlertPresenting: AnyObject {
 
 @MainActor
 extension DesktopAlertPresenting {
-  func present(title: String, message: String) {
-    present(title: title, message: message, completion: nil)
-  }
-
   func pauseQueueUntilAppActive() {}
 }
 
@@ -365,22 +361,9 @@ class AppState: ObservableObject {
   /// The user-visible banner lives in `SilentMicNoticeMonitor.shared`.
   var silentMicFallbackInProgress: Bool = false
 
-  // Audio levels moved to AudioLevelMonitor to avoid triggering global re-renders
-  // Access via AudioLevelMonitor.shared.microphoneLevel / .systemLevel
-  var microphoneAudioLevel: Float { AudioLevelMonitor.shared.microphoneLevel }
-  var systemAudioLevel: Float { AudioLevelMonitor.shared.systemLevel }
-
-  // Recording timer moved to RecordingTimer to avoid triggering global re-renders
-  // Access via RecordingTimer.shared.duration
-  var recordingDuration: TimeInterval { RecordingTimer.shared.duration }
-
   var hasActiveConversationFilters: Bool {
     showStarredOnly || selectedDateFilter != nil || selectedFolderId != nil || showDiscardedConversations
   }
-
-  // Live speaker segments moved to LiveTranscriptMonitor to avoid triggering global re-renders
-  // Access via LiveTranscriptMonitor.shared.segments
-  var liveSpeakerSegments: [SpeakerSegment] { LiveTranscriptMonitor.shared.segments }
 
   // Conversation state
   @Published var conversations: [ServerConversation] = []
@@ -1164,12 +1147,6 @@ class AppState: ObservableObject {
 
 extension Notification.Name {
   static let resetOnboardingRequested = Notification.Name("resetOnboardingRequested")
-  /// Posted by the onboarding arrow-key monitor with a "targetStep" Int in
-  /// userInfo. The mounted OnboardingView applies it to its live @AppStorage —
-  /// the monitor closure must not mutate its own captured copy (writes there
-  /// never reach UserDefaults or the UI on all macOS versions).
-  static let onboardingStepNavigationRequested = Notification.Name(
-    "onboardingStepNavigationRequested")
   /// Automation bridge → onboarding screen-demo step: open the three-doors page (same code path as
   /// the step's "Open the doors" button), so agents can exercise the demo without the cursor.
   static let onboardingOpenDoorsRequested = Notification.Name("onboardingOpenDoorsRequested")

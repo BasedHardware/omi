@@ -146,16 +146,6 @@ enum LocalAgentProviderDetector {
     return LocalAgentProviderAvailability(provider: provider, status: .missing)
   }
 
-  static func isAvailable(
-    _ provider: AgentPillsManager.DirectedProvider,
-    environment: [String: String] = ProcessInfo.processInfo.environment,
-    fileManager: FileManager = .default,
-    homeDirectory: String = NSHomeDirectory()
-  ) -> Bool {
-    availability(for: provider, environment: environment, fileManager: fileManager, homeDirectory: homeDirectory)
-      .isAvailable
-  }
-
   private static func configuredCommand(
     for provider: AgentPillsManager.DirectedProvider,
     environment: [String: String]

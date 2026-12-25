@@ -232,12 +232,6 @@ actor GeminiClient {
     /// Non-retryable. Distinct from chat-quota 402 (`error` field).
     case planGated
 
-    /// The raw API message for internal logging (not shown to user).
-    var internalMessage: String? {
-      if case .apiError(let msg, _) = self { return msg }
-      return nil
-    }
-
     /// True for transient backend-capacity failures (rate limit, quota, overload,
     /// 5xx, network blips) — retryable and not an app bug. Drives both retry
     /// decisions and noise suppression (these flood without being actionable).
@@ -872,10 +866,6 @@ actor GeminiClient {
 struct AnyCodable: Decodable {
   let value: Any
 
-  init(_ value: Any) {
-    self.value = value
-  }
-
   init(from decoder: Decoder) throws {
     let container = try decoder.singleValueContainer()
 
@@ -895,11 +885,6 @@ struct AnyCodable: Decodable {
       value = NSNull()
     }
   }
-
-  var stringValue: String? { value as? String }
-  var intValue: Int? { value as? Int }
-  var doubleValue: Double? { value as? Double }
-  var boolValue: Bool? { value as? Bool }
 }
 
 /// Tool definition for Gemini function calling
