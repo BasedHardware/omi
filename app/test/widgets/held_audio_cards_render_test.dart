@@ -27,6 +27,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
@@ -284,6 +285,33 @@ void main() {
     expect(sync.uploads, 0);
     expect(find.text('Cancel'), findsNothing);
     expect(sync.wals.single.onDeviceOnly, isTrue);
+  });
+
+  testWidgets('back on Omi, audio kept from an own provider asks and is approved', (tester) async {
+    final kept = _kept(_now, 60)..ownProviderAt = 1;
+    await SharedPreferencesUtil().saveString(OwnProviderPeriods.key, '[[0,1]]');
+    await SharedPreferencesUtil.init();
+    addTearDown(() async {
+      await SharedPreferencesUtil().remove(OwnProviderPeriods.key);
+      await SharedPreferencesUtil.init();
+    });
+    final sync = _FakeSync([kept]);
+    final controller = _controller();
+    final usage = _usage(_subscription());
+    addTearDown(controller.dispose);
+    addTearDown(usage.dispose);
+    await _pump(tester, PhoneKeptAudioCard(controller: controller), sync: sync, usage: usage);
+    for (final (answer, uploads) in [('Cancel', 0), ('Sync', 1)]) {
+      await tester.tap(find.text("Use This Month's Minutes"));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text(answer));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(sync.uploads, uploads);
+      expect(OwnProviderHold.holds(kept), uploads == 0);
+    }
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('on your phone: transcribing now', (tester) async {

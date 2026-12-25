@@ -25,11 +25,14 @@ import 'package:provider/provider.dart';
 /// stay. For everyone else this is a no-op that always returns `true` (no dialog).
 Future<bool> confirmSyncForCustomStt(BuildContext context, {Iterable<Wal>? only}) async {
   final own = SharedPreferencesUtil().useCustomStt;
-  final rows = only ?? context.read<SyncProvider?>()?.missingWals ?? const <Wal>[];
-  final asked = rows.where((w) => (only != null || !w.onDeviceOnly && !w.holdForUser) && OwnProviderHold.holds(w));
-  final count = asked.length;
-  if (!own && count == 0) return true;
-  final others = only == null && !own && rows.length > count;
+  if (!own && OwnProviderPeriods.isEmpty) return true;
+  var others = false;
+  if (!own) {
+    final rows = only ?? context.read<SyncProvider?>()?.missingWals ?? const <Wal>[];
+    final asked = rows.where((w) => (only != null || !w.onDeviceOnly && !w.holdForUser) && OwnProviderHold.holds(w));
+    if (asked.isEmpty) return true;
+    others = only == null && rows.length > asked.length;
+  }
 
   if (await _ask(context, own: own)) {
     only == null ? OwnProviderHold.approveRecorded() : only.forEach(OwnProviderHold.approve);
