@@ -19,6 +19,9 @@ monkeypatch.setattr on module attributes. No sys.modules mutation.
 
 from unittest.mock import MagicMock
 
+import pytest
+from fastapi import HTTPException
+
 import routers.integration as integration
 
 
@@ -75,3 +78,22 @@ def test_hydration_excludes_discarded_when_search_did(monkeypatch):
     captured = _run_search(monkeypatch, include_discarded=False)
 
     assert captured.get('include_discarded') is False
+
+
+def test_unavailable_index_is_a_retryable_503(monkeypatch):
+    def unavailable(**kwargs):
+        raise integration.ConversationSearchUnavailableError('index offline')
+
+    _patch_auth(monkeypatch)
+    monkeypatch.setattr(integration, 'search_conversations', unavailable)
+    with pytest.raises(HTTPException) as error:
+        integration.search_conversations_via_integration(
+            request=MagicMock(),
+            app_id='app-1',
+            uid='test-uid',
+            search_request=MagicMock(query='test', page=1, per_page=10, start_date=None, end_date=None),
+            max_transcript_segments=100,
+            authorization='Bearer test-key',
+        )
+    assert error.value.status_code == 503
+    assert error.value.headers == {'Retry-After': '2'}

@@ -38,6 +38,7 @@ from utils.memory.memory_system import (
     resolve_memory_system as resolve_memory_system,  # compatibility export; user policy is not a UID gate
 )
 from utils.observability.fallback import record_fallback
+from utils.other.list_budget import ListReadBudget
 from utils.retrieval.lexical_recall import (
     Document,
     is_typesense_transient_error,
@@ -113,6 +114,12 @@ def _typesense_client() -> Any:
     from utils.conversations.search import client
 
     return client
+
+
+def _typesense_read_client(read_budget: Optional[ListReadBudget] = None) -> Any:
+    from utils.conversations.search import typesense_read_client
+
+    return typesense_read_client(_typesense_client(), read_budget)
 
 
 def memories_collection_name() -> str:
@@ -322,7 +329,7 @@ def _schema_field_names(schema: Payload) -> set[str]:
     return {str(field.get("name")) for field in _payload_list(schema.get("fields")) if field.get("name")}
 
 
-def ensure_ledger_keyword_schema() -> None:
+def ensure_ledger_keyword_schema(read_client: Any = None) -> None:
     """Adopt the ledger index fields on a pre-ledger collection; fail closed otherwise.
 
     ``ensure_memories_collection`` includes the ledger fields only when it
@@ -332,18 +339,18 @@ def ensure_ledger_keyword_schema() -> None:
     are all optional and additive, so adopting them is a bounded idempotent
     alter. A concurrent adopter can win the race; the post-alter re-read is
     the authority, and a collection still missing fields after the attempt
-    keeps failing closed.
+    keeps failing closed. A search passes ``read_client`` so a dead index costs it one attempt.
     """
 
     collection_name = memories_collection_name()
-    collection = _typesense_client().collections[collection_name]
     try:
-        schema = _payload_or_empty(collection.retrieve())
+        schema = _payload_or_empty((read_client or _typesense_client()).collections[collection_name].retrieve())
     except Exception as exc:
         raise RuntimeError("ledger keyword schema unavailable") from exc
     missing = sorted(_LEDGER_SCHEMA_FIELDS - _schema_field_names(schema))
     if not missing:
         return
+    collection = _typesense_client().collections[collection_name]
     try:
         collection.update({"fields": [dict(_LEDGER_FIELD_DEFINITIONS[name]) for name in missing]})
     except Exception:
@@ -495,13 +502,15 @@ def score_candidates_by_words(query: str, candidates: List[Dict[str, Any]]) -> N
         candidate["vector_score"] = round(min(1.0, score), 6)
 
 
-def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[List[str]]:
+def _recall_memory_ids(
+    query: str, *, filter_by: str, limit: int, read_budget: Optional[ListReadBudget] = None
+) -> Optional[List[str]]:
     """Relevance-ranked memory ids, or None when the query has no searchable word."""
     plan = plan_query(query, ignore=_OWNER_WORDS)
     if not plan:
         return None
     rows = recall_documents(
-        _typesense_client(),
+        _typesense_read_client(read_budget),
         memories_collection_name(),
         plan,
         query_by="content,entity_terms,predicate",
@@ -529,10 +538,12 @@ def keyword_search_memory_ids(
     start_date: Optional[int] = None,
     end_date: Optional[int] = None,
     db_client: Any = None,
+    read_budget: Optional[ListReadBudget] = None,
 ) -> List[str]:
     """Typesense keyword search returning memory ids for hybrid retrieval.
 
-    Fail-open: any search error returns [] so callers can fall back to vector-only results.
+    Fail-open: any search error returns [] so callers can fall back to vector-only results,
+    and marks ``read_budget`` partial so the route can say that something is missing.
     """
     if not user_allows_atom_keyword_index(uid, db_client=db_client):
         return []
@@ -550,13 +561,17 @@ def keyword_search_memory_ids(
 
         if lexical_recall_enabled():
             try:
-                ranked = _recall_memory_ids(query, filter_by=filter_by, limit=max(1, min(limit, 60)))
+                ranked = _recall_memory_ids(
+                    query, filter_by=filter_by, limit=max(1, min(limit, 60)), read_budget=read_budget
+                )
                 if ranked is not None:
                     return ranked
             except Exception as exc:
                 logger.warning("ranked memory keyword search failed uid=%s error_type=%s", uid, type(exc).__name__)
                 if is_typesense_transient_error(exc):
                     # The index is down, so a second search would only double the wait.
+                    if read_budget is not None:
+                        read_budget.mark_partial()
                     return []
                 record_fallback(
                     component="other", from_mode="none", to_mode="none", reason="other", outcome="degraded", log=logger
@@ -571,7 +586,9 @@ def keyword_search_memory_ids(
             "page": 1,
         }
         results = _payload_or_empty(
-            _typesense_client().collections[memories_collection_name()].documents.search(search_parameters)
+            _typesense_read_client(read_budget)
+            .collections[memories_collection_name()]
+            .documents.search(search_parameters)
         )
         memory_ids: List[str] = []
         for hit in _payload_list(results.get("hits")):
@@ -582,6 +599,8 @@ def keyword_search_memory_ids(
         return memory_ids
     except Exception as exc:
         logger.warning("keyword_search_memory_ids failed uid=%s, falling back to vector-only: %s", uid, exc)
+        if read_budget is not None:
+            read_budget.mark_partial()
         return []
 
 
@@ -604,7 +623,8 @@ def keyword_search_ledger_memory_ids(
     if not user_allows_atom_keyword_index(uid, db_client=db_client) or not (query or "").strip():
         return []
     try:
-        ensure_ledger_keyword_schema()
+        read_client = _typesense_read_client()
+        ensure_ledger_keyword_schema(read_client)
         filter_by = (
             f"userId:={_typesense_filter_literal(uid)} && layer:={MemoryLayer.long_term.value} "
             f"&& status:={MemoryItemStatus.active.value} && schema_version:=1 "
@@ -614,9 +634,7 @@ def keyword_search_ledger_memory_ids(
             f"&& ledger_kind:=[{','.join(_typesense_filter_literal(kind) for kind in sorted(parsed_kinds))}]"
         )
         results = _payload_or_empty(
-            _typesense_client()
-            .collections[memories_collection_name()]
-            .documents.search(
+            read_client.collections[memories_collection_name()].documents.search(
                 {
                     "q": query,
                     "query_by": "content,entity_terms,predicate",

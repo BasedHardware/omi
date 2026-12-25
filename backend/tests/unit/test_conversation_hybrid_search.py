@@ -154,7 +154,7 @@ class TestSpeakerFilteredConversationSearch:
         # reject the whole query (400) and 500 the request. Speaker matching moved to the hydrated
         # Firestore documents (conversation_matches_speaker); the other filters still go to Typesense.
         search, collections = self._search_mock()
-        with patch.object(search_module.client, 'collections', collections, create=True):
+        with patch.object(search_module, 'client', MagicMock(collections=collections)):
             search_conversations(
                 uid='uid1',
                 query='launch',
@@ -170,7 +170,7 @@ class TestSpeakerFilteredConversationSearch:
 
     def test_user_speaker_filter_still_browses_without_a_schema_filter(self):
         search, collections = self._search_mock()
-        with patch.object(search_module.client, 'collections', collections, create=True):
+        with patch.object(search_module, 'client', MagicMock(collections=collections)):
             search_conversations(uid='uid1', query='', speaker_id='user')
 
         params = search.call_args.args[0]
@@ -179,7 +179,7 @@ class TestSpeakerFilteredConversationSearch:
 
     def test_empty_query_without_structured_filter_returns_empty_without_wildcard_search(self):
         search, collections = self._search_mock()
-        with patch.object(search_module.client, 'collections', collections, create=True):
+        with patch.object(search_module, 'client', MagicMock(collections=collections)):
             results = search_conversations(uid='uid1', query='   ')
 
         assert results == {'items': [], 'total_pages': 1, 'current_page': 1, 'per_page': 10}
@@ -187,7 +187,7 @@ class TestSpeakerFilteredConversationSearch:
 
     def test_search_without_speaker_keeps_existing_filter_behavior(self):
         search, collections = self._search_mock()
-        with patch.object(search_module.client, 'collections', collections, create=True):
+        with patch.object(search_module, 'client', MagicMock(collections=collections)):
             search_conversations(uid='uid1', query='planning')
 
         params = search.call_args.args[0]

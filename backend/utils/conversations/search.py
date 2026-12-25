@@ -13,7 +13,11 @@ from config.lexical_recall import lexical_recall_enabled
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.other.list_budget import (
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+)
 from utils.retrieval.lexical_recall import Document, QueryPlan, plan_query, rank_documents, recall_documents
 from utils.share_links import accepted_share_hosts, share_base_url
 
@@ -207,6 +211,20 @@ def _get_typesense_search_client(read_budget: ListReadBudget) -> Any:
             'retry_interval_seconds': 0,
         }
     )
+
+
+def typesense_read_client(shared: Any, read_budget: Optional[ListReadBudget] = None) -> Any:
+    """The client for one search: a single attempt, never past the caller's budget.
+
+    ``shared`` retries for about 24 seconds, which suits index writes. A person waiting for a search
+    is better served by the other sources, so a caller without a budget gets the search default.
+    An injected test client is returned as it is.
+    """
+    if not isinstance(shared, _LazyTypesenseClient):
+        return shared
+    if read_budget is None:
+        read_budget = ListReadBudget.for_request(None, route='', seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS)
+    return _get_typesense_search_client(read_budget)
 
 
 def _lazy_getattr(target: Any, name: str) -> Any:
@@ -406,7 +424,9 @@ def search_conversations(
             'page': page,
         }
 
-        search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
+        search_client = (
+            _get_typesense_search_client(read_budget) if read_budget is not None else typesense_read_client(client)
+        )
         results: Dict[str, Any] = cast(
             Dict[str, Any],
             search_client.collections['conversations'].documents.search(search_parameters),
@@ -474,7 +494,14 @@ def _index_field(document: Dict[str, Any], name: str) -> str:
 
 
 def _recall_conversation_ids(
-    uid: str, plan: QueryPlan, *, limit: int, page: int, start_date: Optional[int], end_date: Optional[int]
+    uid: str,
+    plan: QueryPlan,
+    *,
+    limit: int,
+    page: int,
+    start_date: Optional[int],
+    end_date: Optional[int],
+    read_budget: Optional[ListReadBudget] = None,
 ) -> List[str]:
     """Relevance-ranked ids; the same owner, date, lock and quarantine rules as ``search_conversations``."""
     filter_by = f'userId:={uid} && discarded:=false'
@@ -484,7 +511,7 @@ def _recall_conversation_ids(
         filter_by += f' && created_at:<={end_date}'
     page, limit = clamp_conversation_search_pagination(page, limit)
     rows = recall_documents(
-        client,
+        typesense_read_client(client, read_budget),
         'conversations',
         plan,
         query_by='structured.title,structured.overview',
@@ -514,6 +541,7 @@ def keyword_search_conversation_ids(
     *,
     page: int = 1,
     raise_on_error: bool = False,
+    read_budget: Optional[ListReadBudget] = None,
 ) -> List[str]:
     """Typesense keyword search returning only conversation ids, for hybrid (keyword + vector) retrieval.
 
@@ -527,7 +555,15 @@ def keyword_search_conversation_ids(
     plan = plan_query(query) if lexical_recall_enabled() else None
     if plan:
         try:
-            return _recall_conversation_ids(uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date)
+            return _recall_conversation_ids(
+                uid,
+                plan,
+                limit=limit,
+                page=page,
+                start_date=start_date,
+                end_date=end_date,
+                read_budget=read_budget,
+            )
         except Exception as e:
             logger.warning("ranked conversation keyword search failed uid=%s error_type=%s", uid, type(e).__name__)
             if _is_typesense_transient_error(e):
@@ -548,6 +584,7 @@ def keyword_search_conversation_ids(
             include_discarded=False,
             start_date=start_date,
             end_date=end_date,
+            **({'read_budget': read_budget} if read_budget is not None else {}),
         )
         items: List[Dict[str, Any]] = results.get('items', [])
         return [str(item['id']) for item in items if item.get('id')]
