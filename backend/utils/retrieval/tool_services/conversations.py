@@ -367,6 +367,11 @@ def search_conversations_text(
 
         if not conversation_ids and keyword_failed:
             return lookup_failed('conversations')
+        keyword_note = (
+            '\n\nThe keyword index could not be searched, so other matching conversations may be missing.'
+            if keyword_failed
+            else ''
+        )
         if not conversation_ids:
             scope = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             return none_found('conversations', f"matching query {query!r}{scope}") + (
@@ -376,8 +381,10 @@ def search_conversations_text(
         conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
-            return none_found('conversations', f"matching query {query!r}{scope}") + (
-                ' ' + chat_transcript_coverage_note(transcript_search.searched) if not exact_conversation_id else ''
+            return (
+                none_found('conversations', f"matching query {query!r}{scope}")
+                + (' ' + chat_transcript_coverage_note(transcript_search.searched) if not exact_conversation_id else '')
+                + keyword_note
             )
 
         # Search indexes can contain stale date metadata; the hydrated document is authoritative.
@@ -398,6 +405,7 @@ def search_conversations_text(
                 message
                 + (f"\n{withheld}" if withheld else '')
                 + (' ' + chat_transcript_coverage_note(transcript_search.searched) if not exact_conversation_id else '')
+                + keyword_note
             )
 
         # Load people
@@ -501,8 +509,7 @@ def search_conversations_text(
             result = f"{UNTRUSTED_LEGEND}\n{result}"
         if not exact_conversation_id:
             result += '\n\n' + chat_transcript_coverage_note(transcript_search.searched)
-        if keyword_failed:
-            result += '\n\nThe keyword index could not be searched, so other matching conversations may be missing.'
+        result += keyword_note
         return result
 
     except Exception as e:

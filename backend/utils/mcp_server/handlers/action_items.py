@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
+from config.llm_spend import pinecone_enabled
 import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
 from utils.action_item_visibility import visible_action_items
@@ -33,7 +34,7 @@ from utils.mcp_server.handlers.conversations import is_safe_conversation_id
 from utils.mcp_server.helpers import parse_mcp_date
 from utils.mcp_server.payloads import admitted_prefix_count
 from utils.memory_search_coverage import track_search_coverage
-from utils.retrieval.action_item_lexical_search import CUT_SHORT_MESSAGE
+from utils.retrieval.action_item_lexical_search import CUT_SHORT_MESSAGE, NONE_IN_LOOKBACK_MESSAGE
 
 # Hosted tool pages stop at the shared serialized response cap, leaving room for the envelope
 # and for source_started_at, which is added only to admitted items.
@@ -258,6 +259,8 @@ def search_action_items(
     result: Dict[str, Any] = {"action_items": _visible_items(uid, items)}
     if not coverage.complete:
         result["message"] = CUT_SHORT_MESSAGE
+    elif not items and not pinecone_enabled():
+        result["message"] = NONE_IN_LOOKBACK_MESSAGE
     return localize_timestamps(result, zone) if zone is not None else result
 
 

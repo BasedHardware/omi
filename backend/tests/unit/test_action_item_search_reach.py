@@ -89,7 +89,17 @@ def test_deleted_rows_that_use_up_the_scan_are_reported(account):
 def test_a_full_look_says_nothing_extra(account):
     account.rows = [_task(i) for i in range(5)]
 
-    assert handler.search_action_items(UID, {'query': 'canoe permit'}) == {'action_items': []}
+    result = handler.search_action_items(UID, {'query': 'routine chore 3'})
+    assert result['action_items'] and 'message' not in result
+
+
+def test_no_match_says_that_tasks_older_than_a_year_were_not_searched(account):
+    account.rows = [_task(0), _task(1, description='Renew the canoe permit', created_at=NOW - timedelta(days=400))]
+
+    assert handler.search_action_items(UID, {'query': 'canoe permit'}) == {
+        'action_items': [],
+        'message': lexical.NONE_IN_LOOKBACK_MESSAGE,
+    }
 
 
 def test_an_older_finished_task_past_the_scan_is_reported(account):

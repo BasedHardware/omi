@@ -803,6 +803,14 @@ class TestSearchConversationsText:
         assert "[1 conversations formatted]" in result
         assert "keyword index could not be searched" in result
 
+    @pytest.mark.parametrize('row', [None, {'id': 'conv-1', 'is_locked': True}])
+    def test_a_failed_keyword_index_is_named_when_the_other_hits_cannot_be_shown(self, row):
+        search_mod.keyword_search_conversation_ids.side_effect = RuntimeError('index down')
+        vector_db.query_vectors.return_value = ["conv-1"]
+        conversations_db.get_conversations_by_id.return_value = [row] if row else []
+        result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
+        assert "keyword index could not be searched" in result
+
     def test_no_results(self):
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
         assert "No conversations found" in result

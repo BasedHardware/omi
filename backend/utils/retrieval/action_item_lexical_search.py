@@ -24,6 +24,9 @@ CUT_SHORT_MESSAGE = (
     f"Couldn't look at every task: only the newest {OPEN_SCAN_LIMIT:,} open and {COMPLETED_SCAN_LIMIT} finished tasks "
     'from the last year are searched. An older one may exist; use the task list to look further back.'
 )
+NONE_IN_LOOKBACK_MESSAGE = (
+    'No task created in the last year matches. Older tasks are not searched; use the task list to look further back.'
+)
 
 
 def lexical_search_action_item_ids(uid: str, query: str, *, limit: int) -> List[str]:

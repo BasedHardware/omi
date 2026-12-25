@@ -3844,13 +3844,15 @@ class MemoryService:
         source_allowance = (
             budget.remaining_documents if budget.strict_documents else memories_db.HISTORICAL_SEARCH_WINDOW
         )
+        read_before = budget.docs_scanned
         try:
             rows = memory_store_read(
                 memories_db.recent_search_memories, uid, budget=budget, firestore_client=self.db_client
             )
             if len(rows) < source_allowance or source_allowance >= memories_db.HISTORICAL_SEARCH_WINDOW:
                 window = str(len(rows) == memories_db.HISTORICAL_SEARCH_WINDOW).lower()
-            if len(rows) >= source_allowance:
+            # Count documents, not rows: hidden ones fill the window without being returned.
+            if budget.docs_scanned - read_before >= min(source_allowance, memories_db.HISTORICAL_SEARCH_WINDOW):
                 mark_search_incomplete()
             candidates = []
             phrase = query.strip().lower()
