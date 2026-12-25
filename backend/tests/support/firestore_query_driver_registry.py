@@ -328,7 +328,7 @@ BODY_DIGEST = {
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
     # Re-reviewed 2026-12-24: reads account_deletions/{uid} point doc for preserve_plugin_app_ids and delegates creator-owned app enumeration to _creator_owned_apps.
-    'database.user_data_deletion.purge_user_subtree': '446ef99b9176b650149aa184fc75191fbb1e32c7be3e1f0b8a3d4dd2dde3007f',
+    'database.user_data_deletion.purge_user_subtree': '613b66383e05cb5e36bdb4ec6786223526ad838e2c27c02ddf355a3140e8f36e',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -1148,6 +1148,13 @@ _add(
     )
 )
 
+_add(
+    DriverEntry(
+        'database.app_subscription_stops.due_orders',
+        base={'now': datetime(2026, 1, 1, tzinfo=timezone.utc)},
+        neutrals={'limit': _LIMIT},
+    )
+)
 _add(DriverEntry('database.apps.get_api_key_by_hash_db', base={'app_id': 'app-1', 'hashed_key': 'hash-1'}))
 _add(DriverEntry('database.apps.get_app_chat_message_sent_usage_count_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.get_app_memory_created_integration_usage_count_db', base={'app_id': 'app-1'}))

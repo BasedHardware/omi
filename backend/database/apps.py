@@ -20,6 +20,7 @@ from models.app import (
     redact_app_credentials,
     sent_app_fields,
 )
+from .app_subscription_stops import DELETED, REJECTED, new_order, sold_subscriptions, stop_ref
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
     delete_public_approved_apps_cache,
@@ -645,9 +646,24 @@ def update_app_in_db(app_data: Dict[str, Any]) -> None:
     app_ref.update(sent_app_fields(app_data))
 
 
-def delete_app_from_db(app_id: str) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.delete()
+def delete_app_from_db(app_id: str, app: Dict[str, Any]) -> None:
+    client = get_firestore_client()
+    batch = client.batch()
+    if sold_subscriptions(app):
+        batch.set(stop_ref(app_id, firestore_client=client), new_order(app, DELETED))
+    batch.delete(client.collection(apps_collection).document(app_id))
+    batch.commit()
+
+
+def _follow_review_decision(writer: Any, stop: Any, stop_snapshot: Any, app: Dict[str, Any], approved: bool) -> None:
+    """Order the stop with a new rejection. An approval never takes one back: it only spares later buyers."""
+    if not approved:
+        if app.get('status') != 'rejected':
+            writer.set(stop, new_order(app, REJECTED))
+    elif stop_snapshot.exists:
+        order = stop_snapshot.to_dict() or {}
+        if order.get('next_try_at') and not order.get('reoffered_at'):
+            writer.update(stop, {'reoffered_at': datetime.now(timezone.utc)})
 
 
 def update_app_visibility_in_db(app_id: str, private: bool) -> None:
@@ -671,7 +687,11 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
         app = _typed_doc(snapshot)
         if is_creator_deletion_blocked_for_write(app.get('uid'), client=client, transaction=tx):
             return None
+        stop = stop_ref(app_id, firestore_client=client) if sold_subscriptions(app) else None
+        stop_snapshot = stop.get(transaction=tx) if stop is not None else None
         tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
+        if stop is not None:
+            _follow_review_decision(tx, stop, stop_snapshot, app, approved)
         return app
 
     return change(client.transaction())
@@ -699,11 +719,17 @@ def apply_versioned_app_review(app_id: str, uid: str, approved: bool, review_ver
         return None
     if is_creator_deletion_blocked_for_write(uid, client=client):
         return None
+    decision = {'approved': approved, 'status': 'approved' if approved else 'rejected'}
+    option = client.write_option(last_update_time=version)
     try:
-        ref.update(
-            {'approved': approved, 'status': 'approved' if approved else 'rejected'},
-            option=client.write_option(last_update_time=version),
-        )
+        if sold_subscriptions(app):
+            stop = stop_ref(app_id, firestore_client=client)
+            batch = client.batch()
+            batch.update(ref, decision, option=option)
+            _follow_review_decision(batch, stop, stop.get(), app, approved)
+            batch.commit()
+        else:
+            ref.update(decision, option=option)
     except (FailedPrecondition, NotFound):
         return None
     return app['name']

@@ -75,6 +75,7 @@ from utils.mcp_client import (
     generate_pkce_pair,
 )
 
+from database.app_subscription_stops import order_unpublished
 from database.apps import (
     apply_versioned_app_review,
     change_app_approval_status,
@@ -1476,6 +1477,8 @@ def update_app(
 
     _prepare_catalog_tool_review(app, update_dict)
     _unlist_private_popular(app, update_dict)
+    if update_dict.get('private') is True:
+        order_unpublished(app_id, app)
     if is_persona(app):
         saved = _save_owner_edit(app_id, uid, update_dict, requested=requested_sources, asked_at=asked_at)
         if saved is None:
@@ -1547,7 +1550,7 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
         raise HTTPException(status_code=404, detail='App not found')
     if app['uid'] != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    delete_app_from_db(app_id)
+    delete_app_from_db(app_id, app)
     if app['approved']:
         invalidate_approved_apps_cache()
     if app.get('is_popular'):
@@ -1827,6 +1830,8 @@ def change_app_visibility(
         raise HTTPException(status_code=404, detail='App not found')
     if app.uid != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
+    if app_data and private:
+        order_unpublished(app_id, app_data)
     if app_data and is_persona(app_data) and not private:
         auth.check_rate_limit_inline(uid, 'apps:persona_sources')  # publishing can start a rebuild
         review = _PUBLICATION_REVIEW if has_mcp_integration(app_data) and app.private else None

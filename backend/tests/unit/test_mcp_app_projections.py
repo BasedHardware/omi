@@ -775,7 +775,7 @@ def test_delete_popular_app_invalidates_popular_cache(marketplace, app_doc, monk
     response = client.delete('/v1/apps/app-1')
 
     assert response.status_code == 200
-    deleted.assert_called_once_with('app-1')
+    deleted.assert_called_once_with('app-1', app_doc)
     approved.assert_called_once_with()
     popular.assert_called_once_with()
     detail.assert_called_once_with('app-1')

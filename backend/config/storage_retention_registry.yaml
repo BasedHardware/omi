@@ -52,6 +52,7 @@ firestore_collections:
   app_review_config: {"retention_class": "user_data", "owner": "none"}
   batch_pipeline_privacy: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   batch_pipeline_privacy_global: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  app_subscription_stops: {"retention_class": "user_data", "owner": "none", "notes": "One order per app that is no longer offered; holds app and product ids, no account id"}
   batch_pipeline_prod_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   batch_pipeline_prod_maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   batch_privacy_late_sweeps: {"retention_class": "user_data", "owner": "code"}
