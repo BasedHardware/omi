@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -268,3 +269,55 @@ def test_edges_follow_the_ids_their_nodes_actually_landed_on(rebuild_harness):
     for edge in graph['edges']:
         assert edge['source_id'] in stored_ids, (edge, stored_ids)
         assert edge['target_id'] in stored_ids, (edge, stored_ids)
+
+
+def _script(monkeypatch, replies):
+    def invoke(prompt):
+        reply = next(value for text, value in replies.items() if text in prompt)
+        if isinstance(reply, Exception):
+            raise reply
+        return SimpleNamespace(content=reply)
+
+    monkeypatch.setattr(kg, 'get_llm', lambda _feature: SimpleNamespace(invoke=invoke))
+    return [{'id': text, 'content': text} for text in replies]
+
+
+NEO = json.dumps({'nodes': [{'label': 'Neo', 'node_type': 'person', 'aliases': []}], 'edges': []})
+
+
+@pytest.mark.parametrize(
+    'replies',
+    [{'first memory': NEO, 'second memory': TimeoutError('no reply')}, {'first memory': 'not json'}],
+    ids=['provider-down', 'nothing-readable'],
+)
+def test_a_rebuild_that_got_no_answer_keeps_the_stored_graph(rebuild_harness, replies):
+    store, monkeypatch = rebuild_harness
+    memories = _script(monkeypatch, replies)
+
+    with pytest.raises(RuntimeError):
+        kg.rebuild_knowledge_graph('u1', memories)
+
+    assert set(store.nodes) == {'pre-existing-node'}
+
+
+@pytest.mark.parametrize('reply', ['not json', ValueError('the provider refuses this text')])
+def test_one_memory_without_a_usable_reply_does_not_stop_the_whole_rebuild(rebuild_harness, reply):
+    store, monkeypatch = rebuild_harness
+
+    kg.rebuild_knowledge_graph('u1', _script(monkeypatch, {'first memory': NEO, 'second memory': reply}))
+
+    assert [node['label'] for node in store.nodes.values()] == ['Neo']
+
+
+def test_an_outage_stops_paying_for_the_rest_of_the_rebuild(rebuild_harness):
+    _, monkeypatch = rebuild_harness
+    calls = []
+
+    def invoke(prompt):
+        calls.append(prompt)
+        raise TimeoutError('no reply')
+
+    monkeypatch.setattr(kg, 'get_llm', lambda _feature: SimpleNamespace(invoke=invoke))
+    with pytest.raises(RuntimeError):
+        kg.rebuild_knowledge_graph('u1', [{'id': str(i), 'content': f'memory {i}'} for i in range(200)])
+    assert len(calls) < 50  # only the calls already in flight

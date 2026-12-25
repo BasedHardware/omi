@@ -4056,10 +4056,21 @@ def record_demand_enrichment_checkpoint(
     uid: str, conversation_id: str, digest: str, *, firestore_client: Any = None
 ) -> bool:
     """Blind metadata-only checkpoint. Never recreate a removed conversation."""
+    return _blind_update(uid, conversation_id, {'demand_enrichment_applied_hash': digest}, firestore_client)
+
+
+def record_demand_memories_owed(
+    uid: str, conversation_id: str, state: Dict[str, Any], *, firestore_client: Any = None
+) -> bool:
+    """Remember that only the memories of these words are still owed, and how often they were tried."""
+    return _blind_update(uid, conversation_id, {'demand_memories_owed': state}, firestore_client)
+
+
+def _blind_update(uid: str, conversation_id: str, fields: Dict[str, Any], firestore_client: Any) -> bool:
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
     try:
-        ref.update({'demand_enrichment_applied_hash': digest})
+        ref.update(fields)
     except NotFound:
         return False
     return True

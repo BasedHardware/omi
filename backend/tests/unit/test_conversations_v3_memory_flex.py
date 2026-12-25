@@ -9,8 +9,11 @@ from contextlib import nullcontext  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
+from unittest.mock import MagicMock  # noqa: E402
+
 import pytest  # noqa: E402
 
+from utils.conversations import process_conversation  # noqa: E402
 from utils.conversations.v3 import memory, pass_budget  # noqa: E402
 from utils.llm import background_flex  # noqa: E402
 
@@ -184,3 +187,64 @@ def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(
     with memory.flex_scope(datetime.now(timezone.utc)):
         assert memories_llm._flex_deadline() == 60.0
     assert memories_llm._flex_deadline() is None
+
+
+def test_settled_enrichment_repeats_only_the_memories_and_stops(monkeypatch):
+    from utils.conversations import lazy_enrichment
+    from utils.sync.processing_hold import ProcessingDeferred
+
+    extracted, save_tasks, save_vector = MagicMock(), MagicMock(), MagicMock(return_value=True)
+
+    def extract(*_a, **_k):
+        extracted()
+        return SimpleNamespace(count=0, path='canonical', extractor_error=TimeoutError('no reply'))
+
+    monkeypatch.setattr(process_conversation, '_extract_memories_inner', extract)
+    monkeypatch.setattr(process_conversation, 'no_side_calls', lambda _c: False)
+    monkeypatch.setattr(process_conversation, 'exclude_from_derived', lambda *_a, **_k: False)
+    monkeypatch.setattr(process_conversation, 'MemoryService', MagicMock())
+    monkeypatch.setattr(process_conversation, 'serving_for', lambda *_a: False)
+    monkeypatch.setattr(process_conversation.l1_admission, 'skip', lambda *_a: False)
+    monkeypatch.setattr(process_conversation, '_sweep_owned_writer_mode', lambda _uid: None)
+    monkeypatch.setattr(process_conversation, '_save_action_items', save_tasks)
+    monkeypatch.setattr(process_conversation, 'save_structured_vector', save_vector)
+    row = {
+        'id': 'c1',
+        'status': 'completed',
+        'created_at': datetime.now(timezone.utc),
+        'started_at': None,
+        'finished_at': datetime.now(timezone.utc) - timedelta(days=2),
+        'structured': {'title': 'Talk', 'overview': 'A talk', 'action_items': [{'description': 'Call Sam'}]},
+        'transcript_segments': [],
+    }
+    monkeypatch.setattr(lazy_enrichment, 'read_product_conversation', lambda *_a: row)
+    monkeypatch.setattr(lazy_enrichment, 'python_owns_finalization', lambda _row: True)
+    monkeypatch.setattr(lazy_enrichment, 'is_silent_redrive', lambda _row: False)
+    monkeypatch.setattr(lazy_enrichment.historical_tier, 'is_historical', lambda _row: False)
+    db = lazy_enrichment.conversations_db
+    monkeypatch.setattr(
+        db, 'record_demand_memories_owed', lambda _u, _c, state: row.update({lazy_enrichment.MEMORIES_OWED: state})
+    )
+    monkeypatch.setattr(
+        db,
+        'record_demand_enrichment_checkpoint',
+        lambda _u, _c, digest: row.update({lazy_enrichment.CHECKPOINT: digest}),
+    )
+
+    for wait in lazy_enrichment.MEMORY_RETRY_WAITS:
+        with pytest.raises(ProcessingDeferred, match='memory_unavailable') as deferred:
+            lazy_enrichment.enrich_settled('user-1', 'c1', 'en')
+        assert deferred.value.available_at == pytest.approx(datetime.now().timestamp() + wait, abs=5)
+        # The person ticks the task between two attempts.
+        row['structured']['action_items'][0]['completed'] = True
+    lazy_enrichment.enrich_settled('user-1', 'c1', 'en')  # gives up
+    lazy_enrichment.enrich_settled('user-1', 'c1', 'en')  # and stays done
+
+    assert extracted.call_count == 8
+    save_tasks.assert_called_once()
+    save_vector.assert_called_once()
+
+    row['structured']['overview'] = 'A longer talk'  # new notes are a new obligation
+    with pytest.raises(ProcessingDeferred):
+        lazy_enrichment.enrich_settled('user-1', 'c1', 'en')
+    assert save_tasks.call_count == 2 and row[lazy_enrichment.MEMORIES_OWED]['attempts'] == 1

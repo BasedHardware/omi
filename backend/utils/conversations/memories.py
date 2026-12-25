@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 import database._client as db_client_module
 import database.users as users_db
 from models.memories import MemoryDB, Memory, MemoryCategory
+from models.memory_contracts import MemoryExtractionError
 from models.integrations import ExternalIntegrationCreateMemory
 from utils.llm.memories import extract_memories_from_text
 from utils.memory.memory_authority import MemorySystem
@@ -105,13 +106,18 @@ def process_external_integration_memory(
             saved_memories.append(memory_db)
 
     # Extract memories from text if provided.
+    extraction_error: MemoryExtractionError | None = None
     if memory_data.text and len(memory_data.text.strip()) > 0:
-        extracted_memories = extract_memories_from_text(
-            uid,
-            memory_data.text,
-            memory_data.text_source_spec if memory_data.text_source_spec else memory_data.text_source.value,
-            language=language,
-        )
+        try:
+            extracted_memories = extract_memories_from_text(
+                uid,
+                memory_data.text,
+                memory_data.text_source_spec if memory_data.text_source_spec else memory_data.text_source.value,
+                language=language,
+                strict=True,
+            )
+        except MemoryExtractionError as error:
+            extracted_memories, extraction_error = [], error  # the explicit memories do not wait for the provider
 
         if extracted_memories and len(extracted_memories) > 0:
             # Save each extracted memory
@@ -161,6 +167,8 @@ def process_external_integration_memory(
 
         _capture_external_memory_write(uid, source=f"integration_{app_id}", memories=saved_memories)
 
+    if extraction_error is not None:
+        raise extraction_error
     return saved_memories
 
 

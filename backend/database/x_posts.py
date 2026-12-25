@@ -30,6 +30,11 @@ KIND_TWEET = 'tweet'
 KIND_BOOKMARK = 'bookmark'
 KIND_LIKE = 'like'
 
+MAX_MEMORY_EXTRACTION_FAILURES = 24  # hourly syncs, so about a day; the post itself stays stored and searchable
+
+# `fetched_from` of a post stored by the short public-timeline fallback while the official API was failing.
+SOURCE_PUBLIC_TIMELINE = 'rapidapi'
+
 
 def _posts_ref(uid: str) -> Any:
     return db.collection(users_collection).document(uid).collection(x_posts_collection)
@@ -121,6 +126,19 @@ def mark_memory_extraction_completed(uid: str, post_ids: List[str]) -> None:
     batch.commit()
 
 
+def record_memory_extraction_failure(uid: str, posts: List[Dict[str, Any]]) -> None:
+    """Count one unanswered extraction; a post that reaches the limit is no longer sent to the provider."""
+    now = datetime.now(timezone.utc)
+    batch = db.batch()
+    for post in posts:
+        failures = int(post.get('memory_extraction_failures') or 0) + 1
+        update: Dict[str, Any] = {'memory_extraction_failures': failures, 'updated_at': now}
+        if failures >= MAX_MEMORY_EXTRACTION_FAILURES:
+            update['memory_extraction_status'] = MEMORY_EXTRACTION_COMPLETED
+        batch.set(_posts_ref(uid).document(str(post['id'])), update, merge=True)
+    batch.commit()
+
+
 def get_x_posts(uid: str, limit: int = 100, kind: Optional[str] = None) -> List[Dict[str, Any]]:
     """Return stored posts, newest first. Optionally filter by kind.
 
@@ -176,10 +194,15 @@ def get_newest_tweet_id(uid: str) -> Optional[str]:
     Tweet ids are snowflake ids — lexicographically larger ids are newer once
     zero-padded, but they're numeric strings of equal-ish length so we compare
     as ints to be safe.
+
+    Posts from the public-timeline fallback do not move the cursor: it returns only
+    the latest few, so counting them would skip every older post it did not return.
     """
     docs = list(_posts_ref(uid).where(filter=FieldFilter('kind', '==', KIND_TWEET)).stream())
     best: Optional[int] = None
     for d in docs:
+        if (d.to_dict() or {}).get('fetched_from') == SOURCE_PUBLIC_TIMELINE:
+            continue
         try:
             v = int(d.id)
         except (TypeError, ValueError):

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from fastapi import HTTPException
 
@@ -70,7 +73,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
     acknowledgements = []
     memory = Memory(content='User prefers tea', category=MemoryCategory.interesting)
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [memory])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [memory])
     monkeypatch.setattr(
         x_connector.x_posts_db,
         'mark_memory_extraction_completed',
@@ -91,7 +94,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
 
     assert acknowledgements == []
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [])
     assert x_connector._extract_and_index('uid-1', [post]) == 0
     assert acknowledgements == [('uid-1', ['post-1'])]
 
@@ -226,8 +229,12 @@ def test_provider_5xx_skips_only_the_failed_chunk_and_leaves_it_pending(monkeypa
         lambda _uid, post_ids: acknowledgements.append(post_ids),
     )
     monkeypatch.setattr(x_connector, 'record_fallback', lambda **kwargs: recorded.append(kwargs))
+    failed = MagicMock()
+    monkeypatch.setattr(x_connector.x_posts_db, 'record_memory_extraction_failure', failed)
 
     total = x_connector._extract_and_index('uid-1', [first_post, second_post], llm=object())
+
+    failed.assert_called_once_with('uid-1', [first_post])
 
     assert total == 1
     assert len(calls) == 2, 'a 5xx chunk must not starve the batches behind it in the same cycle'
@@ -240,3 +247,68 @@ def test_provider_5xx_skips_only_the_failed_chunk_and_leaves_it_pending(monkeypa
 
 async def _async_value(value):
     return value
+
+
+def test_x_posts_stay_pending_when_a_manual_sync_gets_no_extraction(monkeypatch):
+    def extract(*_args, strict=False, **_kwargs):
+        if strict:
+            raise MemoryExtractionError('external_text_memory_extractor')
+        return []  # what the extractor answers for an outage unless asked to be strict
+
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', extract)
+    mark = MagicMock()
+    monkeypatch.setattr(x_connector.x_posts_db, 'mark_memory_extraction_completed', mark)
+
+    batch = MagicMock()
+    monkeypatch.setattr(x_connector.x_posts_db, 'db', SimpleNamespace(batch=lambda: batch))
+    monkeypatch.setattr(x_connector.x_posts_db, '_posts_ref', MagicMock())
+
+    post = {'id': '1', 'text': 'I moved to Lisbon'}
+    limit = x_connector.x_posts_db.MAX_MEMORY_EXTRACTION_FAILURES
+    for failures in range(1, limit + 1):
+        assert x_connector._extract_and_index('uid-1', [post]) == 0
+        update = batch.set.call_args.args[1]
+        assert update['memory_extraction_failures'] == failures
+        assert ('memory_extraction_status' in update) is (failures == limit)  # not sent again after the limit
+        post.update(update)
+    mark.assert_not_called()
+
+
+def test_the_public_timeline_fallback_does_not_skip_older_unfetched_posts(monkeypatch):
+    rows = {
+        '100': {'fetched_from': 'oauth'},
+        '900': {'fetched_from': x_connector.x_posts_db.SOURCE_PUBLIC_TIMELINE},
+        '50': {},
+    }
+    docs = [SimpleNamespace(id=key, to_dict=lambda row=row: row) for key, row in rows.items()]
+    query = SimpleNamespace(where=lambda **_k: SimpleNamespace(stream=lambda: iter(docs)))
+    monkeypatch.setattr(x_connector.x_posts_db, '_posts_ref', lambda _uid: query)
+
+    assert x_connector.x_posts_db.get_newest_tweet_id('uid-1') == '100'
+
+
+@pytest.mark.asyncio
+async def test_a_fallback_sync_labels_the_posts_it_stored(monkeypatch):
+    saved = []
+
+    tweet = SimpleNamespace(id='900', text='hello', created_at='2026-01-01')
+    monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *_a: {'handle': 'sam', 'x_user_id': '7'})
+    monkeypatch.setattr(x_connector.users_db, 'set_integration', lambda *_a: None)
+    monkeypatch.setattr(x_connector, 'get_valid_access_token', AsyncMock(return_value='token'))
+    monkeypatch.setattr(x_connector, 'fetch_tweets', AsyncMock(side_effect=TimeoutError()))
+    monkeypatch.setattr(x_connector.social, 'is_rapid_api_configured', lambda: True)
+    monkeypatch.setattr(
+        x_connector.social, 'get_twitter_timeline', AsyncMock(return_value=SimpleNamespace(timeline=[tweet]))
+    )
+    monkeypatch.setattr(x_connector.x_posts_db, 'get_newest_tweet_id', lambda _uid: '100')
+    monkeypatch.setattr(x_connector.x_posts_db, 'save_x_posts', lambda _uid, posts: saved.extend(posts) or 1)
+    monkeypatch.setattr(x_connector.x_posts_db, 'get_pending_memory_extraction_posts', lambda *_a: [])
+    monkeypatch.setattr(x_connector.x_posts_db, 'count_x_posts', lambda _uid: 1)
+
+    await x_connector.sync_x_for_user('uid-1')
+
+    assert [(post['id'], post['fetched_from']) for post in saved] == [
+        ('900', x_connector.x_posts_db.SOURCE_PUBLIC_TIMELINE)
+    ]

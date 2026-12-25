@@ -8,6 +8,8 @@ import logging
 import json
 from concurrent.futures import as_completed
 
+from config.conversation_processing_retry import TRANSIENT_PROCESSING_FAILURE
+from utils.conversations.processing_retry import processing_failure_code
 from utils.executors import db_executor, llm_executor  # pyright: ignore[reportUnusedImport]
 
 logger = logging.getLogger(__name__)
@@ -420,11 +422,13 @@ def rebuild_knowledge_graph(
     require_generated_compute(uid, 'knowledge_graph')
     staged = _StagedRebuild()
     node_lock = threading.Lock()
+    outages: List[Exception] = []
+    unanswered: List[str] = []
 
     def process_memory(memory: Dict[str, Any]) -> None:
         memory_id = memory.get('id', str(uuid.uuid4()))
         memory_content = memory.get('content', '')
-        if not memory_content:
+        if not memory_content or outages:  # after an outage the rebuild cannot finish, so pay for no more calls
             return
 
         with node_lock:
@@ -446,13 +450,18 @@ def rebuild_knowledge_graph(
                 extraction: KnowledgeGraphExtraction = parser.parse(cast(str, cast(Any, response).content))
             except Exception as e:
                 logger.error(f"KG extraction parse failed for memory {memory_id}: {type(e).__name__}")
-                extraction = KnowledgeGraphExtraction(nodes=[], edges=[])
+                unanswered.append(memory_id)
+                return
 
             with node_lock:
                 staged.apply(extraction, memory_id)
 
-        except Exception:
+        except Exception as e:
             logging.exception(f"Error extracting knowledge graph from memory_id: {memory_id}")
+            if processing_failure_code(e) == TRANSIENT_PROCESSING_FAILURE:
+                outages.append(e)
+            else:
+                unanswered.append(memory_id)
 
     futures: List[Any] = []
     for m in memories:
@@ -471,7 +480,13 @@ def rebuild_knowledge_graph(
             logging.exception("Error in concurrent memory extraction")
 
     # Only now is the replacement graph fully known. Anything that interrupts the
-    # extraction above leaves the account's stored graph untouched.
+    # extraction above leaves the account's stored graph untouched, and so does a
+    # provider outage: "no reply" is not "nothing in this memory". A memory the provider
+    # refuses or answers unreadably every time does not hold up the rebuild; only those do.
+    if outages:
+        raise RuntimeError('knowledge graph extraction stopped at a provider outage') from outages[0]
+    if unanswered and not staged.nodes():
+        raise RuntimeError(f'knowledge graph extraction got no usable reply for {len(unanswered)} memories')
     require_generated_compute(uid, 'knowledge_graph')
     kg_db.delete_knowledge_graph(uid, db_client=db_client)
     # `upsert_knowledge_node` resolves a node it does not find by id against label

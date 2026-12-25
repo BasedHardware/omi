@@ -373,16 +373,7 @@ def _extract_and_index(
     total = 0
     for chunk, post_ids in chunks:
         try:
-            if llm is None:
-                extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets')
-            else:
-                extracted = extract_memories_from_text(
-                    uid,
-                    chunk,
-                    'twitter_tweets',
-                    strict=True,
-                    llm=llm,
-                )
+            extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets', strict=True, llm=llm)
         except MemoryExtractionError as exc:
             # A provider 5xx on this chunk means the extractor never produced a
             # batch — not "this chunk has no memories". Do not acknowledge the
@@ -402,6 +393,7 @@ def _extract_and_index(
                 reason='provider_5xx',
                 outcome='degraded',
             )
+            x_posts_db.record_memory_extraction_failure(uid, [p for p in posts if str(p.get('id')) in post_ids])
             continue
         if result_guard is not None:
             result_guard()
@@ -531,7 +523,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                 }
                 for t in timeline.timeline
             ]
-            source = 'rapidapi'
+            source = x_posts_db.SOURCE_PUBLIC_TIMELINE
         except Exception as e:
             logger.error('x_connector: RapidAPI fallback failed for uid=%s (error_type=%s)', uid, type(e).__name__)
             await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
@@ -548,6 +540,8 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             return {'success': False, 'error': 'fetch_failed', 'new_posts': 0, 'memories_created': 0}
 
     try:
+        for post in new_posts:
+            post['fetched_from'] = source
         written = await run_blocking(db_executor, x_posts_db.save_x_posts, uid, new_posts)
         # Raw rows own extraction progress. This includes interrupted prior
         # writes (and legacy rows without a state), so canonical gate failures

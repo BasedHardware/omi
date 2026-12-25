@@ -2410,18 +2410,30 @@ def apply_settled_enrichment(
     people: Sequence[Person] | None = None,
     effect_source: ConversationEffectSource | None = None,
 ) -> None:
-    """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
+    """Apply canonical enrichment and refresh the vector for demand enrichment by default.
+
+    ``MemoryExtractionError`` means that everything except the memories is saved, so the caller repeats only them.
+    The eager path (``effect_source``) runs apps first and has no such repeat, so it does not raise.
+    """
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
         return
-    if effect_source is None:
-        extract_memories(uid, conversation)
-    else:
-        extract_memories(uid, conversation, effect_source=effect_source)
+    memory_error: MemoryExtractionError | None = None
+    try:
+        extract_memories(
+            uid,
+            conversation,
+            raise_when_extractor_unavailable=True,
+            **({'effect_source': effect_source} if effect_source is not None else {}),
+        )
+    except MemoryExtractionError as error:
+        memory_error = error  # tasks do not wait for the memory provider
     if people is None:
         people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
     if include_vector and save_structured_vector(uid, conversation) is False:
         raise RuntimeError('conversation vector is not ready')
+    if memory_error is not None and effect_source is None:
+        raise memory_error
 
 
 def apply_eager_sync_enrichment(

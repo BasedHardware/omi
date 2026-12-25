@@ -22,6 +22,7 @@ from utils.product_metrics import record_product_event
 from models.conversation import SearchRequest
 from models.app import App
 from models.geolocation import Geolocation
+from models.memory_contracts import MemoryExtractionError
 from utils.app_integrations import (
     trigger_external_integrations,
 )
@@ -195,7 +196,11 @@ def create_memories_via_integration(
         )
 
     # Process and save the memory using the utility function
-    process_external_integration_memory(uid, fact_data, app_id)
+    try:
+        process_external_integration_memory(uid, fact_data, app_id)
+    except MemoryExtractionError as e:
+        # Nobody read the text, so the app must send it again. Explicit memories are saved, and a repeat keeps their ids.
+        raise HTTPException(status_code=503, detail="Memories could not be extracted. Please try again.") from e
 
     record_product_event(
         'memory_created',
