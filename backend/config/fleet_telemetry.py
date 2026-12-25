@@ -66,7 +66,10 @@ def max_series() -> int:
     ring = snapshot['ring']
     ring_axes = mobile_axes * len(ring['drain_cohorts']) * len(ring['firmware_bands'])
     ring_samples = sum(len(edges) + 1 for edges in ring['observations'].values()) + 2 * len(ring['pass_outcomes'])
-    return events + histograms + uploads + 2 * len(REASONS) + amounts + accepted + ring_axes * ring_samples
+    # Files and phones per state, and the reports themselves: total + created.
+    upload_files = 2 * mobile_axes * (2 * len(snapshot['upload_files']) + 1)
+    fixed = events + histograms + uploads + 2 * len(REASONS)
+    return fixed + amounts + accepted + ring_axes * ring_samples + upload_files
 
 
 def validate_summary(payload: Any, *, now: datetime | None = None) -> tuple[dict[str, Any], bool]:

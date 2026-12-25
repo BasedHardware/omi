@@ -26,7 +26,7 @@
 #                       execute has a listed content hash (workerd_ledger.py), then needs every ledger row
 #                       to match. A retry replays the privacy SQL, so a half-finished migration is completed.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
-#   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
+#   workerd-rollback    Restore prod workerd to workerd_helm_revision, keeping settings changed outside Helm.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
 #                       same workerd image, same CI identity). Install renders an activation values
@@ -1764,9 +1764,10 @@ jobs:
             exit 1
           fi
 
-      # The admitted release predates this reader. Only workflow control supplies the code.
+      # The admitted release may predate the ledger reader and the restore planner. Only workflow control supplies the
+      # code, and before any change, so a failed install never depends on this checkout.
       - name: Checkout ledger reader
-        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'apply-approved:')
+        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -2002,6 +2003,8 @@ jobs:
         run: |
           set -euo pipefail
           values=(-f "$CHART/values-prod.yaml")
+          # SERVING_REVISION picks what a later install restores, so a worker revision is deployed only once it is ready.
+          [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)
           [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
             "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false --no-hooks
@@ -2030,7 +2033,16 @@ jobs:
             exit 0
           fi
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || { echo '::error::workerd_helm_revision must be a Helm revision number.' >&2; exit 1; }
-          helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          if [[ "$RELEASE" == prod-omi-workerd ]]; then
+            # The same decision as the automatic restore below.
+            python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -d "$RUNNER_TEMP/restore" ]]; then
+            helm -n "$NAMESPACE" upgrade "$RELEASE" "$RUNNER_TEMP/restore/chart" -f "$RUNNER_TEMP/restore/values.json" \
+              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --wait --timeout 5m
+          else
+            helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          fi
 
       - name: Verify rollout and readiness
         id: verify
@@ -2075,8 +2087,15 @@ jobs:
             prior_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json)"
             install_values="$(cat "$RELEASE_VALUES")"
             bash backend-go/deploy/workerd/check-intake-transition.sh restore "" "$install_values" "$prior_values"
+            # Writes the directory only if a setting changed outside Helm, which an ordinary rollback cannot apply over.
+            python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          if [[ -d "$RUNNER_TEMP/restore" ]]; then
+            helm -n "$NAMESPACE" upgrade "$RELEASE" "$RUNNER_TEMP/restore/chart" -f "$RUNNER_TEMP/restore/values.json" \
+              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --wait --timeout 5m
+          else
+            helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          fi
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m
           {
             echo "- **Install failed; restored Helm revision \`$REVISION\`.**"

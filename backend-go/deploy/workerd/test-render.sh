@@ -157,6 +157,15 @@ if render "${intake[@]}" --set-string intake.multipartWrites=on >/dev/null 2>&1 
   echo 'intake accepted a multipart switch without a cohort or a value the chart does not allow' >&2; exit 1
 fi
 
+# A cohort of user IDs comes from the runtime secret. The pod starts without the key and then admits nobody.
+cohort_secret="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set intake.multipartWriteCohortSecret=true)"
+[[ "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$cohort_secret" | tr -s ' \n' ' ')" == \
+   *'secretKeyRef: name: prod-omi-workerd-runtime key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'the multipart cohort did not come from the runtime secret' >&2; exit 1; }
+if render "${intake[@]}" --set intake.multipartWriteCohortSecret=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+  echo 'intake accepted two multipart cohorts' >&2; exit 1
+fi
+
 # SCA-9476: intake projects the monitored image revision by default. The kill
 # switch removes the projection but must leave the pod's monitoring label intact.
 measured="$(render "${intake[@]}")"
@@ -214,6 +223,9 @@ claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
   { echo 'claims preflight refused the multipart transcript switch' >&2; exit 1; }
+multipart_secret="${multipart_env/'"value":"uid:fixture"'/'"valueFrom":{"secretKeyRef":{"name":"prod-omi-workerd-runtime","key":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","optional":true}}'}"
+[[ "$multipart_secret" == *secretKeyRef* ]] && claims_ok '[]' "$multipart_secret" && claims_ok "$multipart_secret" '[]' ||
+  { echo 'claims preflight refused the multipart cohort secret' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
