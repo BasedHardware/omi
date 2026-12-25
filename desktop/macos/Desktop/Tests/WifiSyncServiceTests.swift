@@ -7,6 +7,7 @@ import XCTest
 final class WifiSyncServiceTests: XCTestCase {
 
   private var walDir: URL!
+  private var owner: RuntimeOwnerAuthorityTestFixture?
   private var walService: WALService!
   private var wifiSync: WifiSyncService!
 
@@ -15,11 +16,17 @@ final class WifiSyncServiceTests: XCTestCase {
     AccountCutoverControlManager.shared.apply(.legacyDefault)
 
     walDir = FileManager.default.temporaryDirectory
-      .appendingPathComponent("wifi-sync-test-\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("wifi-sync-test-\(UUID().uuidString)/wals", isDirectory: true)
     try FileManager.default.createDirectory(at: walDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+      at: walDir.deletingLastPathComponent().appendingPathComponent("users/wifi-sync-owner"),
+      withIntermediateDirectories: true)
+    owner = RuntimeOwnerAuthorityTestFixture()
+    await owner?.establish(authOwnerID: "wifi-sync-owner")
 
     walService = WALService(
       apiClient: APIClient(session: makeMockSession()),
+      settings: UserDefaults(suiteName: "wifi-sync-test") ?? .standard,
       walDirectoryForTesting: walDir
     )
     walService.setWalsForTesting([])
@@ -31,7 +38,8 @@ final class WifiSyncServiceTests: XCTestCase {
   override func tearDown() async throws {
     walService.uploadLocalFilesHandler = nil
     AccountCutoverControlManager.shared.resetForTesting()
-    try? FileManager.default.removeItem(at: walDir)
+    await owner?.restore()
+    try? FileManager.default.removeItem(at: walDir.deletingLastPathComponent())
   }
 
   private func makeMockSession() -> URLSession {

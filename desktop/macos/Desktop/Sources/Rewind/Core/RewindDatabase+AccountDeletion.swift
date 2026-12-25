@@ -14,7 +14,8 @@ extension RewindDatabase {
     accepted: Bool,
     profileRoot: URL? = nil,
     legacyRoot: URL? = nil,
-    includeLegacyStorage: Bool? = nil
+    includeLegacyStorage: Bool? = nil,
+    settings: UserDefaults = .standard
   ) throws {
     guard accepted else { return }
     guard let ownerID, !ownerID.isEmpty else {
@@ -28,6 +29,7 @@ extension RewindDatabase {
 
     let fileManager = FileManager.default
     let resolvedProfileRoot = profileRoot ?? DesktopLocalProfile.applicationSupportURL()
+    try PendantAudioOwner.accountWillBeDeleted(ownerID, profileRoot: resolvedProfileRoot, settings: settings)
     let ownerDirectory =
       resolvedProfileRoot
       .appendingPathComponent("users", isDirectory: true)

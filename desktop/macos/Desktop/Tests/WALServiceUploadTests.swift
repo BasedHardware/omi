@@ -155,14 +155,20 @@ import XCTest
   final class WALServiceUploadTests: XCTestCase {
 
     private var walDir: URL = FileManager.default.temporaryDirectory
+    private var owner: RuntimeOwnerAuthorityTestFixture?
     private lazy var service: WALService = makeService()
     private var frameRetry: (@MainActor () -> Void)?
     private var frameRetryDelays: [Duration] = []
 
     override func setUp() async throws {
       walDir = FileManager.default.temporaryDirectory
-        .appendingPathComponent("wal-upload-test-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("wal-upload-test-\(UUID().uuidString)/wals", isDirectory: true)
       try FileManager.default.createDirectory(at: walDir, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(
+        at: walDir.deletingLastPathComponent().appendingPathComponent("users/wal-upload-owner"),
+        withIntermediateDirectories: true)
+      owner = RuntimeOwnerAuthorityTestFixture()
+      await owner?.establish(authOwnerID: "wal-upload-owner")
 
       DesktopDiagnosticsManager.shared.resetForTests()
       service = makeService()
@@ -172,7 +178,8 @@ import XCTest
       frameRetry = nil
       service.uploadLocalFilesHandler = nil
       DesktopDiagnosticsManager.shared.resetForTests()
-      try? FileManager.default.removeItem(at: walDir)
+      await owner?.restore()
+      try? FileManager.default.removeItem(at: walDir.deletingLastPathComponent())
     }
 
     private func makeMockSession() -> URLSession {
@@ -189,6 +196,7 @@ import XCTest
     ) -> WALService {
       let service = WALService(
         apiClient: APIClient(session: makeMockSession()),
+        settings: UserDefaults(suiteName: "wal-upload-test") ?? .standard,
         frameWriter: frameWriter,
         metadataWriter: metadataWriter,
         walDirectoryForTesting: walDir,

@@ -151,6 +151,7 @@ final class WALService: ObservableObject {
   private let logger = Logger(subsystem: "me.omi.desktop", category: "WALService")
   private let fileManager = FileManager.default
   private let apiClient: APIClient
+  private let settings: UserDefaults
   private let reconciler: WALSyncReconciler
   private let frameWriter: FrameWriter
   private let metadataWriter: MetadataWriter
@@ -249,6 +250,7 @@ final class WALService: ObservableObject {
 
   init(
     apiClient: APIClient = .shared,
+    settings: UserDefaults = .standard,
     reconciler: WALSyncReconciler? = nil,
     frameWriter: FrameWriter? = nil,
     metadataWriter: MetadataWriter? = nil,
@@ -259,6 +261,7 @@ final class WALService: ObservableObject {
     frameRetryScheduler: FrameRetryScheduler? = nil
   ) {
     self.apiClient = apiClient
+    self.settings = settings
     self.reconciler = reconciler ?? .shared
     self.frameWriteOverride = frameWriteOverride
     self.frameWriter =
@@ -1186,8 +1189,25 @@ final class WALService: ObservableObject {
 
   // MARK: - Cloud Sync
 
-  /// Sync all pending WALs to cloud
+  /// Sync all pending WALs to cloud, if they are the signed-in account's
   func syncToCloud() async {
+    guard let account = OwnerBoundWork.accountToBind() else { return }
+    guard let profileRoot = walDirectory?.deletingLastPathComponent(),
+      PendantAudioOwner.isOnlyAccount(account.ownerID, profileRoot: profileRoot, settings: settings)
+    else {
+      let kept = wals.filter { $0.filePath != nil && $0.status != .synced }.count
+      if kept > 0 {
+        log("WALService: kept \(kept) recordings on this Mac, their account is not known")
+        DesktopDiagnosticsManager.shared.recordFallback(
+          area: "wal_upload", from: "cloud", to: "disk", reason: "other", outcome: .degraded,
+          extra: ["kept_files": kept])
+      }
+      return
+    }
+    await OwnerBoundWork.$account.withValue(account) { await syncOwnedToCloud() }
+  }
+
+  private func syncOwnedToCloud() async {
     guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
       logger.info("WAL cloud sync deferred: account cutover offline upload gate closed")
       return
@@ -1203,6 +1223,7 @@ final class WALService: ObservableObject {
     let toSync = wals.filter { $0.status == .miss && $0.storage == .disk }
 
     for wal in toSync {
+      guard (try? OwnerBoundWork.require()) != nil else { break }
       guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
         logger.info("WAL cloud sync interrupted by account cutover gate")
         break
@@ -1226,7 +1247,9 @@ final class WALService: ObservableObject {
     // WALCloudSyncLogic.mergeReconciledUploads).
     let snapshot = wals
     var workingWals = snapshot
-    if await reconciler.reconcileUploadedWals(wals: &workingWals, walDirectory: walDirectory) {
+    if await reconciler.reconcileUploadedWals(wals: &workingWals, walDirectory: walDirectory),
+      (try? OwnerBoundWork.require()) != nil
+    {
       wals = WALCloudSyncLogic.mergeReconciledUploads(live: wals, snapshot: snapshot, reconciled: workingWals)
       updatePendingWals()
       saveWals()
