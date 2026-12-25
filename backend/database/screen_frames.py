@@ -136,6 +136,64 @@ def store_conversation_screen_frames(
     return _store(transaction)
 
 
+@set_data_protection_level(data_arg_name='frames')
+@prepare_for_write(data_arg_name='frames', prepare_func=_prepare_screen_frame_for_write, preserve_result=True)
+def move_conversation_screen_frames(
+    uid: str,
+    survivor_id: str,
+    frames: List[Dict[str, Any]],
+    *,
+    donor_id: str,
+    donor_frame_ids: List[str],
+    bucket: str,
+    firestore_client: Any = None,
+) -> bool:
+    """Commit a merge's frame move: ``frames`` is the survivor's whole new set, bytes already copied.
+
+    One transaction, so the owner never sees half a move and no picture is shared before the switch
+    is settled. Each donor frame is marked ``moved_to``: a retry then only deletes it, and cannot
+    bring back a picture the owner has since removed from the survivor.
+    Returns False, writing nothing, when either conversation is gone or was deleted by its owner.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user_ref = client.collection('users').document(uid)
+    survivor_ref = user_ref.collection(conversations_collection).document(survivor_id)
+    donor_ref = user_ref.collection(conversations_collection).document(donor_id)
+
+    @firestore.transactional
+    def _move(transaction) -> bool:
+        survivor = survivor_ref.get(transaction=transaction).to_dict()
+        donor = donor_ref.get(transaction=transaction).to_dict()
+        if not survivor or is_soft_deleted(survivor) or not donor:
+            return False
+        for conversation_id in (survivor_id, donor_id):
+            tombstone = user_ref.collection('deleted_conversations').document(conversation_id)
+            if tombstone.get(transaction=transaction).exists:
+                return False
+        update = {'has_content': True, **_state_payload(bucket, 'revision', firestore.Increment(1))}
+        if not get_conversation_screenshot_sharing_enabled(donor) or (_is_private(donor) and not _is_private(survivor)):
+            update['screenshot_sharing_enabled'] = False
+        # An update fails the commit when the owner deleted that frame meanwhile, so none comes back.
+        for frame in frames:
+            frame_ref = survivor_ref.collection(screen_frames_subcollection).document(frame['id'])
+            if frame['id'] in donor_frame_ids:
+                transaction.set(frame_ref, frame)
+            else:
+                transaction.update(frame_ref, {'role': frame['role'], 'rank': frame['rank']})
+        for frame_id in donor_frame_ids:
+            transaction.update(
+                donor_ref.collection(screen_frames_subcollection).document(frame_id), {'moved_to': survivor_id}
+            )
+        transaction.set(survivor_ref, update, merge=True)
+        return True
+
+    return _move(client.transaction())
+
+
+def _is_private(conversation: Mapping[str, Any]) -> bool:
+    return (conversation.get('visibility') or 'private') == 'private'
+
+
 def delete_conversation_screen_frame_doc(uid: str, conversation_id: str, frame_id: str) -> bool:
     """Delete a single screen_frame Firestore document. GCS-agnostic — see
     utils.screen_frames.store.delete_screen_frame for the composite delete

@@ -1214,5 +1214,9 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+  },
+  "backend/utils/screen_frames/merge.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Merge custody: reads only the deleted and redirect fields, scoped to the owner, to find the conversation that now holds a merged one. Never returned on product reads."
   }
 }

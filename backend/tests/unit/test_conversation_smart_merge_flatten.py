@@ -1219,6 +1219,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
     from utils.other import storage
     import database.action_items as action_items_db
     import database.conversations as conv_db
+    import database.screen_frames as screen_frames_db
 
     _setup_pair(world)
     assert world.finish('n') is True
@@ -1297,6 +1298,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         ],
     )
     monkeypatch.setattr(conv_db, 'db', store)
+    monkeypatch.setattr(screen_frames_db, 'db', store)
     monkeypatch.setattr(conv_db, 'leave_capture_group', lambda *a, **k: None)
     monkeypatch.setattr(conv_db, '_delete_conversation_search_index', lambda uid, cid: calls['index'].append(cid))
     monkeypatch.setattr(

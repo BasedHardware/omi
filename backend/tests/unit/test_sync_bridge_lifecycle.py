@@ -130,6 +130,7 @@ def test_shared_cleanup_retains_capture_and_propagates_task_failure(monkeypatch)
     monkeypatch.setattr(merge, 'delete_conversation_audio_files', audio)
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete)
     monkeypatch.setattr(merge.conversations_db, '_delete_conversation_search_index', MagicMock())
+    monkeypatch.setattr(merge, 'settle_merged_screen_frames', MagicMock())
     monkeypatch.setattr(merge, 'delete_vector', MagicMock())
     with pytest.raises(RuntimeError, match='task store unavailable'):
         merge.retract_sync_bridge_source('u', 'donor')
@@ -366,6 +367,7 @@ def test_sync_bridge_retraction_does_not_claim_the_account_destructive_gate(monk
     monkeypatch.setattr(merge, 'delete_conversation_audio_files', MagicMock())
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', MagicMock())
     monkeypatch.setattr(merge.conversations_db, '_delete_conversation_search_index', MagicMock())
+    monkeypatch.setattr(merge, 'settle_merged_screen_frames', MagicMock())
     monkeypatch.setattr(merge, 'delete_vector', MagicMock())
     merge.retract_sync_bridge_source('u', 'donor')
     assert seen.get('claim_destructive_gate') is False
@@ -396,6 +398,7 @@ def test_shared_cleanup_reminder_failure_does_not_fail_bridge_retraction(monkeyp
     monkeypatch.setattr(merge, 'delete_conversation_audio_files', audio)
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete)
     monkeypatch.setattr(merge.conversations_db, '_delete_conversation_search_index', MagicMock())
+    monkeypatch.setattr(merge, 'settle_merged_screen_frames', MagicMock())
     monkeypatch.setattr(merge, 'delete_vector', MagicMock())
     merge.retract_sync_bridge_source('u', 'donor')
     audio.assert_not_called()

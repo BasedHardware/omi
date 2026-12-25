@@ -27,6 +27,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
+from database.screen_frames import get_conversation_screenshot_sharing_enabled
 from database import conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import db as firestore_db
@@ -44,6 +45,7 @@ from utils.memory.retraction_scope import (
     historical_source_conversation_ids,
     retraction_can_be_skipped,
 )
+from utils.screen_frames.merge import delete_screen_frames, settle_merged_screen_frames
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
 from utils.conversations.merge_skipped_audio import (
@@ -417,6 +419,8 @@ def perform_merge_async(
             audio_files=merged_audio_files,
             geolocation=geolocation,
             visibility=visibility,
+            # One source that kept its meeting pictures out of its shared note keeps the merged note's out too.
+            screenshot_sharing_enabled=all(get_conversation_screenshot_sharing_enabled(c) for c in sorted_convs),
             private_cloud_sync_enabled=private_cloud_sync_enabled,
             uses_custom_stt=uses_custom_stt,
             discarded=discarded,
@@ -1174,6 +1178,7 @@ def _delete_conversation_and_related_data(
     - Memories linked to this conversation
     - Action items linked to this conversation (standalone collection)
     - Photos subcollection
+    - Meeting pictures (moved to ``merged_into`` first when its note shows them)
     - Audio chunks in GCS
     - Vector embedding
     - Conversation document
@@ -1248,9 +1253,17 @@ def _delete_conversation_and_related_data(
         # Sync bridges retain redirect tombstones and original audio: another
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
+        settle_merged_screen_frames(uid, conversation_id, merged_into, donor_kept=True)
         delete_vector(uid, conversation_id)
         conversations_db._delete_conversation_search_index(uid, conversation_id)
         return
+
+    # Meeting pictures live in their own bucket, and only their docs name them. A failure keeps the row, so a
+    # retry still finds them.
+    if merged_into:
+        settle_merged_screen_frames(uid, conversation_id, merged_into)
+    else:
+        delete_screen_frames(uid, conversation_id)
 
     try:
         # Delete photos subcollection
@@ -1310,6 +1323,11 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
         )
         return False
 
+    try:
+        delete_screen_frames(uid, merged_conversation_id)
+    except Exception as e:
+        logger.error(f"Merge rollback kept {merged_conversation_id}: screen frames not deleted ({type(e).__name__})")
+        return False
     try:
         conversations_db.delete_conversation_photos(uid, merged_conversation_id)
     except Exception as e:
