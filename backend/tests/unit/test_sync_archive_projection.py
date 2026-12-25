@@ -1,5 +1,6 @@
 """Exercise archive outcomes via the real projection and cached result paths."""
 
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -53,6 +54,7 @@ def test_projected_and_cached_evidence(setup, monkeypatch, case):
     client.rows[ref.path] = dict(initial)
     blob = Mock(metadata={}, generation=4, metageneration=7)
     blob.name = initial['paths'][0]
+    blob.time_created = datetime(2026, 12, 26, tzinfo=timezone.utc)
     bucket = Mock(blob=Mock(return_value=blob))
     projection = ProjectionStore(store)
     partial = case in ('partial', 'cut_partial')

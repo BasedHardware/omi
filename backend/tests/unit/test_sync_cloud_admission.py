@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -404,6 +405,10 @@ def test_batch_fallback_checks_completed_record_alias(client, monkeypatch):
         return doc
 
     monkeypatch.setattr(archive_followup, 'sync_content_document', lookup)
+    bucket = Mock()
+    blob = bucket.blob.return_value
+    blob.name = f'raw-sync/{uid}/synthetic'
+    blob.time_created = datetime(2026, 12, 26, tzinfo=timezone.utc)
     row = Mock()
     row.to_dict.return_value = {
         'owner': uid,
@@ -411,8 +416,8 @@ def test_batch_fallback_checks_completed_record_alias(client, monkeypatch):
         'content': metadata['_archive_content'],
         'state': 'waiting',
         'since': 1,
-        'paths': ['synthetic'],
+        'paths': [blob.name],
     }
-    archive_followup.deliver(Mock(), Mock(), row)
+    archive_followup.deliver(Mock(), bucket, row)
     patch = row.reference.update.call_args.args[0]
     assert patch['state'] == 'ready' and patch['empty'] and patch['ids'] == []
