@@ -461,3 +461,6 @@ tests/unit/test_batch_go_engine.py::test_two_hour_capture_uses_bounded_posts_wit
 tests/unit/test_producer_proof_contract_probe.py::test_probe_static_scan_passes_on_current_tree
 # Parses every backend source file to prove each subcollection is declared for the data export (~20s CPU).
 tests/unit/test_data_export_registry.py::test_every_subcollection_in_the_backend_is_declared
+# Each case writes both storage paths for two 16 kHz hours and verifies the full merge (~2.9 s CPU).
+tests/unit/test_merge_keeps_skipped_audio.py::test_two_hour_long_phone_recordings_merge_only_with_exact_copies[False]
+tests/unit/test_merge_keeps_skipped_audio.py::test_two_hour_long_phone_recordings_merge_only_with_exact_copies[True]
