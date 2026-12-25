@@ -1678,6 +1678,8 @@ def test_seal_commits_and_sweep_retries_protected_fragments(store, monkeypatch, 
         assert counter.get() == before + (condition != 'clear')
         if condition != 'clear':
             assert store.deletes == []
+        # Only a hold on the account lets the sweep skip its other rows.
+        assert live_cap_staging.cleanup(UID, _Doc(store, identity)) is (condition in {'active', 'late'})
     client.rows.pop(('legal_holds', UID), None)
     client.rows.pop(('go_session_erase_gates', UID), None)
     monkeypatch.setattr(_Blob, 'temporary_hold', False)
@@ -1841,3 +1843,29 @@ async def test_rows_on_hold_or_slow_do_not_starve_the_others(store, monkeypatch)
     rows[:] = [('slow', n) for n in range(5)]  # Out of time after two rows, so the next sweep starts at the third.
     await cap_hold_redrive.sweep()
     assert asked == ['slow', 'slow'] and resumed == [('cleanup', 'users/slow/stt_cap_holds/1')]
+    limits.clear()
+    monkeypatch.setattr(cap_hold_redrive.store, 'resume_after', Mock(side_effect=RuntimeError('unavailable')))
+    await cap_hold_redrive.sweep()
+    assert 'handoff' in limits  # Losing the place in the queue does not stop the rest of the sweep.
+
+
+def test_discovery_continues_after_the_row_a_sweep_stopped_at(monkeypatch):
+    saved, starts = {}, []
+
+    def document(name):
+        return SimpleNamespace(
+            get=lambda timeout: SimpleNamespace(to_dict=lambda: saved.get(name)),
+            set=lambda fields, timeout: saved.update({name: fields}),
+        )
+
+    def page(kind, *, after=None, firestore_client=None, limit=None):
+        starts.append(after)
+        return [SimpleNamespace(reference=SimpleNamespace(path=f'users/a/stt_cap_holds/{n}')) for n in range(limit)]
+
+    client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda kind: document((name, kind))))
+    monkeypatch.setattr(cap_hold_redrive.store, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(cap_hold_redrive.store, 'page', page)
+    cap_hold_redrive.store.discover('cleanup', limit=3)
+    cap_hold_redrive.store.resume_after('cleanup', 'users/a/stt_cap_holds/0')
+    cap_hold_redrive.store.discover('cleanup', limit=3)
+    assert starts == [None, 'users/a/stt_cap_holds/0']

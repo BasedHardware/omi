@@ -279,14 +279,19 @@ async def sweep() -> dict:
     cleanup = await run_blocking(db_executor, store.discover, 'cleanup', limit=store.CLEANUP_PAGE)
     cleanup_ends = time.monotonic() + CLEANUP_SWEEP_SECONDS
     on_hold: set[str] = set()
-    visited: str | None = None
+    last_path: str | None = None
     for snap in cleanup:
         if time.monotonic() > cleanup_ends:
             # Discovery moved past the whole page. Go on from here next time, or the same first rows would block the rest.
-            if visited:
-                await run_blocking(db_executor, store.resume_after, 'cleanup', visited)
+            try:
+                if last_path:
+                    await run_blocking(db_executor, store.resume_after, 'cleanup', last_path)
+            except Exception as error:
+                logger.warning(
+                    'event=cap_hold_redrive outcome=cleanup_resume_deferred exception_type=%s', type(error).__name__
+                )
             break
-        visited = snap.reference.path
+        last_path = snap.reference.path
         uid = owner(snap, 'stt_cap_holds')
         if uid is None or uid in on_hold:
             continue
