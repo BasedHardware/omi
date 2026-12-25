@@ -1664,9 +1664,8 @@ async def test_the_memory_route_answers_busy_and_provider_faults_with_the_409_re
 
 
 @pytest.mark.asyncio
-async def test_quiet_repair_drops_deferred_memory_even_on_redrive(stage):
+async def test_the_memory_stage_takes_a_quiet_repair_once(stage):
     stage.rows[C] = derived(**writers.memory_patch('h1'), v3_quiet_repair=True)
     assert await memory.run_task(UID, 'c') == 'done'
     assert await memory.run_task(UID, 'c') == 'done'
-    assert not stage.extracted
-    assert stage.rows[C]['v3_memory_pending'] is False
+    assert stage.extracted == [('c', 1)] and stage.rows[C]['v3_memory_pending'] is False

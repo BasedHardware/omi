@@ -137,6 +137,19 @@ class PacketDiff:
     # File name -> ((first_packet_index, packet_count), ...) of packets the live capture lacks.
     unmatched_runs: dict[str, tuple[tuple[int, int], ...]] = field(default_factory=dict)
     only_processed_chunks: bool = False
+    capture_start: float | None = field(default=None, compare=False)
+
+    def receipt(self) -> dict[str, dict[str, float | None]]:
+        """Ledger fields for a copy released by this match, so an audit can check its span. Empty for any other state."""
+        if self.state != 'matched':
+            return {}
+        return {
+            'packet_match': {
+                'capture_start': self.capture_start,
+                'file_seconds': round(self.matched_seconds + self.unmatched_seconds, 3),
+                'matched_seconds': round(self.matched_seconds, 3),
+            }
+        }
 
 
 def _extend(
@@ -225,7 +238,14 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, quali
         state = 'matched'
     else:
         state = 'unmatched' if not matched else 'partial'
-    return PacketDiff(state, matched / CLOCK_RATE, unmatched / CLOCK_RATE, holes)
+    starts = [wal[0].start for _, _, wal in files if wal]
+    return PacketDiff(
+        state,
+        matched / CLOCK_RATE,
+        unmatched / CLOCK_RATE,
+        holes,
+        capture_start=min(starts) / CLOCK_RATE if starts else None,
+    )
 
 
 def _eligible_jobs(uid: str, cid: str, jobs) -> bool:
@@ -721,8 +741,8 @@ async def evaluate(
     jobs=None,
     artifacts_factory=None,
     coalesced=False,
-) -> str:
-    """Count one verdict for ``mode`` (shadow or enforce) and return its state. Never raises."""
+) -> PacketDiff:
+    """Count one verdict for ``mode`` (shadow or enforce) and return it. Never raises."""
 
     def check(budget):
         result = verdict(
@@ -743,7 +763,7 @@ async def evaluate(
         return result, None
 
     result, _ = await bounded_check(mode, check)
-    return result.state
+    return result
 
 
 async def bounded_check(mode, check):
