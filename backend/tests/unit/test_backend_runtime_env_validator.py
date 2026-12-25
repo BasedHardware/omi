@@ -306,7 +306,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "GOOGLE_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "GOOGLE_CLIENT_SECRET", "key": "latest"}}},
         {"name": "POSTHOG_PROJECT_API_KEY", "valueFrom": {"secretKeyRef": {"name": "POSTHOG_PROJECT_API_KEY", "key": "latest"}}},
         {"name": "MEMORY_ENABLED", "value": "on"},
-        {"name": "MEMORY_V3_CURSOR_SECRET_VERSION", "value": "dev-v1"},
 '''
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',

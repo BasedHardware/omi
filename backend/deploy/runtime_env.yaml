@@ -1313,9 +1313,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
-              category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
             PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
@@ -2538,9 +2535,6 @@ environments:
             DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
               category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
@@ -4604,9 +4598,6 @@ environments:
               value: 'on'
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
               category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: paid, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
@@ -6820,9 +6811,6 @@ environments:
             DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
               category: memory_rollout
             POSTHOG_HOST:
               category: telemetry

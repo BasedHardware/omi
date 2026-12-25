@@ -1275,9 +1275,6 @@ environment_shared:
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
             category: memory_rollout
-          MEMORY_V3_CURSOR_SECRET_VERSION:
-            value: '{env}-v1'
-            category: memory_rollout
           DREAM_AGENT_ELIGIBILITY:
             value: allowlist
             category: rollout
@@ -2360,9 +2357,6 @@ environment_shared:
             category: rollout
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
-            category: memory_rollout
-          MEMORY_V3_CURSOR_SECRET_VERSION:
-            value: '{env}-v1'
             category: memory_rollout
           POSTHOG_HOST:
             category: telemetry
