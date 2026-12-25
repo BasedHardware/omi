@@ -142,12 +142,23 @@ def test_a_failed_index_is_never_an_absence(monkeypatch):
     def down(*_args, **_kwargs):
         raise ConnectionError('connection refused')
 
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
     monkeypatch.setattr(atom_keyword_index, '_recall_memory_ids', down)
     monkeypatch.setattr(memory_text, 'firestore_db', _Store(['Likes oolong tea', *_filler(20)]))
 
     assert memory_text.search_memories_text(UID, 'locker code').startswith("Couldn't look at everything")
     found = memory_text.search_memories_text(UID, 'oolong tea')
     assert 'Likes oolong tea' in found and coverage_mod.INCOMPLETE_RESULTS_NOTE in found
+
+
+def test_a_deployment_without_an_index_can_still_report_absence(monkeypatch):
+    monkeypatch.delenv('TYPESENSE_HOST', raising=False)
+    monkeypatch.delenv('TYPESENSE_API_KEY', raising=False)
+    monkeypatch.setattr(memory_text, 'firestore_db', _Store(_filler(20)))
+    assert memory_text.search_memories_text(UID, 'locker code').startswith('No memories found')
+
+    monkeypatch.setattr(memory_text, 'firestore_db', _Store(_filler(1500)))
+    assert memory_text.search_memories_text(UID, 'locker code').startswith("Couldn't look at everything")
 
 
 def test_the_assistant_tool_says_when_the_rows_it_returns_are_not_the_whole_search(monkeypatch):

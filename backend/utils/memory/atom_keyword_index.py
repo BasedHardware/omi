@@ -552,6 +552,9 @@ def keyword_search_memory_ids(
         return []
     if not (query or "").strip():
         return []
+    if not os.getenv("TYPESENSE_HOST") and not os.getenv("TYPESENSE_API_KEY"):
+        # No index was ever provisioned here, so none failed: the word scan is the whole search.
+        return []
     try:
         # No layer clause: only searchable layers are ever written, and hydration rechecks the tier.
         filter_by = (
