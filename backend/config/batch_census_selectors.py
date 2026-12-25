@@ -151,6 +151,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Retire with missing-target placement once the held backlog drains',
         '92d4cfd97c6eda28567311e01a166a1dfd769085213e000cec1dd8d76506b99f',
     ),
+    'database.late_rollover_reads.units_between': SelectorException(
+        'omi-pipeline',
+        'One owner\'s units around the time of one late upload: a comparison by capture time, not a due selector',
+        256,
+        'twice per accepted late upload over 45 days old, once per refused one',
+        date(2027, 3, 1),
+        'Retire with late rollover uploads once the phone sends the session of its conversation',
+        'b7ebf944f2c172dc705a7fa1ed8ac9f0d95081ceaaf3db41a72702cb194ad8d8',
+    ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
         5000,

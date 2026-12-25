@@ -62,6 +62,11 @@ def entries():
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
         ),
         DriverEntry(
+            'database.late_rollover_reads.units_between',
+            domains={'namespace': namespaces},
+            base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
+        ),
+        DriverEntry(
             'utils.batch_pipeline.record_wal_cleanup._due',
             domains={'namespace': namespaces},
             neutrals={'now': (2000000000.0, 'single-field cleanup deadline only')},

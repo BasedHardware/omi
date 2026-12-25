@@ -60,6 +60,7 @@ GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
 LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
+LATE_ROLLOVER_OLD_FILES_FLAG_KEY = 'late_rollover_old_files'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -411,6 +412,11 @@ EXPERIMENTS = {
         'Accept audio over an hour old that the phone still sends under the first session of a recording that silence '
         'has split (utils/batch_pipeline/late_rollover.py), for accounts in Go custody. Only what no conversation holds '
         'is transcribed, into a conversation of its own. Off, the upload is refused as before, with no added read.'
+    ),
+    LATE_ROLLOVER_OLD_FILES_FLAG_KEY: (
+        'late_rollover_upload also decides about audio over 45 days old, whose finished units have expired: time with '
+        'words in a conversation is there, time without them is missing. Needs late_rollover_upload. Off, such audio is '
+        'refused as before once its units are gone.'
     ),
     PARAKEET_PHRASE_BOOST_FLAG_KEY: (
         'Batch GPU Parakeet phrase boosting per owner (SCA-9157; utils/batch_pipeline/admission_vocabulary.py). A worker '

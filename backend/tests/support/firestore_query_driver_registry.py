@@ -1922,6 +1922,7 @@ _add(
     DriverEntry(
         'database.late_rollover_reads.deletions_since',
         base={'uid': UID, 'since': T0},
+        neutrals={'limit': (64, 'page size only')},
     )
 )
 _add(
