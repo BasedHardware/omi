@@ -220,6 +220,9 @@ def projection_exception_transient(error: BaseException) -> bool:
             api_exceptions.ResourceExhausted,
             api_exceptions.InternalServerError,
             api_exceptions.GatewayTimeout,
+            # What storage answers when access is withdrawn: the PermissionError of this rule.
+            api_exceptions.Forbidden,
+            api_exceptions.Unauthorized,
         ),
     ):
         return True
