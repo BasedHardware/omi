@@ -93,7 +93,7 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 		if !p.OpenAI {
 			return response(problem(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
 		}
-		r.Model = "gpt-realtime-2"
+		r.Model = "gpt-realtime-2.1"
 	case "gemini":
 		if !p.Gemini {
 			return response(problem(503, "provider_not_configured", "Gemini realtime is not configured", "Gemini", true))

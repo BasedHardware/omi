@@ -26,7 +26,7 @@ _OPENAI_CLIENT_SECRETS_URL = "https://api.openai.com/v1/realtime/client_secrets"
 # not the $1k/day Flash text bill. See backend/docs/vertex-pt-flash.md.
 _GEMINI_AUTH_TOKENS_URL = "https://generativelanguage.googleapis.com/v1alpha/auth_tokens"
 # Desktop apps connect with the model named in the mint answer, so changing it here changes it for them.
-_OPENAI_REALTIME_MODEL = "gpt-realtime-2"
+_OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
 _GEMINI_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
 _SESSION_START_WINDOW_MIN = 2
 _SESSION_MAX_MIN = 30

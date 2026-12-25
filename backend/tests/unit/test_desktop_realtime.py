@@ -48,10 +48,10 @@ async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkey
     assert json.loads(response.body) == {
         "provider": "openai",
         "token": "ek_secret",
-        "model": "gpt-realtime-2",
+        "model": "gpt-realtime-2.1",
         "expires_at": "123",
     }
-    assert persisted["args"] == ("user-1", "ek_secret", "openai", "gpt-realtime-2", "123")
+    assert persisted["args"] == ("user-1", "ek_secret", "openai", "gpt-realtime-2.1", "123")
 
 
 @pytest.mark.asyncio

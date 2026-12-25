@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 MINT_PATH = "/v2/realtime/session"
+# The name installed apps connect with, whatever model the token was minted for.
+# It ends 2027-06-01; change it then, or this probe fails every deploy.
 OPENAI_URL = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2"
 GEMINI_URL_PREFIX = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained"
 OPENAI_TOKEN_PREFIX = "ek_"

@@ -184,10 +184,10 @@ func TestSessionAndQuota(t *testing.T) {
 	a := setup(t, false)
 	const body = `{"provider":"openai"}`
 	a.check(t, session, body, 200, `"expires_at":"1234"`)
-	a.check(t, session, body, 200, `"model":"gpt-realtime-2"`)
+	a.check(t, session, body, 200, `"model":"gpt-realtime-2.1"`)
 	path := fmt.Sprintf("/realtime_sessions/%x", sha256.Sum256([]byte("ephemeral")))
 	m := a.read(t, path)
-	if m["token"] != nil || m["model"] != "gpt-realtime-2" {
+	if m["token"] != nil || m["model"] != "gpt-realtime-2.1" {
 		t.Fatal(m)
 	}
 	a.check(t, session, `{"provider":"gemini"}`, 200, "10:30:00Z")

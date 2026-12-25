@@ -334,6 +334,20 @@ def test_realtime_metadata_separate_reasoning_is_priced_at_text_output_rate(incl
     assert priced['micro_units'] == collapsed['micro_units']
 
 
+def test_realtime_2_1_prices_as_its_same_rate_predecessor():
+    from utils.llm.realtime_usage import REALTIME_RATE_CARDS
+
+    modality_tokens = {'input_audio': 100, 'output_audio': 50}
+    old = price_llm_attempt(event(configured_model='gpt-realtime-2', modality_tokens=modality_tokens))
+    assert old['status'] == 'complete' and old['micro_units'] > 0
+    assert price_llm_attempt(event(configured_model='gpt-realtime-2.1', modality_tokens=modality_tokens)) == old
+    # The reuse holds only while both models publish the same rates.
+    rates = [
+        dict(vars(REALTIME_RATE_CARDS['openai', m]), rate_card_id='') for m in ('gpt-realtime-2', 'gpt-realtime-2.1')
+    ]
+    assert rates[0] == rates[1]
+
+
 def test_realtime_reasoning_already_in_text_output_is_not_duplicated():
     baseline = event(configured_model='gpt-realtime-2', modality_tokens={'output_text': 100})
     assert price_llm_attempt(

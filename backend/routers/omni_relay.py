@@ -63,6 +63,10 @@ GEMINI_URL = (
 OPENAI_URL = "wss://api.openai.com/v1/realtime?model={model}"
 # Same idle bound as the pusher socket: no client frame for this long ends the session.
 WS_RECEIVE_TIMEOUT = 300.0  # seconds
+# Installed apps name their model for as long as they stay installed. A name the
+# provider retires is served by its replacement, for platform and user keys alike.
+# gpt-realtime-2 ends 2027-06-01: developers.openai.com/api/docs/deprecations
+RETIRED_REALTIME_MODELS = {"gpt-realtime-2": "gpt-realtime-2.1"}
 MANAGED_REALTIME_MODELS = {
     "openai": frozenset({DEFAULT_REALTIME_MODELS["openai"]}),
     "gemini": frozenset({DEFAULT_REALTIME_MODELS["gemini"], "gemini-2.5-flash-native-audio-preview-12-2025"}),
@@ -335,6 +339,8 @@ async def _relay_session(
     try:
         requested_model = websocket.query_params.get("model")
         model = requested_model or DEFAULT_REALTIME_MODELS[provider]
+        if provider == "openai":
+            model = RETIRED_REALTIME_MODELS.get(model, model)
         payer = "byok" if validated_byok.get(provider) else "omi"
         if payer == "omi":
             if provider == "gemini":

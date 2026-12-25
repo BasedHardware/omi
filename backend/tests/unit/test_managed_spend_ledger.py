@@ -693,7 +693,7 @@ async def test_synthetic_relay_turn_lands_in_the_per_uid_per_feature_query(monke
     # The relay still relayed: both frames reached the client, the setup reached the provider.
     assert len(socket.sent) == 2
     assert len(upstream.sent) == 1
-    assert upstream.url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2'
+    assert upstream.url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1'
 
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
     assert len(rows) == 1
@@ -701,16 +701,35 @@ async def test_synthetic_relay_turn_lands_in_the_per_uid_per_feature_query(monke
     assert row['caller'] == OMNI_RELAY_CALLER
     assert row['payer'] == 'omi'
     assert row['provider'] == 'openai'
-    assert row['configured_model'] == 'gpt-realtime-2'
+    assert row['configured_model'] == 'gpt-realtime-2.1'
     assert row['api_surface'] == 'openai_realtime_websocket'
     assert row['provider_response_id'] == 'resp_1'
     assert (row['prompt_tokens'], row['cached_input_tokens'], row['output_tokens']) == (300, 50, 120)
     assert row['cost_status'] == 'estimated'
     # cached 50 is a subset of the 100 text tokens: 50*4 + 50*0.4 + 200*32 + 20*24 + 100*64 = 13,500 micro-USD
     assert row['estimated_cost_micro_usd'] == 13_500
-    assert row['rate_card_id'] == 'openai.gpt-realtime-2.modality.2026-09-01'
+    assert row['rate_card_id'] == 'openai.gpt-realtime-2.1.modality.2026-12-25'
     assert row['attempt_id'] == f"{row['invocation_id']}:1"
     assert row['request_id'] == row['invocation_id']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('byok', [False, True])
+async def test_installed_apps_naming_the_retired_model_are_served_by_its_replacement(monkeypatch, ledger_client, byok):
+    socket, upstream = await _run_relay(
+        monkeypatch,
+        provider='openai',
+        model='gpt-realtime-2',
+        client_frames=[],
+        upstream_frames=[_OPENAI_DONE],
+        byok=byok,
+    )
+    await ledger.drain_pending_writes()
+
+    assert upstream.url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1'
+    assert len(socket.sent) == 1
+    rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
+    assert [r['configured_model'] for r in rows] == ['gpt-realtime-2.1']
 
 
 @pytest.mark.asyncio
@@ -931,7 +950,7 @@ async def test_managed_relay_uses_url_model_for_pricing(monkeypatch, ledger_clie
     )
     await ledger.drain_pending_writes()
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
-    assert [(r['configured_model'], r['cost_status']) for r in rows] == [('gpt-realtime-2', 'estimated')]
+    assert [(r['configured_model'], r['cost_status']) for r in rows] == [('gpt-realtime-2.1', 'estimated')]
 
 
 @pytest.mark.asyncio
@@ -992,7 +1011,7 @@ async def test_a_missing_rate_stays_unpriced_but_attributed(monkeypatch, ledger_
 
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
     assert [(r['configured_model'], r['usage_status'], r['cost_status'], r['prompt_tokens']) for r in rows] == [
-        ('gpt-realtime-2', 'confirmed', 'unpriced', 300)
+        ('gpt-realtime-2.1', 'confirmed', 'unpriced', 300)
     ]
 
 
