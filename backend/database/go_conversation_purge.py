@@ -164,7 +164,7 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
     """
     from database._client import run_transactional
-    from database.conversation_tombstones import COLLECTION as TOMBSTONES, _tombstone_payload
+    from database.conversation_tombstones import COLLECTION as TOMBSTONES, tombstone_fields
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
     fields = [GO_SESSION_BINDING]
@@ -199,7 +199,7 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
             covered = covered_by_delete(transaction, client, uid, conversation_id)
             schedule(transaction, client, uid, row.get('sync_merged_from') or [], conversation_id, covered)
         carried = {} if survivor is None else _carried_edits(row, target)
-        moved = (survivor.id, target.get('folder_id'), carried) if carried else None
+        moved = (survivor.id, target.get('folder_id'), carried) if survivor is not None and carried else None
         if survivor is not None and keeps_redirect(row):
             # The shape of the redirects that automatic merges keep, so their readers follow it.
             redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}
@@ -222,7 +222,7 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
             # Its owner deleted the merged conversation, and these words with it, before it listed this source.
             # Without a mark, late audio would start a new conversation.
             marks = client.collection('users').document(uid).collection(TOMBSTONES)
-            transaction.set(marks.document(conversation_id), _tombstone_payload(conversation_id, row))
+            transaction.set(marks.document(conversation_id), tombstone_fields(conversation_id, row))
         transaction.delete(conversation_ref)
         return moved
 

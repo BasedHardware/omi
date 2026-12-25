@@ -89,7 +89,7 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def tombstone_fields(conversation_id: str, row: dict) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
@@ -184,7 +184,7 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row)
+            payload = tombstone_fields(conversation_id, row)
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
@@ -368,7 +368,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, tombstone_fields(conversation_id, row))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:
@@ -380,7 +380,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         row = _in_transaction(db, body)
     else:
         row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
+        tombstone_payload = tombstone_fields(conversation_id, row)
         if row.get(GO_SESSION_BINDING):
             try:
                 batch = db.batch()
