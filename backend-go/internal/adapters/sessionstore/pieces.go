@@ -22,9 +22,15 @@ const (
 	// PieceFailed ended without a result.
 	PieceFailed PieceState = "failed"
 	// PieceUnknown may hold this recording's audio, but its time, its conversation or its end is not certain,
-	// or its words were withheld or could not be read.
+	// or its words were withheld, could not be read or may not have been taken.
 	PieceUnknown PieceState = "unknown"
+	// pieceCrowded is the one row of a question that would read too many sessions.
+	pieceCrowded PieceState = "crowded"
 )
+
+// pieceSessions is how many sessions of one owner may overlap one stretch. A phone and a few other devices
+// record at a time.
+const pieceSessions = 32
 
 // PieceWindow is one conversation's stretch of the capture clock. Source and Device are the conversation's
 // own source and client_device_id. Device is empty when it has none.
@@ -41,41 +47,38 @@ type Piece struct {
 	State PieceState             `json:"state"`
 }
 
-// piecesSQL reads the owner's chunks inside the window, whatever conversation has them, plus the chunks of
-// this conversation whose capture time is a guess and so may belong inside. No chunk is longer than two
-// hours, and a session's range covers all its chunks. Every branch stops at the limit.
+// piecesSQL reads the owner's chunks inside the window, whatever conversation has them. No chunk is longer
+// than two hours, and a session's range covers all its chunks. A chunk whose capture time is a guess is found
+// only where the guess falls. Every step stops at a limit, except that near walks the owner's older sessions
+// in the index, as the admission of every chunk does (sessionCandidatesSQL).
 //
 // A silent chunk has no session, and a session without words may have no conversation. Such a chunk belongs
 // to the conversation that it, or any chunk of its session, named or was matched to. If none is named, it
 // belongs to the recording that the same source and device made at that time. A live session without a
 // conversation had one and lost it. Audio of another device has an empty state: it cannot be this recording,
-// unless something named or aimed it here. A phone retry that came back empty does not prove silence.
+// unless something named or aimed it here. A phone retry that came back empty does not prove silence. A
+// native recording keeps a corrected or translated line instead of the recognized words (ReplaceRecord), and
+// its session does not say so.
 const piecesSQL = `WITH near AS MATERIALIZED (
-	SELECT session_id FROM sessions WHERE uid=$1 AND capture_start_s<$6 AND capture_end_s>$5
-), own AS MATERIALIZED (
-	SELECT session_id FROM sessions WHERE uid=$1 AND conversation_id=$2
-	UNION SELECT session_id FROM sessions WHERE uid=$1 AND target_conversation_id=$2 AND target_conversation_id<>''
+	SELECT session_id FROM sessions WHERE uid=$1 AND capture_start_s<$6 AND capture_end_s>$5 LIMIT $8::int+1
 ), found AS MATERIALIZED (
-	(SELECT c.chunk_key,c.session_id,c.metadata->>'client_device_id' AS device FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL
+	(SELECT c.chunk_key,c.session_id FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL
 		AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5 LIMIT $7)
 	UNION
-	(SELECT c.chunk_key,c.session_id,c.metadata->>'client_device_id' AS device FROM near JOIN session_chunks c ON c.uid=$1 AND c.session_id=near.session_id
-		AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5 LIMIT $7)
-	UNION
-	(SELECT c.chunk_key,c.session_id,c.metadata->>'client_device_id' AS device FROM own JOIN session_chunks c ON c.uid=$1 AND c.session_id=own.session_id
-		AND c.metadata->'untrusted_capture'='true'::jsonb LIMIT $7)
+	(SELECT c.chunk_key,c.session_id FROM near JOIN session_chunks c ON c.uid=$1 AND c.session_id=near.session_id
+		AND c.capture_start_s>$5::float8-7200 AND c.capture_start_s<$6 AND c.capture_end_s>$5
+		WHERE (SELECT count(*) FROM near)<=$8 LIMIT $7)
 ), named AS MATERIALIZED (
-	SELECT s.session_id,min(name) AS first,max(name) AS last,bool_or(name=$2) AS ours
-	FROM (SELECT session_id,bool_or(device<>'' AND device<>$4 AND $4<>'') AS other_device FROM found GROUP BY session_id) f
-	JOIN sessions s ON s.uid=$1 AND s.session_id=f.session_id
-	JOIN session_chunks c ON c.uid=$1 AND c.session_id=s.session_id
+	SELECT s.session_id,min(NULLIF(name,'')) AS first,max(NULLIF(name,'')) AS last,bool_or(name=$2) AS ours,max(c.position)>=$7 AS unread
+	FROM (SELECT DISTINCT session_id FROM found) f JOIN sessions s ON s.uid=$1 AND s.session_id=f.session_id
+	CROSS JOIN LATERAL (SELECT metadata,row_number() OVER () AS position FROM (
+		SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=s.session_id LIMIT $7) sibling) c
 	CROSS JOIN LATERAL (VALUES (c.metadata->>'conversation_id'),(c.metadata->>'device_target')) names(name)
-	WHERE name<>'' AND (COALESCE(s.conversation_id,'')='' AND s.target_conversation_id=''
-		OR f.other_device AND s.conversation_id IS DISTINCT FROM $2)
+	WHERE COALESCE(s.conversation_id,'')='' AND s.target_conversation_id=''
 	GROUP BY s.session_id
 ), piece AS (
 	SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,c.state,c.result,c.result_revision,c.metadata,c.speech_seconds,
-		s.deleted_at,s.live,s.revision,s.flushed,s.conversation_id AS bound,
+		s.deleted_at,s.live,s.kind,s.revision,s.flushed,s.conversation_id AS bound,COALESCE(n.unread,false) AS unread,
 		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),n.first,
 			LEAST(NULLIF(c.metadata->>'conversation_id',''),NULLIF(c.metadata->>'device_target',''))) AS first,
 		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),n.last,
@@ -93,29 +96,32 @@ const piecesSQL = `WITH near AS MATERIALIZED (
 ), judged AS (
 	SELECT chunk_key,capture_start_s,capture_end_s,metadata,result,speech_seconds,CASE
 		WHEN NOT ours AND device<>$4 AND device<>'' AND $4<>'' THEN ''
-		WHEN guessed OR refused OR deleted_at IS NOT NULL THEN 'unknown'
+		WHEN unread OR guessed OR refused OR deleted_at IS NOT NULL THEN 'unknown'
 		WHEN NOT (first IS NOT NULL AND first=$2 AND last=$2
 			OR first IS NULL AND live IS NOT TRUE AND source=$3 AND device=$4 AND device<>'') THEN 'unknown'
 		WHEN state='silent' THEN 'silence'
 		WHEN state='failed' THEN 'failed'
 		WHEN state<>'complete' THEN 'working'
 		WHEN result IS NULL THEN CASE WHEN result_revision IS NULL AND NOT retried THEN 'no_words' ELSE 'unknown' END
-		WHEN bound=$2 AND flushed>0 AND COALESCE(result_revision<=flushed,revision=flushed) THEN 'text'
+		WHEN bound=$2 AND flushed>0 AND COALESCE(result_revision<=flushed,revision=flushed)
+			THEN CASE WHEN kind='native_record' THEN 'unknown' ELSE 'text' END
 		ELSE 'working' END AS answer
 	FROM piece
 )
 SELECT chunk_key,capture_start_s,capture_end_s,answer,
 	CASE WHEN answer='text' THEN metadata END,CASE WHEN answer='text' THEN result END,speech_seconds
-FROM judged ORDER BY capture_start_s,chunk_key`
+FROM judged UNION ALL SELECT '',0,0,'crowded',NULL,NULL,0 WHERE (SELECT count(*) FROM near)>$8
+ORDER BY capture_start_s,chunk_key`
 
 // Pieces returns the admitted chunks that can hold audio of the window, in capture order and as of one
-// moment. It returns false when there are more than limit: ask for a shorter window. Publication leaves out
-// a result it cannot read, so readable must confirm every chunk that counts as text.
+// moment. It returns false when there are more than limit, or too many sessions at a time: ask for a shorter
+// window. Publication leaves out a result it cannot read, so readable must confirm every chunk that counts as
+// text.
 func (s *Store) Pieces(ctx context.Context, a queue.Admitting, w PieceWindow, limit int, readable func(session.Chunk) bool) ([]Piece, bool, error) {
 	if err := a.Err(); err != nil {
 		return nil, false, err
 	}
-	rows, err := s.pool.Query(ctx, piecesSQL, a.Tenant(), w.Conversation, w.Source, w.Device, w.Start, w.End, limit+1)
+	rows, err := s.pool.Query(ctx, piecesSQL, a.Tenant(), w.Conversation, w.Source, w.Device, w.Start, w.End, limit+1, pieceSessions)
 	if err != nil {
 		return nil, false, err
 	}
@@ -127,7 +133,7 @@ func (s *Store) Pieces(ctx context.Context, a queue.Admitting, w PieceWindow, li
 		if err = rows.Scan(&c.Key, &c.CaptureStart, &c.CaptureEnd, &state, &c.Metadata, &c.Result, &c.SpeechSeconds); err != nil {
 			return nil, false, err
 		}
-		if seen++; seen > limit {
+		if seen++; seen > limit || state == pieceCrowded {
 			return nil, false, nil
 		}
 		if state == PieceText && !readable(c) {

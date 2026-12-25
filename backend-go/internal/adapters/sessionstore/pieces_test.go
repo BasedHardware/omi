@@ -16,19 +16,20 @@ type readNode struct {
 	Plans    []readNode `json:"Plans"`
 }
 
-// chunkRows adds up the session_chunks rows a plan read, kept or not.
-func (n readNode) chunkRows() (rows float64) {
-	if n.Relation == "session_chunks" {
+// read adds up the rows of one table that a plan read, kept or not.
+func (n readNode) read(relation string) (rows float64) {
+	if n.Relation == relation {
 		rows = (n.Rows + n.Removed) * n.Loops
 	}
 	for _, child := range n.Plans {
-		rows += child.chunkRows()
+		rows += child.read(relation)
 	}
 	return rows
 }
 
-// The owner has 41,000 chunks: a week recorded without a pause in one session, as much silence, and 1,000
-// short sessions before that. A session without a conversation is read whole once, as publication does.
+// The owner has 50,000 chunks: a week recorded without a pause in one session, as much silence, 1,000 short
+// sessions before that, another device with three long sessions at a time that have no conversation yet, and,
+// at the very start, 300 sessions at a time.
 func TestPiecesReadABoundedPartOfALargeOwner(t *testing.T) {
 	s, q := testStore(t)
 	ctx := t.Context()
@@ -37,26 +38,34 @@ func TestPiecesReadABoundedPartOfALargeOwner(t *testing.T) {
  INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s)
  SELECT 'u1','s'||n,'c'||n,n*1000,n*1000+30 FROM generate_series(1,1000) n
  UNION ALL SELECT 'u'||(2+n%499),'s'||n,'c'||n,n*1000,n*1000+30 FROM generate_series(1,20000) n
- UNION ALL VALUES ('u1','long','long',2000000,2600000);
+ UNION ALL VALUES ('u1','long','long',2000000,2600000)
+ UNION ALL SELECT 'u1','mac'||n,NULL,2300000,2360000 FROM generate_series(1,3) n
+ UNION ALL SELECT 'u1','crowd'||n,NULL,100,900 FROM generate_series(1,300) n;
  INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,metadata)
  SELECT uid,session_id,encode(sha256(convert_to(uid||COALESCE(session_id,'')||start,'UTF8')),'hex'),start,start+30,state,
-     jsonb_build_object('source','omi','client_device_id','phone','language',repeat('x',400))
- FROM (SELECT uid,session_id,capture_start_s AS start,'complete' AS state FROM sessions WHERE session_id<>'long'
+     jsonb_build_object('source','omi','client_device_id',CASE WHEN session_id LIKE 'mac%' THEN 'mac' ELSE 'phone' END,'language',repeat('x',400))
+ FROM (SELECT uid,session_id,capture_start_s AS start,'complete' AS state FROM sessions WHERE session_id<>'long' AND conversation_id<>''
+     UNION ALL SELECT 'u1','mac'||m,2300000+n*30,'complete' FROM generate_series(1,3) m,generate_series(0,1999) n
+     UNION ALL SELECT 'u1','crowd'||m,100+n*70,'complete' FROM generate_series(1,300) m,generate_series(0,9) n
      UNION ALL SELECT 'u1','long',2000000+n*30,'complete' FROM generate_series(0,19999) n
      UNION ALL SELECT 'u1',NULL,2000000+n*30,'silent' FROM generate_series(0,19999) n) seeded;
  ANALYZE queue_tenants; ANALYZE sessions; ANALYZE session_chunks;`); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
-		start, end float64
-		pieces     int
-		read       float64
+		conversation, device string
+		start, end           float64
+		pieces               int
+		read                 float64
 	}{
-		"half an hour of the week": {2300000, 2301800, 120, 2500},
-		"a day of it is too long":  {2300000, 2386400, 0, 2500},
-		"one old short recording":  {500000, 500030, 1, 100},
+		"ten minutes of the week":           {"c500", "phone", 2300000, 2300600, 40, 3000},
+		"the same, for that very recording": {"long", "phone", 2300000, 2300600, 40, 3000},
+		"the same, for the other device":    {"c500", "mac", 2300000, 2300600, 60, 3000},
+		"a day of it is too long":           {"long", "phone", 2300000, 2386400, 0, 3000},
+		"one old short recording":           {"c500", "phone", 500000, 500030, 1, 100},
+		"300 sessions at a time":            {"c500", "phone", 100, 900, 0, 0},
 	} {
-		w := PieceWindow{Conversation: "c500", Source: "omi", Device: "phone", Start: c.start, End: c.end}
+		w := PieceWindow{Conversation: c.conversation, Source: "omi", Device: c.device, Start: c.start, End: c.end}
 		err := q.Tenant(ctx, "u1", func(sc *queue.Scope) error {
 			pieces, whole, err := s.Pieces(ctx, sc.Admitting(), w, 256, func(session.Chunk) bool { return true })
 			if len(pieces) != c.pieces || whole != (c.pieces > 0) {
@@ -68,7 +77,7 @@ func TestPiecesReadABoundedPartOfALargeOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		var raw []byte
-		if err = s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+piecesSQL, "u1", w.Conversation, w.Source, w.Device, w.Start, w.End, 257).Scan(&raw); err != nil {
+		if err = s.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+piecesSQL, "u1", w.Conversation, w.Source, w.Device, w.Start, w.End, 257, pieceSessions).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		var plans []struct {
@@ -77,13 +86,15 @@ func TestPiecesReadABoundedPartOfALargeOwner(t *testing.T) {
 		if err = json.Unmarshal(raw, &plans); err != nil {
 			t.Fatal(err)
 		}
-		if read := plans[0].Plan.chunkRows(); read > c.read {
-			t.Errorf("%s: read %v chunk rows, want at most %v", name, read, c.read)
-		} else {
-			t.Logf("%s: read %v chunk rows", name, read)
+		chunks, sessions := plans[0].Plan.read("session_chunks"), plans[0].Plan.read("sessions")
+		if t.Logf("%s: read %v chunks and %v sessions", name, chunks, sessions); chunks > c.read {
+			t.Errorf("%s: read %v chunks, want at most %v", name, chunks, c.read)
+		}
+		if name == "300 sessions at a time" && sessions > pieceSessions+1 {
+			t.Errorf("%s: read %v sessions", name, sessions)
 		}
 	}
-	for mode, plan := range uploadPlans(t, s, piecesSQL, "u1", "c500", "omi", "phone", 500000.0, 500030.0, 257) {
+	for mode, plan := range uploadPlans(t, s, piecesSQL, "u1", "c500", "omi", "phone", 500000.0, 500030.0, 257, pieceSessions) {
 		plan.walk(func(n uploadPlanNode) {
 			if n.Type == "Seq Scan" && (n.Relation == "session_chunks" || n.Relation == "sessions" || n.Relation == "queue_tenants") {
 				t.Errorf("%s: Seq Scan on %s", mode, n.Relation)

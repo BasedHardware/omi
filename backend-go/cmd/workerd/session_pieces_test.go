@@ -134,7 +134,12 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 	if got := f.states(f.pieces("owner"), names...); got["working unwritten"] != "text" || got["working old row"] != "text" {
 		t.Fatalf("all is written, but the states are %v", got)
 	}
-	f.exec("UPDATE sessions SET flushed=0,dirty_since=now()")
+	// A corrected native recording keeps its own line, and nothing here says so.
+	f.exec("UPDATE sessions SET kind='native_record'")
+	if got := f.states(f.pieces("owner"), names...); got["text"] != "unknown" || got["no_words"] != "no_words" || got["working pending"] != "working" {
+		t.Fatalf("a native recording = %v", got)
+	}
+	f.exec("UPDATE sessions SET flushed=0,dirty_since=now(),kind='wal'")
 	if got := f.states(f.pieces("owner"), names...); got["text"] != "working" || got["working old row"] != "working" {
 		t.Fatalf("nothing is written yet, but the states are %v", got)
 	}
@@ -184,10 +189,13 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		"matched through a sibling":             {heard("matched", nameless), "no_words"},
 		"matched elsewhere through a sibling":   {heard("matched elsewhere", phone), "unknown"},
 		"siblings that disagree":                {heard("matched twice", phone), "unknown"},
+		"a sibling with a lower name":           {heard("matched low", phone), "unknown"},
+		"a sibling with a higher name":          {heard("matched high", phone), "unknown"},
 		"a live card that got lost":             {heard("lost", phone), "unknown"},
 		"another device, siblings disagree":     {heard("matched twice", other), "unknown"},
 		"aimed here, written elsewhere":         {heard("moved", other), "unknown"},
-		"matched here, written elsewhere":       {heard("rematched", other), "unknown"},
+		"matched here, written elsewhere":       {heard("rematched", phone), "unknown"},
+		"the same from another device":          {heard("rematched", other), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newSessionAudioFixture(t)
@@ -198,7 +206,8 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 			f.session("owner", "elsewhere", "else", "", 3)
 			// Only the first chunk of a session keeps its match, and it can lie outside the window.
 			for session, targets := range map[string][]string{
-				"matched": {"card"}, "matched elsewhere": {"else"}, "matched twice": {"aaa", "card", "else"}, "rematched": {"card"},
+				"matched": {"card"}, "matched elsewhere": {"else"}, "rematched": {"card"},
+				"matched twice": {"aaa", "card", "else"}, "matched low": {"aaa", "card"}, "matched high": {"card", "else"},
 			} {
 				bound := ""
 				if session == "rematched" {
@@ -246,7 +255,7 @@ func TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner(t *testing.T) {
 	for name, p := range map[string]seededPiece{
 		"crosses the start": {start: 900, end: 1001}, "crosses the end": {start: 1999, end: 2100}, "covers all": {start: 1, end: 7201},
 		"ends at the start": {start: 900, end: 1000}, "starts at the end": {start: 2000, end: 2100},
-		"far, but its time is a guess": {start: 8000, end: 8100, metadata: guessed},
+		"here by a guess": {start: 1500, end: 1600, metadata: guessed}, "elsewhere by a guess": {start: 8000, end: 8100, metadata: guessed},
 	} {
 		p.session, p.state = "s", "complete"
 		f.piece("owner", name, p)
@@ -254,7 +263,7 @@ func TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner(t *testing.T) {
 	}
 	f.piece("other", "of another owner", seededPiece{session: "s", state: "complete", start: 1100, end: 1200})
 	want := map[string]string{"crosses the start": "no_words", "crosses the end": "no_words", "covers all": "no_words",
-		"far, but its time is a guess": "unknown"}
+		"here by a guess": "unknown"}
 	if got := f.states(f.pieces("owner"), names...); !maps.Equal(got, want) {
 		t.Fatalf("states = %v, want %v", got, want)
 	}
@@ -292,6 +301,37 @@ func TestSessionPiecesAnswerWholeOrNotAtAll(t *testing.T) {
 	half := strings.Replace(piecesWindow, `"end":2000`, `"end":1040`, 1)
 	if reply := f.piecesOf("owner", half); reply.TooMany || len(reply.Pieces) != 119 {
 		t.Fatalf("a shorter stretch = %d pieces, too many = %v", len(reply.Pieces), reply.TooMany)
+	}
+}
+
+// A session that is too long to look through, or a crowd of sessions, never answers with a guess.
+func TestSessionPiecesStopAtTooMuchToRead(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.session("owner", "loose", "", "", 0)
+	seed := func(from, to int) {
+		f.exec(`INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,metadata)
+			SELECT 'owner','loose',encode(sha256(convert_to('p'||i,'UTF8')),'hex'),3000+i,3001+i,'complete','{}'::jsonb
+			FROM generate_series($1::int,$2::int) i`, from, to)
+	}
+	seed(1, 255)
+	f.piece("owner", "same phone", seededPiece{session: "loose", state: "complete", start: 1100, end: 1200})
+	if got := f.states(f.pieces("owner"), "same phone"); got["same phone"] != "no_words" {
+		t.Fatalf("256 chunks of a session = %v", got)
+	}
+	seed(256, 256)
+	if got := f.states(f.pieces("owner"), "same phone"); got["same phone"] != "unknown" {
+		t.Fatalf("257 chunks of a session = %v, want unknown: a further one may name another card", got)
+	}
+	f.exec("DELETE FROM session_chunks")
+	for i := 1; i < 32; i++ {
+		f.session("owner", fmt.Sprint("beside", i), "", "", 0)
+	}
+	if reply := f.pieces("owner"); reply.TooMany || reply.Pieces == nil {
+		t.Fatalf("32 sessions at a time = %+v", reply)
+	}
+	f.session("owner", "one more", "", "", 0)
+	if reply := f.pieces("owner"); !reply.TooMany || reply.Pieces != nil {
+		t.Fatalf("33 sessions at a time = %+v", reply)
 	}
 }
 
