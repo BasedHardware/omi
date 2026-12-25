@@ -3549,7 +3549,11 @@ def get_home_hybrid_conversations(
             return recent_rows
     if branch == 'tail':
         report = {}
-        rows = read('tail', limit, cursor, report)
+        try:
+            rows = read('tail', limit, cursor, report)
+        except HomeCursorInvalid:
+            home_visibility_index.CURSOR_REFUSED.inc()
+            raise
         cursor_page.update(report, home_branch='tail')
         return rows
 
