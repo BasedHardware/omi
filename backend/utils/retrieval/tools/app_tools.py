@@ -380,6 +380,7 @@ def create_app_tool(
                     "Omi phone app."
                 )
             except httpx.HTTPStatusError as e:
+                cb.record_failure()
                 status_code = e.response.status_code
                 action = await run_blocking(
                     db_executor,
