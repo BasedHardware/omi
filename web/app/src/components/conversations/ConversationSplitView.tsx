@@ -858,9 +858,6 @@ export function ConversationSplitView() {
                 loading={folderActionLoading}
               />
             )}
-            {foldersError && (
-              <LoadError className="mt-2" what="Folders" onRetry={refreshFolders} />
-            )}
           </div>
         }
         actions={
@@ -986,6 +983,9 @@ export function ConversationSplitView() {
                 Retry search
               </Button>
             </div>
+          )}
+          {foldersError && (
+            <LoadError className="m-5" what="Folders" onRetry={refreshFolders} />
           )}
           {listError && !isSearching && (
             <LoadError
