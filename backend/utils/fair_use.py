@@ -532,14 +532,15 @@ def escalate_enforcement(
 
     # Record the event (create_fair_use_event auto-generates a case_ref)
     speech = get_rolling_speech_ms(uid)
+    daily_cap, three_day_cap, weekly_cap = fair_use_caps_for_user(uid)
     event_data: Dict[str, Any] = {
         'session_id': '',
         'trigger': triggered_caps[0]['trigger'].value if triggered_caps else 'daily',
         'window_speech_ms': speech,
         'thresholds_ms': {
-            'daily': FAIR_USE_DAILY_SPEECH_MS,
-            'three_day': FAIR_USE_3DAY_SPEECH_MS,
-            'weekly': FAIR_USE_WEEKLY_SPEECH_MS,
+            'daily': daily_cap,
+            'three_day': three_day_cap,
+            'weekly': weekly_cap,
         },
         'classifier': classifier_result,
         'enforcement_action': action,
