@@ -101,20 +101,20 @@ def card(row, existing=None):
 
 def test_the_line_said_in_a_gap_of_the_server_sound_stays_and_the_rest_is_replaced():
     row = recording(
-        line(PHONE, 0, 9, 'phone before'), line(PHONE, 11, 19, 'only copy'), line(PHONE, 21, 30, 'phone after')
+        line(PHONE, 0, 9, 'words before'), line(PHONE, 11, 19, 'only copy'), line(PHONE, 21, 30, 'words after')
     )
-    server = [line(SERVER, 0, 9, 'Server before.'), line(SERVER, 21, 30, 'Server after.')]
+    server = [line(SERVER, 0, 9, 'Words before.'), line(SERVER, 21, 30, 'Words after.')]
     landed = land(row, server, (0, 10), (20, 300))
-    assert text(landed) == text(card(landed)) == ['Server before.', 'only copy', 'Server after.']
+    assert text(landed) == text(card(landed)) == ['Words before.', 'only copy', 'Words after.']
 
 
 @pytest.mark.parametrize('state', [None, {'v3_unlocked': True}, {'v3_unlocked': False}])
 def test_a_new_an_open_and_a_finished_conversation_show_the_only_copy(state):
-    row = recording(line(PHONE, 0, 9, 'phone before'), line(PHONE, 11, 19, 'only copy'))
+    row = recording(line(PHONE, 0, 9, 'words before'), line(PHONE, 11, 19, 'only copy'))
     existing = state and {**card(row), **state}
-    shown = text(card(land(row, [line(SERVER, 0, 9, 'Server before.')], (0, 10), (20, 300)), existing))
-    own = ['phone before'] if state == {'v3_unlocked': False} else []  # A finished one also keeps its own text.
-    assert sorted(shown) == sorted(['Server before.', 'only copy', *own])
+    shown = text(card(land(row, [line(SERVER, 0, 9, 'Words before.')], (0, 10), (20, 300)), existing))
+    own = ['words before'] if state == {'v3_unlocked': False} else []  # A finished one also keeps its own text.
+    assert sorted(shown) == sorted(['Words before.', 'only copy', *own])
 
 
 @pytest.mark.parametrize('start,end', [(5, 11.5), (18.5, 29), (4, 28)])
@@ -125,10 +125,10 @@ def test_a_line_partly_in_a_gap_stays_whole(start, end):
 
 
 def test_a_pause_too_short_for_a_word_keeps_nothing():
-    row = recording(line(PHONE, 2, 28, 'phone line'))
+    row = recording(line(PHONE, 2, 28, 'both heard this'))
     pieces = [(second, second + 0.9) for second in range(300)]
-    assert text(land(row, [line(SERVER, 2, 28, 'Server line.')], *pieces)) == ['Server line.']
-    assert text(land(row, [line(SERVER, 2, 28, 'Server line.')], (0, 10), (10.9, 300))) == ['Server line.']
+    assert text(land(row, [line(SERVER, 2, 28, 'Both heard this.')], *pieces)) == ['Both heard this.']
+    assert text(land(row, [line(SERVER, 2, 28, 'Both heard this.')], (0, 10), (10.9, 300))) == ['Both heard this.']
 
 
 def test_words_said_after_the_server_sound_ended_stay():
@@ -147,8 +147,8 @@ def test_a_unit_the_server_heard_nothing_in_keeps_the_phone_words(outcome):
 
 
 def test_a_line_the_server_recognized_nothing_under_stays():
-    row = recording(line(PHONE, 0, 9, 'phone first'), line(PHONE, 12, 20, 'quiet words'))
-    assert text(land(row, [line(SERVER, 0, 10, 'Server first.')])) == ['Server first.', 'quiet words']
+    row = recording(line(PHONE, 0, 9, 'words first'), line(PHONE, 12, 20, 'quiet words'))
+    assert text(land(row, [line(SERVER, 0, 10, 'Words first.')])) == ['Words first.', 'quiet words']
 
 
 def test_speech_only_the_server_heard_lands_whole():
@@ -157,11 +157,15 @@ def test_speech_only_the_server_heard_lands_whole():
     assert text(land(row, server)) == text({'transcript_segments': server})
 
 
-def test_a_recording_without_an_upload_or_without_known_gaps_lands_as_before():
-    phone, server = line(PHONE, 11, 19, 'old line'), [line(SERVER, 0, 30, 'Server line.')]
-    no_upload = recording(phone, sync_recorded_end_at=None)
-    assert text(land(no_upload, server, (0, 10), (20, 300))) == ['Server line.']
-    assert text(land(recording(phone), server, (0, 10), (20, 300), sound_gaps=None)) == ['Server line.']
+def test_a_recording_without_an_upload_lands_as_before():
+    row = recording(line(PHONE, 11, 19, 'only copy'), sync_recorded_end_at=None)
+    assert text(land(row, [line(SERVER, 0, 30, 'Server line.')], (0, 10), (20, 300))) == ['Server line.']
+
+
+def test_without_known_gaps_the_words_alone_decide():
+    row = recording(line(PHONE, 5, 9, 'both heard this'), line(PHONE, 11, 19, 'only copy'))
+    server = [line(SERVER, 5, 9, 'Both heard this.')]
+    assert text(land(row, server, (0, 10), (20, 300), sound_gaps=None)) == ['Both heard this.', 'only copy']
 
 
 @pytest.mark.parametrize('hole', [3, 30, 31, 600])
@@ -205,9 +209,10 @@ def test_a_one_word_line_inside_a_short_hole_stays():
         [],
         [line(SERVER, 0, 1.6, 'We should move the')],
         [line(SERVER, 0, 16, ' '.join(WORDS[::4]))],
+        [line(SERVER, 0, 16, ' '.join(word for place, word in enumerate(WORDS[:40]) if place % 3))],
         [*said(SERVER, 12), *said(SERVER, 40, first=24)],
     ],
-    ids=['nothing', 'only the start', 'one word in four', 'a phrase missing in the middle'],
+    ids=['nothing', 'only the start', 'one word in four', 'two words in three', 'a phrase missing in the middle'],
 )
 def test_a_much_shorter_server_answer_does_not_erase_the_phone_words(heard):
     row = recording(*said(PHONE, 40))
@@ -264,6 +269,47 @@ def test_a_phrase_said_twice_is_kept_as_often_as_it_was_said():
     once = land(row, [line(SERVER, 16.2, 18.1, phrase)])['transcript_segments']
     assert [entry['start'] for entry in once] == [10, 16.2, 22]
     assert len(land(row, [line(SERVER, at, at + 2, phrase) for at in (10, 16, 22)])['transcript_segments']) == 3
+
+
+@pytest.mark.parametrize('phrase', ['I do not know', 'thank you very much', 'I will call you back later'])
+def test_a_common_phrase_said_at_another_time_is_not_taken_for_a_repeat(phrase):
+    row = recording(line(PHONE, 17, 18.6, phrase))
+    server = [line(SERVER, 9, 10.6, phrase)]
+    assert len(text(land(row, server))) == len(text(land(row, server, (0, 15), (22, 300)))) == 2
+
+
+def test_a_short_line_is_not_put_together_from_common_words():
+    row = recording(line(PHONE, 10, 12, 'I will call you back'))
+    assert 'I will call you back' in text(land(row, [line(SERVER, 10, 12, 'I will see you there.')]))
+
+
+def test_a_word_of_the_second_speaker_is_not_the_first_speakers_word():
+    speech = 'yes I think we should leave now because the traffic gets bad after five'
+    row = recording(line(PHONE, 10, 16, speech), line(PHONE, 12, 12.4, 'yes', speaker_id=1))
+    assert text(land(row, [line(SERVER, 10, 16, speech.capitalize())])) == [speech.capitalize(), 'yes']
+
+
+@pytest.mark.parametrize('start', [12, 11.8])
+def test_a_phrase_said_again_at_once_stays(start):
+    row = recording(line(PHONE, 10, 12, 'we have to stop here'), line(PHONE, start, 14, 'we have to stop here'))
+    assert text(land(row, [line(SERVER, 10, 12, 'We have to stop here.')])) == [
+        'We have to stop here.',
+        'we have to stop here',
+    ]
+
+
+def test_a_text_read_twice_stays_where_only_the_phone_heard_it():
+    read = said(PHONE, 16, 40, late=62)
+    row = recording(*read)
+    server = said(SERVER, 40, late=10)
+    landed = land(row, server, (0, 60), (95, 300))
+    assert text(landed) == [entry['text'] for entry in (*server, *read)]
+
+
+def test_the_last_word_said_as_the_server_sound_breaks_off_stays():
+    row = recording(line(PHONE, 5, 10.5, 'the code of the front door is seven'))
+    server = [line(SERVER, 5, 10, 'The code of the front door is')]
+    assert 'the code of the front door is seven' in text(land(row, server, (0, 10), (20, 300)))
 
 
 def test_words_the_server_wrote_differently_are_replaced():
@@ -357,8 +403,8 @@ def test_a_finish_is_kept_when_the_phone_already_brought_every_word(monkeypatch)
 
 
 def test_a_replay_changes_nothing():
-    row = recording(line(PHONE, 0, 9, 'phone before'), line(PHONE, 11, 19, 'only copy'))
-    server = [line(SERVER, 0, 9, 'Server before.'), line(SERVER, 21, 30, 'Server after.')]
+    row = recording(line(PHONE, 0, 9, 'words before'), line(PHONE, 11, 19, 'only copy'))
+    server = [line(SERVER, 0, 9, 'Words before.'), line(SERVER, 21, 30, 'Words after.')]
     once = land(row, server, (0, 10), (20, 300))
     assert text(land(once, server, (0, 10), (20, 300))) == text(once)
 
@@ -366,21 +412,21 @@ def test_a_replay_changes_nothing():
 def test_speech_the_person_deleted_does_not_come_back():
     deleted = {'start': T0 + timedelta(seconds=11), 'end': T0 + timedelta(seconds=30), 'conversation_id': 'gone'}
     row = recording(
-        line(PHONE, 0, 9, 'phone before'),
+        line(PHONE, 0, 9, 'words before'),
         line(PHONE, 11, 19, 'deleted in the gap'),
         line(PHONE, 21, 30, 'deleted after it'),
         deleted_spans=[deleted],
     )
-    server = [line(SERVER, 0, 9, 'Server before.'), line(SERVER, 21, 30, 'Server deleted.')]
-    assert text(card(land(row, server, (0, 10), (20, 300)))) == ['Server before.']
+    server = [line(SERVER, 0, 9, 'Words before.'), line(SERVER, 21, 30, 'Server deleted.')]
+    assert text(card(land(row, server, (0, 10), (20, 300)))) == ['Words before.']
 
 
 @pytest.mark.parametrize('corrected', [0, 1])
 def test_a_corrected_line_keeps_its_text(corrected):
-    segments = [line(PHONE, 0, 9, 'phone before'), line(PHONE, 11, 19, 'only copy')]
+    segments = [line(PHONE, 0, 9, 'words before'), line(PHONE, 11, 19, 'only copy')]
     segments[corrected].update(translations=[{'lang': 'fr', 'text': 'corrige'}])
     row = recording(*segments, has_transcript_corrections=True)
-    landed = land(row, [line(SERVER, 0, 9, 'Phone before.')], (0, 10), (20, 300))
+    landed = land(row, [line(SERVER, 0, 9, 'Words before.')], (0, 10), (20, 300))
     assert 'only copy' in text(landed)
     assert any(segment.get('translations') for segment in landed['transcript_segments'])
 
@@ -404,6 +450,25 @@ def test_deleted_speech_goes_with_the_landing_at_any_phone_clock(late):
     assert not [entry for group in outline.stretches([landed], NOW) for entry in group['lines']]
 
 
+@pytest.mark.parametrize('words', ['call my lawyer', 'do not tell mom'])
+def test_a_short_deleted_line_goes_at_any_phone_clock(words):
+    deleted = {'start': '2026-03-14T09:01:40Z', 'end': '2026-03-14T09:01:42Z', 'conversation_id': 'gone'}
+    row = recording(line(PHONE, 140, 142, words), deleted_spans=[deleted])
+    landed = land(row, [line(SERVER, 100, 102, words)])
+    assert not [entry for group in outline.stretches([landed], NOW) for entry in group['lines']]
+
+
+def test_deleting_a_long_talk_leaves_what_only_the_phone_heard_after_it():
+    speech = [word for part in range(6) for word in WORDS[part * 7 :] + WORDS[: part * 7]]
+    end = len(speech) * 0.4
+    deleted = {'start': T0, 'end': T0 + timedelta(seconds=end), 'conversation_id': 'gone'}
+    only = 'the plan is to send our new address to the office before the venue asked for it'
+    row = recording(line(PHONE, end + 20, end + 26, only), deleted_spans=[deleted])
+    server = said(SERVER, *range(20, len(speech), 20), len(speech), words=speech)
+    landed = land(row, server, (0, end + 10), (end + 40, end + 300))
+    assert [entry['segment']['text'] for g in outline.stretches([landed], NOW) for entry in g['lines']] == [only]
+
+
 @pytest.mark.parametrize('kept', [True, False])
 def test_finish_and_discard_still_work_when_a_phone_line_stays(monkeypatch, kept):
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_MANUAL_END_ENABLED', 'true')
@@ -416,7 +481,7 @@ def test_finish_and_discard_still_work_when_a_phone_line_stays(monkeypatch, kept
     monkeypatch.setattr('utils.batch_pipeline.live_projection.is_automatic_discard', lambda row: True)
     monkeypatch.setattr('utils.batch_pipeline.live_projection.restore_pending', lambda *_: False)
     monkeypatch.setattr('utils.batch_pipeline.live_projection.manual_end_marker_enabled', lambda: True)
-    server = [line(SERVER, 0, 25, 'Server line.' if kept else 'The only copy.')]
+    server = [line(SERVER, 11, 19, 'Server line.' if kept else 'Only copy.')]
     landed = land(row, server)
     assert ('only copy' in text(landed)) is kept
     assert landed['v3_manual_end'] is True and landed['discarded'] is False

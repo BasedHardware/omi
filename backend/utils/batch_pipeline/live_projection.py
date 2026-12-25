@@ -14,6 +14,7 @@ from utils.conversations.final_pass_remap import remap_final_record
 from utils.conversations.fragment_visibility import is_automatic_discard
 from utils.conversations.summary_delivery import stamp_projection_debt
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
+from utils.conversations.v3.outline import utc
 from utils.manual_speaker_assignments import (
     apply_manual_assignments,
     manual_assignment_decision,
@@ -87,7 +88,8 @@ def replace_record(
     )
     if has_upload(current) and not protected:
         deleted = [
-            (s['start'].timestamp() - origin, s['end'].timestamp() - origin) for s in current.get('deleted_spans') or ()
+            (utc(s['start']).timestamp() - origin, utc(s['end']).timestamp() - origin)
+            for s in current.get('deleted_spans') or ()
         ]
         covered = replaced(covered, new, [edge - origin for edge in span.get('sound_gaps') or ()], deleted)
     if protected and covered:
