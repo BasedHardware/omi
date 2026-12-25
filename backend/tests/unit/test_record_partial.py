@@ -1362,3 +1362,71 @@ async def test_paused_partial_counts_only_canonical_coordinator(source, audio, m
     await audio.drain()
     assert pending(source)[custody.OUTCOME] == 'python_fallback_fresh'
     assert sum(custody.OUTCOME in row for row in source[1].rows.values()) == 1
+
+
+def expire_receipt(source, content):
+    (path,) = [path for path in source[1].rows if path[:2] == ('users', 'synthetic') and path[-1] == content]
+    del source[1].rows[path]
+
+
+@pytest.mark.parametrize('surviving_unit', [0, 1])
+async def test_expired_page_receipt_never_restages_admitted_units(source, audio, monkeypatch, surviving_unit):
+    """The content ledger expires before its units. The page is already admitted; staging it again only adds copies."""
+    from utils.batch_pipeline import record_provider
+    from utils.batch_pipeline.scheduler import Scheduler
+
+    seam = record_provider.admit
+
+    def admit_through_real_identity_check(*args, **kwargs):
+        def enqueue(tx, item, now, *, policy, **ring):
+            if tx.get('jobs', item.segment_id):
+                return Scheduler.enqueue_in_transaction(tx, item, now, policy=policy, **ring)
+            tx.put('jobs', item.segment_id, {**asdict(item), 'state': 'ready', 'owner_key': 'synthetic'})
+            return True
+
+        return seam(*args, enqueue=enqueue, **kwargs)
+
+    monkeypatch.setattr(record_provider, 'admit', admit_through_real_identity_check)
+    audio.add(100)
+    audio.add(1000)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    rows, objects = source[1].rows, audio.artifacts.client.objects
+    content = record_partial.page_content(pending(source)['partial_run'])
+    units = [record_partial.digest([content, i]) for i in range(2)]
+    assert all(('batch_pipeline_dev_jobs', unit) in rows for unit in units)
+    expire_receipt(source, content)
+    del rows[('batch_pipeline_dev_jobs', units[1 - surviving_unit])]
+    staged = set(objects)
+    reservations = {path for path in rows if path[0] == 'batch_pipeline_dev_artifacts'}
+    unit = deepcopy(rows[('batch_pipeline_dev_jobs', units[surviving_unit])])
+
+    for attempt in range(3):
+        result = await audio.drain(now=NOW + 46 * 86400 + attempt * 60)
+        assert result == {'outcome': 'partial', 'page_receipt_expired': True}
+
+    assert set(objects) == staged
+    assert {path for path in rows if path[0] == 'batch_pipeline_dev_artifacts'} == reservations
+    assert rows[('batch_pipeline_dev_jobs', units[surviving_unit])] == unit
+    assert ('batch_pipeline_dev_jobs', units[1 - surviving_unit]) not in rows
+    assert pending(source)['partial_run']['page'] == 0 and not pending(source)['partial_run']['complete']
+
+
+async def test_drainer_defers_an_expired_page_receipt_for_a_day(source, audio, monkeypatch):
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    content = record_partial.page_content(pending(source)['partial_run'])
+    expire_receipt(source, content)
+    now = NOW + 46 * 86400
+    monkeypatch.setattr(live.time, 'time', lambda: now)
+    monkeypatch.setattr(source[0], 'due_records', lambda *args, **kwargs: [(pending(source)['segment_id'], 1.0)])
+    objects = set(audio.artifacts.client.objects)
+    before = record_partial.RERUNS.labels(phase='initial', outcome='receipt_expired')._value.get()
+    await live.drain_recordings(source[0])
+    assert set(audio.artifacts.client.objects) == objects
+    assert pending(source)['state'] == 'record_pending'
+    assert pending(source)['available_at'] == now + 86400
+    assert record_partial.RERUNS.labels(phase='initial', outcome='receipt_expired')._value.get() == before + 1
