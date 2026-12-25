@@ -980,6 +980,13 @@ def test_a_long_talk_on_a_clock_that_is_off_is_the_same_speech(late):
     assert told(old[:1], server(old[:1], shift=late)) == {'srv0': old[0]['text']}
 
 
+def test_a_talk_on_a_clock_more_than_ten_seconds_off_is_added_again():
+    """So far apart nothing says that it is the same speech, however long it is. The words show twice, as before."""
+    lines = phone(*texts(6), step=5.0)
+    added = told(lines, server(lines, 9, shift=14.0))
+    assert all(added.values()) and ' '.join(added.values()).split() == ' '.join(texts(6)).split()
+
+
 def test_words_beside_a_silence_inside_a_line_can_be_timed_seconds_off():
     """The words are spread over the line, silence and all: here the two halves of a sentence, and a sentence that
     follows a sigh ten seconds before it."""
