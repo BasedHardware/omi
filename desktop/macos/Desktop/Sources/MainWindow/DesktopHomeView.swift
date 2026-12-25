@@ -76,6 +76,8 @@ struct DesktopHomeView: View {
   @State private var selectedSettingsSection: SettingsContentView.SettingsSection = .general
   @State private var highlightedSettingId: String? = nil
   @State private var showTryAskingPopup = false
+  /// As it was when the usage-limit popup opened: a reset must not turn an open popup into an upgrade offer.
+  @State private var usageLimitPause: ChatPause?
   @State private var logoPulse = false
   @State private var lastActivationRefresh = Date.distantPast
   @State private var proactiveMonitoringStartGate = RetryableDelayedStartGate()
@@ -170,7 +172,7 @@ struct DesktopHomeView: View {
             reason: appState.usageLimitReason,
             pause: UsageLimitPopupView.pause(
               reason: appState.usageLimitReason,
-              topPlanPause: FloatingBarUsageLimiter.shared.topPlanPause),
+              topPlanPause: usageLimitPause),
             onUpgrade: {
               appState.showUsageLimitPopup = false
               selectedSettingsSection = .planUsage
@@ -212,6 +214,7 @@ struct DesktopHomeView: View {
     mainContentPresentation
       .onReceive(NotificationCenter.default.publisher(for: .showUsageLimitPopup)) { notification in
         let reason = notification.userInfo?["reason"] as? String ?? ""
+        usageLimitPause = FloatingBarUsageLimiter.shared.topPlanPause
         appState.triggerUsageLimitPopup(reason: reason)
       }
       .onAppear {
