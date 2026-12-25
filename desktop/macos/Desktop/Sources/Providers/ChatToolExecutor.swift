@@ -3630,16 +3630,7 @@ class ChatToolExecutor {
 
     func annotated(_ response: APIClient.ToolResponse) async -> String {
       if response.isError { return backendFailureEnvelope(response) }
-      let sources: [APIClient.ToolSource]
-      if let typedSources = response.sources {
-        sources = typedSources
-      } else {
-        sources = await legacyListToolSources(
-          toolName: toolCall.name,
-          arguments: args,
-          expectedOwnerID: expectedOwnerID,
-          api: api)
-      }
+      let sources = response.sources ?? []
       let references = await ChatCitationProvenanceRegistry.shared.register(
         sources, runID: runID, attemptID: attemptID)
       return typedBackendReadToolResult(
@@ -3834,102 +3825,6 @@ class ChatToolExecutor {
       return toolFailureEnvelope(
         code: "backend_tool_unreachable",
         message: "Error calling backend: \(error.localizedDescription)")
-    }
-  }
-
-  /// Compatibility for development servers that predate the typed `sources` field. It never
-  /// guesses from titles or prose: the same owner-bound list endpoint is queried with the same
-  /// filters, and its canonical entity IDs become the temporary typed projection. Once every
-  /// deployed backend returns `sources`, this path becomes an inert fallback.
-  private static func legacyListToolSources(
-    toolName: String,
-    arguments: [String: Any],
-    expectedOwnerID: String?,
-    api: APIClient
-  ) async -> [APIClient.ToolSource] {
-    guard isExpectedOwnerCurrent(expectedOwnerID) else { return [] }
-    let limit = min(max(arguments["limit"] as? Int ?? 20, 1), 128)
-    let offset = max(arguments["offset"] as? Int ?? 0, 0)
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let fallbackFormatter = ISO8601DateFormatter()
-    func date(_ key: String) -> Date? {
-      guard let value = arguments[key] as? String else { return nil }
-      return formatter.date(from: value) ?? fallbackFormatter.date(from: value)
-    }
-    func iso(_ value: Date?) -> String? {
-      value.map { formatter.string(from: $0) }
-    }
-
-    do {
-      switch toolName {
-      case "get_conversations":
-        let values = try await api.getConversations(
-          limit: limit,
-          offset: offset,
-          startDate: date("start_date"),
-          endDate: date("end_date"),
-          authorizationSnapshot: currentOwnerAuthorizationSnapshot)
-        guard isExpectedOwnerCurrent(expectedOwnerID) else { return [] }
-        return values.map {
-          APIClient.ToolSource(
-            kind: ChatCitationReference.Kind.conversation.rawValue,
-            sourceID: $0.id,
-            title: $0.title,
-            preview: $0.overview,
-            createdAt: iso($0.createdAt),
-            momentTimestampMs: nil,
-            appName: nil,
-            url: nil)
-        }
-      case "get_memories":
-        // The v3 list has no date-range filter. Refuse a potentially different result set rather
-        // than attach plausible-but-wrong memories when the legacy tool call was date-scoped.
-        guard arguments["start_date"] == nil, arguments["end_date"] == nil else { return [] }
-        let values = try await api.getMemories(
-          limit: limit,
-          offset: offset,
-          authorizationSnapshot: currentOwnerAuthorizationSnapshot)
-        guard isExpectedOwnerCurrent(expectedOwnerID) else { return [] }
-        return values.map {
-          APIClient.ToolSource(
-            kind: ChatCitationReference.Kind.memory.rawValue,
-            sourceID: $0.id,
-            title: $0.headline ?? "Memory",
-            preview: $0.content,
-            createdAt: iso($0.createdAt),
-            momentTimestampMs: nil,
-            appName: $0.sourceApp,
-            url: nil)
-        }
-      case "get_action_items":
-        let response = try await api.getActionItems(
-          limit: limit,
-          offset: offset,
-          completed: arguments["completed"] as? Bool,
-          startDate: date("start_date"),
-          endDate: date("end_date"),
-          dueStartDate: date("due_start_date"),
-          dueEndDate: date("due_end_date"),
-          expectedOwnerId: expectedOwnerID,
-          authorizationSnapshot: currentOwnerAuthorizationSnapshot)
-        guard isExpectedOwnerCurrent(expectedOwnerID) else { return [] }
-        return response.items.map {
-          APIClient.ToolSource(
-            kind: ChatCitationReference.Kind.task.rawValue,
-            sourceID: $0.id,
-            title: $0.description,
-            preview: $0.contextSummary ?? $0.description,
-            createdAt: iso($0.createdAt),
-            momentTimestampMs: nil,
-            appName: nil,
-            url: nil)
-        }
-      default:
-        return []
-      }
-    } catch {
-      return []
     }
   }
 }
