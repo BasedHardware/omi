@@ -603,6 +603,10 @@
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
+  "backend/scripts/hide_deleted_conversations.py:collection": {
+    "policy": "operator",
+    "reason": "Explicit offline repair/operator tool; no product read surface."
+  },
   "backend/scripts/home_health_worker.py:collection_group": {
     "policy": "operator",
     "reason": "Bounded diagnostic of raw batch capture cohorts using a field mask; emits aggregate Home symptoms only."

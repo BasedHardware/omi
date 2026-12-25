@@ -19,6 +19,7 @@ from __future__ import annotations
 from models.finalization_owner import python_owns_finalization
 from database import transcript_pointer
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 
 import logging
 from dataclasses import dataclass, replace
@@ -403,6 +404,12 @@ def absorb_conversation(
                 return AbsorbResult('already_absorbed', 'absorbed')
             return AbsorbResult('rejected', 'conversation_not_eligible')
         if not survivor_raw or survivor_raw.get('deleted'):
+            return AbsorbResult('rejected', 'survivor_changed')
+        # Either row's deletion record settles it, whatever its flag says (Go: verifyAbsorbSidecars).
+        tombstones = client.collection('users').document(uid).collection(TOMBSTONES)
+        if tombstones.document(donor_id).get(transaction=transaction).exists:
+            return AbsorbResult('rejected', 'conversation_not_eligible')
+        if tombstones.document(survivor_id).get(transaction=transaction).exists:
             return AbsorbResult('rejected', 'survivor_changed')
         if any(has_retained_custody(row) or has_device_original(row) for row in (donor_raw, survivor_raw)):
             return AbsorbResult('rejected', 'conversation_not_eligible')

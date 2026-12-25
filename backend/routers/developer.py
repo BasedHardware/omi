@@ -2808,7 +2808,10 @@ def delete_conversation_endpoint(
             )
 
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
+    # A repeat finds the row hidden by the first request's tombstone and finishes that request's cleanup.
+    hidden = not conversation or conversation.get('deleted', False)
+    repeated = hidden and conversation_tombstones.is_deleted(uid, conversation_id)
+    if conversation is None and repeated:
         # A prior attempt may have purged the lake transcript blob before failing
         # with 503; fall back to the raw parent row so retries can finish cleanup.
         try:
@@ -2817,7 +2820,7 @@ def delete_conversation_endpoint(
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-    if not conversation or conversation.get('deleted', False) or conversation.get('sync_merged_into'):
+    if not conversation or conversation.get('sync_merged_into') or (hidden and not repeated):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
