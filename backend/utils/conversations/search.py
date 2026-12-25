@@ -474,7 +474,14 @@ def _index_field(document: Dict[str, Any], name: str) -> str:
 
 
 def _recall_conversation_ids(
-    uid: str, plan: QueryPlan, *, limit: int, page: int, start_date: Optional[int], end_date: Optional[int]
+    uid: str,
+    plan: QueryPlan,
+    *,
+    limit: int,
+    page: int,
+    start_date: Optional[int],
+    end_date: Optional[int],
+    read_budget: Optional[ListReadBudget],
 ) -> List[str]:
     """Relevance-ranked ids; the same owner, date, lock and quarantine rules as ``search_conversations``."""
     filter_by = f'userId:={uid} && discarded:=false'
@@ -484,7 +491,7 @@ def _recall_conversation_ids(
         filter_by += f' && created_at:<={end_date}'
     page, limit = clamp_conversation_search_pagination(page, limit)
     rows = recall_documents(
-        client,
+        _get_typesense_search_client(read_budget) if read_budget is not None else client,
         'conversations',
         plan,
         query_by='structured.title,structured.overview',
@@ -514,12 +521,14 @@ def keyword_search_conversation_ids(
     *,
     page: int = 1,
     raise_on_error: bool = False,
+    read_budget: Optional[ListReadBudget] = None,
 ) -> List[str]:
     """Typesense keyword search returning only conversation ids, for hybrid (keyword + vector) retrieval.
 
     Ranked by relevance; an empty list means no title or overview covers enough of the query.
     OMI_LEXICAL_RECALL_ENABLED=false restores one newest-first search.
     Fail-open by default; raise_on_error lets chat disclose keyword degradation.
+    A read budget disables SDK retries and bounds ranked and plain searches together.
     """
     if not query.strip():
         return []
@@ -527,7 +536,11 @@ def keyword_search_conversation_ids(
     plan = plan_query(query) if lexical_recall_enabled() else None
     if plan:
         try:
-            return _recall_conversation_ids(uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date)
+            return _recall_conversation_ids(
+                uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date, read_budget=read_budget
+            )
+        except ListReadBudgetExhausted as e:
+            raise ConversationSearchUnavailableError("Keyword index unavailable") from e
         except Exception as e:
             logger.warning("ranked conversation keyword search failed uid=%s error_type=%s", uid, type(e).__name__)
             if _is_typesense_transient_error(e):
@@ -548,6 +561,7 @@ def keyword_search_conversation_ids(
             include_discarded=False,
             start_date=start_date,
             end_date=end_date,
+            read_budget=read_budget,
         )
         items: List[Dict[str, Any]] = results.get('items', [])
         return [str(item['id']) for item in items if item.get('id')]
