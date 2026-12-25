@@ -55,6 +55,22 @@ class _Reference:
 
 
 class _Transaction:
+    """What the real ``transactional`` wrapper drives; writes land at once, since nothing here contends."""
+
+    _id, _max_attempts, _read_only = b'transaction', 1, False
+
+    def _clean_up(self):
+        pass
+
+    def _begin(self, retry_id=None):
+        pass
+
+    def _commit(self):
+        pass
+
+    def _rollback(self):
+        pass
+
     def set(self, reference, data):
         reference.rows[reference.id] = dict(data)
 
@@ -77,7 +93,12 @@ class _Query:
 
 class OrderStore:
     def __init__(self):
-        self.rows = {}
+        self.rows, self.down = {}, False
+
+    def transaction(self):
+        if self.down:
+            raise RuntimeError('firestore down')
+        return _Transaction()
 
     def collection(self, name):
         assert name == orders_db.COLLECTION
@@ -104,8 +125,6 @@ class OrderStore:
 def store(monkeypatch):
     fake = OrderStore()
     monkeypatch.setattr(orders_db, 'get_firestore_client', lambda: fake)
-    monkeypatch.setattr(orders_db, 'transactional', lambda function: function)
-    monkeypatch.setattr(orders_db, 'run_transactional', lambda client, function: function(_Transaction()))
     return fake
 
 
@@ -116,8 +135,8 @@ def _rule(payload, **doc):
 
 @pytest.fixture
 def switch(monkeypatch):
-    def flip(payload):
-        rules = {} if payload is None else {tests.HARD_POSITION_FLAG_KEY: _rule(payload)}
+    def flip(payload, **doc):
+        rules = {} if payload is None else {tests.HARD_POSITION_FLAG_KEY: _rule(payload, **doc)}
         monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules=rules))
 
     flip(OPEN)
@@ -253,7 +272,6 @@ def test_a_hard_arm_that_is_no_buyer_stays_hard_and_soft_arms_are_never_looked_u
 def _ask(monkeypatch, *, bought, stored=None, assign=True, subscription=None):
     writes = []
     monkeypatch.setattr(router, 'should_hide_subscription_ui', lambda uid, platform, version: False)
-    monkeypatch.setattr(router.play_billing_config, 'client_uses_play', lambda *args: False)
     monkeypatch.setattr(router.new_owner_offer, 'reader_for', lambda uid: FREE)
     monkeypatch.setattr(router.users_db, 'get_onboarding_paywall_test_arms', lambda uid: stored or {})
     monkeypatch.setattr(router.users_db, 'set_paywall_test_arm', lambda uid, test, record: writes.append(record))
@@ -295,12 +313,11 @@ def test_endpoint_never_marks_a_reader_a_plan_already_frees(switch, monkeypatch)
     assert answer['paywall_dismissible'] is True and writes == []
 
 
-def test_an_account_on_the_rules_deny_list_stays_outside_the_test_when_the_switch_goes_on(monkeypatch):
+def test_an_account_on_the_rules_deny_list_stays_outside_the_test_when_the_switch_goes_on(switch, monkeypatch):
     """Accounts let past by hand before the switch keep the shipped flow, with a close, and no lookup."""
     no_lookup = lambda uid: pytest.fail('no lookup')  # noqa: E731
     for payload in (OFF, OPEN):
-        rule = _rule(payload, deny_uids=['uid_1'])
-        monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
+        switch(payload, deny_uids=['uid_1'])
         for stored in (None, {'hard_position': {'arm': 'hard_start'}}):
             for assign in (True, False):
                 assert _ask(monkeypatch, bought=no_lookup, stored=stored, assign=assign) == ({}, [])
@@ -309,13 +326,21 @@ def test_an_account_on_the_rules_deny_list_stays_outside_the_test_when_the_switc
 # --- the lookup -----------------------------------------------------------------------------------------
 
 
-def _account(monkeypatch, *, email=None, verified=True, providers=()):
+def _account(monkeypatch, *, email=None, verified=True, providers=(), error=None, seconds=0):
+    """The Firebase sign-in record, or how reading it goes wrong."""
     user = SimpleNamespace(
         email=email,
         email_verified=verified,
         provider_data=[SimpleNamespace(provider_id=name, email=address) for name, address in providers],
     )
-    monkeypatch.setattr(auth_db, '_firebase_get_user', lambda uid: user)
+
+    def read(uid):
+        time.sleep(seconds)
+        if error is not None:
+            raise error
+        return user
+
+    monkeypatch.setattr(auth_db, '_firebase_get_user', read)
 
 
 def _order(order_id=1, email='buyer@example.com', units=1, at=NOW):
@@ -352,21 +377,18 @@ def test_a_refunded_order_does_not_hide_a_kept_one(store, monkeypatch):
 
 
 def test_a_failed_lookup_is_a_no_and_is_counted(store, fallbacks, monkeypatch, caplog):
-    def down(uid):
-        raise RuntimeError('buyer@example.com is unreachable')
-
-    monkeypatch.setattr(auth_db, '_firebase_get_user', down)
+    _account(monkeypatch, error=RuntimeError('buyer@example.com is unreachable'))
     assert omi_buyers.bought_omi('uid_1') is False
     assert [(f['to_mode'], f['reason'], f['outcome']) for f in fallbacks] == [('not_a_buyer', 'other', 'degraded')]
     assert 'example.com' not in str(fallbacks) + caplog.text
 
 
 def test_a_slow_lookup_is_a_no_within_the_cap(store, fallbacks, monkeypatch):
-    monkeypatch.setattr(omi_buyers, 'LOOKUP_SECONDS', 0.05)
-    monkeypatch.setattr(omi_buyers, 'get_verified_emails', lambda uid: time.sleep(0.5) or [])
+    orders_db.record([_order()])
+    _account(monkeypatch, email='buyer@example.com', seconds=2)
     started = time.monotonic()
     assert omi_buyers.bought_omi('uid_1') is False
-    assert time.monotonic() - started < 0.4
+    assert time.monotonic() - started < 1.5
     assert [f['reason'] for f in fallbacks] == ['timeout']
 
 
@@ -482,12 +504,8 @@ def test_a_cancelled_order_payload_ends_a_stored_order_and_never_adds_one(shop):
     assert shop.store.rows[omi_buyers.order_key(1)]['units'] == 0
 
 
-def test_a_failed_write_never_fails_the_webhook(shop, fallbacks, monkeypatch):
-    def down(*args, **kwargs):
-        raise RuntimeError('firestore down')
-
-    monkeypatch.setattr(orders_db, 'record', down)
-    monkeypatch.setattr(orders_db, 'take_back', down)
+def test_a_failed_write_never_fails_the_webhook(shop, fallbacks):
+    shop.store.down = True
     assert shop.paid(_payload()) == {'status': 'ignored'}
     assert shop.refunded(_refund())['status'] == 'ignored'
     assert [f['to_mode'] for f in fallbacks] == ['not_recorded', 'not_recorded']
@@ -545,11 +563,11 @@ def test_backfill_counts_and_writes_what_the_webhook_would(store):
     assert store.rows[omi_buyers.order_key(1)]['units'] == 0
 
 
-def test_backfill_dry_run_opens_no_firestore_and_prints_counts_only(monkeypatch, capsys):
+def test_backfill_dry_run_opens_no_firestore_and_prints_counts_only(store, monkeypatch, capsys):
     monkeypatch.setenv('WEB_ADMIN_SHOPIFY_STORE', 'https://shop.example/')
     monkeypatch.setenv('WEB_ADMIN_SHOPIFY_ACCESS_TOKEN', 'token')
     monkeypatch.setattr(backfill.firestore, 'Client', lambda **kwargs: pytest.fail('no Firestore in a dry run'))
-    monkeypatch.setattr(orders_db, 'get_firestore_client', lambda: pytest.fail('no Firestore in a dry run'))
+    store.down = True
     shopify = _Shopify(*_pages())
     client = type('Client', (), {'__enter__': lambda self: shopify, '__exit__': lambda self, *exc: None})()
     asked = []
@@ -557,6 +575,7 @@ def test_backfill_dry_run_opens_no_firestore_and_prints_counts_only(monkeypatch,
     monkeypatch.setattr('sys.argv', ['backfill', '--project', 'demo', '--dry-run'])
     backfill.main()
     assert asked == ['https://shop.example/admin/api/2025-10']
+    assert store.rows == {}
     printed = capsys.readouterr().out
     assert 'orders read: 7' in printed and 'nothing written' in printed and 'rows changed' not in printed
     assert '@' not in printed and '1000' not in printed
@@ -580,14 +599,8 @@ def test_account_deletion_erases_the_rows_of_the_accounts_emails_only(store, mon
 
 
 def test_account_deletion_goes_on_when_the_sign_in_record_is_gone_and_stops_when_unreadable(store, monkeypatch):
-    def gone(uid):
-        raise omi_buyers.firebase_auth.UserNotFoundError('no user')
-
-    def down(uid):
-        raise RuntimeError('auth down')
-
-    monkeypatch.setattr(auth_db, '_firebase_get_user', gone)
+    _account(monkeypatch, error=omi_buyers.firebase_auth.UserNotFoundError('no user'))
     assert omi_buyers.erase_account('uid_1') == 0
-    monkeypatch.setattr(auth_db, '_firebase_get_user', down)
+    _account(monkeypatch, error=RuntimeError('auth down'))
     with pytest.raises(RuntimeError):
         omi_buyers.erase_account('uid_1')
