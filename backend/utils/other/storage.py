@@ -406,6 +406,13 @@ def get_profile_audio_if_exists(uid: str, download: bool = True) -> Optional[str
     return None
 
 
+def get_profile_audio_bytes(uid: str) -> Optional[bytes]:
+    try:
+        return download_speech_profile_bytes(f'{uid}/speech_profile.wav')
+    except BlobNotFound:
+        return None
+
+
 def delete_additional_profile_audio(uid: str, file_name: str) -> None:
     bucket = _get_speech_profiles_bucket()
     if bucket is None:
@@ -584,16 +591,11 @@ def upload_conversation_recording(file_path: str, uid: str, conversation_id: str
     return _blob_public_url(blob, memories_recordings_bucket, path)
 
 
-def get_conversation_recording_if_exists(uid: str, memory_id: str) -> Optional[str]:
-    logger.info(f'get_conversation_recording_if_exists {uid} {memory_id}')
+def conversation_recording_exists(uid: str, memory_id: str) -> bool:
     bucket = _get_storage_client().bucket(memories_recordings_bucket)
     path = f'{uid}/{memory_id}.wav'
     blob = bucket.blob(path)
-    if blob.exists():
-        file_path = f'_temp/{memory_id}.wav'
-        blob.download_to_filename(file_path)
-        return file_path
-    return None
+    return bool(blob.exists())
 
 
 def delete_all_conversation_recordings(uid: str) -> int:
