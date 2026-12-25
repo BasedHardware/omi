@@ -28,9 +28,9 @@ func (r Reader[C, L]) History(ctx C, live L, app, session string, limit, offset 
 // Shared retains request liveness while replacing the anonymous tenant with
 // the Redis grant's owner. Neither the caller nor a query can choose the UID.
 func (r Reader[C, L]) Shared(ctx C, token string, scope func(string) L) (string, string, []Row, bool, error) {
-	value, ok, err := r.Get(ctx, "chat_share:"+token)
-	if err != nil || !ok {
-		return "", "", nil, false, err
+	value, ok, lookupErr := r.Get(ctx, "chat_share:"+token)
+	if lookupErr != nil || !ok {
+		return "", "", nil, false, lookupErr
 	}
 	share, ok := ParseShare(value)
 	if !ok {
@@ -41,7 +41,7 @@ func (r Reader[C, L]) Shared(ctx C, token string, scope func(string) L) (string,
 		return "", "", nil, false, nil
 	}
 	var rows []Row
-	err = r.Read(ctx, owner, func(s Snapshot) error {
+	err := r.Read(ctx, owner, func(s Snapshot) error {
 		var err error
 		rows, err = s.Shared(share.IDs)
 		return err

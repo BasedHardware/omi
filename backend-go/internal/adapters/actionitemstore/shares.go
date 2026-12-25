@@ -44,12 +44,17 @@ func (s *Store) PutShare(ctx context.Context, call apix.Call, displayName string
 // GetShare reads a share by token. found is false when the link expired or never existed; a
 // Redis failure is an error, so a working link is never called expired.
 func (s *Store) GetShare(ctx context.Context, _ apix.Call, token string) (share Share, found bool, err error) {
+	return s.loadShare(ctx, token)
+}
+
+func (s *Store) loadShare(ctx context.Context, token string) (Share, bool, error) {
 	raw, ok, err := s.redis.Get(ctx, shareKey(token))
 	if err != nil {
 		return Share{}, false, errors.Join(ErrGrantReadUnavailable, err)
 	}
 	var stored storedShare
-	if !ok || json.Unmarshal([]byte(raw), &stored) != nil || stored.UID == "" {
+	readable := ok && json.Unmarshal([]byte(raw), &stored) == nil && stored.UID != ""
+	if !readable {
 		return Share{}, false, nil
 	}
 	return Share(stored), true, nil
@@ -84,9 +89,9 @@ func (s *Store) UndoAcceptShare(ctx context.Context, call apix.Call, token strin
 
 // ReadGranted rechecks the token so the metadata used for attribution and
 // the rows read under the owner's deletion fence refer to the same grant.
-func (s *Store) ReadGranted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
+func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, share Share) ([]rules.Fields, error) {
 	rows, err := s.docs.ReadGrantedActionItems(ctx, token, func(ctx context.Context, token string) (docstore.ActionItemGrant, error) {
-		stored, ok, err := s.GetShare(ctx, call, token)
+		stored, ok, err := s.loadShare(ctx, token)
 		if err != nil || !ok || stored.UID != share.UID || stored.DisplayName != share.DisplayName || !slices.Equal(stored.TaskIDs, share.TaskIDs) {
 			return docstore.ActionItemGrant{}, errors.Join(ErrGrantReadUnavailable, err)
 		}
