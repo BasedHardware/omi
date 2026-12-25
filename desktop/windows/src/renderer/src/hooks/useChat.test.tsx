@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import type { ChatMessage, CodingAgentEvent } from '../../../shared/types'
+import type { QuotaVerdict } from '../lib/chatQuotaGate'
 
 // useChat is the app's single chat engine. These tests cover the two wiring
 // fixes: C4 — the terminal `done:` payload (citation-stripped text + server id +
@@ -72,11 +73,9 @@ vi.mock('../lib/desktopChatMessages', () => ({
 
 // Chat quota gate — default allow (blocked: false) so existing tests are unaffected.
 const gateMocks = vi.hoisted(() => ({
-  check: vi
-    .fn<() => Promise<{ blocked: false } | { blocked: true; message: string }>>()
-    .mockResolvedValue({
-      blocked: false
-    }),
+  check: vi.fn<() => Promise<QuotaVerdict>>().mockResolvedValue({
+    blocked: false
+  }),
   recordQuery: vi.fn(),
   sync: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   checkSync: vi.fn().mockReturnValue({ blocked: false }),
@@ -1153,12 +1152,13 @@ describe('useChat — rehydrate preserves attachments', () => {
 
 describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', () => {
   it('blocks a send when the quota is exhausted — popup shown, no fetch, no history entry', async () => {
-    gateMocks.check.mockResolvedValueOnce({ blocked: true, message: "You've reached your limit." })
+    const pause = { title: 'Chat is paused', detail: 'Chat is back tomorrow.' }
+    gateMocks.check.mockResolvedValueOnce({ blocked: true, message: 'Chat is paused.', pause })
     const { result } = renderHook(() => useChat())
     await act(async () => {
       await result.current.send('hello')
     })
-    expect(showUsageLimitSpy).toHaveBeenCalledWith('chat')
+    expect(showUsageLimitSpy).toHaveBeenCalledWith('chat', pause)
     expect(global.fetch).not.toHaveBeenCalled()
     expect(result.current.history).toHaveLength(0)
     expect(result.current.sending).toBe(false)

@@ -51,6 +51,81 @@ describe('isLimitReached', () => {
   })
 })
 
+// What the server sends once Omi Pro, the top plan, stops for the day.
+const paused = (over: Partial<ChatUsageQuota> = {}): ChatUsageQuota =>
+  quota({
+    plan: 'Omi Pro',
+    plan_type: 'unlimited_v2',
+    used: 1400,
+    limit: null,
+    allowed: false,
+    chat_at_cap: {
+      title: 'Chat is paused',
+      body: 'You’ve reached today’s limit for questions.',
+      reset_at: 4102444800,
+      reset_line: 'Chat is back tomorrow.'
+    },
+    ...over
+  })
+
+describe('top plan at its limit — nothing to upgrade to', () => {
+  const detail = 'You’ve reached today’s limit for questions. Chat is back tomorrow.'
+
+  it('says in the server’s words that chat is paused and when it is back', async () => {
+    const gate = createChatQuotaGate(async () => paused())
+    const refusal = {
+      blocked: true,
+      message: `Chat is paused. ${detail}`,
+      pause: { title: 'Chat is paused', detail }
+    }
+    expect(await gate.check()).toEqual(refusal)
+    expect(gate.checkSync()).toEqual(refusal)
+    expect(refusal.message.toLowerCase()).not.toContain('upgrade')
+  })
+
+  it('keeps the upgrade line while there is a higher plan', () => {
+    const pause = { ...paused().chat_at_cap!, upgrade_label: 'Upgrade to Omi Pro' }
+    expect(limitMessage(paused({ chat_at_cap: pause }))).toContain('Upgrade to keep chatting')
+  })
+})
+
+describe('a refusal that no longer holds', () => {
+  it('ends at its reset, also for push-to-talk, which cannot ask the server', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T23:59:00Z') })
+    try {
+      const gate = createChatQuotaGate(async () => {
+        throw new Error('offline')
+      })
+      gate.applyQuota(paused({ reset_at: Date.UTC(2026, 11, 26) / 1000 }))
+      expect(gate.checkSync()).toMatchObject({ blocked: true })
+      vi.setSystemTime(new Date('2026-12-26T00:00:01Z'))
+      expect(gate.checkSync()).toEqual({ blocked: false })
+      expect(await gate.check()).toEqual({ blocked: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('is read again before the next send, so an upgrade does not need a restart', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T12:00:00Z') })
+    try {
+      const fetchQuota = vi
+        .fn<() => Promise<ChatUsageQuota>>()
+        .mockResolvedValueOnce(quota({ allowed: false, used: 30 }))
+        .mockResolvedValue(quota({ plan: 'Omi Pro', used: 30, limit: 1000 }))
+      const gate = createChatQuotaGate(fetchQuota)
+      expect(await gate.check()).toMatchObject({ blocked: true })
+      // Within a minute the answer is the same one, not a second request.
+      expect(await gate.check()).toMatchObject({ blocked: true })
+      expect(fetchQuota).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(new Date('2026-12-25T12:02:00Z'))
+      expect(await gate.check()).toEqual({ blocked: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('limitMessage', () => {
   it('reads Mac verbatim, per unit', () => {
     expect(limitMessage(quota({ used: 30 }))).toBe(

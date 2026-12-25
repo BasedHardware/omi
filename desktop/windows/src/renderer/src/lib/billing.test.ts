@@ -348,6 +348,22 @@ describe('chatQuotaView', () => {
     expect(chatQuotaView(q({ percent: 80 })).warning).toBe(true)
     expect(chatQuotaView(q({ percent: 10, allowed: false })).warning).toBe(true)
   })
+  it('shows the pause text of the top plan alone, without a second reset date', () => {
+    const chat_at_cap = {
+      title: 'Chat is paused',
+      body: 'You’ve reached today’s limit for questions.',
+      reset_at: 4102444800,
+      reset_line: 'Chat is back tomorrow.'
+    }
+    const view = chatQuotaView(
+      q({ allowed: false, limit: null, reset_at: 4102444800, chat_at_cap })
+    )
+    expect(view.belowBarWarning).toBe(
+      'Chat is paused. You’ve reached today’s limit for questions. Chat is back tomorrow.'
+    )
+    expect(view.resetAt).toBeNull()
+    expect(chatQuotaView(q({ allowed: false, reset_at: 4102444800 })).resetAt).toBe(4102444800)
+  })
   it('picks the right below-bar caption', () => {
     expect(chatQuotaView(q({ percent: 85, allowed: true })).belowBarWarning).toBe(
       "You're close to your monthly limit."

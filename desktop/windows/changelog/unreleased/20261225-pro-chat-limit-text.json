@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "At the chat limit, Omi Pro now says that chat is paused and when it is back, instead of asking you to upgrade. Chat also works again right after a reset or an upgrade, without restarting Omi."
+  ]
+}

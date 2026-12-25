@@ -56,6 +56,24 @@ describe('bar send — usage-limit gate', () => {
     expect(notice).toContain('Upgrade to keep chatting without restrictions.')
   })
 
+  it('hands the server’s pause text to the main window, for the popup it raises', async () => {
+    const chat_at_cap = {
+      title: 'Chat is paused',
+      body: 'That was today’s limit.',
+      reset_at: 4102444800,
+      reset_line: 'Chat is back tomorrow.'
+    }
+    const sender = createBarSender(
+      createChatQuotaGate(async () => quota({ allowed: false, chat_at_cap }))
+    )
+    const pause = {
+      title: 'Chat is paused',
+      detail: 'That was today’s limit. Chat is back tomorrow.'
+    }
+    expect(await sender.send('are you there', false)).toBe(`${pause.title}. ${pause.detail}`)
+    expect(notifyUsageLimit).toHaveBeenCalledWith(expect.objectContaining({ pause }))
+  })
+
   it('BLOCKS a blocked PTT turn: SPEAKS the line but does NOT re-pop the popup (the gesture veto owns it)', async () => {
     // A voice turn only reaches the send gate having slipped past a stale/absent
     // snapshot at the gesture (the pre-capture veto raises the popup when the

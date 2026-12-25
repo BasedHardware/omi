@@ -4,6 +4,7 @@ import { AlertTriangle, X } from 'lucide-react'
 import { onUsageLimit, dismissUsageLimit, type UsageLimitReason } from '../../../lib/usageLimit'
 import { requestSettingsTab } from '../../../lib/settingsNav'
 import { trackPaywallOpened } from '../../../lib/analytics'
+import type { ChatPauseText } from '../../../../../shared/types'
 
 // Fixed headline + per-reason body (UsageLimitPopupView parity). Mac's Upgrade
 // button is purple; Windows uses the app's neutral white primary (INV-UI-1: no
@@ -25,19 +26,23 @@ const BODY: Record<UsageLimitReason, string> = {
  * the app root.
  */
 export function UsageLimitPopup(): React.JSX.Element | null {
-  const [reason, setReason] = useState<UsageLimitReason | null>(null)
+  const [limit, setLimit] = useState<{ reason: UsageLimitReason; pause?: ChatPauseText } | null>(
+    null
+  )
   const navigate = useNavigate()
 
-  useEffect(() => onUsageLimit(setReason), [])
+  useEffect(() => onUsageLimit((reason, pause) => setLimit(reason && { reason, pause })), [])
 
   useEffect(() => {
-    if (!reason) return
+    // A pause offers no plan, so it is not a paywall.
+    if (!limit || limit.pause) return
     // This popup does not hold the subscription document. The Plan & Usage tab
     // reports the tier when it opens.
     trackPaywallOpened('windows_usage_limit', 'unknown')
-  }, [reason])
+  }, [limit])
 
-  if (!reason) return null
+  if (!limit) return null
+  const { reason, pause } = limit
 
   const onUpgrade = (): void => {
     dismissUsageLimit()
@@ -70,14 +75,18 @@ export function UsageLimitPopup(): React.JSX.Element | null {
         <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white/10">
           <AlertTriangle className="h-7 w-7 text-amber-400" strokeWidth={1.9} />
         </div>
-        <h2 className="text-lg font-semibold text-text-primary">{HEADLINE}</h2>
-        <p className="mt-2 text-sm leading-relaxed text-text-tertiary">{BODY[reason]}</p>
-        <button
-          onClick={onUpgrade}
-          className="mt-6 w-full rounded-2xl bg-white px-4 py-2.5 text-sm font-semibold text-black transition hover:opacity-90"
-        >
-          Upgrade
-        </button>
+        <h2 className="text-lg font-semibold text-text-primary">{pause?.title ?? HEADLINE}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-text-tertiary">
+          {pause?.detail ?? BODY[reason]}
+        </p>
+        {pause ? null : (
+          <button
+            onClick={onUpgrade}
+            className="mt-6 w-full rounded-2xl bg-white px-4 py-2.5 text-sm font-semibold text-black transition hover:opacity-90"
+          >
+            Upgrade
+          </button>
+        )}
         <button
           onClick={onBringYourOwnKeys}
           className="mt-2 w-full rounded-2xl px-4 py-2.5 text-sm font-medium text-text-tertiary transition hover:text-text-primary"

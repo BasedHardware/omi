@@ -251,7 +251,7 @@ describe('pre-capture usage veto (macOS isBlockedByUsageLimit)', () => {
     // Popup raised exactly once, with the limit line; barge-in suppressed (a
     // blocked hold must not cut off a playing reply); nothing is ever committed.
     expect(onUsageLimitBlocked).toHaveBeenCalledTimes(1)
-    expect(onUsageLimitBlocked).toHaveBeenCalledWith('over the cap')
+    expect(onUsageLimitBlocked).toHaveBeenCalledWith('over the cap', undefined)
     expect(onHoldStart).not.toHaveBeenCalled()
     // Release does nothing — there was no hold to finalize (no second popup at send).
     releaseSpace()

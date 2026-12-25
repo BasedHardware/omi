@@ -41,7 +41,11 @@ import {
   DOUBLE_TAP_WINDOW_MS,
   RECORDING_TOO_LONG_MESSAGE
 } from '../lib/ptt/constants'
-import { PCM_PENDING_MAX_BYTES, type WaveformSource } from '../../../shared/types'
+import {
+  PCM_PENDING_MAX_BYTES,
+  type ChatPauseText,
+  type WaveformSource
+} from '../../../shared/types'
 
 // Hold-Space push-to-talk, buffer-first (macOS architecture): one mic capture per
 // hold feeds a local PCM buffer + the waveform + an opportunistic live stream. On
@@ -77,9 +81,9 @@ type Options = {
    *  ⇒ { blocked:false } (fail open: let the user speak; the send-time gate and the
    *  server still enforce). Omit to disable the veto entirely (tests, non-gated
    *  surfaces). */
-  checkUsageLimit?: () => { blocked: boolean; message?: string }
+  checkUsageLimit?: () => { blocked: boolean; message?: string; pause?: ChatPauseText }
   /** Raise the shared usage-limit popup for a hold that checkUsageLimit vetoed. */
-  onUsageLimitBlocked?: (message: string) => void
+  onUsageLimitBlocked?: (message: string, pause?: ChatPauseText) => void
   /** Warm-hub delegation (A5 PR-6b, gated on `pttHubEnabled`). When present AND
    *  `enabled()` returns true at hold-start, the hold is driven by the MAIN
    *  window's warm-hub turn driver instead of this hook's local cascade: the hook
@@ -469,7 +473,7 @@ export function usePushToTalk(opts: Options): PushToTalk {
     // opens capture — matching Mac, whose veto returns before interruptCurrentResponse.
     const veto = optsRef.current.checkUsageLimit?.()
     if (veto?.blocked) {
-      optsRef.current.onUsageLimitBlocked?.(veto.message ?? '')
+      optsRef.current.onUsageLimitBlocked?.(veto.message ?? '', veto.pause)
       return
     }
     // Barge-in: a new hold interrupts Omi's still-playing spoken reply at

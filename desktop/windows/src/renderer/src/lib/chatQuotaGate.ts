@@ -1,5 +1,6 @@
 import type { ChatUsageQuota } from './omiApi.generated'
-import { fetchChatQuota } from './billing'
+import { chatPauseText, fetchChatQuota } from './billing'
+import type { ChatPauseText } from '../../../shared/types'
 
 // The bar's pre-send chat-quota gate — a port of macOS FloatingBarUsageLimiter
 // (Desktop/Sources/FloatingControlBar/FloatingBarUsageLimiter.swift). The bar
@@ -78,7 +79,9 @@ export type ChatQuotaGate = {
   isLimitReached: () => boolean
 }
 
-export type QuotaVerdict = { blocked: false } | { blocked: true; message: string }
+export type QuotaVerdict =
+  | { blocked: false }
+  | { blocked: true; message: string; pause?: ChatPauseText }
 
 /** Mac's FloatingBarUsageLimiter.limitDescription. */
 export function limitDescription(quota: ChatUsageQuota | null): string {
@@ -93,6 +96,8 @@ export function limitDescription(quota: ChatUsageQuota | null): string {
 /** The blocked-send copy, verbatim from Mac's floating bar (typed bubble AND the
  *  spoken line — FloatingControlBarWindow.swift:4262 / :4453). */
 export function limitMessage(quota: ChatUsageQuota | null): string {
+  const pause = chatPauseText(quota)
+  if (pause) return `${pause.title}. ${pause.detail}`
   return `You've reached ${limitDescription(quota)}. Upgrade to keep chatting without restrictions.`
 }
 
@@ -100,6 +105,8 @@ export function limitMessage(quota: ChatUsageQuota | null): string {
  *  the header: the backend already exempts BYOK server-side). */
 export function isLimitReached(quota: ChatUsageQuota | null, optimisticDelta: number): boolean {
   if (!quota) return false
+  // A snapshot from before the reset says nothing about the time after it.
+  if (quota.reset_at != null && quota.reset_at * 1000 <= Date.now()) return false
   if (quota.allowed === false) return true
   if (quota.unit !== 'questions' || quota.limit == null) return false
   return (quota.used ?? 0) + optimisticDelta >= quota.limit
@@ -151,6 +158,11 @@ export function createChatQuotaGate(
     return inFlight
   }
 
+  const verdict = (): QuotaVerdict => {
+    if (!isLimitReached(quota, optimisticDelta)) return { blocked: false }
+    return { blocked: true, message: limitMessage(quota), pause: chatPauseText(quota) }
+  }
+
   return {
     sync,
     applyQuota,
@@ -159,19 +171,21 @@ export function createChatQuotaGate(
       optimisticDelta += 1
     },
     check: async () => {
-      // Cold start only: force one sync so a user already over the cap can't get
-      // a free send in before the first snapshot lands. Warm sends never hit the
-      // network here. Time-boxed — a stalled probe fails open rather than holding
-      // the send (see withTimeout above).
-      if (!quota) await withTimeout(sync(), coldStartTimeoutMs)
-      if (!isLimitReached(quota, optimisticDelta)) return { blocked: false }
-      return { blocked: true, message: limitMessage(quota) }
+      // Cold start: force one sync so a user already over the cap can't get a free
+      // send in before the first snapshot lands. A snapshot that refuses is read
+      // again too, because nothing else refreshes it once sends stop: a person who
+      // upgraded stayed blocked until a restart. Sends within the limit never hit
+      // the network here. Time-boxed — a stalled probe never holds the send (see
+      // withTimeout above).
+      if (!quota || isLimitReached(quota, optimisticDelta)) {
+        await withTimeout(sync(), coldStartTimeoutMs)
+      }
+      return verdict()
     },
     checkSync: () => {
       // Same verdict as check(), minus the cold-start sync — a PTT gesture cannot
       // block on the network. No snapshot ⇒ isLimitReached is false ⇒ fail open.
-      if (!isLimitReached(quota, optimisticDelta)) return { blocked: false }
-      return { blocked: true, message: limitMessage(quota) }
+      return verdict()
     }
   }
 }

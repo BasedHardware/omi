@@ -497,7 +497,16 @@ export type BarShowPayload = { mode: BarMode; reveal: BarReveal; token: number }
  *  sets it false because the pre-capture PTT veto already owns the modal for
  *  voice — mirrors macOS, whose post-transcription voice path speaks without
  *  re-showing the popup. */
-export type BarUsageLimitPayload = { message: string; spoken: boolean; popup?: boolean }
+export type BarUsageLimitPayload = {
+  message: string
+  spoken: boolean
+  popup?: boolean
+  pause?: ChatPauseText
+}
+
+/** What a customer on the top plan reads at the chat limit, in the server's words: chat is paused
+ *  and when it is back. There is no higher plan to offer, so no surface showing it offers one. */
+export type ChatPauseText = { title: string; detail: string }
 
 /** Low-rate orb-driving projection pushed MAIN → bar during a warm-hub PTT turn
  *  (A5 PR-6b). The main window owns the turn (capture, hub, playback); the bar is

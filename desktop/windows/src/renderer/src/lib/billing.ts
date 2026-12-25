@@ -11,7 +11,7 @@ import type {
   PaymentUpgradeSubscriptionResponse,
   CustomerPortalSessionResponse
 } from './omiApi.generated'
-import type { CheckoutOutcome } from '../../../shared/types'
+import type { ChatPauseText, CheckoutOutcome } from '../../../shared/types'
 import {
   UNKNOWN_PLAN_SUBTITLE,
   canonicalPlanId,
@@ -269,12 +269,22 @@ function formatUsageValue(quota: ChatUsageQuota): string {
 
 /** Derive the chat-usage card view model. `isOveragePlan` picks the overage
  *  variant of the limit-reached caption. */
+/** The server's pause text, or undefined while there is a higher plan to offer. */
+export function chatPauseText(quota: ChatUsageQuota | null): ChatPauseText | undefined {
+  const pause = quota?.chat_at_cap
+  if (!pause || pause.upgrade_label) return undefined
+  return { title: pause.title, detail: `${pause.body} ${pause.reset_line}` }
+}
+
 export function chatQuotaView(quota: ChatUsageQuota, isOveragePlan = false): QuotaView {
   const percent = quota.percent ?? 0
   const allowed = quota.allowed ?? true
   const warning = !allowed || percent >= QUOTA_WARNING_PERCENT
+  const pause = allowed ? undefined : chatPauseText(quota)
   let belowBarWarning = ''
-  if (!allowed) {
+  if (pause) {
+    belowBarWarning = `${pause.title}. ${pause.detail}`
+  } else if (!allowed) {
     belowBarWarning = isOveragePlan
       ? "You're past your included limit — extra usage is billed as overage at end of cycle."
       : "You've reached this month's limit. Upgrade your plan or wait until the next reset."
@@ -290,7 +300,8 @@ export function chatQuotaView(quota: ChatUsageQuota, isOveragePlan = false): Quo
     fraction: Math.max(0, Math.min(1, percent / 100)),
     percent,
     allowed,
-    resetAt: quota.reset_at ?? null,
+    // The pause text names its own return, and the day count here can contradict it.
+    resetAt: pause ? null : (quota.reset_at ?? null),
     warning,
     belowBarWarning
   }
