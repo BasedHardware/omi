@@ -5,7 +5,7 @@ Tools for accessing Google Calendar events.
 import asyncio
 import traceback
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, cast
 from urllib.parse import quote
 
 import httpx
