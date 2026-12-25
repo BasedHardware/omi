@@ -91,18 +91,8 @@ export function errorDetail(error: unknown, fallback: string): string {
   return (error instanceof ApiHttpError && error.detail) || fallback;
 }
 
-/**
- * Make an authenticated API request
- */
-interface AuthenticatedResponse<T> {
-  data: T;
-  response: Response;
-}
-
-async function fetchWithAuthResponse<T>(
-  endpoint: string,
-  options: RequestInit = {},
-): Promise<AuthenticatedResponse<T>> {
+/** The signed-in user's token; throws when there is none. */
+async function requireIdToken(): Promise<string> {
   let token: string | null = null;
 
   try {
@@ -115,6 +105,23 @@ async function fetchWithAuthResponse<T>(
   if (!token) {
     throw new Error('Not authenticated');
   }
+
+  return token;
+}
+
+/**
+ * Make an authenticated API request
+ */
+interface AuthenticatedResponse<T> {
+  data: T;
+  response: Response;
+}
+
+async function fetchWithAuthResponse<T>(
+  endpoint: string,
+  options: RequestInit = {},
+): Promise<AuthenticatedResponse<T>> {
+  const token = await requireIdToken();
 
   const url = `${API_BASE_URL}${endpoint}`;
   const deviceIdHash = await getWebDeviceIdHash();
@@ -1099,18 +1106,7 @@ export async function sendMessageStream(
     } | null;
   },
 ): Promise<void> {
-  let token: string | null = null;
-
-  try {
-    token = await getIdToken();
-  } catch (tokenError) {
-    console.error('Failed to get auth token:', tokenError);
-    throw new Error('Failed to get authentication token');
-  }
-
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
+  const token = await requireIdToken();
 
   const queryParams = new URLSearchParams();
   if (options?.appId) {
@@ -1235,18 +1231,7 @@ export async function uploadChatFiles(
   files: File[],
   appId?: string,
 ): Promise<MessageFile[]> {
-  let token: string | null = null;
-
-  try {
-    token = await getIdToken();
-  } catch (tokenError) {
-    console.error('Failed to get auth token:', tokenError);
-    throw new Error('Failed to get authentication token');
-  }
-
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
+  const token = await requireIdToken();
 
   const queryParams = new URLSearchParams();
   if (appId) {
@@ -1293,18 +1278,7 @@ function getAudioFileExtension(mimeType: string): string {
 }
 
 export async function transcribeVoiceMessage(audioBlob: Blob): Promise<string> {
-  let token: string | null = null;
-
-  try {
-    token = await getIdToken();
-  } catch (tokenError) {
-    console.error('Failed to get auth token:', tokenError);
-    throw new Error('Failed to get authentication token');
-  }
-
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
+  const token = await requireIdToken();
 
   const url = `${API_BASE_URL}/v2/voice-message/transcribe`;
 
@@ -1471,18 +1445,7 @@ export async function createApp(
   },
   imageFile?: File,
 ): Promise<{ app_id: string }> {
-  let token: string | null = null;
-
-  try {
-    token = await getIdToken();
-  } catch (tokenError) {
-    console.error('Failed to get auth token:', tokenError);
-    throw new Error('Failed to get authentication token');
-  }
-
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
+  const token = await requireIdToken();
 
   const url = `${API_BASE_URL}/v1/apps`;
 
@@ -1517,18 +1480,7 @@ export async function updateApp(
   data: Partial<CreateAppRequest>,
   imageFile?: File,
 ): Promise<void> {
-  let token: string | null = null;
-
-  try {
-    token = await getIdToken();
-  } catch (tokenError) {
-    console.error('Failed to get auth token:', tokenError);
-    throw new Error('Failed to get authentication token');
-  }
-
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
+  const token = await requireIdToken();
 
   const url = `${API_BASE_URL}/v1/apps/${appId}`;
 
@@ -1613,18 +1565,7 @@ export async function deleteApp(appId: string): Promise<void> {
  * Upload app thumbnail
  */
 export async function uploadAppThumbnail(file: File): Promise<ThumbnailUploadResponse> {
-  let token: string | null = null;
-
-  try {
-    token = await getIdToken();
-  } catch (tokenError) {
-    console.error('Failed to get auth token:', tokenError);
-    throw new Error('Failed to get authentication token');
-  }
-
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
+  const token = await requireIdToken();
 
   const url = `${API_BASE_URL}/v1/app/thumbnails`;
 
