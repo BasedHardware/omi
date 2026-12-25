@@ -264,8 +264,17 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
             }
         }
 
+        finishAssociation("") // An earlier request still waiting gets its answer first.
         companionAssociationCallback = callback
-        cm.associate(deviceAddress = deviceAddress)
+        cm.associate(deviceAddress = deviceAddress) {
+            if (companionAssociationCallback === callback) finishAssociation("")
+        }
+    }
+
+    private fun finishAssociation(address: String) {
+        val callback = companionAssociationCallback
+        companionAssociationCallback = null
+        callback?.invoke(Result.success(address))
     }
 
     /**
@@ -279,15 +288,11 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
             return null
         }
 
-        val address = companionManager?.onActivityResult(requestCode, resultCode, data)
-        val cb = companionAssociationCallback
-        companionAssociationCallback = null
+        // Another screen's result must not answer for a chooser that is still open.
+        if (requestCode != OmiCompanionManager.COMPANION_REQUEST_CODE) return null
 
-        if (address != null) {
-            cb?.invoke(Result.success(address))
-        } else {
-            cb?.invoke(Result.success(""))
-        }
+        val address = companionManager?.onActivityResult(requestCode, resultCode, data)
+        finishAssociation(address ?: "")
         return address
     }
 }
