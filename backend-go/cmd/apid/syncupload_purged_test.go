@@ -13,12 +13,19 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -37,17 +44,9 @@ func twoPartUpload(t *testing.T) (f uploads, item uploadFixture, handle string, 
 // twoParts admits one upload whose files are hours apart, so each has its own conversation.
 func (f *uploads) twoParts(t *testing.T) (item uploadFixture, handle string, sessions []string) {
 	t.Helper()
-	project := strings.Split(f.db.Raw.Doc("users/owner").Path, "/")[1]
-	reader, err := docstore.OpenDeletionReader(t.Context(), docstore.Config{Project: project, Emulator: os.Getenv(docstoretest.HostEnv)})
-	if err != nil {
-		t.Fatal(err)
+	if f.b.deletions == nil {
+		f.openMarks(t, "")
 	}
-	t.Cleanup(func() {
-		if closeErr := reader.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
-	f.b.deletions = reader
 	f.put(t, "rollout_cohorts/phone-upload-retry", map[string]any{"schema_version": 1, "environment": "prod", "open": true, "percent": 100, "chunks_per_minute": 8})
 	t.Setenv("SYNC_LEDGER_FENCE_MODE", "legacy")
 	f.b.mode = ModeRoutes
@@ -73,6 +72,25 @@ func (f *uploads) twoParts(t *testing.T) (item uploadFixture, handle string, ses
 	}
 	f.objects.attempts = 0
 	return item, handle, sessions
+}
+
+func (f *uploads) primary(database string) docstore.Config {
+	return docstore.Config{Project: strings.Split(f.db.Raw.Doc("users/owner").Path, "/")[1], Database: database, Emulator: os.Getenv(docstoretest.HostEnv)}
+}
+
+// openMarks opens the reader of delete marks as startup does.
+func (f *uploads) openMarks(t *testing.T, database string) {
+	t.Helper()
+	f.b.primary = f.primary(database)
+	if err := f.b.openDeletions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reader := f.b.deletions
+	t.Cleanup(func() {
+		if err := reader.Close(); err != nil && status.Code(err) != codes.Canceled {
+			t.Error(err)
+		}
+	})
 }
 
 func jobOf(t *testing.T, out *httptest.ResponseRecorder, states ...string) string {
@@ -110,6 +128,13 @@ func (f *uploads) probe(t *testing.T, item uploadFixture) *httptest.ResponseReco
 func (f *uploads) mark(t *testing.T, conversation string) {
 	t.Helper()
 	f.put(t, "users/"+uploadOwner+"/deleted_conversations/"+conversation, map[string]any{"deleted": true})
+}
+
+func (f *uploads) unmark(t *testing.T, conversation string) {
+	t.Helper()
+	if _, err := f.db.Raw.Doc("users/" + uploadOwner + "/deleted_conversations/" + conversation).Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // purge runs the real purge of one conversation. The first pass only fences it.
@@ -174,6 +199,36 @@ func TestPartlyPurgedUploadKeepsItsReceipt(t *testing.T) {
 	}
 }
 
+// A file can start before a purged time and reach into it. It is refused after
+// its bytes were staged, which leaves nothing for a second pass to answer.
+func TestNewFileThatReachesAPurgedTime(t *testing.T) {
+	f, item, _, sessions := twoPartUpload(t)
+	f.purge(t, sessions[0], 2)
+	passes := 0
+	intake, ports, err := f.b.uploadParts(clock.Fixed{T: time.Unix(1800000100, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence := intake.Fence
+	intake.Fence = func(ctx context.Context, uid string, spans []pg.SessionCapture, gap float64, upload func() error) error {
+		passes++
+		return fence(ctx, uid, spans, gap, upload)
+	}
+	u, err := synchttp.UploadUnit(ports, intake, userstail.BYOKHeaders())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.serve(t, u)
+	clear(f.objects.staged)
+	long := bytes.Repeat(item.Files[earlyPart], 1+4*32000/len(item.Files[earlyPart]))
+	name := fmt.Sprintf("audio_omimobilebatch_pcm16_16000_%d.bin", 1799990000-int(session.CaptureGap.Seconds())-2)
+	out := f.post(t, uploadFixture{Files: map[string][]byte{name: long}}, "")
+	if out.Code != 409 || f.objects.attempts == 0 || len(f.objects.staged) != 0 || passes != 1 {
+		t.Fatalf("%d %s after %d passes, %d staged, %d left", out.Code, out.Body, passes, f.objects.attempts, len(f.objects.staged))
+	}
+	f.counts(t, 1, 1)
+}
+
 // Audio of a purged time is no reason to move an account to Go.
 func TestPurgedTimeDoesNotEnrollAnOwner(t *testing.T) {
 	f, item, _, sessions := twoPartUpload(t)
@@ -190,6 +245,76 @@ func TestPurgedTimeDoesNotEnrollAnOwner(t *testing.T) {
 	}
 }
 
+// become puts the account or its upload into a state in which Go may not answer for it.
+func (f *uploads) become(t *testing.T, state string) {
+	t.Helper()
+	owner := fmt.Sprintf("batch_pipeline_prod_owners/%x", sha256.Sum256([]byte(uploadOwner)))
+	user := map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "enhanced", "new_free_transcription_grant": true}
+	switch state {
+	case "python":
+		f.python(t)
+	case "to_python", "to_go":
+		f.put(t, owner, map[string]any{"batch_engine": state, "batch_engine_epoch": 2, "go_batch_external": true})
+	case "paused":
+		f.open(t, false)
+	case "language":
+		user["language"] = "ja"
+		f.put(t, "users/"+uploadOwner, user)
+	case "no plan":
+		user["new_free_transcription_grant"] = false
+		f.put(t, "users/"+uploadOwner, user)
+	case "python receipt":
+		var content string
+		if err := f.b.audioPool.QueryRow(t.Context(), "SELECT content_id FROM session_external_receipts WHERE committed").Scan(&content); err != nil {
+			t.Fatal(err)
+		}
+		f.put(t, "users/"+uploadOwner+"/sync_content_ledger/"+content, map[string]any{"status": "completed"})
+	}
+}
+
+// Python has no record of purged times, so it must never get the audio of one,
+// whatever has happened to the account since.
+func TestPurgedAudioIsNotForwarded(t *testing.T) {
+	for _, name := range []string{"unchanged", "python", "to_python", "to_go", "paused", "language", "no plan", "python receipt"} {
+		for _, mode := range []SelectionMode{ModeRoutes, ModeFull} {
+			t.Run(fmt.Sprintf("%s %v", name, mode), func(t *testing.T) {
+				f, item, handle, sessions := twoPartUpload(t)
+				f.purge(t, sessions[0], 2)
+				forwarded := 0
+				f.wave(t, func(*http.Request) (*http.Response, error) {
+					forwarded++
+					return incumbentReply(202, "{}"), nil
+				})
+				if mode == ModeFull {
+					f.b.mode = ModeFull
+					f.bind(t)
+				}
+				f.become(t, name)
+				before := f.owner(t)
+				alone := uploadFixture{Files: map[string][]byte{earlyPart: item.Files[earlyPart]}}
+				if out := f.post(t, alone, ""); out.Code != 409 {
+					t.Errorf("the purged file alone: %d %s", out.Code, out.Body)
+				}
+				out := f.post(t, item, "")
+				if name == "unchanged" || name == "to_go" && mode == ModeFull {
+					if got := jobOf(t, out, "queued"); got != handle {
+						t.Errorf("job %s, want %s", got, handle)
+					}
+				} else if out.Code != 409 {
+					t.Errorf("one part left: %d %s", out.Code, out.Body)
+				}
+				f.purge(t, sessions[1], 2)
+				if out = f.post(t, item, ""); out.Code != 409 {
+					t.Errorf("wholly purged: %d %s", out.Code, out.Body)
+				}
+				if forwarded != 0 || f.objects.attempts != 0 || !maps.Equal(before, f.owner(t)) {
+					t.Errorf("%d uploads forwarded, %d staged, owner %v", forwarded, f.objects.attempts, f.owner(t))
+				}
+			})
+		}
+	}
+}
+
 // A purge that only fenced the parts has not cancelled the receipt yet.
 func TestFencedUploadAnswersForWhatIsLeft(t *testing.T) {
 	f, item, handle, sessions := twoPartUpload(t)
@@ -197,9 +322,48 @@ func TestFencedUploadAnswersForWhatIsLeft(t *testing.T) {
 	if got := jobOf(t, f.post(t, item, ""), "queued", "processing"); got != handle {
 		t.Fatalf("job %s, want %s", got, handle)
 	}
-	f.purge(t, sessions[1], 1)
+	f.purge(t, sessions[1], 2) // finishes the first and fences the second
+	f.counts(t, 1, 1)
+	f.unmark(t, sessions[1])
 	if out := f.post(t, item, ""); out.Code != 409 || f.objects.attempts != 0 {
 		t.Fatalf("wholly deleted: %d %s", out.Code, out.Body)
+	}
+}
+
+// Production reads a named database, so a mark counts only there.
+func TestDeletionMarksComeFromThePrimaryDatabase(t *testing.T) {
+	f, item, handle, sessions := twoPartUpload(t)
+	f.purge(t, sessions[0], 2)
+	f.openMarks(t, "omi-uc1")
+	f.bind(t)
+	f.mark(t, sessions[1])
+	if got := jobOf(t, f.post(t, item, ""), "queued"); got != handle {
+		t.Fatalf("job %s, want %s", got, handle)
+	}
+	named := docstoretest.Raw(t, f.b.primary)
+	if _, err := named.Doc("users/"+uploadOwner+"/deleted_conversations/"+sessions[1]).Set(t.Context(), map[string]any{"deleted": true}); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.post(t, item, ""); out.Code != 409 || f.objects.attempts != 0 {
+		t.Fatalf("marked in the primary database: %d %s", out.Code, out.Body)
+	}
+	if err := f.b.closeUploads(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.b.deletions.Close(); status.Code(err) != codes.Canceled {
+		t.Fatalf("shutdown left the reader open: %v", err)
+	}
+}
+
+// A part that was merged into a card that is gone stays gone.
+func TestPartLeftInAMissingCard(t *testing.T) {
+	f, item, _, sessions := twoPartUpload(t)
+	f.purge(t, sessions[0], 2)
+	f.put(t, "users/"+uploadOwner+"/conversations/"+sessions[1], map[string]any{"sync_merged_into": "missing"})
+	for _, out := range []*httptest.ResponseRecorder{f.post(t, item, ""), f.probe(t, item)} {
+		if out.Code != 409 || f.objects.attempts != 0 {
+			t.Fatalf("missing card: %d %s", out.Code, out.Body)
+		}
 	}
 }
 
@@ -222,6 +386,22 @@ func TestMissingRetryRepairsWhatAPurgeLeft(t *testing.T) {
 	}
 	f.purge(t, sessions[0], 2)
 	clear(f.objects.staged)
+
+	// Any purge may still cover this time until it has read which time it covers.
+	if err := sessionprivacy.New(f.b.audioPool).EnqueueConversation(t.Context(), uploadOwner, "another"); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.post(t, item, ""); out.Code != 503 || f.objects.attempts != 0 {
+		t.Fatalf("during another purge: %d %s, %d staged", out.Code, out.Body, f.objects.attempts)
+	}
+	f.purge(t, "another", 2)
+
+	f.objects.beforeChunk = func() {
+		var free bool
+		if err := f.b.audioPool.QueryRow(t.Context(), "SELECT pg_try_advisory_xact_lock("+pg.SessionPrivacyLockKey+")", uploadOwner).Scan(&free); err != nil || free {
+			t.Errorf("a purge could run during the repair: %v", err)
+		}
+	}
 	for range 2 {
 		if got := jobOf(t, f.post(t, item, ""), "queued"); got != handle {
 			t.Fatalf("job %s, want %s", got, handle)
@@ -237,7 +417,8 @@ func TestMissingRetryRepairsWhatAPurgeLeft(t *testing.T) {
 	f.counts(t, 1, 1)
 }
 
-// TestUploadGrantsCoverAPartlyPurgedUpload runs the lookup as the login apid has.
+// TestUploadGrantsCoverAPartlyPurgedUpload runs the lookup as the login apid has,
+// with everything that startup opens for it.
 func TestUploadGrantsCoverAPartlyPurgedUpload(t *testing.T) {
 	f, _ := uploadLogin(t)
 	item, handle, sessions := f.twoParts(t)

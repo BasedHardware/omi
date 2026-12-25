@@ -28,8 +28,10 @@ Replays read committed worker status. When one part of an upload was purged, the
 others keep its receipt: a replay answers for them, and 409 comes only when no part
 is left. The time of a file can lie in the purged part, so a refusal by the capture
 fence is followed by one more pass that may answer or repair a committed upload and
-admits nothing. It reads the delete marks of the parts that are left; an unreadable
-mark answers 503. A failed upload can remove only its own
+admits nothing. When Go cannot answer for the account in that pass, the refusal stands
+and the upload is not handed to Python, which does not check purged times. The pass
+reads the delete marks of the parts that are left; an unreadable mark answers 503.
+A failed upload can remove only its own
 new, unreferenced generations under the exclusive privacy lock. A lost response,
 cancellation or unavailable database leaves unconfirmed generations to the
 bucket's seven-day lifecycle. Account and conversation purge include originals.

@@ -106,14 +106,7 @@ func checkRetrySpans(ctx context.Context, tx pgx.Tx, uid string, parts []retryPa
 		}
 		spans = append(spans, pg.SessionCapture{Start: p.Start, End: p.End, ChunkKey: string(p.Key), Target: p.Target})
 	}
-	blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, session.CaptureGap.Seconds())
-	if err != nil {
-		return err
-	}
-	if blocked {
-		return queue.ErrErased
-	}
-	return nil
+	return refuseBlocked(ctx, tx, uid, spans)
 }
 
 func commitRetry(ctx context.Context, tx pgx.Tx, uid string, parts []retryPart, refs map[session.IdempotencyKey]session.ObjectRef) error {

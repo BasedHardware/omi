@@ -245,7 +245,9 @@ func (s *Store) receipt(ctx context.Context, a queue.Admitting, content string, 
 // also decodes and enrolls here, and reads again before its epoch stages.
 func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (authority, []session.Audio, error) {
 	auth, err := s.admit(ctx, a, b)
-	if s.replay && err == nil && auth.epoch <= 0 {
+	// The capture fence has refused this audio. Without Go's receipt it stays
+	// refused: Python does not check purged times, so it must never get it.
+	if s.replay && (err != nil || auth.epoch <= 0) {
 		return authority{}, nil, session.ErrDeleted
 	}
 	// The only handoff point under the barriers. No SQL admission, owner

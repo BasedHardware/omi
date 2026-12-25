@@ -2,10 +2,10 @@
 package docstoretest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"os"
 	"testing"
 
@@ -73,17 +73,30 @@ func open(tb testing.TB, accounting ...docstore.Accounting) Bench {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	raw, err := firestore.NewClient(ctx, project, option.WithEndpoint(host), option.WithoutAuthentication(),
+	raw := Raw(tb, docstore.Config{Project: project, Emulator: host})
+	tb.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			tb.Error(err)
+		}
+	})
+	return Bench{Store: store, Raw: raw}
+}
+
+// Raw opens an unfenced client for the emulator database that cfg names.
+func Raw(tb testing.TB, cfg docstore.Config) *firestore.Client {
+	tb.Helper()
+	client, err := firestore.NewClientWithDatabase(context.Background(), cfg.Project, cmp.Or(cfg.Database, firestore.DefaultDatabaseID),
+		option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	if err != nil {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() {
-		if err := errors.Join(store.Close(), raw.Close()); err != nil {
+		if err := client.Close(); err != nil {
 			tb.Error(err)
 		}
 	})
-	return Bench{Store: store, Raw: raw}
+	return client
 }
 
 // Mark writes owner's deletion marker with the given fields.

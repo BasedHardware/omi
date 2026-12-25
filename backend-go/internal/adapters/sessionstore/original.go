@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -35,7 +36,12 @@ func (s *Store) SurvivingUpload(ctx context.Context, a queue.Admitting, content 
 	if err != nil || handle == "" {
 		return "", err
 	}
-	return handle, s.CheckVendorDeletion(ctx, a, "", handle)
+	err = s.CheckVendorDeletion(ctx, a, "", handle)
+	if errors.Is(err, docstore.ErrPath) {
+		// The parts were merged into a card that is gone. Asking again never helps.
+		return "", session.ErrDeleted
+	}
+	return handle, err
 }
 
 func (s *Store) lookupUpload(ctx context.Context, a queue.Admitting, content string, epoch int64, replay bool) (string, error) {
