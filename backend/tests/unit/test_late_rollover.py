@@ -494,7 +494,7 @@ def test_the_same_upload_twice_is_sent_once(late):
 
 
 def test_the_same_audio_in_another_bundle_is_not_sent_again(late):
-    parts = [(0, voice(30, seed=3)), (30, voice(30, seed=4))]
+    parts = [(0, voice(12, seed=3)), (12, voice(12, seed=4))]
     late.place(7200, unit=(-300.0, -290.0))
     assert late.send(*parts) == 'sent'
     late.claims.clear()
@@ -504,8 +504,8 @@ def test_the_same_audio_in_another_bundle_is_not_sent_again(late):
     assert late.send(parts[1]) == 'covered'
     late.claims.clear()
     # Only what comes after it is new.
-    assert late.send(parts[1], (60, voice(30, seed=5))) == 'sent'
-    assert late.go.sent[-1].chunks[0].at == late.start + 60
+    assert late.send(parts[1], (24, voice(12, seed=5))) == 'sent'
+    assert late.go.sent[-1].chunks[0].at == late.start + 24
     assert len(late.go.sent) == 2
 
 
