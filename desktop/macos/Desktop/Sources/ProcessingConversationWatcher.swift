@@ -127,6 +127,13 @@ final class ProcessingConversationWatcher: ObservableObject {
     restarts[conversationID]
   }
 
+  /// Opening a conversation that waited for it starts its wait. The cache does not know which ones
+  /// waited, so one opened before the server's first list starts its wait as well.
+  func opened(_ conversation: ServerConversation) {
+    guard conversation.deferred || (conversation.isFromCache && Self.shouldWatch(conversation)) else { return }
+    reprocessStarted(conversation.id)
+  }
+
   /// Reprocess was tapped, or a waiting conversation was opened: its wait starts now, also when the row already looked stuck.
   func reprocessStarted(_ conversationID: String) {
     restarts[conversationID] = now()

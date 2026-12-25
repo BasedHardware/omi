@@ -352,6 +352,27 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     XCTAssertEqual(watcher.restartedAt("c1"), time)
   }
 
+  func test_openingACachedRowBeforeTheFirstListIsNotStuckAtOnce() {
+    let opened = Self.base.addingTimeInterval(86_400)
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      now: { opened },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in }
+    )
+    watcher.opened(Self.conversation(status: .processing, isFromCache: true))
+
+    // The server started on it when it was opened, and its row carries yesterday's times.
+    func phase(after wait: TimeInterval) -> ConversationProcessingPhase {
+      ConversationProcessingProgress.phase(
+        for: Self.conversation(status: .processing), restartedAt: watcher.restartedAt("c1"),
+        now: opened.addingTimeInterval(wait))
+    }
+    XCTAssertEqual(phase(after: 5), .summarizing)
+    XCTAssertEqual(phase(after: 601), .stalled)
+  }
+
   func test_reprocessRestartsTheWait_untilItFails() {
     let watcher = ProcessingConversationWatcher(
       fetch: { _ in throw Boom() },

@@ -413,9 +413,7 @@ struct ConversationDetailView: View {
       // Cache rows may drop the deferred flag. Use the initial row for
       // loading presentation, then follow the server's actual admission.
       isEnrichingDeferred = requestedConversation.needsProcessingDetailRefresh
-      if requestedConversation.deferred {
-        AppState.current?.processingWatcher.reprocessStarted(requestedConversation.id)
-      }
+      AppState.current?.processingWatcher.opened(requestedConversation)
       isLoadingConversation = !isEnrichingDeferred
       await ProcessingConversationWatcher.followDetail(
         fetch: { polling in

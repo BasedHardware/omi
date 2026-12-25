@@ -1,3 +1,3 @@
 {
-  "change": "Fixed a late upload or a reprocessed conversation being called stuck as soon as its notes began"
+  "change": "Fixed a late upload, a reprocessed conversation, or a deferred one opened right after launch being called stuck as soon as its notes began"
 }
