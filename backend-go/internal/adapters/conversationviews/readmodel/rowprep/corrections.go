@@ -125,10 +125,12 @@ func applyEntry(segments []map[string]any, places map[string]int, correction map
 	if err != nil {
 		return err
 	}
-	sid, _ := correction["segment_id"].(string)
-	place, found := places[sid]
+	sid, found := correction["segment_id"].(string)
 	if found {
-		index = int64(place)
+		var place int
+		if place, found = places[sid]; found {
+			index = int64(place)
+		}
 	}
 	segment, err := anchoredSegment(segments, correction, index, found)
 	if err != nil {
