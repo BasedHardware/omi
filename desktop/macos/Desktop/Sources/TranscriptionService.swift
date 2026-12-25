@@ -187,13 +187,16 @@ class TranscriptionService: @unchecked Sendable {
 
   /// Reconnect replay buffer: PCM that arrived while the socket was down or still
   /// handshaking, sent in order on the next open before any live audio. Guarded by
-  /// `audioBufferLock`. Same byte cap as `RealtimeOmniService` (~120 s at 16 kHz s16le);
-  /// past it the oldest chunks are dropped so a long outage cannot grow memory unboundedly.
+  /// `audioBufferLock`. Past the cap the oldest chunks are dropped so a long outage cannot grow
+  /// memory unboundedly.
   /// `handleDisconnection` / `cleanupAndReconnect` keep it; `stop(discardBufferedAudio: true)` clears it.
   private var pendingAudio: [Data] = []
   private var pendingAudioBytes = 0
   private var pendingAudioTruncatedBytes = 0
-  static let maxPendingAudioBytes = 3_840_000
+  /// 360 s of 16 kHz s16le, 11.52 MB, as on Windows (`LISTEN_RECONNECT_MAX_BYTES`). Must outlast the
+  /// whole reconnect schedule, or a reconnect that succeeds late has already lost the start of the
+  /// outage: ten attempts wait 222 s, plus up to 10 s for each handshake.
+  static let maxPendingAudioBytes = 16_000 * 2 * 360
   /// Replayed chunks are coalesced into frames of at most this size (1 s) so a long
   /// replay is a bounded number of socket sends.
   private static let pendingAudioFlushFrameBytes = 32_000

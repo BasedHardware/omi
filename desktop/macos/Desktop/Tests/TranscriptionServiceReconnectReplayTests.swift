@@ -90,18 +90,33 @@ import XCTest
       XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
     }
 
+    func testOutageAsLongAsTheWholeReconnectScheduleLosesNothing() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.shouldReconnect = true
+      service.isConnected = false
+      // Ten attempts, 2 s doubling to 32 s, each with a handshake that times out after 10 s.
+      let schedule = (1...10).reduce(0) { $0 + min(1 << $1, 32) + 10 }
+      XCTAssertEqual(schedule, 322)
+      for i in 0..<(schedule * 10) { service.sendAudio(chunk(i)) }
+
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(0..<(schedule * 10)))
+    }
+
     func testOutageLongerThanCapDropsOnlyTheOldestAudio() throws {
       let log = FrameLog()
       let service = try makeService(log)
       service.shouldReconnect = true
       service.isConnected = false
-      let chunkCount = 1300  // 130 s > 120 s cap
+      let chunkCount = 3700  // 370 s > 360 s cap
       for i in 0..<chunkCount { service.sendAudio(chunk(i)) }
 
       service.handleWebSocketOpen()
 
       let keptChunks = TranscriptionService.maxPendingAudioBytes / 3200
-      XCTAssertEqual(keptChunks, 1200)
+      XCTAssertEqual(keptChunks, 3600)
       XCTAssertEqual(log.bytes.count, TranscriptionService.maxPendingAudioBytes)
       XCTAssertEqual(
         log.bytes, chunks((chunkCount - keptChunks)..<chunkCount),
