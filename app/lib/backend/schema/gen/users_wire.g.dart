@@ -946,6 +946,7 @@ class GeneratedDailySummaryResponse {
   final String? overview;
   final GeneratedDailySummaryDayStats? stats;
   final List<GeneratedDailySummaryUnresolvedQuestion>? unresolvedQuestions;
+  final String? visibility;
   final DateTime? windowEnd;
   final DateTime? windowStart;
 
@@ -965,6 +966,7 @@ class GeneratedDailySummaryResponse {
     this.overview,
     this.stats,
     this.unresolvedQuestions,
+    this.visibility,
     this.windowEnd,
     this.windowStart,
   });
@@ -986,6 +988,7 @@ class GeneratedDailySummaryResponse {
       overview: _readFieldValue<String>(_readField(json, const ["overview"]), "overview", _readString, requiredField: false, nullable: true),
       stats: _readFieldValue<GeneratedDailySummaryDayStats>(_readField(json, const ["stats"]), "stats", (value) => _readObject(value, GeneratedDailySummaryDayStats.fromJson), requiredField: false, nullable: true),
       unresolvedQuestions: _readFieldValue<List<GeneratedDailySummaryUnresolvedQuestion>>(_readField(json, const ["unresolved_questions"]), "unresolved_questions", (value) => _readObjectList(value, GeneratedDailySummaryUnresolvedQuestion.fromJson), requiredField: false, nullable: true),
+      visibility: _readFieldValue<String>(_readField(json, const ["visibility"]), "visibility", _readString, requiredField: false, nullable: true),
       windowEnd: _readFieldValue<DateTime>(_readField(json, const ["window_end"]), "window_end", _readDateTime, requiredField: false, nullable: true),
       windowStart: _readFieldValue<DateTime>(_readField(json, const ["window_start"]), "window_start", _readDateTime, requiredField: false, nullable: true),
     );
@@ -1008,6 +1011,7 @@ class GeneratedDailySummaryResponse {
       'overview': overview,
       'stats': stats?.toJson(),
       'unresolved_questions': unresolvedQuestions?.map((value) => value.toJson()).toList(),
+      'visibility': visibility,
       'window_end': windowEnd?.toUtc().toIso8601String(),
       'window_start': windowStart?.toUtc().toIso8601String(),
     };
