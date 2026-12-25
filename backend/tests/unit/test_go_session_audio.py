@@ -527,9 +527,12 @@ def test_dry_run_checks_every_piece_and_writes_nothing(world):
     before, finished = json.dumps(sorted(map(str, world.client.rows.items()))), world.finished
     assert save(dry_run=True) == {'present': 1, 'stored': 1, 'saved': 1}
     world.bucket.metadata[name].pop('v2_samples')
+    assert save(dry_run=True) == {'stored': 2, 'saved': 1}  # Other audio has the name: the save goes beside it.
+    taken = {f'chunks/{UID}/{CID}/1790000000.{ms:03}.opus' for ms in range(piece_audio.BESIDE + 1)}
+    world.bucket.names.update(taken)
     world.staged.clear()
     assert save(dry_run=True) == {'conflict': 1, 'staged_missing': 1, 'saved': 1}
-    assert world.bucket.names == {name} and world.finished == finished and world.projected == []
+    assert world.bucket.names == taken and world.finished == finished and world.projected == []
     assert json.dumps(sorted(map(str, world.client.rows.items()))) == before and world.states == {}
 
 
@@ -770,3 +773,14 @@ def test_other_audio_where_the_rest_would_start_does_not_stop_the_piece(store):
     assert [store(a), store(a + b), store(a + c), store(a + b + c)] == ['stored'] * 4
     kept = [blob.metadata['pcm_sha256'] for blob in store.created]
     assert kept == [hashlib.sha256(part).hexdigest() for part in (a, b, c, c)]
+
+
+def test_a_piece_is_encoded_once_however_many_names_are_taken(store, monkeypatch):
+    for kind in 'abc':
+        assert store(_sound(kind, 2)) == 'stored'
+    encoded, encode = [], piece_audio.storage.encode_pcm_to_opus
+    monkeypatch.setattr(
+        piece_audio.storage, 'encode_pcm_to_opus', lambda pcm, **how: encoded.append(how) or encode(pcm, **how)
+    )
+    assert store(_sound('d', 2)) == 'stored'
+    assert encoded == [{'complexity': piece_audio.OPUS_COMPLEXITY}]

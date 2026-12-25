@@ -1,5 +1,6 @@
 """Store one transcribed Go Batch piece as a playback chunk: create-only, and never judged by its name alone."""
 
+import functools
 import hashlib
 import io
 from typing import Any, Callable
@@ -99,9 +100,12 @@ def store(
     """
     bucket = storage.get_private_cloud_sync_bucket()
     offset = beside = 0
+    encode = functools.lru_cache(maxsize=1)(
+        lambda skipped: storage.encode_pcm_to_opus(pcm[2 * skipped :], complexity=OPUS_COMPLEXITY)
+    )
     while True:
         at = timestamp + offset / 16000 + beside / 1000
-        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], level, on_created)
+        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created)
         if isinstance(result, int):
             offset += result
             if f'{timestamp + offset / 16000 + beside / 1000:.3f}' != f'{at:.3f}':
@@ -112,10 +116,26 @@ def store(
         beside += 1
 
 
+def would_store(bucket, uid: str, conversation_id: str, timestamp: float, samples: int, level: str) -> str:
+    """What ``store`` would answer, estimated from start and length, without reading audio."""
+    for beside in range(BESIDE + 1):
+        at = timestamp + beside / 1000
+        found = [compare(bucket, name, at, samples) for name in names(uid, conversation_id, at, level)]
+        if (result := next((f for f in found if f), 'stored')) != 'conflict':
+            return str(result)
+    return 'conflict'
+
+
 def _store_at(
-    bucket, uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
+    bucket,
+    uid: str,
+    conversation_id: str,
+    timestamp: float,
+    pcm: bytes,
+    opus: bytes,
+    level: str,
+    on_created: Callable[[Any], None],
 ) -> str | int:
-    opus = storage.encode_pcm_to_opus(pcm, complexity=OPUS_COMPLEXITY)
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
     if (found := compare(bucket, other, timestamp, samples, pcm)) is not None:

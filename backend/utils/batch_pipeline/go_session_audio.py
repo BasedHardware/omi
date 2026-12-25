@@ -61,7 +61,7 @@ SESSIONS = Counter(
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
 )
-# What workerd records for a piece. ``conflict``: its name holds other or unidentified audio, which is left alone.
+# What workerd records for a piece. ``conflict``: no free name within 5 ms; stored audio is left alone.
 # ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
 # whenever their session is saved. ``staged_missing`` is final: there is nothing left to save from.
 STATE = {'stored': 'saved', 'present': 'saved'}
@@ -334,14 +334,10 @@ def _save_piece(save: '_Save', piece: dict) -> str:
 def _would_store(save, item, parts, duration) -> str:
     """The dry run of one piece: the staged object must exist, and a stored one match in start and length."""
     bucket = storage.get_private_cloud_sync_bucket()
-    results = set()
-    for a, b in parts or [(0.0, duration)]:
-        at = item.capture_at + a
-        found = [
-            piece_audio.compare(bucket, name, at, round((b - a) * 16000))
-            for name in piece_audio.names(save.uid, save.target, at, save.level)
-        ]
-        results.add(next((f for f in found if f), 'stored'))
+    results = {
+        piece_audio.would_store(bucket, save.uid, save.target, item.capture_at + a, round((b - a) * 16000), save.level)
+        for a, b in parts or [(0.0, duration)]
+    }
     if 'stored' in results:
         name, _, generation = item.audio_uri.partition('#')
         if not save.artifacts.bucket.blob(name.split('/', 3)[3], generation=int(generation)).exists():
