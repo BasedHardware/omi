@@ -775,10 +775,11 @@ struct ConversationDetailView: View {
     isUpdatingTitle = true
     defer { isUpdatingTitle = false }
 
-    await AppState.current?.updateConversationTitle(conversation.id, title: editedTitle)
-    guard isCurrentDetailRequest(requestGeneration) else { return }
-    loadedConversation?.structured.title = editedTitle
-    onTitleUpdated?(editedTitle)
+    let title = editedTitle
+    let saved = await AppState.current?.updateConversationTitle(conversation.id, title: title) ?? false
+    guard saved, isCurrentDetailRequest(requestGeneration) else { return }
+    loadedConversation?.structured.title = title
+    onTitleUpdated?(title)
   }
 
   private func deleteConversation() async {
@@ -1394,6 +1395,8 @@ struct ConversationDetailView: View {
       AppState.current?.replaceConversation(updated)
     } catch {
       logError("Failed to reprocess conversation", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't reprocess the conversation. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 

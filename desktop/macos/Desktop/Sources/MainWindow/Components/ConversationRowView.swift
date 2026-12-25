@@ -273,6 +273,8 @@ struct ConversationRowView: View {
       log("Reprocessed conversation \(conversation.id) → \(refreshed.structured.title)")
     } catch {
       log("Failed to reprocess conversation \(conversation.id): \(error)")
+      OmiToastCenter.shared.notice(
+        "Couldn't reprocess the conversation. Try again.", systemImage: "exclamationmark.triangle")
     }
 
     isReprocessing = false

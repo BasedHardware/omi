@@ -132,39 +132,48 @@ extension AppState {
       return folder
     } catch {
       logError("Folders: Failed to create folder", error: error)
+      OmiToastCenter.shared.notice("Couldn't create the folder. Try again.", systemImage: "exclamationmark.triangle")
       return nil
     }
   }
 
   /// Delete a folder
-  func deleteFolder(_ folderId: String, moveToFolderId: String? = nil) async {
+  @discardableResult
+  func deleteFolder(_ folderId: String, moveToFolderId: String? = nil) async -> Bool {
     let generation = ownerScopeGeneration
     do {
       try await APIClient.shared.deleteFolder(id: folderId, moveToFolderId: moveToFolderId)
-      guard generation == ownerScopeGeneration else { return }
+      guard generation == ownerScopeGeneration else { return false }
       folders.removeAll { $0.id == folderId }
       if selectedFolderId == folderId {
         selectedFolderId = nil
       }
       log("Folders: Deleted folder \(folderId)")
+      return true
     } catch {
       logError("Folders: Failed to delete folder", error: error)
+      OmiToastCenter.shared.notice("Couldn't delete the folder. Try again.", systemImage: "exclamationmark.triangle")
+      return false
     }
   }
 
   /// Update a folder
-  func updateFolder(_ folderId: String, name: String?, description: String?, color: String?) async {
+  @discardableResult
+  func updateFolder(_ folderId: String, name: String?, description: String?, color: String?) async -> Bool {
     let generation = ownerScopeGeneration
     do {
       let updated = try await APIClient.shared.updateFolder(
         id: folderId, name: name, description: description, color: color)
-      guard generation == ownerScopeGeneration else { return }
+      guard generation == ownerScopeGeneration else { return false }
       if let index = folders.firstIndex(where: { $0.id == folderId }) {
         folders[index] = updated
       }
       log("Folders: Updated folder \(folderId)")
+      return true
     } catch {
       logError("Folders: Failed to update folder", error: error)
+      OmiToastCenter.shared.notice("Couldn't save the folder. Try again.", systemImage: "exclamationmark.triangle")
+      return false
     }
   }
 
@@ -175,15 +184,22 @@ extension AppState {
       log("Folders: Moved conversation \(conversationId) to folder \(folderId ?? "none")")
     } catch {
       logError("Folders: Failed to move conversation to folder", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't move the conversation. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 
   /// Optimistically update title, then settle from the canonical mutation response.
-  func updateConversationTitle(_ conversationId: String, title: String) async {
+  @discardableResult
+  func updateConversationTitle(_ conversationId: String, title: String) async -> Bool {
     do {
       try await conversationRepository.updateTitle(id: conversationId, title: title)
+      return true
     } catch {
       logError("Conversations: Failed to update title", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't rename the conversation. Try again.", systemImage: "exclamationmark.triangle")
+      return false
     }
   }
 

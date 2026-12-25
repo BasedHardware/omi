@@ -93,6 +93,8 @@ struct ConversationProcessingBanner: View {
       onReprocessed(updated)
     } catch {
       logError("Failed to reprocess stalled conversation", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't reprocess the conversation. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 }
