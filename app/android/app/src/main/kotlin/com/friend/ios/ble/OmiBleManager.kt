@@ -96,12 +96,7 @@ class OmiBleManager private constructor(private val application: Application) {
             if (_instance == null) {
                 synchronized(this) {
                     if (_instance == null) {
-                        val manager = OmiBleManager(application)
-                        _instance = manager
-                        Thread {
-                            manager.batchAudioWriter.recoverInterrupted()
-                            manager.limitlessBatchWriter.recoverInterrupted()
-                        }.start()
+                        _instance = OmiBleManager(application)
                     }
                 }
             }
@@ -129,7 +124,6 @@ class OmiBleManager private constructor(private val application: Application) {
     var connectionListener: BleConnectionListener? = null
 
     val batchAudioWriter by lazy { com.friend.ios.batch.OmiBatchAudioWriter(application) }
-    val limitlessBatchWriter by lazy { com.friend.ios.batch.LimitlessBatchAudioWriter(application) }
 
     fun enterLockedPark(config: org.json.JSONObject): Boolean {
         if (characteristicValueListener == null || !batchAudioWriter.enterLockedPark(config)) return false

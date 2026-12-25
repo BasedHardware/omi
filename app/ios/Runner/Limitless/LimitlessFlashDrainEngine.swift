@@ -57,8 +57,6 @@ final class LimitlessFlashDrainEngine {
 
     private init() {}
 
-    func recoverInterrupted(in dir: URL) { writer.recoverInterrupted(in: dir) }
-
     /// A fresh Limitless link does not enable live streaming by itself. Only
     /// admit the saved Transcribe Later route: audio stays in flash until the
     /// native drain has subscribed, written the pages and fsynced before ACK.

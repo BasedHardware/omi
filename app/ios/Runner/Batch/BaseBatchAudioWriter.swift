@@ -546,16 +546,6 @@ class BaseBatchAudioWriter {
 
     // MARK: - Crash recovery
 
-    /// Publish what an earlier process left unfinished. Opening the next file does this too, but
-    /// after offline capture is turned off there may be no next file.
-    func recoverInterrupted(in dir: URL) {
-        queue.async {
-            guard !self.recovered, !self.isOpen, FileManager.default.fileExists(atPath: dir.path) else { return }
-            self.recovered = true
-            self.recoverStalePartFiles(dir)
-        }
-    }
-
     /// Promote any leftover `*.bin.part` from a previous (crashed) process to `.bin`
     /// so finalized-by-crash recordings are not lost. Empty placeholders are deleted.
     private func recoverStalePartFiles(_ dir: URL) {

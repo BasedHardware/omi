@@ -74,7 +74,6 @@ struct BatchAudioEnergyTests {
         try testRevisionRetiresQueuedBleWrites()
         try testConfigChanges()
         try testSilentDeviceClosesTheFile()
-        try testLaunchPublishesAnInterruptedFile()
         try testLocationSnapshot()
         print("PASS: parked uploads and ring stamps, cached preferences, capture policy, revision retirement, single writes, partial failures, config changes, and location lifecycle")
     }
@@ -801,29 +800,6 @@ struct BatchAudioEnergyTests {
         precondition(names(".part").count == 1 && names(".bin").count == 1)
         writer.stop("test")
         precondition(names(".bin").count == 2)
-    }
-
-    /// The app died while recording and offline capture is off now: no next file will be opened.
-    static func testLaunchPublishesAnInterruptedFile() throws {
-        let dir = try directory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        func put(_ name: String) throws { try Data([1, 0, 0, 0, 42]).write(to: dir.appendingPathComponent(name)) }
-        func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) }
-        try put("audio_omibatch_opus_16000_1_fs160_1.bin.part")
-        try put("audio_omibatchlimitless_opus_fs320_16000_1_fs320_1.bin.part")
-        let writer = OmiBatchAudioWriter(defaults: UserDefaults(suiteName: "omi.batch.launch.\(UUID().uuidString)")!)
-        writer.recoverInterrupted(in: dir)
-        writer.queue.sync {}
-        precondition(has("audio_omibatch_opus_16000_1_fs160_1.bin"))
-        precondition(!has("audio_omibatch_opus_16000_1_fs160_1.bin.part"))
-        // Each writer publishes only its own files.
-        precondition(has("audio_omibatchlimitless_opus_fs320_16000_1_fs320_1.bin.part"))
-
-        // Once per process, and never under an open file.
-        try put("audio_omibatch_opus_16000_1_fs160_2.bin.part")
-        writer.recoverInterrupted(in: dir)
-        writer.queue.sync {}
-        precondition(has("audio_omibatch_opus_16000_1_fs160_2.bin.part"))
     }
 
     static func testConfigChanges() throws {

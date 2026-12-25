@@ -48,14 +48,12 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
     private var upload: JSONObject? = null
     private val parkedFiles = mutableListOf<File>()
     private val timer by lazy { Handler(Looper.getMainLooper()) }
-    private val maxFileSeconds get() = if (park != null) 150L else MAX_FILE_SECONDS
-    // Closes a file when the device goes quiet: without a next packet nothing else would.
     private val gapCheck = object : Runnable {
         override fun run() = synchronized(lock) {
-            if (!isOpenLocked) return@synchronized
+            if (park == null || !isOpenLocked) return@synchronized
             val now = System.currentTimeMillis()
-            val wait = minOf(lastFrameMs + GAP_MS, (currentStartSec + maxFileSeconds) * 1000) - now
-            if (wait <= 0) closeCurrentLocked(if (park != null) "park_cut" else "gap") else timer.postDelayed(this, wait)
+            val wait = minOf(lastFrameMs + GAP_MS, (currentStartSec + 150) * 1000) - now
+            if (wait <= 0) closeCurrentLocked("park_cut") else timer.postDelayed(this, wait)
             Unit
         }
     }
@@ -190,7 +188,7 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
             closeCurrentLocked("gap")
         }
         // Rotation: bound file size/duration (between packets, never mid-packet).
-        if (isOpenLocked && (currentBytes >= MAX_FILE_BYTES || (now / 1000 - currentStartSec) >= maxFileSeconds)) {
+        if (isOpenLocked && (currentBytes >= MAX_FILE_BYTES || (now / 1000 - currentStartSec) >= (if (park != null) 150L else MAX_FILE_SECONDS))) {
             closeCurrentLocked("rotate")
         }
 
@@ -212,7 +210,7 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
                 meta.outputStream().use { it.write(owner.toString().toByteArray()); it.fd.sync() }
             }
             if (!openLocked(config.dir, name, startSec, now)) return false
-            timer.postDelayed(gapCheck, GAP_MS)
+            if (park != null) timer.postDelayed(gapCheck, GAP_MS)
         }
 
         // Opening/rotating a file can run arbitrary filesystem work. Re-read
@@ -230,7 +228,7 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
     }
 
     override fun onClosedLocked() {
-        timer.removeCallbacks(gapCheck)
+        if (park != null) timer.removeCallbacks(gapCheck)
         lastFrameMs = 0
     }
 

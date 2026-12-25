@@ -207,10 +207,6 @@ final class QuickActionsIconPatcher: NSObject {
       self, selector: #selector(recordMemoryWarning),
       name: UIApplication.didReceiveMemoryWarningNotification, object: nil
     )
-    if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-      OmiBatchAudioWriter.shared.recoverInterrupted(in: documents)
-      LimitlessFlashDrainEngine.shared.recoverInterrupted(in: documents)
-    }
     // A Bluetooth background launch can run without a Flutter scene.
     if OmiBluetoothLaunchDiagnostics.enabled {
       let restoreIDs = launchOptions?[.bluetoothCentrals] as? [String] ?? []
