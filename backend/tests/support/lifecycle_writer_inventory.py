@@ -1,6 +1,20 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    'scripts/repair_live_archive.py': [
+        (
+            'Recording.repair',
+            'finalization_status',
+            "'completed'",
+            ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
+        ),
+        (
+            'Recording.repair',
+            'status',
+            "'completed'",
+            ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
+        ),
+    ],
     # These are ephemeral transport outcomes. No socket reply writes a conversation lifecycle.
     'utils/batch_pipeline/pendant_journal_routes.py': [
         ('routes.answer', 'status', "'conflict'", ('status', 'version')),
@@ -2167,6 +2181,8 @@ FIELD_SITES = {
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('transition_conversation_status', 'status', 'status', ('status',)),
+        # A summary the user wrote settles the first-summary debt, as a title edit does.
+        ('update_conversation_summary._update', 'summary_due_at', 'None', ('summary_due_at',)),
         ('update_conversation_title', 'summary_due_at', 'None', ('structured.title', 'summary_due_at', 'user_title')),
         (
             'upsert_conversation_with_lifecycle._write_processing_result',
@@ -3814,9 +3830,7 @@ FIELD_SITES = {
         ),
     ],
     'utils/conversations/finalizer.py': [
-        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',)),
-        # A copy that asks what the recording would owe once closed. Nothing is stored.
-        ('_registration_window', 'record_audio_closed', 'True', ('record_audio_closed',)),
+        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',))
     ],
     'utils/conversations/finalization_status.py': [
         ('project', 'status', "projection['status']", ('attempt_count', 'status', 'terminal_outcome')),

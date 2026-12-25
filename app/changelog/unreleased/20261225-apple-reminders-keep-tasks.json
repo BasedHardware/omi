@@ -1,0 +1,4 @@
+{
+  "change": "Tasks linked to Apple Reminders now stay in Omi when you move to a new iPhone or turn off iCloud Reminders",
+  "platforms": ["ios"]
+}

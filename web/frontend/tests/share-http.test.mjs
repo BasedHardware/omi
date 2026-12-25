@@ -46,6 +46,9 @@ test(
         res.end(JSON.stringify(fixture));
       } else if (req.url === '/v1/daily-summaries/synthetic-recap/shared') {
         res.end(JSON.stringify(recap));
+      } else if (req.url === '/v2/messages/shared/synthetic-chat') {
+        const messages = [{ id: 'm', text: 'I will send the plan.', sender: 'ai' }];
+        res.end(JSON.stringify({ sender_name: 'Ada Example', messages, count: 1 }));
       } else {
         res.writeHead(404).end('{}');
       }
@@ -205,7 +208,13 @@ test(
       const recapHtml = await recapPage.text();
       assert.ok(recapHtml.includes('Synthetic recap headline'), logs);
       assert.match(recapHtml, /<meta name="robots" content="noindex, nofollow"\/?>/);
+      const sharedChat = await (await get('/chat/synthetic-chat')).text();
+      assert.match(sharedChat, /<title>Ada Example shared a chat with you/);
+      assert.match(sharedChat, /I will send the plan\./);
       shared = false;
+      const closedChat = await (await get('/chat/synthetic-chat')).text();
+      assert.doesNotMatch(closedChat, /Ada Example|View 1 message|I will send the plan/);
+      assert.match(closedChat, /This page could not be found/);
       for (const [url, accept] of [
         [path, 'text/markdown'],
         [`${path}.md`, 'text/html'],

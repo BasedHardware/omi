@@ -44,7 +44,7 @@ from utils.product_telemetry import emit_product_event
 from database.batch_pipeline_store import FirestoreStore
 from database.redis_db import create_bounded_redis_client
 from models.conversation import ConversationSpeakers
-from utils.batch_pipeline import leaf_timings
+from utils.batch_pipeline import go_units, leaf_timings
 from utils.batch_pipeline.contracts import projection_speech_spans
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
@@ -380,6 +380,9 @@ def read_unit_references(
         try:
             references[unit] = lookup.result()
         except Exception as error:
+            if isinstance(error, ReferenceUnavailable) and error.reason == 'no_job':
+                absent.append((unit, error))  # Every Go unit, so not worth a line each.
+                continue
             logger.warning(
                 'event=batch_final_pass outcome=unit_unavailable exception_type=%s reason=%s location=%s',
                 error_details(error)['exception_type'],
@@ -389,17 +392,26 @@ def read_unit_references(
             if dependency_failed(error):
                 failure_context.unit = unit
                 raise
-            if isinstance(error, ReferenceUnavailable) and error.reason == 'no_job':
-                absent.append((unit, error))
-                for segment in conversation.transcript_segments:
-                    scope = batch_unit_scope(segment)
-                    if scope and scope.removeprefix('final:batch:') == unit:
-                        diagnostics[segment.id] = 'no_job'
-                continue
             errors.append((unit, error))
             if isinstance(error, ReferenceUnavailable) and error.outcome == 'skipped_shared_unit':
                 shared.append((unit, error))
     read_budget.timeout(3)
+    if absent and not errors:
+        found = go_units.load_references(
+            store,
+            uid,
+            [unit for unit, _ in absent],
+            conversation.id,
+            source_ids=receipt_sources(conversation),
+            read_budget=read_budget,
+        )
+        absent = [(unit, error) for unit, error in absent if unit not in found]
+        errors.extend((unit, value) for unit, value in found.items() if isinstance(value, ReferenceUnavailable))
+        references.update((unit, value) for unit, value in found.items() if isinstance(value, tuple))
+    missing = {unit for unit, _ in absent}
+    for segment in conversation.transcript_segments:
+        if (scope := batch_unit_scope(segment)) and scope.removeprefix('final:batch:') in missing:
+            diagnostics[segment.id] = 'no_job'
     if shared:
         UNIT_SKIPS.labels(reason='shared_unit').inc(len(shared))
         UNIT_SKIPS.labels(reason='blocked_by_shared_unit').inc(len(units) - len(shared) - len(absent))
@@ -472,12 +484,38 @@ def decode_unit_evidence(
 ):
     total_bytes = 0
     owned = source_scope(uid, conversation, timeout=read_budget.timeout(10))
+    go_results = go_units.Results(uid, references, read_budget)
+    go_inline = {'references': {unit: ref for unit, ref in references.items() if isinstance(ref[0], go_units.GoUnit)}}
+
+    def go_unchanged(go_references):
+        check_budget = ArtifactReadBudget(deadline, 0, 0)
+        try:
+            current = source_scope(uid, conversation, timeout=check_budget.timeout(10))
+            return (current.fingerprint if current else None) == (
+                owned.fingerprint if owned else None
+            ) and go_units.unchanged(
+                store,
+                uid,
+                go_references,
+                conversation.id,
+                source_ids=receipt_sources(conversation),
+                read_budget=check_budget,
+            )
+        except Exception:
+            failure_context.unit = next(iter(go_references))
+            raise
+
     for unit, reference in references.items():
         read_budget.timeout(60)
         try:
             item, uri, binding, policy = reference
-            payload = artifacts.load_result(item, uri, read_budget=read_budget)
-            with wave.open(io.BytesIO(artifacts.fetch_audio(item, read_budget=read_budget))) as wav:
+            if isinstance(item, go_units.GoUnit):
+                payload = go_results.take(unit)
+                audio = go_units.fetch_audio(artifacts, item, read_budget)
+            else:
+                payload = artifacts.load_result(item, uri, read_budget=read_budget)
+                audio = artifacts.fetch_audio(item, read_budget=read_budget)
+            with wave.open(io.BytesIO(audio)) as wav:
                 if (wav.getnchannels(), wav.getframerate(), wav.getsampwidth()) != (1, 16000, 2):
                     raise ValueError('unit_pcm_format')
                 pcm = wav.readframes(wav.getnframes())
@@ -596,10 +634,15 @@ def decode_unit_evidence(
                     failure_context.unit = unit
                     raise
 
-            yield item, pcm, words, validate
+            check = (
+                go_units.Check({unit: reference}, go_unchanged, go_inline)
+                if isinstance(item, go_units.GoUnit)
+                else validate
+            )
+            yield item, pcm, words, check
             # Release the suspended generator's references before fetching the
             # next artifact. The assembler has already retained the word objects.
-            del pcm, payload, parts, words, local, mapped, output
+            del pcm, audio, payload, parts, words, local, mapped, output
         except Exception as error:
             failure_context.unit = unit
             details = error_details(error)
@@ -804,7 +847,9 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     if outcome.get('naming_outcome') == 'incompatible_space':
         return record_final_pass_failure('failed_incompatible_space')
     failure_context.phase = 'revalidate'
-    if not all(check() for check in checks) or not final_pass_enabled_for(uid, conversation.transcript_segments):
+    if not all(check() for check in go_units.joined(checks)) or not final_pass_enabled_for(
+        uid, conversation.transcript_segments
+    ):
         return record_final_pass_failure('failed_revoked')
     failure_context.phase = 'post_assembly'
     labels_by_voice = {s.speaker: s for s in passed if s.speaker is not None}
