@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-activity-before.png",
+      "platform": "web",
+      "description": "Before: Activity, an overdue recording after tapping Retry. Dark is the only web theme. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-web-activity-after.png",
+      "platform": "web",
+      "description": "After: the overdue recording says it is not transcribed yet; one that failed for another reason keeps Retry. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-web-conversation-menu-before.png",
+      "platform": "web",
+      "description": "Before: the open conversation offers Reprocess Conversation, which the server refuses. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-web-conversation-menu-after.png",
+      "platform": "web",
+      "description": "After: the menu says it is not transcribed yet instead. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
