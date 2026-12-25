@@ -78,6 +78,7 @@ import {
   purchaseErrorMessage,
   renewalDateSeconds,
   yourPlanEndsOn,
+  yourPlanWillEnd,
   yourPlanWillRenewOn,
 } from '@/lib/cancelPending';
 import type {
@@ -839,6 +840,10 @@ function UsageChart({
 
 type PlanUsageTab = 'plan' | 'usage';
 
+// Reads the plan again. `ending` is what a confirmed cancel (true) or resume (false)
+// already said about it, and stands until that read answers.
+type SubscriptionUpdate = (ending?: boolean) => void;
+
 function UnknownPlanCard() {
   return (
     <Card>
@@ -866,7 +871,7 @@ export function UsageSectionContent({
 }: {
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
+  onSubscriptionUpdate: SubscriptionUpdate;
   cachedPlans: PricingOption[] | null;
 }) {
   const [activeTab, setActiveTab] = useState<PlanUsageTab>('plan');
@@ -944,6 +949,10 @@ export function UsageSectionContent({
     ? planDisplayName(planIdentity)
     : 'Plan unavailable';
   const isCancelingSubscription = subscription?.cancel_at_period_end;
+  // An answer that says the plan ends is newer than the resume it was confirmed by.
+  useEffect(() => {
+    if (isCancelingSubscription) setRenewalConfirmation(null);
+  }, [isCancelingSubscription]);
   // `Paywall Opened` is an impression of the plan choices actually being
   // visible. Basic users reach them through "See plans", paid users see the
   // grid on mount; unknown-plan users never see choices here.
@@ -995,6 +1004,7 @@ export function UsageSectionContent({
         const result = await upgradeSubscription(selectedPriceId);
         if (result?.status === 'success' || result?.scheduled_start) {
           trackUpgradeSucceeded(tier, interval);
+          setRenewalConfirmation(null);
           onSubscriptionUpdate();
         } else {
           setError(result?.message || 'Failed to upgrade plan');
@@ -1014,10 +1024,7 @@ export function UsageSectionContent({
           };
           window.addEventListener('focus', handleFocus);
         } else if (result?.status === 'reactivated') {
-          const seconds = renewalDateSeconds(
-            result.next_billing_date,
-            subscription?.current_period_end,
-          );
+          const seconds = renewalDateSeconds(result.next_billing_date);
           setRenewalConfirmation(
             seconds == null
               ? 'Your plan will renew.'
@@ -1025,7 +1032,7 @@ export function UsageSectionContent({
           );
           setError(null);
           trackUpgradeSucceeded(tier, interval);
-          onSubscriptionUpdate();
+          onSubscriptionUpdate(false);
         } else {
           setError('Failed to create checkout session');
         }
@@ -1042,7 +1049,8 @@ export function UsageSectionContent({
     try {
       const result = await getCustomerPortal();
       if (result?.url) {
-        window.open(result.url, '_blank');
+        // The plan can be changed there, so what this page confirmed may no longer hold.
+        if (window.open(result.url, '_blank')) setRenewalConfirmation(null);
         const handleFocus = () => {
           onSubscriptionUpdate();
           window.removeEventListener('focus', handleFocus);
@@ -1060,6 +1068,7 @@ export function UsageSectionContent({
 
   const handleCancelSubscription = async () => {
     setIsCanceling(true);
+    setError(null);
     try {
       const result = await cancelSubscription();
       // The endpoint answers a recorded cancellation with status "ok".
@@ -1353,8 +1362,12 @@ export function UsageSectionContent({
                   <h3 className="text-lg font-semibold text-text-primary">
                     {currentPlanName}
                   </h3>
-                  {renewalConfirmation ? (
+                  {renewalConfirmation && !isCancelingSubscription ? (
                     <p className="text-xs text-green-400">{renewalConfirmation}</p>
+                  ) : isCancelingSubscription && !subscription.current_period_end ? (
+                    <p className="text-xs text-text-quaternary">
+                      {yourPlanWillEnd(currentPlanName)}
+                    </p>
                   ) : subscription?.current_period_end ? (
                     <p className="text-xs text-text-quaternary">
                       {isCancelingSubscription
@@ -1623,7 +1636,7 @@ function AccountSection({
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
   cachedPlans: PricingOption[] | null;
-  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
+  onSubscriptionUpdate: SubscriptionUpdate;
   onSignOut: () => void;
   onDeleteAccount: () => void;
 }) {
@@ -1907,10 +1920,19 @@ export function SettingsPage() {
     }
   };
 
-  const refreshSubscription = async (cancellationConfirmed = false) => {
+  const refreshSubscription = async (ending?: boolean) => {
     const read = ++subscriptionRead.current;
-    if (cancellationConfirmed) {
-      setSubscription((current) => current && { ...current, cancel_at_period_end: true });
+    if (ending !== undefined) {
+      setSubscription(
+        (current) =>
+          current && {
+            ...current,
+            cancel_at_period_end: ending,
+            // A recorded change does not say when: a prepaid year ends later than the
+            // period shown until now. Only the read below knows the date.
+            current_period_end: undefined,
+          },
+      );
     }
     try {
       const [usageData, sub] = await Promise.all([
