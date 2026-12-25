@@ -82,6 +82,8 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 
   List<Wal>? shared;
   @override
+  bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
+  @override
   Future<void> shareRecordingAsWav(List<Wal> wals) async => shared = wals;
   String? retainedPendingId;
   List<Wal>? discoveredWals;
@@ -315,6 +317,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(sync.shared, files.sublist(31));
     expect(sync.allWals, hasLength(34));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets("a grouped recording's file list offers Share Recording for the audio on the phone", (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    Wal part(int i, {String? path}) => Wal(
+        timerStart: now - i * 10,
+        seconds: 10,
+        device: 'omi',
+        codec: BleAudioCodec.opus,
+        storage: WalStorage.disk,
+        status: WalStatus.miss,
+        filePath: path);
+    final files = [for (var i = 1; i <= 3; i++) part(i, path: 'audio_$i.bin')];
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+    expect(find.text(l.shareRecording), findsOneWidget);
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pumpAndSettle();
+    expect(sync.shared, unorderedEquals(files));
     expect(tester.takeException(), isNull);
   });
 
