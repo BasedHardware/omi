@@ -103,6 +103,9 @@ class _Bucket:
         return blob
 
     def _delete(self, path):
+        if self.world.before_delete and '/merged/' in path:
+            before, self.world.before_delete = self.world.before_delete, None
+            before()
         if self.name in self.world.refused_buckets:
             raise PermissionError('no access')
         if (self.name, path) not in self.world.files:
@@ -111,8 +114,10 @@ class _Bucket:
 
     def copy_blob(self, blob, target, path, *, if_generation_match):
         assert if_generation_match == 0
-        # Whatever stops the worker from here on, the copy is already on record.
-        assert path in self.world.recorded_paths()
+        # Whatever stops the worker from here on, the copy is already on record. Checked by the fixture: a bridge
+        # swallows what is raised here.
+        if path not in self.world.recorded_paths():
+            self.world.unrecorded.append(path)
         self.world.copies.append(path)
         if len(self.world.copies) == self.world.fail_copy_at:
             raise self.world.copy_error
@@ -128,11 +133,13 @@ class _Bucket:
 
 class _World:
     def __init__(self):
-        self.store, self.files, self.copies = _Store(), {}, []
+        self.store, self.files, self.copies, self.unrecorded = _Store(), {}, [], []
         self.gated, self.retained, self.fail_copy_at, self.refused_buckets = 0, False, None, set()
         self.copy_error = RuntimeError('gcs unavailable')
         # Runs once, right after the first file is copied: what somebody else does while a move is under way.
         self.meanwhile, self.copies_vanish = None, False
+        # The same, right before a file of the merged conversation is deleted.
+        self.before_delete = None
 
     def hold(self):
         self.store.rows['legal_holds', UID] = {
@@ -240,7 +247,8 @@ def world(monkeypatch):
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', drop)
     world.row('donor')
     world.row('merged')
-    return world
+    yield world
+    assert world.unrecorded == []
 
 
 def _undeleted():
@@ -517,6 +525,19 @@ def test_two_workers_on_one_donor_keep_the_pictures(world, first_fails):
     world.an_hour_later()
     frame_store.drain_screen_frame_cleanups()
     assert world.files_are_those_named('merged') and world.records() == {}
+
+
+def test_a_worker_that_fails_never_deletes_the_file_another_worker_committed(world):
+    _redirect(world)
+    world.frame('donor', 'a', 1)
+    world.frame('donor', 'b', 2)
+    # The first worker copies one picture and fails on the next. The second one commits both while the first cleans up.
+    world.fail_copy_at = 3
+    world.before_delete = lambda: merge.retract_sync_bridge_source(UID, 'donor')
+    merge.retract_sync_bridge_source(UID, 'donor')
+    merge.retract_sync_bridge_source(UID, 'donor')
+    assert world.names('merged') == {'a', 'b'} and world.files_of('donor') == []
+    assert set(_pair(*world.frames('merged'))) <= set(world.files_of('merged'))
 
 
 def test_deleting_the_merged_conversation_during_a_move_leaves_no_copy_without_a_record(world):
