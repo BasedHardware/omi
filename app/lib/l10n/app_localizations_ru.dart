@@ -3943,7 +3943,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get betaTesterMessage =>
-      'Вы бета-тестер этого приложения. Оно еще не опубликовано. Станет публичным после одобрения.';
+      'Вы бета-тестер этого приложения. Оно ещё не опубликовано. Станет публичным после одобрения.';
 
   @override
   String get appUnderReviewMessage =>
@@ -5015,7 +5015,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch все еще недоступны. Убедитесь, что приложение Omi открыто на часах.';
+      'Apple Watch всё ещё недоступны. Убедитесь, что приложение Omi открыто на часах.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9976,7 +9976,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get home => 'Главная';
 
   @override
-  String get failedToUpdateBaselineStatus => 'Не удалось обновить это воспоминание. Попробуйте еще раз.';
+  String get failedToUpdateBaselineStatus => 'Не удалось обновить это воспоминание. Попробуйте ещё раз.';
 
   @override
   String get unstarConversation => 'Убрать разговор из избранного';
