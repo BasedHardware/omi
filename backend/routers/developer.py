@@ -29,6 +29,7 @@ from enum import Enum
 from typing import Any, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
 
 import database.folders as folders_db
@@ -1753,9 +1754,13 @@ def get_conversations(
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
         status = 503
-        raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
+        raise HTTPException(
+            status,
+            detail='Conversation list temporarily unavailable. Retry shortly.',
+            headers={'Retry-After': '60'},
+        ) from exc
     except HTTPException as e:
         status = e.status_code
         returned_count = 0 if returned_count is None else returned_count
