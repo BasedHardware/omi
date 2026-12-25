@@ -8,6 +8,7 @@ own, or writes a plan without the fields every reader needs.
 
 import ast
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 import re
 
@@ -52,6 +53,23 @@ PYTHON_STORED_ONLY = {
     'utils/superwall_revenue.py': 'Stripe event payload',
     'utils/support/account.py': 'prints the stored row',
     'utils/support/plan_correction.py': 'edits the stored row',
+}
+# The same claim for callers of ``get_user_subscription`` and ``get_existing_user_subscription``, which
+# return the stored row. ``get_user_valid_subscription`` is the one that applies the grant.
+PYTHON_STORED_ROW_CALLERS = {
+    'routers/monthly_switch.py': 'changes the Stripe subscription',
+    'routers/retention_offer.py': 'changes the Stripe subscription',
+    'routers/superwall.py': 'reads the Stripe subscription id',
+    'routers/support.py': 'staff view of the stored row',
+    'routers/support_ops.py': 'staff view of the stored row',
+    'routers/sync.py': 'metric label only',
+    'routers/users.py': 'reads the Stripe row beside the valid plan',
+    'routers/yearly_switch.py': 'changes the Stripe subscription',
+    'services/users/account_deletion.py': 'cancels the Stripe subscription',
+    'utils/auto_monthly_runner.py': 'changes the Stripe subscription',
+    'utils/backfill_hours_cap.py': 'a miss lifts a daily cap, it never blocks',
+    'utils/enrichment/held_backlog.py': 'orders background work; off by default',
+    'utils/promotion_redemption.py': 'changes the Stripe subscription',
 }
 GO_STORED_ONLY = {
     'internal/adapters/gatewaystore/ledger.go': 'cost label only',
@@ -118,21 +136,30 @@ def test_paid_features_admit_the_granted_plan(prepaid, monkeypatch):
 
 STORED_PLAN = re.compile(r"""\.get\(\s*['"]subscription['"]|\[['"]subscription['"]\]""")
 PLAN_USE = re.compile(r"""PAID_PLAN_IDS|PAID_PLAN_TYPES|is_paid_plan|FREE_PLANS|\bPlanType\b|['"]plan['"]""")
+STORED_ROW_CALL = re.compile(r'\bget_(?:existing_)?user_subscription(?:_and_fields\w*)?\s*[(,]')
 GRANT_USE = re.compile(r'subscription_promo|PROMO_FIELD')
-NOT_SERVED = {'tests', 'testing', 'scripts', '.venv', 'node_modules'}
+NOT_SERVED = {'tests', 'testing', 'scripts', 'node_modules'}
 
 
+def _sources(root, folders, suffix):
+    """(path from ``root``, text) of each production file that mentions a subscription."""
+    for folder in folders:
+        for path in [folder] if folder.is_file() else folder.rglob(f'*{suffix}'):
+            if path.name.endswith(suffix) and not path.name.endswith('_test.go'):
+                raw = path.read_bytes()
+                if b'ubscription' in raw:
+                    yield path.relative_to(root).as_posix(), raw.decode()
+
+
+@lru_cache(maxsize=1)
 def production_python():
-    for path in BACKEND.rglob('*.py'):
-        name = path.relative_to(BACKEND)
-        if name.parts[0] not in NOT_SERVED:
-            yield name.as_posix(), path.read_text(encoding='utf-8')
+    folders = [path for path in BACKEND.iterdir() if path.name not in NOT_SERVED and not path.name.startswith('.')]
+    return tuple(_sources(BACKEND, folders, '.py'))
 
 
+@lru_cache(maxsize=1)
 def production_go():
-    for path in (GO / 'internal').rglob('*.go'):
-        if not path.name.endswith('_test.go'):
-            yield path.relative_to(GO).as_posix(), path.read_text(encoding='utf-8')
+    return tuple(_sources(GO, [GO / 'internal'], '.go'))
 
 
 def test_every_reader_of_the_stored_plan_also_reads_the_grant():
@@ -140,6 +167,9 @@ def test_every_reader_of_the_stored_plan_also_reads_the_grant():
         name
         for name, text in production_python()
         if STORED_PLAN.search(text) and PLAN_USE.search(text) and not GRANT_USE.search(text)
+    }
+    callers = {
+        name for name, text in production_python() if STORED_ROW_CALL.search(text) and not GRANT_USE.search(text)
     }
     go = {
         name
@@ -150,6 +180,7 @@ def test_every_reader_of_the_stored_plan_also_reads_the_grant():
     }
     hint = 'compose subscription_promo (config/subscription_promo.py, Go rules.PromoFloor), or list it with a reason'
     assert python == set(PYTHON_STORED_ONLY), hint
+    assert callers == set(PYTHON_STORED_ROW_CALLERS), hint
     assert go == set(GO_STORED_ONLY), hint
 
 
