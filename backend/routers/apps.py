@@ -7,7 +7,6 @@ rather than in the stored documents.
 """
 
 from utils.generated_compute import generated_compute_allowed, require_generated_compute, generated_compute_configured
-import hashlib
 import json
 import logging
 import os
@@ -135,6 +134,7 @@ from utils.apps import (
     get_apps_reviews,
     get_specific_user_review,
     active_app_creator_records,
+    app_for_viewer,
     get_available_apps,
     get_available_app_by_id,
     get_approved_available_apps,
@@ -143,6 +143,7 @@ from utils.apps import (
     get_available_app_by_id_with_reviews,
     set_app_review,
     get_app_reviews,
+    reviews_for_viewer,
     add_tester,
     is_tester,
     add_app_access_for_tester,
@@ -1552,69 +1553,15 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     return {'status': 'ok'}
 
 
-# Fields only the app owner may read; other viewers get None. Chat and persona
-# prompts stay readable: the desktop client applies them when chatting with the app.
-_OWNER_ONLY_APP_FIELDS = (
-    'email',
-    'memory_prompt',
-    'money_made',
-    'usage_count',
-    'payment_product_id',
-    'payment_price_id',
-    'payment_link_id',
-)
-
-
-def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
-    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
-    return f'anon_{digest}'
-
-
-def _project_review_for_viewer(
-    review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
-) -> Any:
-    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
-    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
-    if isinstance(review, AppReview):
-        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
-            return review
-        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
-        return review.model_copy(update={'uid': anon_id})
-    if isinstance(review, dict):
-        raw_uid = review.get('uid')
-        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
-            return dict(review)
-        projected = dict(review)
-        if isinstance(raw_uid, str) and raw_uid:
-            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
-        return projected
-    return review
-
-
-def _project_reviews_for_viewer(
-    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
-) -> list[Any]:
-    return [
-        _project_review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
-        for review in reviews
-    ]
-
-
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
 def get_app_details(
     app_id: str,
     uid: str = Depends(auth.get_current_user_uid),
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
-    app = get_available_app_by_id_with_reviews(app_id, uid)
-    app = _safe_app_from_dict(app)
-    if not app or (app.uid != uid and (app.private or not app.approved)):
+    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
+    if not app:
         raise HTTPException(status_code=404, detail='App not found')
-    if app.uid != uid:
-        for field in _OWNER_ONLY_APP_FIELDS:
-            setattr(app, field, None)
-        if app.reviews:
-            app.reviews = _project_reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1860,7 +1807,7 @@ def app_reviews(
         return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
-    return _project_reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
+    return reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
 
 
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)

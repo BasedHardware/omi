@@ -533,6 +533,7 @@ def test_suggested_apps_hydrate_concurrently_in_suggestion_order(monkeypatch):
 def test_hydrate_suggested_app_adds_user_specific_fields(monkeypatch):
     app_data = {
         'id': 'good',
+        'approved': True,
         'name': 'Summary assistant',
         'category': 'productivity',
         'author': 'omi',

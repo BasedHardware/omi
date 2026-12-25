@@ -722,22 +722,13 @@ def test_a_failing_cohort_lookup_never_fails_a_qualifying_android_checkout(real_
 
 @pytest.fixture
 def app_detail(monkeypatch):
-    from models.app import App
     from routers import apps
 
     for name in list(os.environ):
         if name.startswith(('ANDROID_', 'PLAY_')):
             monkeypatch.delenv(name)
     monkeypatch.setattr(config.rollout_cohorts, 'in_rollout_cohort', lambda uid, name: False)
-    stored = {'id': 'paid-app', 'uid': 'dev', 'name': 'Paid', 'approved': True, 'private': False}
-    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda app_id, uid: dict(stored))
-    monkeypatch.setattr(
-        apps,
-        '_safe_app_from_dict',
-        lambda data: App.model_construct(
-            **data, payment_link='https://buy.stripe.com/x', is_paid=True, thumbnails=[], is_user_paid=False
-        ),
-    )
+    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda app_id, uid: dict(PAID_APP))
     monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda app_id, uid: False)
     monkeypatch.setattr(apps, 'authorize_app_setup', lambda app, uid: {'payment_link': app.payment_link})
     return lambda headers=None: apps.get_app_details(
