@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-call-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Calling a UK contact saved as 07700 900123: dials +4407700900123 with no name",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-call-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Calling a UK contact saved as 07700 900123: dials +447700900123 and shows the name",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-phone-calls-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Phone Calls when loading fails: shows the setup page",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-phone-calls-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Phone Calls when loading fails: says so, with Try Again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-chat-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Chat when loading fails: looks like an empty chat",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-chat-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Chat when loading fails: says so above the greeting, with Try Again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-usage-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Usage when one period fails to load: endless spinner",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-usage-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Usage when one period fails to load: error with Try Again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-plan-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Plan change that took effect at once: says Upgrade scheduled",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-plan-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Plan change that took effect at once: says the new plan is active now",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-submit-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Submit App dialog with a checkbox that did nothing",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-submit-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Submit App dialog without the checkbox",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-icon-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: App made but its icon failed: no message",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-icon-after.png",
+      "platform": "mobile-ios",
+      "description": "After: App made but its icon failed: says so and how to retry",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-stripe-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Stripe account connected: blank page until the next check",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-stripe-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Stripe account connected: success shown at once",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
