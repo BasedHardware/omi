@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { migrateSessionExecutionProfile } from "../src/runtime/session-execution-profile.js";
-import { probeNodeSqliteRuntime, SqliteAgentStore } from "../src/runtime/sqlite-store.js";
+import { SqliteAgentStore } from "../src/runtime/sqlite-store.js";
 
 const createdDirs: string[] = [];
 
@@ -1319,59 +1319,6 @@ describe("SqliteAgentStore", () => {
     expect(() => store.migrate()).not.toThrow();
     expect(store.getRow("SELECT COUNT(*) AS count FROM schema_migrations WHERE version = ?", [2]).count).toBe(1);
     store.close();
-  });
-
-  it("fails loudly when the runtime probe cannot use node:sqlite", () => {
-    class BrokenDatabase {
-      readonly isTransaction = false;
-      constructor(_path: string) {}
-      exec(_sql: string): void {
-        throw new Error("sqlite unavailable");
-      }
-      prepare(_sql: string): never {
-        throw new Error("prepare unavailable");
-      }
-      close(): void {}
-    }
-
-    expect(() => probeNodeSqliteRuntime({ databaseFactory: BrokenDatabase })).toThrow(
-      /Bundled Node runtime does not support required node:sqlite AgentStore features: sqlite unavailable/,
-    );
-  });
-
-  it("includes coordinator migrations in the runtime probe", () => {
-    const execStatements: string[] = [];
-    class ProbeDatabase {
-      readonly isTransaction = false;
-      constructor(_path: string) {}
-      exec(sql: string): void {
-        execStatements.push(sql);
-      }
-      prepare(_sql: string): { run: (..._args: unknown[]) => void; all: () => unknown[] } {
-        return { run: () => {}, all: () => [] };
-      }
-      close(): void {}
-    }
-
-    probeNodeSqliteRuntime({ databaseFactory: ProbeDatabase });
-
-    expect(execStatements.some((statement) => statement.includes("ADD COLUMN lifecycle_state"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("ADD COLUMN lifecycle_updated_at_ms"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS desktop_context_packets"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS desktop_dispatches"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS desktop_artifact_deliveries"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS desktop_memory_candidates"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS desktop_context_access_log"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS desktop_attention_overrides"))).toBe(true);
-    expect(execStatements.some((statement) => statement.includes("CREATE TABLE chat_first_deferral_outbox"))).toBe(
-      true,
-    );
-    expect(
-      execStatements.some((statement) => statement.includes("CREATE TABLE chat_first_materialization_receipts")),
-    ).toBe(true);
-    expect(
-      execStatements.some((statement) => statement.includes("CREATE TABLE chat_first_cold_start_sequence_receipts")),
-    ).toBe(true);
   });
 
   it("stores no legacy_default grant rows in a fresh database", () => {

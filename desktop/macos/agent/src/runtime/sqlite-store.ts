@@ -97,10 +97,6 @@ export interface SqliteAgentStoreOptions {
   databaseFactory?: DatabaseFactory;
 }
 
-export interface NodeSqliteProbeOptions {
-  databaseFactory?: DatabaseFactory;
-}
-
 const phase1SchemaSql = `
 CREATE TABLE sessions (
   session_id TEXT PRIMARY KEY,
@@ -357,70 +353,6 @@ export function generateAgentId(kind: AgentIdKind): string {
 
 export function databasePathForStateDir(stateDir: string): string {
   return join(stateDir, DATABASE_FILENAME);
-}
-
-export function probeNodeSqliteRuntime(options: NodeSqliteProbeOptions = {}): void {
-  const Database = options.databaseFactory ?? DatabaseSync;
-  let db: Pick<DatabaseSync, "exec" | "prepare" | "close" | "isTransaction"> | undefined;
-  try {
-    db = new Database(":memory:");
-    applyConnectionPragmas(db);
-    createSchemaMigrationsTable(db);
-    runPhase1Migration(db, Date.now());
-    runArtifactLifecycleMigration(db, Date.now());
-    runDesktopContextPacketsMigration(db, Date.now());
-    runDesktopDispatchesMigration(db, Date.now());
-    runDesktopArtifactDeliveriesMigration(db, Date.now());
-    runDesktopCandidatesMigration(db, Date.now());
-    runDesktopContextAccessLogMigration(db, Date.now());
-    runDesktopAttentionOverridesMigration(db, Date.now());
-    runActiveAttemptAuthorityMigration(db, Date.now());
-    runSurfaceConversationsMigration(db, Date.now());
-    runConversationTurnsMigration(db, Date.now());
-    runBindingTurnDeliveryMigration(db, Date.now());
-    runWorkstreamContinuityMigration(db, Date.now());
-    runSessionExecutionPolicyMigration(db, Date.now());
-    runConversationJournalMigration(db, Date.now());
-    runSessionExecutionProfileMigration(db, Date.now());
-    runConversationJournalSequenceMigration(db, Date.now());
-    runToolInvocationLedgerMigration(db, Date.now());
-    runKernelContextAuthorityMigration(db, Date.now());
-    runJournalGenerationBaseMigration(db, Date.now());
-    runOwnerContextSnapshotMigration(db, Date.now());
-    runBackendConversationDeleteOutboxMigration(db, Date.now());
-    runBackendReconcileStateMigration(db, Date.now());
-    runClearedBackendTurnClaimsMigration(db, Date.now());
-    runContextSourceSurfaceScopeMigration(db, Date.now());
-    runBackendReconcileCursorMigration(db, Date.now());
-    runJournalProducingAttemptMigration(db, Date.now());
-    runChatFirstDeferralOutboxMigration(db, Date.now());
-    runChatFirstMaterializationReceiptsMigration(db, Date.now());
-    runChatFirstColdStartSequenceReceiptsMigration(db, Date.now());
-    runLocalOnlyJournalDeliveryMigration(db, Date.now());
-    runTransaction(db, () => {
-      db?.prepare("INSERT INTO sessions (session_id, owner_id, status, surface_kind, default_adapter_id, created_at_ms, updated_at_ms, last_activity_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-        "ses_probe",
-        "owner_probe",
-        "open",
-        "probe",
-        "acp",
-        1,
-        1,
-        1,
-      );
-      db?.prepare("INSERT INTO events (event_id, session_id, type, payload_json, created_at_ms) VALUES (?, ?, ?, ?, ?)").run(
-        "evt_probe",
-        "ses_probe",
-        "probe.ok",
-        "{}",
-        1,
-      );
-    });
-  } catch (error) {
-    throw new Error(`Bundled Node runtime does not support required node:sqlite AgentStore features: ${messageFrom(error)}`);
-  } finally {
-    db?.close();
-  }
 }
 
 export class SqliteAgentStore implements AgentStore {
@@ -3570,10 +3502,6 @@ function text(value: SQLOutputValue): string {
     throw new Error(`Expected SQLite text value, got ${typeof value}`);
   }
   return value;
-}
-
-function messageFrom(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function sessionValues(session: AgentSession): SQLInputValue[] {
