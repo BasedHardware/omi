@@ -340,4 +340,25 @@ void main() {
     expect(provider.hasActiveSearch, isFalse);
     expect(provider.selectedSpeakerId, isNull);
   });
+
+  test('a starred or one-day view is never saved as the whole list', () async {
+    final provider = ConversationProvider(
+        isSignedIn: () => true,
+        conversationListFetcher: () async => (items: [_row('starred')..starred = true], ok: true));
+    addTearDown(provider.dispose);
+    Future<List<String>> cachedAfterFetch() async {
+      await provider.fetchConversations();
+      await pumpEventQueue();
+      return SharedPreferencesUtil().cachedConversations.map((c) => c.id).toList();
+    }
+
+    provider.showStarredOnly = true;
+    expect(await cachedAfterFetch(), ['fixture-cache']);
+    provider
+      ..showStarredOnly = false
+      ..selectedStartDate = DateTime.utc(2026, 10, 20);
+    expect(await cachedAfterFetch(), ['fixture-cache']);
+    provider.selectedStartDate = null;
+    expect(await cachedAfterFetch(), contains('starred'));
+  });
 }
