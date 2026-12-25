@@ -124,7 +124,9 @@ PINNED: dict[str, dict[str, str]] = {
         # raises TimeoutError. Prompt inputs and output are unchanged, so notes-18 checkpoints stay reusable.
         # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
         # without changing what any account sends, so notes-18 checkpoints stay reusable.
-        'notes-18': '2e671cc19fee39676b3a71f1f34ebe40cfd211a7527f38d2559550bce64c613e',
+        # Removing unused helpers and prompts edits these files without changing what any account sends, so
+        # notes-18 checkpoints stay reusable.
+        'notes-18': '493650c7f1bd94ff28219a5badc2b20add3dc1c89bdcfab9b9e21a8574b6b562',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -143,7 +145,9 @@ PINNED: dict[str, dict[str, str]] = {
         'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
         # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
         # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
-        'l1-3': 'de6ad27e977725c1899f9ce74a44929f0db9d0f86b6b80d7932dfe8b34912e0b',
+        # Removing unused helpers and prompts edits these files without changing what any account sends, so
+        # l1-3 checkpoints stay reusable.
+        'l1-3': '839575c8cd8a3f1fb6003064e961ecda24bb5391b1214773f9b65aeb386b45ed',
     },
 }
 

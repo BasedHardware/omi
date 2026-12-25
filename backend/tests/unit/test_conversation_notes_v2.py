@@ -361,7 +361,7 @@ def test_action_item_new_fields_round_trip():
 
 
 def test_notes_without_calendar_context_strip_speaker_placeholders():
-    from utils.llm.conversation_processing import sanitize_structured_speaker_placeholders
+    from utils.llm.meeting_notes_validation import sanitize_structured_speaker_placeholders
 
     leftover = re.compile(r'(?i)\b(?:speaker[ _]\d+|SPEAKER_\d+)\b')
     structured = Structured.model_validate(

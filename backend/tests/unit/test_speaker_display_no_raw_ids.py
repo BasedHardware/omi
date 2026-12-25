@@ -206,25 +206,6 @@ def test_manual_segment_binding_wins_without_promoting_the_cluster():
     assert [display.label(r) for r in rows] == ['Ada', 'Speaker A']
 
 
-def test_evidence_packet_and_transcript_share_the_capped_keyspace():
-    from utils.conversations.transcript_for_llm import render_cluster_transcript
-    from utils.llm.speaker_evidence_prompt import render_speaker_evidence
-
-    rows = [row(i) | {'id': f'turn-{index}'} for index, i in enumerate(range(378, 395))]
-    evidence = SpeakerEvidence(
-        status='resolved',
-        policy_version='test',
-        clusters=[
-            VoiceCluster(id=f'v{i}', speaker_id=i, segment_ids=[r['id']], speech_seconds=1)
-            for i, r in zip(range(378, 395), rows)
-        ],
-    )
-    packet = render_speaker_evidence(evidence, [])
-    transcript, mapping = render_cluster_transcript(rows, names={}, evidence=evidence)
-    assert '"voice": "others"' in packet and set(mapping) == {'others'}
-    assert all('378' not in text and '379' not in text for text in (packet, transcript))
-
-
 def test_wire_copies_preserve_names_without_object_identity():
     rows = [row(378), row(379)]
     display = display_participants(rows)

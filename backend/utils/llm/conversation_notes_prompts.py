@@ -64,13 +64,7 @@ NOTE_OUTPUT_LANGUAGE_RULES = '''Use the supplied response_language for the title
 Follow that language even when the transcript or examples use another language. Preserve names and exact quotes.'''
 
 
-def conversation_notes_static_instructions(
-    format_instructions: str,
-    *,
-    note_body_opening: str = NOTE_BODY_OPENING,
-    select_threads: str = SELECT_THREADS,
-    extra_rules: str = '',
-) -> str:
+def conversation_notes_static_instructions(format_instructions: str) -> str:
     """Task rules with no per-call interpolations.
 
     Production notes v2 used to mark the unique transcript as the cached prefix, so
@@ -86,10 +80,10 @@ Create the canonical conversation note and return JSON matching the schema below
 {NOTE_QUALITY_RULES}
 
 NOTE BODY — READABLE, GROUNDED RECAP
-{note_body_opening}
+{NOTE_BODY_OPENING}
 - Use short, specific headings. Order topics so the note is easy to follow, without inventing links
   between them. No preamble, repeated points, or concluding recap.
-{select_threads}
+{SELECT_THREADS}
 - Balance the main threads before elaborating one of them. Clear everyday experiences and personal
   boundaries can matter as much as work decisions; do not let a longer business or planning thread
   crowd out a meaningful shared activity or interpersonal moment.
@@ -165,7 +159,7 @@ EVENTS AND CONSISTENCY
 - A tentative plan may be an action item with due_certainty=tentative, but must not also be emitted as a confirmed event.
 - The same fact must never have conflicting certainty between events and action items.
 
-{extra_rules}{format_instructions}'''
+{format_instructions}'''
 
 
 def conversation_note_density(word_count: int, rich: bool) -> str:
