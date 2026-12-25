@@ -39,6 +39,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { PageToolbar } from '@/components/layout/PageToolbar';
 import { BulkActionBar } from '@/components/tasks/BulkActionBar';
 import { copyMemoriesToClipboard, downloadMemories } from '@/lib/memoryExport';
+import { withoutOwnerOnly } from '@/lib/ownerOnlyMemories';
 import { useChat as useChatContext } from '@/components/chat/ChatContext';
 import { readHighlightParam } from '@/lib/itemList';
 
@@ -351,6 +352,11 @@ export function MemoriesPage() {
     }
   }, [selectedIds, removeMemories]);
 
+  const canShareSelection = useMemo(
+    () => withoutOwnerOnly(memories).some((m) => selectedIds.includes(m.id)),
+    [memories, selectedIds],
+  );
+
   // Handle copy to clipboard
   const handleCopy = useCallback(async () => {
     const selected = memories.filter((m) => selectedIds.includes(m.id));
@@ -548,6 +554,7 @@ export function MemoriesPage() {
                     onClear={clearSelection}
                     onCopy={handleCopy}
                     onExport={handleExport}
+                    shareDisabled={!canShareSelection}
                     onSelectAll={handleSelectAll}
                     onDone={toggleSelectMode}
                     allSelected={

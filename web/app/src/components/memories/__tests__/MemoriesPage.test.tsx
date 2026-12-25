@@ -213,6 +213,28 @@ describe('MemoriesPage list layout', () => {
     );
   });
 
+  it('disables copy and export while only owner-only memories are selected', () => {
+    const base = { created_at: '2026-10-01T00:00:00Z', category: 'system' };
+    mocks.memories = [
+      { ...base, id: 'own', content: 'Allergic to penicillin', owner_only: true },
+      { ...base, id: 'plain', content: 'Prefers morning meetings' },
+    ];
+    render(<MemoriesPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Allergic to penicillin' }));
+
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    for (const name of ['Copy', 'CSV', 'JSON', 'Markdown']) {
+      expect(screen.getByRole('menuitem', { name })).toBeDisabled();
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select All' }));
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled();
+  });
+
   it('still hands an ordinary memory to chat', () => {
     mocks.memories = [
       {
