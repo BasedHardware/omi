@@ -1455,6 +1455,13 @@ _add(
         neutrals={'limit': _LIMIT},
     )
 )
+_add(
+    DriverEntry(
+        'database.voice_inbox.reassign_recent_pending',
+        base={'uid': UID, 'old_key_id': 'key-1', 'new_key_id': 'key-2', 'new_agent_name': 'Hermes'},
+        neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
+    )
+)
 _add(DriverEntry('database.chat.update_message_rating', base={'uid': UID, 'message_id': 'msg-1', 'rating': 1}))
 
 _add(
