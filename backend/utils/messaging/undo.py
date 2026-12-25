@@ -410,20 +410,6 @@ def record_write(uid, kind, object_id, before, after):
     return ''
 
 
-def record_created_memory(uid, memory_id):
-    runtime = surface_runtime.get()
-    runtime = runtime if runtime is not None and runtime.surface != 'app' else chat_write_runtime.get() or runtime
-    if runtime is None or not runtime.session_id:
-        return ''
-    from database._client import get_data_plane_firestore_client
-    from utils.memory.canonical_memory_adapter import read_canonical_memory_item
-
-    item = read_canonical_memory_item(uid, memory_id, db_client=get_data_plane_firestore_client())
-    if item is None:
-        raise RuntimeError('Memory inverse readback unavailable')
-    return record_write(uid, 'memory', memory_id, None, item.content)
-
-
 def apply_inverse(uid, payload):
     kind, object_id = payload['kind'], payload['object_id']
     if kind in {'memory_edit', 'memory_deleted'}:

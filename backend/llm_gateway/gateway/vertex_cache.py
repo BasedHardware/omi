@@ -26,7 +26,6 @@ from llm_gateway.gateway.cache_policy import INTERNAL_POLICY, estimated_prefix_t
 from llm_gateway.gateway.vertex_wire import _vertex_request  # pyright: ignore[reportPrivateUsage]
 
 EXPLICIT_MINIMUM_TOKENS = 4096
-IMPLICIT_MINIMUM_TOKENS = 6144
 
 
 @dataclass

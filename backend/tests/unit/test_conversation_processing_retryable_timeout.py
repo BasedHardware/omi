@@ -51,7 +51,6 @@ from utils.llm.gateway_error_contract import (  # noqa: E402
     RETRYABLE_PROVIDER_FAILURE_SWITCH,
     conversation_processing_http_exception,
     is_retryable_processing_http_exception,
-    is_retryable_provider_failure,
     retryable_provider_failure_answer_enabled,
 )
 from utils.observability.finalization import (  # noqa: E402
@@ -196,13 +195,9 @@ def test_kill_switch_restores_the_previous_500(monkeypatch, raw):
     assert mapped.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
 
 
-def test_sync_boundary_retries_provider_failures_but_not_local_database_faults():
-    """The durable lane may retry local faults; the synchronous provider contract may not."""
-    assert is_retryable_provider_failure(anthropic_timeout())
+def test_provider_and_database_faults_are_transient_and_code_faults_are_not():
     assert processing_failure_code(anthropic_timeout()) == TRANSIENT_PROCESSING_FAILURE
-    assert not is_retryable_provider_failure(ServiceUnavailable('synthetic database outage'))
     assert processing_failure_code(ServiceUnavailable('synthetic database outage')) == TRANSIENT_PROCESSING_FAILURE
-    assert not is_retryable_provider_failure(ConnectionError('synthetic local connection failure'))
     assert processing_failure_code(AttributeError('synthetic')) == DETERMINISTIC_PROCESSING_FAILURE
 
 

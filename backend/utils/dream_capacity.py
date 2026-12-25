@@ -61,10 +61,6 @@ def _decision(model, reason, *, waiting=False, source='evidence'):
     return None if waiting else model
 
 
-def log_wait(model, *, source):
-    _decision(model, 'saturated', waiting=True, source=source)
-
-
 @lru_cache(maxsize=1)
 def _vertex_tokens():
     return VertexAccessTokenSupplier()

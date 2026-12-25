@@ -132,8 +132,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     conversation_capture.capture_enabled = MagicMock(return_value=False)
     conversation_capture.process_conversation_before_legacy = MagicMock(return_value=False)
     conversation_capture.canonical_conversation_fields = MagicMock(return_value={})
-    conversation_capture.legacy_document_ids = MagicMock(return_value=None)
-    conversation_capture.reconcile_after_legacy = MagicMock()
     add("utils.task_intelligence.conversation_capture", conversation_capture)
     task_intelligence.conversation_capture = conversation_capture
     workstream_association = AutoMockModule("utils.task_intelligence.workstream_association")

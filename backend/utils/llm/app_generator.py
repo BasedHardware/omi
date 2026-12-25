@@ -8,7 +8,6 @@ from utils.generated_compute import require_current_generated_compute, generated
 import json
 import re
 import base64
-import httpx
 from typing import Any, Dict, Optional, cast
 from pydantic import BaseModel
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -199,14 +198,6 @@ Design requirements:
     # Get the base64 image data and decode it
     image_data = cast("list[dict[str, Any]]", response["data"])[0]["b64_json"]
     return base64.b64decode(cast(str, image_data))
-
-
-async def download_image_from_url(url: str) -> bytes:
-    """Download image from URL and return bytes."""
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url)
-        response.raise_for_status()
-        return response.content
 
 
 def generate_description(app_name: str, description: str) -> str:

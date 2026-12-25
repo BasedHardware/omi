@@ -82,14 +82,6 @@ def cost_ceiling_by_type(environ: Mapping[str, str] | None = None) -> dict[str, 
     return costs
 
 
-def paid_call_rate(variable: str) -> float | None:
-    try:
-        value = float(os.getenv(variable, ''))
-    except (TypeError, ValueError):
-        return None
-    return value if math.isfinite(value) and value > 0 else None
-
-
 def cost_total(costs: Mapping[str, float] | None) -> float | None:
     if not costs or set(costs) != set(PILOT_COST_LIMIT_ENV):
         return None

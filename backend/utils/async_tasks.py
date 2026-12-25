@@ -4,7 +4,6 @@ Implements structured concurrency primitives that replace raw asyncio.gather():
 - supervise_tasks(): FIRST_COMPLETED supervisor loop for WS handlers
 - drain_tasks(): timeout-bounded task cancellation
 - gather_safe(): bounded fan-out with exception observability
-- gather_chunked(): chunked fan-out for large coroutine lists
 - create_named_task(): tracked task creation with done-callback cleanup
 - wait_for_event(): interruptible sleep that wakes on shutdown event
 
@@ -222,10 +221,6 @@ class WebSocketTaskSupervisor:
             list(self._tracked_tasks), timeout=timeout, label=f"{self.label}_cleanup", cancel=cancel
         )
 
-    @property
-    def monitored_tasks(self) -> list[asyncio.Task[Any]]:
-        return list(self._monitored_tasks)
-
     def _log_unhandled_exception(self, task: asyncio.Task[Any]) -> None:
         if task.cancelled():
             return
@@ -407,53 +402,6 @@ async def gather_safe(
     except asyncio.CancelledError:
         await drain_tasks(tasks, timeout=5.0, label=f"{label}:cancel", cancel=True)
         raise
-
-
-# ---------------------------------------------------------------------------
-# gather_chunked — chunked fan-out for large lists
-# ---------------------------------------------------------------------------
-
-
-async def gather_chunked(
-    coros: Iterable[Awaitable[T]],
-    *,
-    chunk_size: int = 10,
-    label: str,
-    max_concurrency: int | None = None,
-    timeout: float | None = None,
-) -> list[GatherResult[T]]:
-    """Execute coroutines in chunks with bounded concurrency.
-
-    Processes chunk_size coroutines at a time, waiting for each chunk
-    to complete before starting the next. Useful for large fan-outs
-    where even semaphore-bounded gather creates too many pending tasks.
-    """
-    results: list[GatherResult[T]] = []
-    chunk: list[Awaitable[T]] = []
-    concurrency = max_concurrency if max_concurrency is not None else chunk_size
-
-    for coro in coros:
-        chunk.append(coro)
-        if len(chunk) >= chunk_size:
-            chunk_results = await gather_safe(
-                *chunk,
-                label=label,
-                max_concurrency=concurrency,
-                timeout=timeout,
-            )
-            results.extend(chunk_results)
-            chunk = []
-
-    if chunk:
-        chunk_results = await gather_safe(
-            *chunk,
-            label=label,
-            max_concurrency=concurrency,
-            timeout=timeout,
-        )
-        results.extend(chunk_results)
-
-    return results
 
 
 # ---------------------------------------------------------------------------

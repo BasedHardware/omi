@@ -64,11 +64,6 @@ def minimal_context(ref, records):
     return context
 
 
-# Why an item ended without two boolean votes. Bounded labels for telemetry and
-# for the liberal-verifier lever, which never applies oversized or id-invalid items.
-UNVERIFIED_REASONS = ('oversized', 'ids_invalid', 'call_failed', 'single_vote', 'budget_tokens', 'budget_deadline')
-
-
 def batches(staged, byte_limit=24000, skipped=None):
     batch = []
     for item in staged:

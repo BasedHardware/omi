@@ -13,7 +13,6 @@ from typing import Callable
 from config.translation import TranslationProfile, TranslationProvider, resolve_translation_profile
 from utils.observability.fallback import record_fallback
 from utils.translation_core.cache import (
-    CachedTranslation,
     TranslationCache,
     get_default_translation_store,
     viewed_cache_fingerprint,
@@ -175,23 +174,6 @@ class TranslationService:
         if cached is None:
             return None
         return {'text': cached.text, 'detected_lang': cached.detected_language}
-
-    def cache_translation(
-        self,
-        fingerprint: str,
-        target_language: str,
-        translated_text: str,
-        detected_language: str,
-    ) -> None:
-        self.cache.put(
-            fingerprint,
-            target_language,
-            CachedTranslation(translated_text, detected_language),
-            self._profile_resolver(),
-        )
-
-    def get_negative_cache(self, fingerprint: str, target_language: str) -> bool:
-        return self.cache.is_negative(fingerprint, target_language)
 
     def set_negative_cache(
         self,

@@ -57,11 +57,6 @@ class JevAnswers:
         """Probability that the answer to a noul (yes/no) question is true."""
         return float(self.answers[name]['noul'])
 
-    def choice_probability(self, name: str, option: str) -> float:
-        """Probability of one option of a choice question (0.0 when absent)."""
-        probabilities = cast(Mapping[str, Any], self.answers[name]['probabilities'])
-        return float(probabilities.get(option, 0.0))
-
 
 class _AttemptFailed(Exception):
     def __init__(self, outcome: str, *, retryable: bool) -> None:

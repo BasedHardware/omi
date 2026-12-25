@@ -228,8 +228,7 @@ def test_copy_counts_the_days_and_has_no_long_dashes(world: World):
     world.newest[UID] = NOW - timedelta(hours=30)
     world.run()
     assert world.sent[0].title == "Omi hasn't heard anything for a day"
-    assert push.push_title(timedelta(days=2, hours=3)) == "Omi hasn't heard anything for 2 days"
-    for text in (world.sent[0].title, push.push_title(timedelta(days=2)), push.PUSH_BODY):
+    for text in (world.sent[0].title, push.PUSH_BODY):
         assert '—' not in text and '–' not in text
 
 

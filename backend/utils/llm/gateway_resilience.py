@@ -41,14 +41,6 @@ def gateway_transport_timeout() -> httpx.Timeout:
     return httpx.Timeout(connect=connect, read=first_byte, write=first_byte, pool=connect)
 
 
-def gateway_connect_timeout_seconds() -> float:
-    return _positive_float(GATEWAY_CONNECT_TIMEOUT_SECONDS_ENV, DEFAULT_GATEWAY_CONNECT_TIMEOUT_SECONDS)
-
-
-def gateway_first_byte_timeout_seconds() -> float:
-    return _positive_float(GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS_ENV, DEFAULT_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS)
-
-
 def observe_gateway_first_byte(*, feature: str, started_at: float, outcome: str) -> None:
     """Observe the bounded gateway hop without adding a serving dependency on metrics."""
 

@@ -67,12 +67,6 @@ class OnboardingHandler:
             return self.questions[self.current_question_index]
         return None
 
-    def _get_elapsed_time(self) -> float:
-        """Get elapsed time since onboarding started."""
-        if self.start_time is None:
-            self.start_time = time.time()
-        return time.time() - self.start_time
-
     def _create_question_segment(self) -> Optional[Dict[str, Any]]:
         """Create a transcript segment for the current question."""
         if not self.current_question:

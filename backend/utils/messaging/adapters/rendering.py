@@ -15,7 +15,6 @@ _CITATION_LIST = r'#?\s*+\d++(?:\s*+[,;–-]\s*+#?\s*+\d++)*+'
 CITATION_PATTERN = (
     rf'(?:\[\s*+{_CITATION_LIST}\s*+\](?!\()|【\s*+{_CITATION_LIST}\s*+】|\[\^\s*+{_CITATION_LIST}\s*+\])'
 )
-CITATIONS = re.compile(CITATION_PATTERN)
 # Removing "details [3]." must not leave "details ." behind.
 _CITATIONS_WITH_SPACE = re.compile(r'[ \t\u00a0]*+(?:' + CITATION_PATTERN + ')')
 _MARKDOWN_LINK = re.compile(r'\[([^\]\n]*)\]\(([^)\n]*)\)')

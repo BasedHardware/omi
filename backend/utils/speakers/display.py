@@ -141,11 +141,6 @@ def prompt_speaker_map(transcript: str, mapping: Mapping[Any, str | None]) -> tu
     return transcript, {keys[str(key)]: value for key, value in mapping.items()}
 
 
-def sanitize_speaker_text(text: str) -> str:
-    """Generated prose and replayed state cannot reintroduce old numeric placeholders."""
-    return re.sub(r'\b(?:(?i:(?:speaker|spk)[ _]c?\d+)|(?:Speaker|SPEAKER)[ _][A-Z])\b', 'a speaker', text)
-
-
 def evidence_voice_keys(evidence: Any) -> dict[str, str]:
     """One safe keyspace for both transcript turns and the separate evidence packet."""
     return {cluster.id: f'c{index}' for index, cluster in enumerate(evidence.clusters)} if evidence else {}

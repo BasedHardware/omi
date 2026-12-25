@@ -32,7 +32,6 @@ WHO_MAX_CHARS = 30
 # The why-now clause is dropped before the title is squeezed further.
 NO_FOLLOW_UP_AFTER_DAYS = 2
 
-ALLOWED_KINDS = ('owed_to_user', 'own_commitment', 'issue_or_blocker')
 _FORBIDDEN_JARGON = ('open loop', 'extraction', 'schema', 'action item', 'loop_id', 'task_id')
 
 _WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')

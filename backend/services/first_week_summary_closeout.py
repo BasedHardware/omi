@@ -189,23 +189,6 @@ def _release(ref: Any, owner: str, client: Any) -> None:
         logger.warning('event=first_week_closeout outcome=release_failed')
 
 
-def durable_outcome_counts(*, client: Any | None = None) -> dict[tuple[str, str], int]:
-    """Read the bounded durable aggregate used for the gap-free production readback."""
-    bound = client or get_firestore_client()
-    counts: dict[tuple[str, str], int] = {}
-    for snapshot in bound.collection(COUNTS_COLLECTION).stream():
-        row = snapshot.to_dict() or {}
-        outcome, interval, count = row.get('outcome'), row.get('interval'), row.get('count')
-        if (
-            outcome in {'summarized', 'attempt_failed', 'no_attempt'}
-            and interval in {'monthly', 'yearly', 'unknown'}
-            and type(count) is int
-            and count >= 0
-        ):
-            counts[(outcome, interval)] = count
-    return counts
-
-
 def tick(*, now: float | None = None, limit: int = SCAN_LIMIT, client: Any | None = None) -> dict[str, int]:
     current = time.time() if now is None else now
     counts = {'scanned': 0, 'closed': 0, 'errors': 0, 'lease_busy': 0}

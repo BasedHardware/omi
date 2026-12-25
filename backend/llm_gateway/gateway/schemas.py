@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from enum import Enum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
@@ -287,11 +287,3 @@ def compute_route_artifact_digest(artifact: RouteArtifact | dict[str, Any]) -> s
         payload.pop('content_digest', None)
     canonical = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
     return f'sha256:{hashlib.sha256(canonical.encode("utf-8")).hexdigest()}'
-
-
-ConfigFileName = Literal[
-    'lanes.yaml',
-    'route_artifacts.yaml',
-    'feature_bundles.yaml',
-    'generated_route_overrides.yaml',
-]

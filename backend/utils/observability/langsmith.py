@@ -7,7 +7,7 @@ and for submitting feedback to LangSmith.
 """
 
 import os
-from typing import Optional, List, Any, Dict
+from typing import Optional
 import logging
 
 logger = logging.getLogger(__name__)
@@ -94,47 +94,6 @@ def log_langsmith_status() -> None:
     else:
         logger.info(f"📊 LangSmith: DISABLED (no API key)")
         logger.info(f"   Set LANGSMITH_API_KEY to enable tracing and prompt fetching")
-
-
-def get_chat_tracer_callbacks(
-    run_id: Optional[str] = None,
-    run_name: Optional[str] = None,
-    tags: Optional[List[str]] = None,
-    metadata: Optional[Dict[str, Any]] = None,
-) -> List[Any]:
-    """
-    Create LangSmith tracer callbacks for per-request tracing.
-
-    This enables tracing for specific requests (e.g., chat) without enabling
-    global tracing. Returns an empty list if API key is not configured.
-
-    Args:
-        run_id: Optional explicit run ID for the trace (for feedback attachment)
-        run_name: Optional name for the run (e.g., "chat.agentic.stream")
-        tags: Optional tags for the run (e.g., ["chat", "agentic"])
-        metadata: Optional metadata dict for the run
-
-    Returns:
-        List containing LangChainTracer callback if API key is set, else empty list
-    """
-    if not has_langsmith_api_key():
-        return []
-
-    try:
-        from langchain_core.tracers import LangChainTracer
-
-        project = get_langsmith_project()
-
-        tracer = LangChainTracer(
-            project_name=project,
-            tags=tags or [],
-        )
-
-        return [tracer]
-
-    except Exception as e:
-        logger.error(f"⚠️  Failed to create LangSmith tracer: {e}")
-        return []
 
 
 def submit_langsmith_feedback(

@@ -20,7 +20,6 @@ import base64
 import binascii
 import hashlib
 import logging
-from dataclasses import dataclass
 from typing import Optional
 
 from models.screen_frame import ScreenFrameCandidateIn, ScreenFrameJudgement
@@ -41,12 +40,6 @@ class ScreenFrameDigestMismatch(Exception):
     transport check only, confers no authority). The router treats this as
     a request-level 400.
     """
-
-
-@dataclass(frozen=True)
-class CandidateOutcome:
-    client_frame_id: str
-    written: Optional[NewPersistedFrame]
 
 
 def decode_and_verify_transport_digest(candidate: ScreenFrameCandidateIn) -> bytes:
@@ -157,29 +150,3 @@ def commit_approved(
         screen_summary=judgement.screen_summary,
         storage_bucket=written.storage_bucket,
     )
-
-
-def adjudicate_candidate(
-    *,
-    uid: str,
-    purpose: str,
-    subject_id: str,
-    policy: ScreenFramePurposePolicy,
-    candidate: ScreenFrameCandidateIn,
-    raw_bytes: bytes,
-) -> CandidateOutcome:
-    """The three steps in sequence for one candidate."""
-    canonical = canonicalize_for_judging(uid=uid, candidate=candidate, raw_bytes=raw_bytes)
-    judgement = None if canonical is None else judge_canonical(uid=uid, candidate=candidate, canonical=canonical)
-    if canonical is None or judgement is None:
-        return CandidateOutcome(client_frame_id=candidate.client_frame_id, written=None)
-    written = commit_approved(
-        uid=uid,
-        purpose=purpose,
-        subject_id=subject_id,
-        policy=policy,
-        candidate=candidate,
-        canonical=canonical,
-        judgement=judgement,
-    )
-    return CandidateOutcome(client_frame_id=candidate.client_frame_id, written=written)

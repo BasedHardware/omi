@@ -89,25 +89,6 @@ def record_chat_message_feedback(
     )
 
 
-def record_conversation_summary_feedback(
-    uid: str,
-    conversation_id: str,
-    value: int,
-    *,
-    reason: Optional[str] = None,
-    comment: Optional[str] = None,
-) -> Optional[str]:
-    return feedback_db.record_feedback_event(
-        uid,
-        FeedbackSurface.conversation_summary,
-        FeedbackTargetKind.conversation,
-        conversation_id,
-        value,
-        reason=reason,
-        comment=comment,
-    )
-
-
 def record_memory_feedback(uid: str, memory_id: str, keep: bool) -> Optional[str]:
     """Record a memory keep/discard verdict.
 

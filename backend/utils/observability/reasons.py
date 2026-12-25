@@ -30,8 +30,6 @@ from database.reason_labels import (
     reason_label as _reason_label,
 )
 
-REASON_VALUE_MAX_LENGTH = 40
-
 
 class CloudAdmissionReason(StrEnum):
     UNKNOWN = 'unknown'
@@ -353,15 +351,6 @@ class FutureCaptureRequestOutcome(StrEnum):
     REACHED_OFFSETS = 'reached_offsets'
 
 
-class ListenSessionTranscriptOutcome(StrEnum):
-    """One listen session's headline transcript outcome (``ListenSessionRuntime._session_transcript_outcome``)."""
-
-    UNKNOWN = 'unknown'
-    TRANSCRIBED = 'transcribed'
-    NO_TRANSCRIPT = 'no_transcript'
-    TOO_SHORT = 'too_short'
-
-
 class PersonVoiceQualityReason(StrEnum):
     UNKNOWN = 'unknown'
     INVALID_PERSON_VOICEPRINT = 'invalid_person_voiceprint'
@@ -653,13 +642,6 @@ class BatchFinalPassOutcome(StrEnum):
     INCOMPATIBLE_SPACE = 'failed_incompatible_space'
     REVOKED = 'failed_revoked'
     UNASSIGNED_WORDS = 'failed_unassigned_words'
-
-
-class QuarantineReason(StrEnum):
-    """`quarantine_reason` stored on a batch job. `worker_failed` is the only writer today."""
-
-    UNKNOWN = 'unknown'
-    WORKER_FAILED = 'worker_failed'
 
 
 class RefactorShadowOutcome(StrEnum):

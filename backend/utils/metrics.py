@@ -276,7 +276,6 @@ AUDIO_TIMELINE_SEND_PATHS = (
     'replay_failover',
     'unknown',
 )
-AUDIO_TIMELINE_VAD_STATES = ('active', 'passthrough', 'off', 'failed', 'unknown')
 
 
 def audio_timeline_send_path_label(send_path: str | None) -> str:

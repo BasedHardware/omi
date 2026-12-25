@@ -691,31 +691,6 @@ def _build_apple_reminders_sync_messages(
     return messages
 
 
-def send_apple_reminders_sync_push(user_id: str, action_items: List[Dict[str, Any]]) -> bool:
-    """
-    Sends silent push notifications with batches of action items to sync to Apple Reminders.
-    Items share as few pushes as FCM's 4 KB data limit allows, which avoids the iOS
-    throttling that occurs when sending one rapid silent push per item.
-
-    Args:
-        user_id: The user's Firebase UID
-        action_items: List of dicts, each with 'id', 'description', and optional 'due_at'
-
-    Returns:
-        bool: True if at least one batch was delivered
-    """
-    messages = _build_apple_reminders_sync_messages(user_id, action_items)
-    if not messages:
-        return False
-
-    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items, {len(messages)} pushes')
-    delivered = False
-    for tag, data in messages:
-        if _send_to_user(user_id, tag, data=data, is_background=True, priority='high') > 0:
-            delivered = True
-    return delivered
-
-
 async def send_apple_reminders_sync_push_async(user_id: str, action_items: List[Dict[str, Any]]) -> bool:
     """Async Apple Reminders push boundary for event-loop callers."""
     messages = _build_apple_reminders_sync_messages(user_id, action_items)

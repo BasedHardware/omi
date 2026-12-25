@@ -441,10 +441,6 @@ def get_maps_semaphore() -> asyncio.Semaphore:
     return _get_semaphore('maps', 8)
 
 
-def get_auth_semaphore() -> asyncio.Semaphore:
-    return _get_semaphore('auth', 20)
-
-
 def get_messaging_media_semaphore() -> asyncio.Semaphore:
     """Bound downloaded buffers and media preparation per serving event loop."""
     return _get_semaphore('messaging_media', 8)

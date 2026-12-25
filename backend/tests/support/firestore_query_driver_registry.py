@@ -217,7 +217,6 @@ BODY_DIGEST = {
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '8c6178f67df430c398adec5cad7a92beec8200e8d906f7663bd6b4f92c92c9d9',
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
-    'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
@@ -4348,15 +4347,6 @@ _add(
     )
 )
 
-_add(
-    SkipEntry(
-        'services.first_week_summary_closeout.durable_outcome_counts',
-        reason='One operator readback after the first-week cohort closes; streams at most nine fixed '
-        'aggregate documents and is not a serving query path. Its reads are included in the SCA-4790 '
-        'maintenance collection budget.',
-        body_digest=BODY_DIGEST['services.first_week_summary_closeout.durable_outcome_counts'],
-    )
-)
 
 _add(
     DriverEntry(

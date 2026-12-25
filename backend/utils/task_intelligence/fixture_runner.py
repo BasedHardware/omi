@@ -77,7 +77,6 @@ TEST_ADAPTERS: dict[str, FixtureAdapter] = {
     'screen_capture_v2': screen_capture_v2,
     'legacy_reconciliation_contract': legacy_reconciliation_contract,
 }
-KNOWN_TEST_ADAPTERS = frozenset(TEST_ADAPTERS)
 
 
 def run_capture_case(case: dict[str, Any], modality: str) -> CapturePolicyResult:
@@ -628,7 +627,6 @@ def run_live_wake_word_discard_evaluation(
 
 __all__ = [
     'CapturePolicyResult',
-    'KNOWN_TEST_ADAPTERS',
     'TEST_ADAPTERS',
     'direct_command_contract',
     'legacy_reconciliation_contract',

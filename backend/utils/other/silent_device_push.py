@@ -158,10 +158,6 @@ def mode() -> str:
     return push_rule.mode(RULE_KEY, env_mode())
 
 
-def push_title(silent_for: timedelta, plan: push_config.SilentDevicePlan = BUILT_IN, language: Any = None) -> str:
-    return plan.text(silent_for.days, language)[0]
-
-
 def _local_hour(time_zone: Any, now: datetime) -> Optional[int]:
     if not isinstance(time_zone, str) or not time_zone:
         return None

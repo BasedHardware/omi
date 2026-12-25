@@ -34,7 +34,6 @@ logger = logging.getLogger(__name__)
 REDIS_CHECK_SECONDS = 15.0
 STORE_POLL_SECONDS = 60.0
 _LONG_SCALE = float(0xFFFFFFFFFFFFFFF)
-CLIENT_SURFACES = ('macos', 'mobile', 'web-app', 'windows')
 MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
 # Only a wire alias for released phones, never an independently selectable experiment.
 LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'

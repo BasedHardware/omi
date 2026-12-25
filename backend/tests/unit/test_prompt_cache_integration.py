@@ -86,7 +86,7 @@ def _stub_module(name: str) -> types.ModuleType:
             # These specific names are real, cheap, I/O-free modules (verified by
             # inspection: no database/Firestore imports, no network calls at
             # import time) that other test files legitimately need intact
-            # (e.g. `from utils.llm.clients import get_llm_gateway_chat_structured`
+            # (e.g. `from utils.llm.clients import get_llm`
             # in test_llm_gateway_client_config.py). Importing them for real
             # before stubbing guarantees the merge below has every real
             # attribute to copy forward, regardless of which test file happens

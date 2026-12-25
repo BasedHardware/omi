@@ -9,8 +9,7 @@ from __future__ import annotations
 import contextvars
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass
 from typing import Any, Protocol, Dict, Iterator, Mapping, Optional, cast
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -43,18 +42,6 @@ class UsageContext:
     feature: str
     surface: str | None = None
     turn_id: str | None = None
-
-
-@dataclass
-class UsageRecord:
-    """A single usage record."""
-
-    uid: str
-    feature: str
-    model: str
-    input_tokens: int
-    output_tokens: int
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class UsageWriter(Protocol):

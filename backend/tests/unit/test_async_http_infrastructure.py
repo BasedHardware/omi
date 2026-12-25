@@ -63,7 +63,6 @@ from utils.http_client import (
     latest_wins_check,
     get_webhook_semaphore,
     get_maps_semaphore,
-    get_auth_semaphore,
     get_stt_semaphore,
     _webhook_circuit_breakers,
     _latest_wins_versions,
@@ -282,10 +281,6 @@ class TestSemaphoreGetters:
 
     def test_maps_semaphore_returns_semaphore(self):
         sem = get_maps_semaphore()
-        assert isinstance(sem, asyncio.Semaphore)
-
-    def test_auth_semaphore_returns_semaphore(self):
-        sem = get_auth_semaphore()
         assert isinstance(sem, asyncio.Semaphore)
 
     def test_stt_semaphore_returns_semaphore(self):
