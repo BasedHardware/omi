@@ -16,6 +16,8 @@ interface TaskRowProps {
   onDelete: (id: string) => void;
   onUpdateDescription?: (id: string, description: string) => void;
   onSetDueDate?: (id: string, date: Date | null) => void;
+  // Turns true when the edit shortcut asks this task to open its editor
+  startEditing?: boolean;
   isSelected?: boolean;
   onSelect?: (id: string, selected: boolean) => void;
   isFocused?: boolean;
@@ -30,6 +32,7 @@ export function TaskRow({
   onDelete,
   onUpdateDescription,
   onSetDueDate,
+  startEditing = false,
   isSelected = false,
   onSelect,
   isFocused = false,
@@ -47,6 +50,14 @@ export function TaskRow({
   const dueBadge =
     allDayDue(task.due) ?? (task.due_at ? formatDueBadge(task.due_at) : null);
   const isOverdue = dueBadge?.isOverdue && !task.completed;
+
+  useEffect(() => {
+    if (startEditing && !task.completed && onUpdateDescription) {
+      setEditValue(task.description);
+      setIsEditing(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startEditing]);
 
   useEffect(() => {
     if (isEditing && inputRef.current) {

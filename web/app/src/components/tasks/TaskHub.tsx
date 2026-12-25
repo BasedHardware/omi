@@ -34,6 +34,8 @@ export function TaskHub() {
   const [showCompleted, setShowCompleted] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // One-shot request: the matching row opens its own editor before this effect clears it.
+  useEffect(() => setEditingId(null), [editingId]);
 
   const {
     items,
@@ -116,6 +118,7 @@ export function TaskHub() {
     onDelete: removeItem,
     onUpdateDescription: updateDescription,
     onSetDueDate: setDueDate,
+    editingId,
     // Only pass selection props when in select mode
     ...(isSelectMode && {
       selectedIds,
@@ -614,6 +617,7 @@ export function TaskHub() {
                     onSelect={handleSelect}
                     isSelectMode={isSelectMode}
                     focusedIndex={focusedIndex}
+                    editingId={editingId}
                     onToggleComplete={toggleComplete}
                     onSnooze={snooze}
                     onDelete={removeItem}

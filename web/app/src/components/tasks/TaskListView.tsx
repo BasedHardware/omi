@@ -17,6 +17,7 @@ interface TaskListViewProps {
   onSelect: (id: string, selected: boolean) => void;
   isSelectMode: boolean;
   focusedIndex: number;
+  editingId?: string | null;
   onToggleComplete: (id: string, completed: boolean) => void;
   onSnooze: (id: string, days: number) => void;
   onDelete: (id: string) => void;
@@ -36,6 +37,7 @@ export function TaskListView({
   onSelect,
   isSelectMode,
   focusedIndex,
+  editingId,
   onToggleComplete,
   onSnooze,
   onDelete,
@@ -87,6 +89,7 @@ export function TaskListView({
               isSelected={selectedIds.has(task.id)}
               onSelect={isSelectMode ? onSelect : undefined}
               isFocused={focusedIndex === index}
+              startEditing={editingId === task.id}
               onEnterSelectionMode={onEnterSelectionMode}
             />
           ))}

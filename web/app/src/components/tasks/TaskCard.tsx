@@ -15,6 +15,8 @@ interface TaskCardProps {
   onDelete: (id: string) => void;
   onUpdateDescription?: (id: string, description: string) => void;
   onSetDueDate?: (id: string, date: Date | null) => void;
+  // Turns true when the edit shortcut asks this task to open its editor
+  startEditing?: boolean;
   isSelected?: boolean;
   onSelect?: (id: string, selected: boolean) => void;
   // Double-click to enter selection mode
@@ -28,6 +30,7 @@ export function TaskCard({
   onDelete,
   onUpdateDescription,
   onSetDueDate,
+  startEditing = false,
   isSelected = false,
   onSelect,
   onEnterSelectionMode,
@@ -45,6 +48,14 @@ export function TaskCard({
   const isOverdue = dueStatus?.isOverdue && !task.completed;
 
   // Focus input when editing starts
+  useEffect(() => {
+    if (startEditing && !task.completed && onUpdateDescription) {
+      setEditValue(task.description);
+      setIsEditing(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startEditing]);
+
   useEffect(() => {
     if (isEditing && inputRef.current) {
       inputRef.current.focus();
