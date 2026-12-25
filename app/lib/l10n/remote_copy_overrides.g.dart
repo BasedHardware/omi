@@ -1808,6 +1808,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freeCapProUnlimited',
     'freeCapProWaiting',
     'freeForEveryone',
+    'freeHistoryNoticeTitle',
     'freePlan',
     'freePlanPhoneOnlyDesc',
     'freemiumLimitsIntro',
@@ -1981,6 +1982,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeLockedSubtitle',
     'homeLockedSubtitleNoPlans',
     'homeNoiseFoldShow',
+    'homeOlderNotesSubtitle',
     'homeRecordingCouldNotSend',
     'homeRowCouldNotFinishUntitled',
     'homeSampleConversationLabel',
@@ -2489,6 +2491,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'offlineSync',
     'ok',
     'olderDeviceDetected',
+    'olderNotesPlan',
+    'olderNotesTitle',
     'omiApiKeys',
     'omiAppName',
     'omiButtonActions',
@@ -4890,6 +4894,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'firmwareUpdateAvailableDescription': ['version'],
     'firmwareUpdateNotInstalledCv1Message': ['version'],
     'firmwareUpdateNotInstalledMessage': ['version'],
+    'freeHistoryNoticeBody': ['date', 'days', 'page'],
     'freeMinutesResets': ['date'],
     'freshAiToolsConnect': ['app'],
     'gattError': ['code'],
@@ -4977,6 +4982,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'noTasksOnDate': ['date'],
     'objectsCount': ['processed', 'total'],
     'olderIphoneModelDetected': ['model'],
+    'olderNotesSafe': ['page'],
     'onDeviceBatteryPerDay': ['percent'],
     'onDeviceBatteryPerHour': ['percent'],
     'onDeviceDownloadSize': ['size'],
@@ -5287,6 +5293,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeLockedTitle',
     'homeNoiseFoldHidden',
     'homeNoiseFoldHide',
+    'homeOlderNotesTitle',
     'homeUnresolvedTasks',
     'itemLinkListTitle',
     'lockedTasksKept',
@@ -12895,6 +12902,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get freeForEveryone => RemoteCopy.active?.text('freeForEveryone', localeName) ?? super.freeForEveryone;
 
   @override
+  String freeHistoryNoticeBody(String date, int days, String page) =>
+      RemoteCopy.active?.format('freeHistoryNoticeBody', localeName, [date, days, page]) ??
+      super.freeHistoryNoticeBody(date, days, page);
+
+  @override
+  String get freeHistoryNoticeTitle =>
+      RemoteCopy.active?.text('freeHistoryNoticeTitle', localeName) ?? super.freeHistoryNoticeTitle;
+
+  @override
   String freeMinutesResets(String date) =>
       RemoteCopy.active?.format('freeMinutesResets', localeName, [date]) ?? super.freeMinutesResets(date);
 
@@ -13548,6 +13564,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get homeNoiseFoldShow => RemoteCopy.active?.text('homeNoiseFoldShow', localeName) ?? super.homeNoiseFoldShow;
+
+  @override
+  String get homeOlderNotesSubtitle =>
+      RemoteCopy.active?.text('homeOlderNotesSubtitle', localeName) ?? super.homeOlderNotesSubtitle;
 
   @override
   String get homeRecordingCouldNotSend =>
@@ -15605,6 +15625,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String olderIphoneModelDetected(String model) =>
       RemoteCopy.active?.format('olderIphoneModelDetected', localeName, [model]) ??
       super.olderIphoneModelDetected(model);
+
+  @override
+  String get olderNotesPlan => RemoteCopy.active?.text('olderNotesPlan', localeName) ?? super.olderNotesPlan;
+
+  @override
+  String olderNotesSafe(String page) =>
+      RemoteCopy.active?.format('olderNotesSafe', localeName, [page]) ?? super.olderNotesSafe(page);
+
+  @override
+  String get olderNotesTitle => RemoteCopy.active?.text('olderNotesTitle', localeName) ?? super.olderNotesTitle;
 
   @override
   String get omiApiKeys => RemoteCopy.active?.text('omiApiKeys', localeName) ?? super.omiApiKeys;

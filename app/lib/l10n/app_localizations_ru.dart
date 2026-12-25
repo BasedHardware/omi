@@ -16153,6 +16153,40 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'В сохранности · обработка приостановлена';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Старые заметки: $count',
+      one: '1 старая заметка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Старше 30 дней · не удалено';
+
+  @override
+  String get olderNotesTitle => 'Старше 30 дней';
+
+  @override
+  String get olderNotesPlan =>
+      'В бесплатном тарифе видны заметки за последние 30 дней. Pro снова показывает более старые.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Для старых заметок понадобится Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'С $date в бесплатном тарифе видны заметки за последние $days дней. Более старые заметки скрыты, но не удалены. Pro снова показывает их все. Всё можно экспортировать в любое время в настройках, в разделе «$page».';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Ничего не удалено. Всё можно экспортировать в настройках, в разделе «$page».';
+  }
+
+  @override
   String get homeTakingLonger => 'Занимает больше времени, чем обычно';
 
   @override

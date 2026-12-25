@@ -16154,6 +16154,40 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'На сигурно място · обработката е на пауза';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count по-стари бележки',
+      one: '1 по-стара бележка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Над 30 дни · не е изтрито';
+
+  @override
+  String get olderNotesTitle => 'По-стари от 30 дни';
+
+  @override
+  String get olderNotesPlan =>
+      'Безплатният план показва бележките от последните 30 дни. Pro отново показва по-старите.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'За по-старите бележки ще е нужен Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'От $date безплатният план показва бележките от последните $days дни. По-старите бележки са скрити, а не изтрити. Pro отново показва всички. Можете да експортирате всичко по всяко време в Настройки, в раздел „$page“.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Нищо не е изтрито. Можете да експортирате всичко в Настройки, в раздел „$page“.';
+  }
+
+  @override
   String get homeTakingLonger => 'Отнема повече време от обичайното';
 
   @override
