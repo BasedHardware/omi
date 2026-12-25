@@ -15,7 +15,7 @@ func ConversationTombstone(id string, row map[string]any, now time.Time) map[str
 		// it in, or to a card (held_copy_deletions.py). Nil says that nothing took it in, and
 		// without a row nobody can say. A manual merge uses the second field.
 		marker["merged_into"] = row["sync_merged_into"]
-		if target, _ := row["sync_merged_into"].(string); target == "" {
+		if target, ok := row["sync_merged_into"].(string); !ok || target == "" {
 			marker["merged_into"] = row["transcript_corrections_moved_to"]
 		}
 	}
