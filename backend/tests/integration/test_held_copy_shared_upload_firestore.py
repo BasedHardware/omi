@@ -71,6 +71,7 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
     lane.finish(batch, 1 - deleted)
     lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
     assert (lane.projector.store.ref('results', living).get().to_dict() or {})['projection']['state'] == 'ready'
-    # The purge leaves an erased result only for a part that had one. Without it the upload stays open for good.
-    assert handoff_projected(lane.uid, job, store=lane.store) is had_words
+    # The upload completes only if the deleted part came first and had a result. Otherwise it stays open for good,
+    # and the copy must go all the same.
+    assert handoff_projected(lane.uid, job, store=lane.store) is (had_words and deleted == 0)
     assert slow_rotation()['state'] == 'completed'
