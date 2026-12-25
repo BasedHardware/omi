@@ -30,6 +30,13 @@ enum OmiDateFormat {
     Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
   }
 
+  /// "January 1" — a day named inside a sentence, which passes the sentence's own locale.
+  static func day(
+    _ date: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent
+  ) -> String {
+    date.formatted(style(calendar, locale).month(.wide).day())
+  }
+
   /// A group header: "Today", "Yesterday", "Wednesday, Sep 23", or "Sep 23, 2025" in another year.
   static func dayHeader(
     _ date: Date, now: Date = Date(), calendar: Calendar = .autoupdatingCurrent,

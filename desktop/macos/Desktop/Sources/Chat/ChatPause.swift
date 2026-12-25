@@ -35,10 +35,9 @@ extension APIClient.ChatUsageQuota {
   /// The reader's own date, because the text stays in the transcript. The month ends at midnight UTC.
   private func returnDay(in timeZone: TimeZone) -> String {
     guard let resetAt else { return "next month" }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
-    formatter.dateFormat = "MMMM d"
-    return "on \(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(resetAt))))"
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let day = Date(timeIntervalSince1970: TimeInterval(resetAt))
+    return "on \(OmiDateFormat.day(day, calendar: calendar, locale: Locale(identifier: "en_US")))"
   }
 }
