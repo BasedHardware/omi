@@ -19,9 +19,6 @@ export const SPEND_TABLE = "based-hardware.omi_finops.spend_daily";
 export const SPEND_SKU_TABLE = "based-hardware.omi_finops.spend_daily_gcp_sku";
 export const PAYING_TABLE = "based-hardware.omi_finops.plan_revenue_daily";
 
-/** The contract's month factor (same as the margin: 30.44 days). */
-export const DAYS_PER_MONTH = 30.44;
-
 /** STT lines: the listen cost for the audio-hour metric. Definition is a
  * proposal until David confirms it in the render review (see PR body). */
 export const LISTEN_LINE_PREFIX = "stt_";
@@ -125,44 +122,4 @@ export function sonioxSpendByDay(days: SpendDay[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const d of days) if (d.sonioxUsd != null) out[d.day] = d.sonioxUsd;
   return out;
-}
-
-/** Parity: the all-in total for an anchor day against a caller-supplied
- * expected contract value. Returns the difference, or null when the anchor day
- * is absent (a gap, not a pass). */
-export function parityDelta(
-  days: SpendDay[],
-  anchorDay: string,
-  expectedAllInUsd: number
-): number | null {
-  const anchor = days.find((d) => d.day === anchorDay);
-  if (!anchor || anchor.allInUsd == null) return null;
-  return Math.round((anchor.allInUsd - expectedAllInUsd) * 100) / 100;
-}
-
-/** Listen $ per audio-hour over a window: STT variable cost ÷ wire audio hours.
- * Null when either side is missing or the hours are not positive. */
-export function listenUsdPerAudioHour(
-  listenUsd: number | null,
-  audioHours: number | null
-): number | null {
-  if (listenUsd == null || audioHours == null || audioHours <= 0) return null;
-  return listenUsd / audioHours;
-}
-
-/** Variable cost per paying user per month: the mean daily variable cost over
- * the covered days × 30.44, ÷ paying users. A day with no variable rows is a
- * gap, not a $0 day, so it is left out of the mean; the figure is only as
- * complete as the covered days (`rows` shows per-day coverage). Null when any
- * input is missing, the window is empty, or there are no paying users. */
-export function variableCostPerPayingUserMonth(
-  days: SpendDay[],
-  payingUsers: number | null
-): number | null {
-  if (payingUsers == null || payingUsers <= 0) return null;
-  const covered = days.filter((d) => d.variableUsd != null);
-  if (covered.length === 0) return null;
-  const meanDay =
-    covered.reduce((sum, d) => sum + (d.variableUsd ?? 0), 0) / covered.length;
-  return (meanDay * DAYS_PER_MONTH) / payingUsers;
 }

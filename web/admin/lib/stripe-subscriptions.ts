@@ -155,11 +155,6 @@ export function countNonUsdSubscriptions(
   return subscriptions.filter(isNonUsdSubscription).length;
 }
 
-/** Annualised amount for one subscription, in dollars. */
-export function annualAmount(subscription: Stripe.Subscription): number {
-  return monthlyAmount(subscription) * 12;
-}
-
 /** True when every item on the subscription bills yearly. */
 export function isAnnual(subscription: Stripe.Subscription): boolean {
   const items = subscription.items.data;

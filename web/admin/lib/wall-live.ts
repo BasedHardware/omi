@@ -20,8 +20,6 @@ export const DAY_MS = 86_400_000;
 /** A partial today is shown only from 2 UTC hours on: before that the metered
  * run rate is too thin to scale up to a full day. */
 export const LIVE_MIN_FRACTION = 2 / 24;
-/** Days of produced live values kept in the document (reconciliation needs 7). */
-export const LIVE_KEEP_DAYS = 14;
 /** Doc id in `admin_stats_payload_cache`, shared by the job and the admin read. */
 export const LIVE_DOC_ID = "wall-live:v1";
 
@@ -151,53 +149,6 @@ export function liveWindow(
   const end = Math.min(now - LIVE_LAG_MS, start + DAY_MS);
   if (end <= start) return null;
   return { start, end, fraction: (end - start) / DAY_MS };
-}
-
-/** Merge a run's produced days into the stored document, pruning days older
- * than LIVE_KEEP_DAYS. A produced day replaces its stored value (the later
- * window is always the more complete one). */
-export function mergeLiveDoc(
-  stored: LiveDoc | null,
-  produced: LiveDay[],
-  now: number
-): LiveDoc {
-  const days: Record<string, LiveDay> = { ...(stored?.days ?? {}) };
-  for (const d of produced) days[d.date] = d;
-  const oldest = isoOf(now - LIVE_KEEP_DAYS * DAY_MS);
-  for (const key of Object.keys(days)) if (key < oldest) delete days[key];
-  return { days, runAt: new Date(now).toISOString() };
-}
-
-/** Parse a stored document defensively: anything malformed is no document. */
-export function parseLiveDoc(raw: unknown): LiveDoc | null {
-  if (!raw || typeof raw !== "object") return null;
-  const days = (raw as { days?: unknown }).days;
-  if (!days || typeof days !== "object") return null;
-  const out: Record<string, LiveDay> = {};
-  for (const [date, value] of Object.entries(days as Record<string, unknown>)) {
-    const v = value as Partial<LiveDay> | null;
-    if (
-      v &&
-      v.date === date &&
-      typeof v.fraction === "number" &&
-      v.fraction > 0 &&
-      v.fraction <= 1 &&
-      v.metered &&
-      typeof v.metered.cloudRun === "number" &&
-      typeof v.metered.firestore === "number" &&
-      typeof v.metered.gcs === "number" &&
-      typeof v.metered.logging === "number"
-    )
-      out[date] = v as LiveDay;
-  }
-  const runAt = (raw as { runAt?: unknown }).runAt;
-  return {
-    days: out,
-    runAt:
-      typeof runAt === "string" && !Number.isNaN(Date.parse(runAt))
-        ? runAt
-        : undefined,
-  };
 }
 
 export const isWeekendDay = (date: string) => {

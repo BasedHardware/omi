@@ -12,14 +12,11 @@ import {
 } from "../wall-cost";
 import {
   DAY_MS,
-  LIVE_KEEP_DAYS,
   LiveDay,
   LiveDoc,
   liveWindow,
-  mergeLiveDoc,
   estimatedServices,
   meteredUsd,
-  parseLiveDoc,
 } from "../wall-live";
 import {
   liveCostDay,
@@ -295,33 +292,6 @@ describe("producer math and document", () => {
     );
     const noon = liveWindow("2026-11-01", at("2026-11-01", 6));
     expect(noon!.end).toBe(at("2026-11-01", 6) - 5 * 60_000);
-  });
-
-  it("merges a run into the document, replacing a day and pruning old days", () => {
-    const now = at("2026-11-02", 1);
-    const stale = liveDay(
-      shift("2026-11-02", -(LIVE_KEEP_DAYS + 2)),
-      1,
-      now,
-      1
-    );
-    const old = liveDay("2026-10-31", 1, now, 1);
-    const merged = mergeLiveDoc(
-      { days: { [old.date]: old, [stale.date]: stale } },
-      [liveDay("2026-10-31", 1, now, 9)],
-      now
-    );
-    expect(Object.keys(merged.days)).toEqual(["2026-10-31"]);
-    expect(merged.days["2026-10-31"].metered.cloudRun).toBe(9);
-  });
-
-  it("parses only well-formed stored days", () => {
-    const good = liveDay("2026-10-31", 1, at("2026-11-01", 0), 1);
-    const parsed = parseLiveDoc({
-      days: { "2026-10-31": good, "2026-10-30": { date: "2026-10-30" } },
-    });
-    expect(Object.keys(parsed!.days)).toEqual(["2026-10-31"]);
-    expect(parseLiveDoc("not a doc")).toBeNull();
   });
 });
 

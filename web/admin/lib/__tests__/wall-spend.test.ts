@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   isCalendarDate,
-  parityDelta,
-  listenUsdPerAudioHour,
   SONIOX_LINE,
   sonioxSpendByDay,
   spendDailyQuery,
   spendDays,
-  variableCostPerPayingUserMonth,
   SPEND_TABLE,
 } from "../wall-spend";
 
@@ -124,79 +121,5 @@ describe("sonioxSpendByDay", () => {
     expect(sql).toContain(
       `SUM(IF(basis_class = 'variable' AND line = '${SONIOX_LINE}', usd, NULL)) AS soniox_usd`
     );
-  });
-});
-
-describe("parityDelta", () => {
-  const anchorDay = "2026-11-04";
-  const expectedAllIn = 1000.0;
-  const day = (allInUsd: number | null) => [
-    {
-      day: anchorDay,
-      variableUsd: null,
-      listenUsd: null,
-      allInUsd,
-      sonioxUsd: null,
-      rows: 1,
-    },
-  ];
-
-  it("passes at the contract value to the cent", () => {
-    expect(parityDelta(day(expectedAllIn), anchorDay, expectedAllIn)).toBe(0);
-  });
-
-  it("reports the difference when the total drifts", () => {
-    expect(parityDelta(day(1000.29), anchorDay, expectedAllIn)).toBe(0.29);
-  });
-
-  it("is a gap, not a pass, when the anchor day is absent", () => {
-    expect(parityDelta([], anchorDay, expectedAllIn)).toBeNull();
-    expect(parityDelta(day(null), anchorDay, expectedAllIn)).toBeNull();
-  });
-});
-
-describe("listenUsdPerAudioHour", () => {
-  it("divides STT variable cost by wire audio hours", () => {
-    expect(listenUsdPerAudioHour(120, 40)).toBe(3);
-  });
-
-  it("is null when either side is missing or hours are not positive", () => {
-    expect(listenUsdPerAudioHour(null, 40)).toBeNull();
-    expect(listenUsdPerAudioHour(120, null)).toBeNull();
-    expect(listenUsdPerAudioHour(120, 0)).toBeNull();
-  });
-});
-
-describe("variableCostPerPayingUserMonth", () => {
-  const day = (variableUsd: number | null) => ({
-    day: "2026-11-01",
-    variableUsd,
-    listenUsd: null,
-    allInUsd: null,
-    sonioxUsd: null,
-    rows: 1,
-  });
-
-  it("scales the mean daily variable cost by 30.44 days, per paying user", () => {
-    const days = [day(10), day(20)];
-    expect(variableCostPerPayingUserMonth(days, 100)).toBeCloseTo(
-      (15 * 30.44) / 100,
-      10
-    );
-  });
-
-  it("averages only covered days, so a gap does not drag the mean to zero", () => {
-    const days = [day(10), day(null), day(20)];
-    expect(variableCostPerPayingUserMonth(days, 100)).toBeCloseTo(
-      (15 * 30.44) / 100,
-      10
-    );
-  });
-
-  it("is null without paying users or without any covered day", () => {
-    expect(variableCostPerPayingUserMonth([day(10)], null)).toBeNull();
-    expect(variableCostPerPayingUserMonth([day(10)], 0)).toBeNull();
-    expect(variableCostPerPayingUserMonth([day(null)], 100)).toBeNull();
-    expect(variableCostPerPayingUserMonth([], 100)).toBeNull();
   });
 });
