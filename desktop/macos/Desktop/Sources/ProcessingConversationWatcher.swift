@@ -61,6 +61,9 @@ final class ProcessingConversationWatcher: ObservableObject {
   /// The server sends no such time: `arrival_at` keeps the first arrival.
   private var settledIDs: Set<String> = []
   private var restarts: [String: Date] = [:]
+  /// How often each row of an unknown status was asked about. One pass over the backoff is the
+  /// limit: nothing says such a row will ever settle.
+  private var unknownAsks: [String: Int] = [:]
 
   init(
     fetch: @escaping Fetch,
@@ -105,7 +108,7 @@ final class ProcessingConversationWatcher: ObservableObject {
 
   /// Which rows the watcher should be following.
   static func shouldWatch(_ conversation: ServerConversation) -> Bool {
-    conversation.displayState == .processing || isTranscribing(conversation)
+    conversation.displayState == .processing || conversation.displayState == .unknown || isTranscribing(conversation)
   }
 
   /// Followed to its transcript, but never timed: the stall clock is the summary's.
@@ -141,7 +144,10 @@ final class ProcessingConversationWatcher: ObservableObject {
   /// processing rows, stop following rows that left the list or resolved
   /// through another path (a `memory_created` refresh, a reprocess).
   func sync(with conversations: [ServerConversation]) {
-    let wanted = conversations.filter(Self.shouldWatch)
+    for conversation in conversations where conversation.displayState != .unknown {
+      unknownAsks[conversation.id] = nil
+    }
+    let wanted = conversations.filter { Self.shouldWatch($0) && !hasAskedEnough(about: $0) }
     let wantedIDs = Set(wanted.map(\.id))
     // The cache shows a row that waits to be opened as processing.
     for row in wanted where !row.isFromCache && settledIDs.remove(row.id) != nil {
@@ -165,18 +171,30 @@ final class ProcessingConversationWatcher: ObservableObject {
     settlingDerivedIDs.removeAll()
   }
 
+  private func hasAskedEnough(about conversation: ServerConversation) -> Bool {
+    conversation.displayState == .unknown
+      && unknownAsks[conversation.id, default: 0] >= Self.pollDelaysSeconds.count
+  }
+
   private func follow(_ initial: ServerConversation) async {
     let id = initial.id
+    var latest = initial
     var attempt = 0
     reportStalledIfNeeded(initial)
     while !Task.isCancelled {
+      guard !hasAskedEnough(about: latest) else {
+        tasks.removeValue(forKey: id)
+        return
+      }
+      if latest.displayState == .unknown { unknownAsks[id, default: 0] += 1 }
       let delay = Self.pollDelay(attempt: attempt)
       attempt += 1
       guard (try? await sleeper(UInt64(delay * 1_000_000_000))) != nil, !Task.isCancelled else { return }
       guard let fetched = try? await fetch(id), !Task.isCancelled else {
-        reportStalledIfNeeded(initial)
+        reportStalledIfNeeded(latest)
         continue
       }
+      latest = fetched
       if Self.shouldWatch(fetched) {
         // Still processing. Detail responses carry transcript segments the
         // list omitted, so publishing keeps the provisional title current.
@@ -211,7 +229,7 @@ final class ProcessingConversationWatcher: ObservableObject {
   }
 
   private func reportStalledIfNeeded(_ conversation: ServerConversation) {
-    guard !Self.isTranscribing(conversation) else { return }
+    guard conversation.displayState == .processing else { return }
     let (restartedAt, now) = (restarts[conversation.id], now())
     guard
       ConversationProcessingProgress.phase(for: conversation, restartedAt: restartedAt, now: now) == .stalled,

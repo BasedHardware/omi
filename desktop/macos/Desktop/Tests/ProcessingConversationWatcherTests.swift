@@ -172,6 +172,34 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     XCTAssertEqual(stalled, 0)
   }
 
+  func test_unknownStatusIsAskedAboutOnceThroughTheBackoffAndNeverReportedStuck() async {
+    let unknown = Self.conversation(status: .unknown)
+    let clock = StepClock()
+    var fetches = 0
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in
+        await MainActor.run { fetches += 1 }
+        return unknown
+      },
+      sleeper: { try await clock.sleep($0) }, now: { Self.base.addingTimeInterval(7200) },
+      onResolved: { _ in }, onCompleted: { _, _, _ in }, onStalled: { _, _ in stalled += 1 })
+    watcher.sync(with: [unknown])
+    let limit = ProcessingConversationWatcher.pollDelaysSeconds.count
+    for _ in 0..<limit {
+      await clock.step()
+      await settle()
+    }
+    XCTAssertEqual(fetches, limit)
+    XCTAssertTrue(watcher.watchedIDs.isEmpty)
+    watcher.sync(with: [unknown])
+    XCTAssertTrue(watcher.watchedIDs.isEmpty, "Another list refresh must not start the asking again")
+    XCTAssertEqual(stalled, 0)
+    watcher.sync(with: [Self.conversation(status: .processing)])
+    XCTAssertEqual(watcher.watchedIDs, ["c1"], "A status this version knows is followed as usual")
+    watcher.stopAll()
+  }
+
   func test_shouldWatch_onlyLivePipelineRows() {
     XCTAssertTrue(ProcessingConversationWatcher.shouldWatch(Self.conversation(status: .processing)))
     XCTAssertTrue(ProcessingConversationWatcher.shouldWatch(Self.conversation(status: .inProgress)))
