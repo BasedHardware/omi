@@ -16,6 +16,9 @@ FROM ${PYTHON_BASE_IMAGE}
 
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH"
+# zoneinfo reads the image's own zone files before the pinned packages, and a cached
+# apt layer can keep old ones. Both libraries now read the files that pytz pins.
+ENV PYTHONTZPATH=/opt/venv/lib/python3.11/site-packages/pytz/zoneinfo
 
 # Patch OS packages in this layer (#7136). Read-aloud TTS streams Gemini PCM
 # through FFmpeg so released desktop clients continue receiving audio/mpeg.

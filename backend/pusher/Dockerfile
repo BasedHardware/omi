@@ -25,6 +25,9 @@ FROM ${PYTHON_BASE_IMAGE}
 
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH"
+# zoneinfo reads the image's own zone files before the pinned packages, and a cached
+# apt layer can keep old ones. Both libraries now read the files that pytz pins.
+ENV PYTHONTZPATH=/opt/venv/lib/python3.11/site-packages/pytz/zoneinfo
 
 # Patch OS packages in this layer before installing runtime deps (#7136).
 RUN apt-get update && apt-get -y dist-upgrade \
