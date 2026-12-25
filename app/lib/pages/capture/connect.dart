@@ -161,7 +161,12 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
               ? null
               : OmiFreshPendant(
                   light: connected ? OmiLight.blue : OmiLight.red,
-                  size: connected ? 276 : 200,
+                  // Gives its room to the list once there is one.
+                  size: connected
+                      ? 276
+                      : pairing.visibleDeviceList.isEmpty
+                          ? 200
+                          : 128,
                   listening: !connected && !none,
                 ),
           content: [

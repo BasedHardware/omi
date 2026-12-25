@@ -426,31 +426,33 @@ class _TourTop extends StatelessWidget {
             child: Row(
               children: [
                 const SizedBox(width: 10),
-                Flexible(
-                  child: Consumer<DeviceProvider>(
-                    builder: (context, devices, _) => Semantics(
-                      liveRegion: true,
-                      child: OmiFreshPill(
-                        key: const Key('device_onboarding_state_pill'),
-                        leading: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: devices.isConnected ? OmiFresh.blue : OmiFresh.faint,
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Consumer<DeviceProvider>(
+                      builder: (context, devices, _) => Semantics(
+                        liveRegion: true,
+                        child: OmiFreshPill(
+                          key: const Key('device_onboarding_state_pill'),
+                          leading: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: devices.isConnected ? OmiFresh.blue : OmiFresh.faint,
+                              ),
                             ),
                           ),
+                          label: devices.isConnected
+                              ? context.l10n.deviceOnboardingStatusConnected
+                              : context.l10n.deviceOnboardingStatusDisconnected,
                         ),
-                        label: devices.isConnected
-                            ? context.l10n.deviceOnboardingStatusConnected
-                            : context.l10n.deviceOnboardingStatusDisconnected,
                       ),
                     ),
                   ),
                 ),
-                const Spacer(),
                 OmiCloseButton(
                   key: const Key('device_onboarding_close_button'),
                   color: OmiFresh.ink,

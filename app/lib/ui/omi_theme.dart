@@ -21,7 +21,11 @@ ThemeData buildOmiTheme({Brightness brightness = Brightness.dark, bool fresh = f
     surface: palette.surface0,
     onSurface: palette.textPrimary,
   );
-  final overlay = dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
+  final overlay = dark
+      ? SystemUiOverlayStyle.light
+      : fresh
+          ? OmiFresh.systemBars
+          : SystemUiOverlayStyle.dark;
 
   return ThemeData(
     useMaterial3: false,

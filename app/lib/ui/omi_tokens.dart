@@ -247,6 +247,15 @@ abstract final class OmiFresh {
 
   static const Color _shade = Color(0xFF0A0E1E);
 
+  /// Android's status and navigation bars take the page's colour; iOS reads only the icon brightness.
+  static const SystemUiOverlayStyle systemBars = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+    systemNavigationBarColor: page,
+    systemNavigationBarIconBrightness: Brightness.dark,
+  );
+
   /// Raised black, lit from above.
   static const LinearGradient primaryFill = LinearGradient(
     begin: Alignment.topCenter,

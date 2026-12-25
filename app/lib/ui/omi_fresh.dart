@@ -79,6 +79,13 @@ class OmiAuraWash extends StatelessWidget {
                 fit: BoxFit.cover,
                 opacity: AlwaysStoppedAnimation(opacity),
                 gaplessPlayback: true,
+                frameBuilder: (context, image, frame, wasLoaded) => wasLoaded
+                    ? image
+                    : AnimatedOpacity(
+                        opacity: frame == null ? 0 : 1,
+                        duration: OmiMotion.of(context).standard,
+                        child: image,
+                      ),
               ),
             ),
           ),
@@ -147,7 +154,7 @@ class OmiFreshPage extends StatelessWidget {
       child: Theme(
         data: buildOmiTheme(brightness: Brightness.light, fresh: true),
         child: AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle.dark,
+          value: OmiFresh.systemBars,
           child: Scaffold(
             backgroundColor: OmiFresh.page,
             body: DefaultTextStyle.merge(
