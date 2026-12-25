@@ -973,6 +973,22 @@ describe('useChat — chat attachments (file_ids)', () => {
     expect(getPendingAttachments().map((a) => a.status)).toEqual(['failed'])
   })
 
+  it('sends nothing and hands the text back when an attached file did not upload', async () => {
+    const failing = (): Promise<never> => Promise.reject(new Error('upload failed'))
+    addAttachments([pick('plan.pdf')], { upload: failing })
+    const onRefused = vi.fn()
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      void result.current.send('what does this say?', { onRefused })
+      await flush()
+    })
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(onRefused).toHaveBeenCalledTimes(1)
+    expect(result.current.history).toHaveLength(0)
+    expect(result.current.sending).toBe(false)
+    expect(getPendingAttachments().map((a) => a.name)).toEqual(['plan.pdf'])
+  })
+
   it('blocks the send until an in-flight upload settles (no half-uploaded send)', async () => {
     const { upload, resolve } = deferredUpload()
     addAttachments([pick('a.txt')], { upload }) // stays `uploading`
@@ -1164,10 +1180,21 @@ describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', (
     expect(result.current.sending).toBe(false)
   })
 
+  it('hands the text back when the limit refuses the send', async () => {
+    const onRefused = vi.fn()
+    gateMocks.check.mockResolvedValueOnce({ blocked: true, message: "You've reached your limit." })
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await result.current.send('hello', { onRefused })
+    })
+    expect(onRefused).toHaveBeenCalledTimes(1)
+  })
+
   it('lets an in-quota send through and records the query optimistically', async () => {
+    const onRefused = vi.fn()
     const { result } = renderHook(() => useChat())
     void act(async () => {
-      await result.current.send('hello')
+      await result.current.send('hello', { onRefused })
     })
     await waitForStream(0)
     streams[0].close()
@@ -1177,5 +1204,6 @@ describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', (
     expect(global.fetch).toHaveBeenCalledTimes(1)
     expect(gateMocks.recordQuery).toHaveBeenCalledTimes(1)
     expect(showUsageLimitSpy).not.toHaveBeenCalled()
+    expect(onRefused).not.toHaveBeenCalled()
   })
 })
