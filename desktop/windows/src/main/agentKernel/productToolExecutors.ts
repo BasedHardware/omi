@@ -60,7 +60,9 @@ function intArg(value: unknown): number | null {
 function parseIsoDate(value: unknown, paramName: string): { ms?: number | null; error?: string } {
   if (value === undefined || value === null) return { ms: undefined }
   if (typeof value !== 'string' || value.trim().length === 0) return { ms: undefined }
-  const t = Date.parse(value)
+  // A date without an offset is refused, as on Mac: `Date.parse` reads a bare date as
+  // midnight UTC, which is the day before for anyone west of it.
+  const t = /T.*(Z|[+-]\d{2}:?\d{2})$/i.test(value.trim()) ? Date.parse(value) : NaN
   if (Number.isNaN(t)) {
     return {
       error: `Error: ${paramName} must be ISO format with timezone offset (e.g. 2024-01-19T15:00:00-08:00 or 2024-01-19T15:00:00+07:00). Got: ${value}`
