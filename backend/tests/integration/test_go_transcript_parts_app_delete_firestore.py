@@ -55,12 +55,16 @@ def test_app_delete_leaves_no_go_transcript_part(plane, route, cascade):  # noqa
     assert other.get().exists and len(below(other)) > 2
 
 
-def test_account_delete_leaves_no_go_transcript_part(plane, monkeypatch):  # noqa: F811
+def test_account_delete_leaves_no_go_transcript_part(plane, monkeypatch, tmp_path):  # noqa: F811
     import fakeredis
 
     from database import redis_db, users
+    from utils.other import local_storage, storage
 
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
+    # The account eraser also clears the pendant journal, and a real storage client looks for a login on the network.
+    bucket = local_storage.LocalStorageClient(tmp_path).bucket('demo-private')
+    monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
     kept, missing = seed(plane, 'kept'), seed(plane, 'missing')
     missing.delete()  # Firestore keeps the parts when only their conversation is deleted.
     stranger = SimpleNamespace(client=plane.client, uid='synthetic-other-account')
