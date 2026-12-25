@@ -24,6 +24,7 @@ Map<String, dynamic> _price(String planId, String title, String interval, int am
 
 class _Usage extends UsageProvider {
   int purchaseRequests = 0;
+  Map<String, dynamic>? upgradeResult;
 
   @override
   Future<void> loadAvailablePlans() async {}
@@ -45,7 +46,7 @@ class _Usage extends UsageProvider {
   @override
   Future<Map<String, dynamic>?> upgradeUserSubscription({required String priceId, String? promotionCode}) async {
     purchaseRequests++;
-    return null;
+    return upgradeResult;
   }
 }
 
@@ -173,6 +174,52 @@ void main() {
     expect(_selected(tester, _yearly), isTrue);
     expect(_continueButton, findsOneWidget);
     expect(usage.purchaseRequests, 0);
+  });
+
+  final answers = <String, (Map<String, dynamic>, String Function(AppLocalizations))>{
+    'charged and active now': (
+      {'status': 'success', 'days_remaining': 0, 'schedule_id': null},
+      (l10n) => l10n.planChangedNowMessage,
+    ),
+    'a free trial that continues': (
+      {'status': 'success', 'days_remaining': 9, 'schedule_id': null},
+      (l10n) => l10n.planChangedAfterTrialMessage,
+    ),
+    'a change scheduled for the end of the period': (
+      {'status': 'success', 'days_remaining': 20, 'schedule_id': 'sub_sched_fixture'},
+      (l10n) => l10n.planUpgradeScheduledMessage,
+    ),
+  };
+  for (final MapEntry(key: name, value: (answer, message)) in answers.entries) {
+    testWidgets('a plan change says what the server did: $name', (tester) async {
+      final usage = await _pumpPlansSheet(
+        tester,
+        subscription: _proSubscription('price_unlimited_v2_month'),
+        plans: _proCatalog(),
+      );
+      usage.upgradeResult = answer;
+      final l10n = AppLocalizations.of(tester.element(find.byType(PlansSheet)));
+
+      await _tapVisible(tester, find.widgetWithText(PlanOptionCard, _yearly));
+      await _tapVisible(tester, _continueButton);
+      for (final confirm in [l10n.confirmUpgrade, l10n.changePlan]) {
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.text(confirm).last);
+        await tester.pump();
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(usage.purchaseRequests, 1);
+      expect(find.text(message(l10n)), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
+
+  test('a scheduled change to monthly does not say it switches to annual', () {
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    expect(planChangeMessage(l10n, {'schedule_id': 'sub_sched_fixture', 'days_remaining': 90}, 'month'),
+        l10n.planChangeScheduledMonthlyMessage);
   });
 
   testWidgets('a resolved annual subscription keeps its current-plan status', (tester) async {
