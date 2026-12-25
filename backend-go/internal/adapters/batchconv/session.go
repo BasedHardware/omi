@@ -271,7 +271,7 @@ func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id
 
 func outsideNative(doc map[string]any, row session.Session) bool {
 	kind, _ := row.Kind.Normalize()
-	return kind == session.ExternalUpload && closedNative(doc) &&
+	return kind == session.ExternalUpload && truthy(doc["record_audio_closed"]) &&
 		!rules.BatchTargetContains(doc, rules.AssignmentRow{
 			"started_at": partTime(row.CaptureStart), "finished_at": partTime(row.CaptureEnd),
 		})
