@@ -3,6 +3,12 @@
 from collections.abc import Iterable
 from typing import Optional
 
+from database._client import get_firestore_client
+from database.person_aliases import list_people
+from database.users import invalidate_person_speech_profile
+from utils.other.storage import delete_speech_profile_blob
+from utils.speakers.person_pool import POOL_KEY, retract_profile
+
 
 def teaching_segment_ids_for_deleted_sample(person: Optional[dict], conversation_id: str) -> list[str]:
     """Segment ids whose teaching profile should be dropped with this sample.
@@ -35,13 +41,18 @@ def delete_voice_samples_taught_from(uid: str, conversation_ids: Iterable[str]) 
 
     A sample is the deleted speech itself, and the app plays it. Samples from other conversations stay.
     """
-    from database.users import get_people, invalidate_person_speech_profile
-    from utils.other.storage import delete_speech_profile_blob
-
-    people = get_people(uid, include_dismissed=True)
-    for conversation_id in dict.fromkeys(conversation_ids):
-        for person in people:
+    source_ids = list(dict.fromkeys(conversation_ids))
+    for person in list_people(get_firestore_client(), uid, include_dismissed=True):
+        for conversation_id in source_ids:
             segment_ids = teaching_segment_ids_for_deleted_sample(person, conversation_id)
-            if segment_ids:
-                for path in invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids):
+            if not segment_ids:
+                continue
+            paths = person.get('speech_samples') or []
+            if person.get(POOL_KEY) is not None:
+                paths = retract_profile(person, [conversation_id], segment_ids)[1]
+            # Files first: a retry finds them only while the person still names them.
+            for path in paths:
+                delete_speech_profile_blob(path)
+            for path in invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids):
+                if path not in paths:
                     delete_speech_profile_blob(path)

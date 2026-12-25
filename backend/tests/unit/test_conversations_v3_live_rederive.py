@@ -1234,6 +1234,7 @@ async def test_app_delete_purges_a_stopped_attempt_prior(
     ):
         monkeypatch.setattr(conversation_frame_evidence.frame_requests_db, method, MagicMock(return_value=[]))
     monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', MagicMock())
     monkeypatch.setattr(merge_conversations, 'record_survivor_deleted', MagicMock())
 
     conversation_frame_evidence.delete_conversation_and_frame_evidence(UID, 'c1')

@@ -113,6 +113,7 @@ def _photo_created_at_sort_key(photo: Dict) -> datetime:
 # in _merge_transcript_segments) can assume a uniform tz-aware datetime
 # rather than re-checking the source type at each use site.
 _TIMESTAMP_FIELDS = ("started_at", "finished_at", "created_at")
+_MAX_ANCESTOR_IDS = 500  # keeps a much-merged row small
 
 
 def _normalize_conversation_timestamps(conversations: List[Dict]) -> List[Dict]:
@@ -392,6 +393,7 @@ def perform_merge_async(
         merge_metadata = {
             "merged_at": datetime.now(timezone.utc).isoformat(),
             "source_conversation_ids": conversation_ids,
+            "ancestor_conversation_ids": _merge_ancestors(sorted_convs),
             "source_details": [
                 {
                     "id": c["id"],
@@ -1111,10 +1113,20 @@ def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str])
         conversations_db.delete_conversation(uid, conversation_id)
 
 
-def _taught_from(conversation_id: str, row: Dict) -> List[str]:
-    """This conversation and those merged into it: a voice sample names the one it was cut from."""
+def _absorbed_ids(row: Dict) -> List[str]:
+    """Every conversation merged into this row. A voice sample names the one it was cut from."""
     merge = ((row.get('external_data') or {}).get('merge_metadata')) or {}
-    return [conversation_id, *(row.get('sync_merged_from') or []), *(merge.get('source_conversation_ids') or [])]
+    return [
+        *(row.get('sync_merged_from') or []),
+        *(merge.get('source_conversation_ids') or []),
+        *(merge.get('ancestor_conversation_ids') or []),
+    ]
+
+
+def _merge_ancestors(sources: List[Dict]) -> List[str]:
+    """The sources of a merge and everything they had absorbed. Their own rows go when the merge ends."""
+    ids = dict.fromkeys(i for source in sources for i in (source['id'], *_absorbed_ids(source)))
+    return list(ids)[:_MAX_ANCESTOR_IDS]
 
 
 def delete_conversation_with_sync_sources(
@@ -1149,7 +1161,7 @@ def delete_conversation_with_sync_sources(
                 merged_into=merged_into,
             )
     if not merged_into:  # a merge keeps the words, so it keeps the voices taught from them
-        delete_voice_samples_taught_from(uid, _taught_from(conversation_id, row))
+        delete_voice_samples_taught_from(uid, [conversation_id, *_absorbed_ids(row)])
     _delete_document(uid, conversation_id, merged_into)
     record_survivor_deleted(uid, conversation_id, row)
 

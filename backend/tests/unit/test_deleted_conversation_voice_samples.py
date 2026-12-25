@@ -1,46 +1,206 @@
-"""Deleting a conversation takes the voice samples taught from it; a merge keeps them. Synthetic data only."""
+"""Deleting a conversation takes the voice samples taught from it; a merge keeps them. Synthetic data only.
+
+Firestore and the storage client are fakes; teaching, merging, deleting and the People reads are production code.
+"""
+
+from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
+from google.api_core.exceptions import NotFound, ServiceUnavailable
 
-from database import users
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection, StrictFirestoreSnapshot
+from tests.unit.test_historical_tier_merge_and_persistence import _merged, _source
 from tests.unit.test_taught_speaker_persistence import teach, world  # noqa: F401
 from utils import speaker_identification as teaching
+from utils import speech_profile_deletion
 from utils.conversations import merge_conversations
 from utils.other import storage
+from utils.speakers.person_pool import pool_profile
 from utils.speech_profile_deletion import delete_voice_samples_taught_from
 
 UID, SOURCE = 'account-a', 'teach-1'
 
 
-@pytest.fixture
-def blobs(monkeypatch):
-    deleted = []
-    monkeypatch.setattr(storage, 'delete_speech_profile_blob', deleted.append)
-    return deleted
+@pytest.fixture(autouse=True)
+def people_reads(world, monkeypatch):  # noqa: F811
+    """Collection scans on the in-memory store, which models documents only."""
+    reads = []
+
+    def stream(self):
+        assert self.id == 'people'
+        reads.append(self._path)
+        for path, row in list(self._database.rows.items()):
+            if path[:-1] == self._path:
+                snapshot = StrictFirestoreSnapshot(row)
+                snapshot.reference = self.document(path[-1])
+                yield snapshot
+
+    monkeypatch.setattr(StrictFirestoreCollection, 'stream', stream)
+    monkeypatch.setattr(speech_profile_deletion, 'get_firestore_client', lambda: world.store)
+    return reads
 
 
 @pytest.fixture
-def taught(world):  # noqa: F811
+def bucket(monkeypatch):
+    """The voice sample files. ``before_delete`` runs once, ahead of the next file delete."""
+    files, gone, state = set(), [], SimpleNamespace(before_delete=None, asked=[])
+
+    def delete(path):
+        state.asked.append(path)
+        hook, state.before_delete = state.before_delete, None
+        if hook:
+            hook()
+        if path not in files:
+            raise NotFound(path)
+        files.remove(path)
+        gone.append(path)
+
+    blob = lambda path: SimpleNamespace(delete=lambda **kwargs: delete(path))  # noqa: E731
+    client = SimpleNamespace(bucket=lambda name: SimpleNamespace(blob=blob))
+    monkeypatch.setattr(storage, 'speech_profiles_bucket', 'synthetic-samples')
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
+    state.files, state.gone = files, gone
+    return state
+
+
+@pytest.fixture
+def taught(world, bucket):  # noqa: F811
     teach()
     person = world.store.rows[world.person_path]
     assert person['speech_samples'] == world.uploads and person['speech_sample_transcripts'][0]
+    bucket.files.update(world.uploads)
+    world.store.transactions.clear()
     return world
 
 
-def test_the_sample_its_words_and_its_voiceprint_go(taught, blobs):
-    delete_voice_samples_taught_from(UID, [SOURCE])
-    person = taught.store.rows[taught.person_path]
+def outage():
+    raise ServiceUnavailable('synthetic outage')
+
+
+def add_person(world, person_id, *samples, pooled=False, **fields):  # noqa: F811
+    """A person taught once from each ``(conversation, path)`` in ``samples``."""
+    person = {'id': person_id, 'name': 'Synthetic ' + person_id, 'speech_samples_version': 3}
+    for conversation_id, path in samples:
+        profile = {
+            'speech_samples': [path],
+            'speech_sample_transcripts': [f'words of {path}'],
+            'speech_samples_version': 3,
+            'speaker_embedding': [1.0, 0.0, 0.0],
+            'speech_sample_source': {'conversation_id': conversation_id, 'segment_ids': ['s1']},
+        }
+        person.update(pool_profile(person, profile)[0] if pooled else profile)
+    path = ('users', UID, 'people', person_id)
+    world.store.rows[path] = {**person, **fields}
+    return path
+
+
+def assert_forgotten(world, path):  # noqa: F811
+    person = world.store.rows[path]
     assert (person['speech_samples'], person['speech_sample_transcripts']) == ([], [])
     assert person['speaker_embedding'] is None and person['speech_sample_source'] is None
-    assert person['name'] == 'Synthetic Alex'
-    assert blobs == taught.uploads
 
 
-def test_samples_from_other_conversations_and_people_stay(taught, blobs):
-    before = dict(taught.store.rows[taught.person_path])
-    delete_voice_samples_taught_from(UID, ['another-conversation'])
+def test_the_sample_its_words_and_its_voiceprint_go(taught, bucket):
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    assert_forgotten(taught, taught.person_path)
+    assert taught.store.rows[taught.person_path]['name'] == 'Synthetic Alex'
+    assert bucket.asked == bucket.gone == taught.uploads and not bucket.files
+
+
+def test_a_delete_that_taught_nobody_reads_people_once_and_opens_no_transaction(taught, bucket, people_reads):
+    for number in range(3):
+        job = {'conversation_id': f'other-{number}', 'job_id': f'job-{number}'}
+        add_person(taught, f'person-{number}-more', (f'other-{number}', f'{number}.wav'), voice_learning_job=job)
+    before = deepcopy(taught.store.rows)
+    delete_voice_samples_taught_from(UID, ['another-conversation', 'its-donor'])
+    assert people_reads == [('users', UID, 'people')]
+    assert taught.store.transactions == []
+    assert taught.store.rows == before and bucket.gone == []
+
+
+def test_another_account_keeps_its_samples(taught, bucket):
+    before = deepcopy(taught.store.rows)
     delete_voice_samples_taught_from('account-b', [SOURCE])
-    assert taught.store.rows[taught.person_path] == before and blobs == []
+    assert taught.store.rows == before and bucket.gone == []
+
+
+def test_a_storage_outage_is_raised_and_the_next_try_finishes(taught, bucket):
+    before = deepcopy(taught.store.rows[taught.person_path])
+    bucket.before_delete = outage
+    with pytest.raises(RuntimeError, match='voice sample delete failed'):
+        delete_voice_samples_taught_from(UID, [SOURCE])
+    assert taught.store.rows[taught.person_path] == before, 'the person still names the file for the retry'
+    assert bucket.files == set(taught.uploads)
+
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    assert_forgotten(taught, taught.person_path)
+    assert not bucket.files
+
+
+def test_a_file_that_is_already_gone_does_not_stop_the_rest(taught, bucket):
+    bucket.files.clear()
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    assert_forgotten(taught, taught.person_path)
+
+
+def test_a_sample_replaced_during_the_delete_goes_too(taught, bucket):
+    def replace():
+        taught.store.rows[taught.person_path]['speech_samples'] = ['replaced.wav']
+        bucket.files.add('replaced.wav')
+
+    bucket.before_delete = replace
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    assert_forgotten(taught, taught.person_path)
+    assert bucket.gone == [*taught.uploads, 'replaced.wav']
+
+
+def test_a_dismissed_person_is_covered(world, bucket):  # noqa: F811
+    path = add_person(world, 'dismissed', (SOURCE, 'dismissed.wav'), is_dismissed=True)
+    bucket.files.add('dismissed.wav')
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    assert_forgotten(world, path)
+    assert not bucket.files
+
+
+def test_every_conversation_and_every_person_is_covered(taught, bucket):
+    second = add_person(taught, 'person-2', ('donor', 'donor.wav'))
+    kept = add_person(taught, 'person-3', ('unrelated', 'unrelated.wav'))
+    bucket.files.update({'donor.wav', 'unrelated.wav'})
+    delete_voice_samples_taught_from(UID, ['merged', SOURCE, 'donor', SOURCE])
+    assert_forgotten(taught, taught.person_path)
+    assert_forgotten(taught, second)
+    assert taught.store.rows[kept]['speech_samples'] == ['unrelated.wav']
+    assert bucket.files == {'unrelated.wav'}
+    assert bucket.asked == [*taught.uploads, 'donor.wav'], 'one request for each file'
+
+
+def test_a_pooled_person_keeps_what_other_conversations_taught(world, bucket):  # noqa: F811
+    path = add_person(world, 'pooled', (SOURCE, 'a.wav'), ('kept', 'b.wav'), pooled=True)
+    bucket.files.update({'a.wav', 'b.wav'})
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    person = world.store.rows[path]
+    assert (person['speech_samples'], person['speech_sample_transcripts']) == (['b.wav'], ['words of b.wav'])
+    assert [entry['sample_path'] for entry in person['person_voice_confirmations']] == ['b.wav']
+    assert person['speaker_embedding']
+    assert bucket.files == {'b.wav'}
+
+
+def test_a_pooled_base_with_several_files_goes_as_one(world, bucket):  # noqa: F811
+    path = add_person(world, 'pooled', (SOURCE, 'a.wav'))
+    old = {**world.store.rows[path], 'speech_samples': ['a.wav', 'b.wav'], 'speech_sample_transcripts': ['a', 'b']}
+    newer = {
+        'speech_samples': ['c.wav'],
+        'speech_sample_transcripts': ['c'],
+        'speaker_embedding': [1.0, 0.0, 0.0],
+        'speech_sample_source': {'conversation_id': 'kept', 'segment_ids': ['s1']},
+    }
+    world.store.rows[path] = {**old, **pool_profile(old, newer)[0]}
+    bucket.files.update({'a.wav', 'b.wav', 'c.wav'})
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    person = world.store.rows[path]
+    assert person['speech_samples'] == ['c.wav'] and person['person_voice_base'] == {}
+    assert bucket.files == {'c.wav'}
 
 
 def test_a_sample_still_being_cut_is_not_published_after_the_delete(world, monkeypatch):  # noqa: F811
@@ -56,41 +216,69 @@ def test_a_sample_still_being_cut_is_not_published_after_the_delete(world, monke
 
 
 @pytest.fixture
-def deletion(monkeypatch):
-    order = []
-    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
-    monkeypatch.setattr(merge_conversations, '_go_bound', lambda *a, **k: False)
-    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'record_deletion', lambda *a, **k: None)
-    monkeypatch.setattr(merge_conversations, '_delete_conversation_and_related_data', lambda *a, **k: None)
-    monkeypatch.setattr(merge_conversations, 'record_survivor_deleted', lambda *a: None)
-    monkeypatch.setattr(merge_conversations, '_delete_document', lambda *a: order.append('row'))
+def delete_row(monkeypatch):
+    """The Firestore writes around the voice step; returns the conversation rows deleted."""
+    deleted = []
     monkeypatch.setattr(
-        merge_conversations, 'delete_voice_samples_taught_from', lambda uid, ids: order.append((uid, list(ids)))
+        merge_conversations.conversations_v3_backfill_runs, 'purge_conversation_priors', lambda *a: None
     )
-    return order
+    monkeypatch.setattr(
+        merge_conversations.conversations_db, 'delete_conversation', lambda uid, cid, **kwargs: deleted.append(cid)
+    )
+    return deleted
 
 
-def test_a_delete_covers_every_conversation_merged_into_it_before_the_row_goes(deletion):
-    row = {
-        'sync_merged_from': ['donor'],
-        'external_data': {'merge_metadata': {'source_conversation_ids': ['first', 'second']}},
-    }
+def test_a_failed_removal_keeps_the_row_and_the_retry_deletes_both(taught, bucket, delete_row):
+    row = {'external_data': {'merge_metadata': {'source_conversation_ids': ['first', SOURCE]}}}
+    bucket.before_delete = outage
+    with pytest.raises(RuntimeError, match='voice sample delete failed'):
+        merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
+    assert delete_row == [] and bucket.files == set(taught.uploads)
+
     merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
-    assert deletion == [(UID, ['merged', 'donor', 'first', 'second']), 'row']
+    assert_forgotten(taught, taught.person_path)
+    assert delete_row == ['merged'] and not bucket.files
 
 
-def test_a_merge_keeps_the_voices(deletion):
+def test_a_merge_keeps_the_voices(taught, bucket, delete_row):
+    before = deepcopy(taught.store.rows)
     merge_conversations.delete_conversation_with_sync_sources(
-        UID, 'absorbed', merged_into='survivor', conversation_row={'sync_merged_from': ['donor']}
+        UID, SOURCE, merged_into='survivor', conversation_row=before[taught.conversation_path]
     )
-    assert deletion == ['row']
+    assert taught.store.rows == before and bucket.gone == []
+    assert delete_row == [SOURCE]
 
 
-def test_a_failed_removal_keeps_the_row_for_a_retry(deletion, monkeypatch):
-    def fail(*_args):
-        raise RuntimeError('synthetic outage')
+def test_deleting_a_merge_of_a_merge_reaches_the_first_conversation(taught, bucket, monkeypatch, delete_row):
+    first = _merged(monkeypatch, [_source(SOURCE, 4), _source('b', 3)])
+    second = _merged(monkeypatch, [first, _source('c', 1, sync_merged_from=['donor'])])
+    metadata = second['external_data']['merge_metadata']
+    assert metadata['source_conversation_ids'] == [first['id'], 'c'], 'released clients read this as before'
+    assert metadata['ancestor_conversation_ids'] == [first['id'], SOURCE, 'b', 'c', 'donor']
 
-    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', fail)
-    with pytest.raises(RuntimeError):
-        merge_conversations.delete_conversation_with_sync_sources(UID, 'conversation', conversation_row={})
-    assert deletion == []
+    merge_conversations.delete_conversation_with_sync_sources(UID, second['id'], conversation_row=second)
+    assert_forgotten(taught, taught.person_path)
+    assert not bucket.files
+
+
+def test_the_stored_ancestry_is_bounded(monkeypatch):
+    donors = [f'donor-{number}' for number in range(2000)]
+    merged = _merged(monkeypatch, [_source('a', 2, sync_merged_from=donors), _source('b', 1)])
+    metadata = merged['external_data']['merge_metadata']
+    assert len(metadata['ancestor_conversation_ids']) == 500
+    assert metadata['source_conversation_ids'] == ['a', 'b']
+
+
+def test_a_delete_covers_every_conversation_merged_into_it(taught, monkeypatch, delete_row):
+    row = {
+        'sync_merged_from': [],
+        'external_data': {
+            'merge_metadata': {'source_conversation_ids': ['first'], 'ancestor_conversation_ids': ['first', 'older']}
+        },
+    }
+    asked = []
+    monkeypatch.setattr(
+        merge_conversations, 'delete_voice_samples_taught_from', lambda uid, ids: asked.append((uid, list(ids)))
+    )
+    merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
+    assert [(uid, set(ids)) for uid, ids in asked] == [(UID, {'merged', 'first', 'older'})]
