@@ -179,12 +179,14 @@ abstract final class PaywallRouter {
   /// paywall did not load in time), whatever the `paywall-variant` arm. No close offer follows,
   /// because the reader's own action does. Completes when the paywall is gone, or without one when
   /// prices or the decision are late.
-  /// [stillAllowed] is asked again after the wait. [onShown] runs when a paywall has appeared.
+  /// [stillAllowed] is asked again after the wait, right before Superwall's paywall appears (its
+  /// loading page is then on top: `covered`), and before the trial page that replaces it (`holding`).
+  /// [onShown] runs when a paywall has appeared.
   /// [hasOmi] and [omiRecording] (at that moment) go to analytics.
   static Future<void> openProMoment(
     BuildContext context, {
     required String source,
-    required bool Function() stillAllowed,
+    required bool Function({bool holding, bool covered}) stillAllowed,
     required VoidCallback onShown,
     required bool hasOmi,
     required bool Function() omiRecording,
@@ -212,20 +214,23 @@ abstract final class PaywallRouter {
         SuperwallGate.recordExposure();
         void onPresented() => count(PaywallVariantShownVariant.superwall);
         final testPage = superwallPageForTesting;
+        final page = SuperwallPaywallPage(
+          source: source,
+          placement: SuperwallService.proMomentPlacement,
+          loadTimeout: proMomentWait,
+          onPresented: onPresented,
+          mayPresent: () => stillAllowed(covered: true),
+        );
         final result = await routeToPage(
           context,
           testPage != null
               ? testPage(source: source, onPresented: onPresented)
-              : SuperwallPaywallPage(
-                  source: source,
-                  placement: SuperwallService.proMomentPlacement,
-                  loadTimeout: proMomentWait,
-                  onPresented: onPresented,
-                ),
+              : proMomentPageForTesting?.call(page) ?? page,
         );
         if (result != SuperwallPaywallPage.notShown) return;
+        // A recording, a call or a pendant update may have started while Superwall's page loaded.
+        if (!context.mounted || !stillAllowed(holding: true)) return;
         _proMomentSuperwallMissed = true;
-        if (!context.mounted) return;
       }
       count(PaywallVariantShownVariant.trial);
       // Its own messenger: the message of what the reader just did ("Renamed 1 line") stays on their
@@ -244,6 +249,10 @@ abstract final class PaywallRouter {
   @visibleForTesting
   static Widget Function({required String source, VoidCallback? onPresented, VoidCallback? onOfferPresented})?
       superwallPageForTesting;
+
+  /// Test seam: a Pro moment's real Superwall page, rebuilt around a fake SDK.
+  @visibleForTesting
+  static SuperwallPaywallPage Function(SuperwallPaywallPage page)? proMomentPageForTesting;
 
   /// Whether this opener's paywall comes from Superwall. Eligibility is checked before any flag
   /// read, and an account the cached flag leaves out is answered at once. An enrolled reader whose
