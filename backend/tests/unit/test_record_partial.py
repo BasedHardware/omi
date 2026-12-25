@@ -14,6 +14,7 @@ import pytest
 
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.policy import BatchUnitPolicy
+from config.record_partial import sealed_short_tail
 from database.record_audio import seal_record_audio, set_record_upload_pending, renew_record_token_lease
 from database.record_partial import finish_partial, PAYER_REFUSALS
 from database.batch_pipeline_store import FirestoreStore
@@ -318,6 +319,27 @@ async def test_initial_partial_fills_only_empty_spans(source, audio, text):
     assert result['transcript_segments'][0] == old
     assert [s['id'] for s in result['transcript_segments']] == ['existing', 'gap']
     assert [s['id'] for s in added] == ['gap']
+
+
+async def test_a_sealed_recording_without_its_tail_still_reaches_the_worker(source, audio):
+    audio.add(100)
+    assert live.register_recording('synthetic', source[1].rows[ROW], store=source[0], now=NOW - 100, server_flags=FLAGS)
+    assert seal_record_audio('synthetic', 'record', firestore_client=source[1]) is None
+    assert finish(source) == 'already_closed'
+    job = {**pending(source), 'record_tail_refusals': 3}
+    source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    bindings = [row['projection_binding'] for row in source[1].rows.values() if row.get('projection_binding')]
+    assert len(bindings) == 1 and bindings[0]['partial_record'] is True
+
+
+@pytest.mark.parametrize('days, eligible', [(6, True), (8, False)])
+def test_only_a_recent_sealed_recording_is_finished_without_its_tail(days, eligible):
+    row = {'finished_at': datetime.fromtimestamp(NOW, timezone.utc)}
+    job = {'state': 'record_pending', 'record_tail_refusals': 3}
+    assert sealed_short_tail(row, job, NOW + days * 86400) is eligible
 
 
 @pytest.mark.parametrize(

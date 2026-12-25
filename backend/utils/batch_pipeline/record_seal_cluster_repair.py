@@ -212,7 +212,7 @@ def repair_one(store, storage, artifacts, path, *, flags, inventory, budget, mod
     if reason_out is not None and entries[0].get('lease_reason') == 'lease_would_expire':
         reason_out['lease_reason'] = 'lease_would_expire'
     if (
-        not row.get('record_audio_closed')
+        (not row.get('record_audio_closed') or partial_config.sealed_short_tail(row, job, time.time()))
         and partial_config.enabled()
         and (
             disposition == 'proof_refused'
