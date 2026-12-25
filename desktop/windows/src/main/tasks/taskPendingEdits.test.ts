@@ -83,6 +83,7 @@ beforeEach(() => {
   h.db = new DatabaseSync(':memory:')
   db().exec(store.TASK_TABLES_SCHEMA)
   h.meta = { tasksFullSyncCompleted_v2_u1: '1', tasksFullSyncCompleted_v2_u2: '1' }
+  h.meta.tasksOwnerUid = 'u1'
   clock = Date.parse('2026-01-01T00:00:00Z')
   remote = { id: 'b1', completed: false, created_at: new Date(clock).toISOString() }
   change({ description: A, due_at: null })
@@ -284,5 +285,52 @@ describe('an edit made now', () => {
     expect(local()!.description).toBe(A)
     expect(waiting()).toEqual([])
     expect(h.send).toHaveBeenCalledWith('tasks:opFailed', expect.objectContaining({ op: 'update' }))
+  })
+})
+
+describe('an edit that cannot be sent yet', () => {
+  it('made while signed out goes out when the same account signs in', async () => {
+    const { engine, session } = await start(null)
+    engine.updateTask('b1', { description: B })
+    await flush()
+    expect(requests).toEqual([])
+    session.setBackendSession(sessionFor('u1'))
+    await engine.scheduleBackgroundSync()
+    expect(remote!.description).toBe(B)
+  })
+
+  it('survives an expired session', async () => {
+    const { engine, session } = await start()
+    mode = 'offline'
+    engine.updateTask('b1', { description: B })
+    await flush()
+    session.onSessionReset(engine.resetPendingDeletes)
+    session.setBackendSession(null)
+    mode = 'up'
+    session.setBackendSession(sessionFor('u1'))
+    await engine.scheduleBackgroundSync()
+    expect(remote!.description).toBe(B)
+  })
+
+  it('never goes out under another account', async () => {
+    const { engine, session } = await start(null)
+    engine.updateTask('b1', { description: B })
+    session.setBackendSession(sessionFor('u2'))
+    await engine.scheduleBackgroundSync()
+    await engine.reconcile()
+    expect(writes()).toEqual([])
+    expect(remote!.description).toBe(A)
+  })
+
+  it('waits out a 402 and is sent once the task can be written', async () => {
+    const { engine } = await start()
+    mode = 402
+    engine.updateTask('b1', { description: B })
+    await flush()
+    expect(waiting()).toEqual([B])
+    mode = 'up'
+    await engine.reconcile()
+    expect(remote!.description).toBe(B)
+    expect(waiting()).toEqual([])
   })
 })

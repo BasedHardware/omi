@@ -854,10 +854,16 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
 // The route takes no expected version: a change made between that read and the write is
 // still overwritten. Closing that needs a precondition on the server.
 
-/** The signed-in account. */
+const OWNER_KEY = 'tasksOwnerUid'
+
+/** The account the local tasks belong to; while signed out, the last one that was signed
+ *  in (a different account signing in wipes the local tasks). */
 function taskOwner(): string | null {
   const session = getBackendSession()
-  return session && uidFromToken(session.token)
+  if (!session) return getAppMeta(OWNER_KEY)
+  const uid = uidFromToken(session.token)
+  if (uid && getAppMeta(OWNER_KEY) !== uid) setAppMeta(OWNER_KEY, uid)
+  return uid
 }
 
 // One request at a time per task, so two saves cannot arrive in the wrong order.
@@ -878,7 +884,7 @@ function inTaskOrder(backendId: string, job: (epoch: number) => Promise<unknown>
 }
 
 /** Edit task fields: apply locally and send the fields the server holds in the background.
- *  Until the server has them, the edit waits in task_pending_edits. */
+ *  Until the server has them, the edit waits in task_pending_edits (also while signed out). */
 export function updateTask(backendId: string, fields: TaskUpdateFields): void {
   const edit: TaskEdit = {}
   if (fields.description !== undefined) edit.description = fields.description
@@ -917,6 +923,7 @@ async function sendEdits(
   let refused = false
   try {
     const read = await apiFetch('GET', path, undefined, external)
+    if (read.status === 402) lockedItemSkips.set(backendId, Date.now() + LOCKED_SKIP_TTL_MS)
     if (!read.ok && read.status !== 404) throw new HttpError(read.status)
     let item = read.ok ? ((await read.json()) as BackendActionItem) : null
     if (getSessionEpoch() !== epoch) return false
@@ -925,6 +932,7 @@ async function sendEdits(
       edits.forEach(dropPendingEdit) // deleted on another device
       return true
     }
+    lockedItemSkips.delete(backendId)
     const server = mapBackendItem(item, Date.now())
     const reaching = edits.filter((e) => (server[e.field] ?? null) !== e.value)
     const sent = reaching.filter((e) => e.field in typedNow || isUnchangedSince(e, server))
@@ -973,11 +981,12 @@ async function sendEdits(
 
 /** Send every waiting edit of this account again. Ends at the first sign that the server is
  *  unreachable or busy, so an outage costs one request however many edits wait. */
-async function retryPendingEdits(): Promise<void> {
+async function retryPendingEdits(evenLocked = false): Promise<void> {
   const uid = taskOwner()
   if (!uid) return
   const epoch = getSessionEpoch()
   for (const backendId of new Set(getPendingEdits(uid).map((e) => e.backendId))) {
+    if (!evenLocked && (lockedItemSkips.get(backendId) ?? 0) > Date.now()) continue
     let answered = false
     await inTaskOrder(backendId, async (e) => {
       answered = await sendEdits(backendId, e)
@@ -1180,7 +1189,7 @@ async function doReconcile(): Promise<void> {
   try {
     await retryUnsynced()
     if (getSessionEpoch() !== epoch) return
-    await retryPendingEdits()
+    await retryPendingEdits(true)
     if (getSessionEpoch() !== epoch) return
     const changed = await runFullSync(epoch, external)
     if (getSessionEpoch() !== epoch) return
