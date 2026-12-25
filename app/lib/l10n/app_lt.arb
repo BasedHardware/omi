@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/metus} other{/mėn.}}",
     "billingTrialPrice": "{days} dienų nemokamai, tada {price}{interval, select, year{/metus} other{/mėn.}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Įrašykite savo telefono skambučius su Omi",
     "paywallTrialHeadline": "Štai kaip veikia jūsų nemokama bandomoji versija.",
     "paywallTrialSlideSummariesTitle": "Neribotos santraukos, saugomos amžinai",
     "paywallTrialSlideSummariesBody": "Kiekvienas pokalbis tampa aiškia santrauka su tolesniais veiksmais, kad niekas nepasimestų.",

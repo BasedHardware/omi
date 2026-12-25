@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/gadā} other{/mēnesī}}",
     "billingTrialPrice": "{days} dienas bez maksas, pēc tam {price}{interval, select, year{/gadā} other{/mēnesī}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Ierakstiet savus tālruņa zvanus ar Omi",
     "paywallTrialHeadline": "Lūk, kā darbojas jūsu bezmaksas izmēģinājums.",
     "paywallTrialSlideSummariesTitle": "Unlimited kopsavilkumi, saglabāti uz visiem laikiem",
     "paywallTrialSlideSummariesBody": "Katra saruna kļūst par skaidru kopsavilkumu ar nākamajiem soļiem, lai nekas nepazustu.",

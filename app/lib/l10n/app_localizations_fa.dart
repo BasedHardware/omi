@@ -13270,6 +13270,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'تماس‌های تلفنی خود را با Omi ضبط کنید';
+
+  @override
   String get paywallTrialHeadline => 'نحوه کارکرد دوره آزمایشی رایگان شما';
 
   @override
