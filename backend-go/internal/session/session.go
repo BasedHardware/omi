@@ -222,6 +222,8 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrCopyGone means that the bucket no longer has the staged copy a chunk names.
+	ErrCopyGone = errors.New("session: staged copy gone")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
 	ErrMissingBinding = errors.New("session: missing initialization binding")
 	// ErrInitializeAbsent is a missing binding with no trace of a write. Once the

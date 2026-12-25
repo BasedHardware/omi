@@ -12,8 +12,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// expiredHold is a chunk that failed only because its allowance hold ran out. A
-// claim clears the deadline, so a row that still has one was never sent. Work
+// expiredHold is a chunk that failed only because its allowance hold ran out, or
+// because its staged copy was gone (CloseCopyGone). A claim clears the deadline, so a
+// row that still has one ended before that attempt was sent. Work
 // stopped before its deadline failed for another reason. A privacy refusal leaves
 // the staged copy due for cleanup, or already gone, whenever it came. Journal and
 // held-backfill audio has its own handback. One set aside as already recorded stays closed.
@@ -43,6 +44,40 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET object_uri=$4,object_generation=$5
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.object_generation=$3`, a.Tenant(), key, old.Generation, now.URI, now.Generation)
 	return err
+}
+
+// CloseCopyGone ends a claimed chunk whose staged copy the bucket no longer has. No
+// retry can read it, and the phone may still have the audio, so the chunk ends like an
+// expired hold: the phone may send it again. Its reserved minutes go back at once,
+// because a new upload overwrites the row's note of them. If a new upload has replaced
+// the copy meanwhile, the lease runs out and the next claim reads that one.
+func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	uid, closed := a.Tenant(), false
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.lockAdmission(ctx, tx, uid); err != nil {
+			return err
+		}
+		var period string
+		err := tx.QueryRow(ctx, `UPDATE session_chunks c SET state='failed',lease_until=NULL,
+			settled_at=statement_timestamp(),allowance_deadline=statement_timestamp()
+			WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
+			  AND c.authorized_at IS NULL AND c.object_generation=$4
+			RETURNING COALESCE(c.metadata->>'free_period','')`,
+			uid, held.Chunk.Key, held.Reservation(), held.Chunk.Object.Generation).Scan(&period)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		closed = err == nil
+		if err != nil || period == "" {
+			return err
+		}
+		_, err = tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period)
+		return err
+	})
+	return closed && err == nil, err
 }
 
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
