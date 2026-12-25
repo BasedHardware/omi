@@ -107,7 +107,7 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 	if err := cfg.readEraseConfig(lookup); err != nil {
 		return config{}, err
 	}
-	if err := cfg.session.read(lookup); err != nil {
+	if err := cfg.session.readAll(lookup); err != nil {
 		return config{}, err
 	}
 	if err := cfg.readIntakeConfig(lookup); err != nil {

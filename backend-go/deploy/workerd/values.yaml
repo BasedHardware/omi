@@ -54,6 +54,9 @@ intake:
   keepStagedAudio: ""
   # GO_BATCH_SAVE_SESSION_AUDIO: ask Python to save a published session's playable audio. "" or "on" is on; "off" asks for nothing, and the sessions stay owed.
   saveSessionAudio: ""
+  # GO_BATCH_CHUNK_RECOVERY (SCA-10393): one-time resend of pieces that older workers failed after one try. "count" only logs totals. A number is the most pieces
+  # that may ever be sent, over all restarts; raise it for the next batch. Delete it with the code after the rescue.
+  chunkRecovery: "off"
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true

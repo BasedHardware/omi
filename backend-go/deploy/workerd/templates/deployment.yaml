@@ -136,6 +136,8 @@ spec:
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.gpuSecondTranscriber must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: {{ . | quote }}}
             {{- end }}
+            {{- if not (regexMatch "^(off|count|[1-9][0-9]{0,3})$" (toString .Values.intake.chunkRecovery)) }}{{ fail "intake.chunkRecovery must be off, count or the number of pieces that may ever be sent" }}{{ end }}
+            - {name: GO_BATCH_CHUNK_RECOVERY, value: {{ .Values.intake.chunkRecovery | quote }}}
             {{- with .Values.intake.keepStagedAudio }}
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.keepStagedAudio must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_KEEP_STAGED_AUDIO, value: {{ . | quote }}}
