@@ -6,6 +6,8 @@ helpers. Parse source rather than importing application modules or running env.
 
 import ast
 
+POLICY_MODULES = {'backend/config/policy/batch.py', 'backend/config/policy/stages.py'}
+
 
 def policy_env_reads(source, module_paths):
     paths = set(module_paths)
@@ -18,7 +20,10 @@ def policy_env_reads(source, module_paths):
             ):
                 switches = ast.literal_eval(node.value)
     for rel in module_paths:
-        for node in ast.walk(ast.parse(source.read(rel))):
+        text = source.read(rel)
+        if rel not in POLICY_MODULES and 'kill_switch' not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
             if not isinstance(node, ast.Call):
                 continue
             name = (
@@ -34,7 +39,7 @@ def policy_env_reads(source, module_paths):
                     default, boolean = str(switches[key]).lower(), True
                 else:
                     continue
-            elif rel in {'backend/config/policy/batch.py', 'backend/config/policy/stages.py'}:
+            elif rel in POLICY_MODULES:
                 offset = {'enabled': 0, 'boolean': 1, 'cohort': 1, 'member': 3}.get(name)
                 if offset is not None and len(args) > offset and isinstance(args[offset], ast.Constant):
                     key = args[offset].value

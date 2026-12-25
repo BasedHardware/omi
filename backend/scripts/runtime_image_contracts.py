@@ -820,7 +820,7 @@ def third_party_dependency_modules(
         source_path, _ = source
         tree = _trees.get(source_path) if _trees is not None else None
         if tree is None:
-            tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+            tree = _import_tree(source_path, {})
             if _trees is not None:
                 _trees[source_path] = tree
         for imported in _imported_modules(

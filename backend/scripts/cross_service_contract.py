@@ -712,9 +712,9 @@ def _default_of(call: ast.AST) -> str | None:
     return None
 
 
-def _module_constants(tree: ast.AST) -> dict[str, str]:
+def _module_constants(nodes: list[ast.AST]) -> dict[str, str]:
     constants: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant):
             value = node.value.value
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -747,10 +747,10 @@ def _collection_members(node: ast.AST) -> tuple[str, ...] | None:
     return members if len(members) == len(elts) else None
 
 
-def _module_collections(tree: ast.AST) -> dict[str, tuple[str, ...]]:
+def _module_collections(nodes: list[ast.AST]) -> dict[str, tuple[str, ...]]:
     """Module-level named string collections (``_TRUTHY = frozenset({...})`` and shapes like it)."""
     collections: dict[str, tuple[str, ...]] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             members = _collection_members(node.value)  # type: ignore[arg-type]
             if members is None:
@@ -777,18 +777,18 @@ def _index(text: str) -> _ModuleIndex | None:
     """Parse and walk each distinct module text once; three entrypoints share most of their closures."""
     if text not in _INDEX_CACHE:
         try:
-            tree = ast.parse(text)
+            nodes = list(ast.walk(ast.parse(text)))
         except SyntaxError:
             _INDEX_CACHE[text] = None
             return None
         candidates: list[ast.AST] = []
         imports: list[ast.Import | ast.ImportFrom] = []
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 imports.append(node)
             elif isinstance(node, (ast.Call, ast.Subscript)) or (isinstance(node, ast.Compare) and len(node.ops) == 1):
                 candidates.append(node)
-        _INDEX_CACHE[text] = _ModuleIndex(_module_constants(tree), _module_collections(tree), candidates, imports)
+        _INDEX_CACHE[text] = _ModuleIndex(_module_constants(nodes), _module_collections(nodes), candidates, imports)
     return _INDEX_CACHE[text]
 
 

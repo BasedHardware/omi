@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from testing.hermetic_network import block_outbound_network
+from testing.import_isolation import sys_modules_copy
 from tests.support.firestore_shape_recorder import (
     QueryShape,
     RecordingDocumentReference,
@@ -214,10 +215,31 @@ class _MissRedis:
         return lambda *a, **k: None
 
 
+_listed_from: dict[str, Any] = {}
+_listed: dict[tuple[str, ...], list[tuple[str, Any]]] = {}
+
+
+def _modules_named(prefixes: tuple[str, ...]) -> list[tuple[str, Any]]:
+    """``(__name__, module)`` of each loaded module with one of ``prefixes``, listed again when ``sys.modules`` changes."""
+    global _listed_from
+    modules = sys_modules_copy()
+    if modules is not _listed_from:
+        _listed.clear()
+        _listed_from = modules
+    if prefixes not in _listed:
+        named = [(getattr(module, '__name__', '') or '', module) for module in modules.values()]
+        _listed[prefixes] = [(name, module) for name, module in named if name.startswith(prefixes)]
+    return _listed[prefixes]
+
+
+@functools.lru_cache(maxsize=None)
+def _is_redis_type(kind: type) -> bool:
+    return (kind.__module__ or '').startswith('redis')
+
+
 def _redis_patches(stack: ExitStack) -> None:
     """Swap every bound Redis client/script in loaded backend modules for ``_MissRedis``."""
-    for module in list(sys.modules.values()):
-        name = getattr(module, '__name__', '') or ''
+    for name, module in _modules_named(('database', 'utils')):
         if not (name == 'database' or name.startswith('database.') or name.startswith('utils')):
             continue
         if name == 'database.redis_db':
@@ -227,10 +249,8 @@ def _redis_patches(stack: ExitStack) -> None:
             stack.enter_context(
                 unittest.mock.patch.object(module, 'create_bounded_redis_client', return_value=_MissRedis())
             )
-        for attr, value in list(vars(module).items()):
-            module_name = type(value).__module__ or ''
-            if module_name.startswith('redis'):
-                stack.enter_context(unittest.mock.patch.object(module, attr, _MissRedis()))
+        for attr in [attr for attr, value in vars(module).items() if _is_redis_type(type(value))]:
+            stack.enter_context(unittest.mock.patch.object(module, attr, _MissRedis()))
         # A module-level ``_redis()`` may be cached (``lru_cache``) by an earlier test in the
         # same process, and then keeps handing out that test's client. Replace the function.
         cached = vars(module).get('_redis')
@@ -242,20 +262,27 @@ def _redis_patches(stack: ExitStack) -> None:
 @contextmanager
 def _freeze_module_clocks() -> Iterator[None]:
     """Freeze ``datetime``/``date`` clock reads in every loaded ``database.*`` module."""
-    with ExitStack() as stack:
-        for module in list(sys.modules.values()):
-            name = getattr(module, '__name__', '') or ''
-            if name != 'database' and not name.startswith(('database.', 'utils.', 'routers.', 'services.', 'jobs.')):
+    replaced: list[tuple[Any, str, Any]] = []
+    try:
+        for name, module in _modules_named(('database', 'utils.', 'routers.', 'services.', 'jobs.')):
+            if name.startswith('database') and name != 'database' and not name.startswith('database.'):
                 continue
             for attr in ('datetime', 'date'):
                 bound = module.__dict__.get(attr)
                 if bound is datetime:
-                    stack.enter_context(unittest.mock.patch.object(module, attr, _FrozenDateTime))
+                    frozen: Any = _FrozenDateTime
                 elif bound is date:
-                    stack.enter_context(unittest.mock.patch.object(module, attr, _FrozenDate))
+                    frozen = _FrozenDate
                 elif bound is datetime_module:
-                    stack.enter_context(unittest.mock.patch.object(module, attr, _FrozenDatetimeModule))
+                    frozen = _FrozenDatetimeModule
+                else:
+                    continue
+                replaced.append((module, attr, bound))
+                setattr(module, attr, frozen)
         yield
+    finally:
+        for module, attr, bound in reversed(replaced):
+            setattr(module, attr, bound)
 
 
 class _ClientSentinel:
@@ -600,9 +627,10 @@ def discover_query_functions(database_root: str | Path) -> list[dict[str, Any]]:
             for member in class_node.body:
                 if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     functions[f'{class_node.name}.{member.name}'] = member
+        calls = {name: [n for n in ast.walk(node) if isinstance(n, ast.Call)] for name, node in functions.items()}
         querying: set[str] = set()
-        for name, node in functions.items():
-            for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
+        for name in functions:
+            for call in calls[name]:
                 func = call.func
                 if isinstance(func, ast.Attribute) and func.attr in _QUERY_METHODS:
                     querying.add(name)
@@ -617,11 +645,8 @@ def discover_query_functions(database_root: str | Path) -> list[dict[str, Any]]:
         while True:
             extra = {
                 name
-                for name, node in functions.items()
-                if any(
-                    isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id in querying
-                    for call in ast.walk(node)
-                )
+                for name in functions
+                if any(isinstance(call.func, ast.Name) and call.func.id in querying for call in calls[name])
             }
             if extra <= querying:
                 break

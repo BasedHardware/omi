@@ -140,6 +140,9 @@ def payload_sites(source):
         visit_AsyncFunctionDef = visit_ClassDef
 
         def add(self, key, value, siblings):
+            fields = literal_key(key, constants) & FIELDS
+            if not fields:
+                return
             expression = ast.unparse(value) if value is not None else '<unknown>'
             aliases = (
                 sorted(
@@ -154,7 +157,7 @@ def payload_sites(source):
             )
             if aliases:
                 expression += f'; literal aliases={aliases!r}'
-            for field in sorted(literal_key(key, constants) & FIELDS):
+            for field in sorted(fields):
                 found.append(
                     (
                         '.'.join(self.stack) or '<module>',

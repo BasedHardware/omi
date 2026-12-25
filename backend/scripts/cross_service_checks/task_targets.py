@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Iterable
 
 INVARIANT = 'task-target-retry-semantics'
@@ -85,6 +86,7 @@ def _call_name(func: ast.AST) -> str | None:
     return None
 
 
+@lru_cache(maxsize=None)
 def parse_module(rel: str, text: str) -> _Module:
     tree = ast.parse(text)
     name = rel.removeprefix('backend/').removesuffix('.py').replace('/', '.')

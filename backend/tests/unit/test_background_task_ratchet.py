@@ -82,6 +82,9 @@ UNREVIEWED = 'pre-existing; unreviewed'
 
 ALWAYS_FLAGGED = {'start_background_task', 'BackgroundTasks.add_task', 'threading.Thread'}
 
+# Every call that call_kind() names contains one of these, so a source without them has no site.
+_FLAGGED_NAMES = ('create_task', 'ensure_future', 'start_background_task', 'submit', 'add_task', 'Thread')
+
 # Calls that observe completion of the handles passed to them as arguments.
 _COMPLETION_HELPERS = {'gather', 'wait', 'wait_for', 'as_completed', 'shield'}
 
@@ -279,8 +282,11 @@ class _SiteVisitor(ast.NodeVisitor):
 def scan() -> dict[tuple[str, str, str], int]:
     sites: dict[tuple[str, str, str], int] = {}
     for path in scoped_modules():
+        source = path.read_text(encoding='utf-8')
+        if not any(name in source for name in _FLAGGED_NAMES):
+            continue
         visitor = _SiteVisitor()
-        visitor.visit(ast.parse(path.read_text(encoding='utf-8')))
+        visitor.visit(ast.parse(source))
         relative = path.relative_to(BACKEND_DIR).as_posix()
         for (qualname, kind), count in visitor.sites.items():
             sites[(relative, qualname, kind)] = count

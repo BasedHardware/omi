@@ -269,6 +269,8 @@ class _Visitor(ast.NodeVisitor):
 
 
 def scan_source(source: str, module: str = '<source>') -> Counter[tuple[str, str, str]]:
+    if 'labels' not in source:  # A site is a ``.labels(...)`` call.
+        return Counter()
     tree = ast.parse(source)
     visitor = _Visitor(bindings_for(tree, module))
     visitor.visit(tree)

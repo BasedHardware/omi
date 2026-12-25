@@ -95,7 +95,8 @@ def discover_serving_query_functions(backend_root: str | Path) -> list[dict[str,
             )
         for name, node in functions.items():
             collection_names: set[str] = set()
-            for assignment in ast.walk(node):
+            nodes = list(ast.walk(node))
+            for assignment in nodes:
                 if isinstance(assignment, (ast.Assign, ast.AnnAssign)) and assignment.value is not None:
                     value = assignment.value
                     if (
@@ -105,7 +106,7 @@ def discover_serving_query_functions(backend_root: str | Path) -> list[dict[str,
                     ):
                         targets = assignment.targets if isinstance(assignment, ast.Assign) else [assignment.target]
                         collection_names.update(target.id for target in targets if isinstance(target, ast.Name))
-            if any(_query_call(call, collection_names) for call in ast.walk(node) if isinstance(call, ast.Call)):
+            if any(_query_call(call, collection_names) for call in nodes if isinstance(call, ast.Call)):
                 rows.append(
                     {
                         'key': '.'.join(relative.with_suffix('').parts) + '.' + name,

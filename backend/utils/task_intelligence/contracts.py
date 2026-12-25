@@ -163,9 +163,13 @@ def validate_contract_manifest(payload: dict[str, Any]) -> None:
 
 def _python_writer_anchors(path: Path, *, repository_root: Path) -> set[tuple[str, str]]:
     try:
-        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        source = path.read_text(encoding='utf-8')
+        tree = ast.parse(source, filename=str(path))
     except (OSError, SyntaxError, UnicodeError) as exc:
         raise ValueError(f'cannot inspect writer source {path}: {exc}') from exc
+    # Every anchor needs one of these names, in an import or in a string.
+    if 'action_items' not in source and 'goals' not in source:
+        return set()
 
     module_aliases: dict[str, str] = {}
     direct_aliases: dict[str, tuple[str, str]] = {}

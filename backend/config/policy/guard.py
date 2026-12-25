@@ -42,6 +42,8 @@ def protected_env_keys():
 
 
 def env_reads(source):
+    if 'environ' not in source and 'getenv' not in source:
+        return
     tree = ast.parse(source)
     aliases = {'os': 'os', 'environ': 'os.environ', 'getenv': 'os.getenv'}
     constants = {}
@@ -118,7 +120,13 @@ SNAPSHOT_GETTERS = {
 }
 
 
+RESOLVERS = {'resolve_batch_policy', 'resolve_stage_policy', 'resolve_listen_policy'}
+
+
 def stage_policy_reads(source, relative):
+    # A renamed import still spells the original name.
+    if not any(name in source for name in SNAPSHOT_GETTERS | RESOLVERS):
+        return []
     tree = ast.parse(source)
     aliases = {}
     functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
@@ -151,9 +159,7 @@ def stage_policy_reads(source, relative):
                 continue  # E2's pre-unit live/listen route admission.
             out.append(f'{relative}:{node.lineno}: {called} must use the recorded policy')
             continue
-        if called in {'resolve_batch_policy', 'resolve_stage_policy', 'resolve_listen_policy'} and target.startswith(
-            'config.policy'
-        ):
+        if called in RESOLVERS and target.startswith('config.policy'):
             allowed = RESOLUTION_EDGES.get(relative, set())
             owners = [f for f in functions if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)]
             owner = min(owners, key=lambda f: (f.end_lineno or f.lineno) - f.lineno) if owners else None
