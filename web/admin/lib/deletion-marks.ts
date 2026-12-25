@@ -95,6 +95,8 @@ export class DeletionMarks {
   private accountCreated: number | null = null;
   private budget = MAX_MARK_DOCUMENTS;
   private readonly deadline = Date.now() + MARK_READ_TIMEOUT_MS;
+  /** How many documents were not read, over the limit, too late or failed. */
+  unread = 0;
 
   constructor(
     private readonly userRef: UserRef,
@@ -105,6 +107,14 @@ export class DeletionMarks {
 
   get uid() {
     return this.userRef.id;
+  }
+
+  /** Take up to `documents` from what this request may still read. */
+  private spend(documents: number): number {
+    const granted = Math.min(documents, this.budget);
+    this.budget -= granted;
+    this.unread += documents - granted;
+    return granted;
   }
 
   private within<T>(work: () => Promise<T>): Promise<T> {
@@ -119,8 +129,7 @@ export class DeletionMarks {
 
   /** One batched read, in the order of `refs`; null when it proves nothing. */
   async getAll(refs: DocRef[], fieldMask?: string[]) {
-    const batch = refs.slice(0, this.budget);
-    this.budget -= batch.length;
+    const batch = refs.slice(0, this.spend(refs.length));
     if (batch.length === 0) return [];
     try {
       const snapshots = await this.within(() =>
@@ -133,8 +142,8 @@ export class DeletionMarks {
         snapshots.every((snap, i) => snap.id === batch[i].id);
       if (!complete) throw new Error("Incomplete batch");
       return snapshots;
-    } catch (error) {
-      console.error("Deletion marks unavailable; hiding content:", error);
+    } catch {
+      this.unread += batch.length;
       return null;
     }
   }
@@ -188,8 +197,39 @@ export class DeletionMarks {
     return this.userRef.collection("deleted_conversations").doc(id);
   }
 
+  /**
+   * Whether a deleted conversation began after `from` and not after `to`; true
+   * when that cannot be read. Markers written before `started_at` was added
+   * only have `created_at`.
+   */
+  async deletedBetween(from: Date, to: Date): Promise<boolean> {
+    if (this.spend(2) < 2) return true;
+    const markers = this.userRef.collection("deleted_conversations");
+    try {
+      const found = await this.within(async () =>
+        Promise.all([
+          markers
+            .where("started_at", ">", from)
+            .where("started_at", "<=", to)
+            .limit(1)
+            .get(),
+          markers
+            .where("created_at", ">", from)
+            .where("created_at", "<=", to)
+            .limit(1)
+            .get(),
+        ])
+      );
+      return found.some((snapshot) => !snapshot.empty);
+    } catch {
+      this.unread += 2;
+      return true;
+    }
+  }
+
   /** What dates the owner's first device, read only when a row needs it. */
   async loadPairing() {
+    if (this.owner !== undefined) return;
     const needed = Array.from(this.rows.values()).some(
       (row) => row && isUntrusted(row)
     );
@@ -201,8 +241,8 @@ export class DeletionMarks {
     try {
       const account = await this.within(() => getAdminAuth().getUser(this.uid));
       this.accountCreated = micros(new Date(account.metadata.creationTime));
-    } catch (error) {
-      console.error("Account date unavailable; hiding content:", error);
+    } catch {
+      this.unread += 1;
     }
   }
 

@@ -201,8 +201,8 @@ function partsDeletedElsewhere(
   return covered !== null && covered >= card[1] ? deleted : null;
 }
 
-/** What staff may see for an id; null when deleted, missing or unclear. */
-function visibleConversation(
+/** The living row behind an id; null when deleted, missing or unclear. */
+function clearRow(
   marks: DeletionMarks,
   id: string
 ): VisibleConversation | null {
@@ -226,14 +226,26 @@ function visibleConversation(
   return deletedParts && { id: found.id, row, deletedParts };
 }
 
-/** Load everything the verdict on these ids depends on. */
-async function loadMarks(
+const isRecording = (row: Row) => !flagClear(row.recording);
+
+/**
+ * What staff may see for an id. Never a raw recording: a second copy of the
+ * same audio does not say that its words were deleted (`sync_repeats.py`).
+ */
+function visibleConversation(
   marks: DeletionMarks,
-  withText: Iterable<string>,
-  marksOnly: Iterable<string> = []
-) {
-  await marks.loadConversations(withText, true);
-  await marks.loadConversations(marksOnly);
+  id: string
+): VisibleConversation | null {
+  const found = clearRow(marks, id);
+  return found && !isRecording(found.row) ? found : null;
+}
+
+/** How a notification is matched to the conversation it was sent about. */
+export const NEARBY_LEAD_MS = 60_000;
+export const NEARBY_WINDOW_MS = 30 * 60_000;
+
+/** Load everything the verdict on these ids depends on. */
+async function loadMarks(marks: DeletionMarks) {
   const loaded = Array.from(marks.rows);
   await marks.loadConversations(
     loaded.flatMap(([id, row]) => (row && recordingIds(id, row)) || [])
@@ -311,62 +323,123 @@ async function activeMemories(
   );
 }
 
+/** A notification: when it was sent and the ids it names, null if malformed. */
+export interface SentMessage {
+  at: Date;
+  links: string[] | null;
+}
+
+/** The conversation that claims a recording at the time of a message. */
+function claimantAt(
+  marks: DeletionMarks,
+  recording: Row,
+  at: Date
+): VisibleConversation | null {
+  const time = at.getTime() * 1_000;
+  const [latest] = (claimsOf(recording) ?? [])
+    .flatMap((claim) => {
+      const window = claimInterval(claim);
+      return window ? [{ id: claim.conversation_id as string, window }] : [];
+    })
+    .filter(
+      ({ window: [start, end] }) =>
+        start <= time + NEARBY_LEAD_MS * 1_000 &&
+        time < end + NEARBY_WINDOW_MS * 1_000
+    )
+    .sort((a, b) => b.window[0] - a.window[0]);
+  return latest ? visibleConversation(marks, latest.id) : null;
+}
+
 /**
- * What staff may see of the loaded rows, plus of the `linked` conversations,
- * which are loaded here. Call it after the rows are read, so a deletion that
- * lands in between is still caught.
+ * What staff may see of the loaded rows, and of the conversations the messages
+ * name, which are loaded here. Call it after the rows are read, so a deletion
+ * that lands in between is still caught.
  */
 export async function readVisibleContent(
   userRef: UserRef,
   loaded: {
     conversations: Map<string, Row>;
-    linked: Iterable<string>;
+    messages: SentMessage[];
     memories: Map<string, Row>;
   }
-): Promise<{
-  conversations: Map<string, VisibleConversation>;
-  memories: Set<string>;
-}> {
+) {
   const marks = new DeletionMarks(userRef, loaded.conversations);
-  const requested = [
-    ...Array.from(loaded.conversations.keys()),
-    ...Array.from(loaded.linked),
-  ];
-  const memories = Array.from(loaded.memories).flatMap(([id, row]) => {
+  const links = loaded.messages.flatMap((message) => message.links ?? []);
+  /** The raw recording an id leads to, if it does. */
+  const recordingOf = (id: string) => {
+    const row = resolve(marks, id)?.row;
+    return row && isRecording(row) ? row : null;
+  };
+  await marks.loadConversations(
+    [...Array.from(loaded.conversations.keys()), ...links],
+    true
+  );
+  await marks.loadConversations(
+    links.flatMap((id) =>
+      (claimsOf(recordingOf(id) ?? {}) ?? []).map(
+        (claim) => claim.conversation_id as string
+      )
+    ),
+    true
+  );
+  await loadMarks(marks);
+
+  // A message that names no conversation does not say what it is about.
+  const unclear = loaded.messages.filter(
+    ({ links }) => links && (links.length === 0 || links.some(recordingOf))
+  );
+  const nearDeleted = new Set<SentMessage>();
+  await Promise.all(
+    unclear.map(async (message) => {
+      const at = message.at.getTime();
+      const near = await marks.deletedBetween(
+        new Date(at - NEARBY_WINDOW_MS),
+        new Date(at + NEARBY_LEAD_MS)
+      );
+      if (near) nearDeleted.add(message);
+    })
+  );
+
+  // Last, so that an account with many memories cannot use up the limits first.
+  const candidates = Array.from(loaded.memories).flatMap(([id, row]) => {
     const sources = memorySources(row);
     return sources && isSafeDocumentId(id) ? [{ id, sources }] : [];
   });
-  await loadMarks(
-    marks,
-    requested,
-    memories.flatMap(({ sources }) => sources)
-  );
   const active = await activeMemories(
     userRef,
     marks,
-    memories.map(({ id }) => id)
+    candidates.map(({ id }) => id)
   );
-
-  const conversations = new Map<string, VisibleConversation>();
-  for (const id of requested) {
-    const conversation = visibleConversation(marks, id);
-    if (conversation) conversations.set(id, conversation);
-  }
+  const memories = candidates.filter(({ id }) => active.has(id));
+  await marks.loadConversations(memories.flatMap(({ sources }) => sources));
+  await loadMarks(marks);
   const sourceClear = (id: string) =>
     // An id without a row and without a marker names another kind of source, or
     // a conversation nothing says was deleted.
     marks.rows.get(id) === null
       ? marks.marked.get(id) === false
-      : visibleConversation(marks, id) !== null;
+      : clearRow(marks, id) !== null;
+
+  if (marks.unread > 0) {
+    console.warn(`Hid content: ${marks.unread} deletion marks were not read`);
+  }
   return {
-    conversations,
+    conversation: (id: string) => visibleConversation(marks, id),
+    /** The conversation a message names, directly or through a recording. */
+    linked: (id: string, at: Date) => {
+      const recording = recordingOf(id);
+      if (!recording) return visibleConversation(marks, id);
+      return clearRow(marks, id) && claimantAt(marks, recording, at);
+    },
+    /** Whether the text may be about a deleted conversation near its time. */
+    isNearDeleted: (message: SentMessage) => nearDeleted.has(message),
     memories: new Set(
       memories
-        .filter(
-          ({ id, sources }) => active.has(id) && sources.every(sourceClear)
-        )
+        .filter(({ sources }) => sources.every(sourceClear))
         .map(({ id }) => id)
     ),
+    /** Whether a limit or a failed read hid something. */
+    partial: marks.unread > 0,
   };
 }
 
@@ -412,56 +485,14 @@ export function linesAreClear(
   });
 }
 
-/** The classifier's own output that is not text about a conversation. */
-const CLASSIFIER_FIELDS = [
-  "misuse_score",
-  "usage_type",
-  "confidence",
-  "model",
-  "prompt_version",
-];
-
 /**
- * Fair-use events keep what the classifier wrote about the owner's
- * conversations. It reads more of them than it lists as evidence, and the event
- * does not say which, so `reasoning` and each entry's `reason` can quote a
- * deleted conversation and are never returned. An entry keeps its id and title
- * only while its own conversation is visible.
+ * A fair-use event with only the classifier's score and type. The rest is text
+ * about the owner's conversations, which may have been deleted since.
  */
-export async function withoutDeletedEvidence<T extends Row>(
-  userRef: UserRef,
-  events: T[]
-): Promise<T[]> {
-  const evidenceOf = (event: T): Row[] =>
-    isRecord(event.classifier) && Array.isArray(event.classifier.evidence)
-      ? event.classifier.evidence.filter(
-          (entry) => isRecord(entry) && isSafeDocumentId(entry.conversation_id)
-        )
-      : [];
-  const ids = events.flatMap((event) =>
-    evidenceOf(event).map((entry) => entry.conversation_id as string)
-  );
-  const marks = new DeletionMarks(userRef);
-  await loadMarks(marks, [], ids);
-
-  return events.map((event) => {
-    if (event.classifier == null) return event;
-    const classifier = isRecord(event.classifier) ? event.classifier : {};
-    const evidence = evidenceOf(event)
-      .filter((entry) =>
-        visibleConversation(marks, entry.conversation_id as string)
-      )
-      .map(({ conversation_id, title }) => ({ conversation_id, title }));
-    return {
-      ...event,
-      classifier: {
-        ...Object.fromEntries(
-          CLASSIFIER_FIELDS.filter((field) => field in classifier).map(
-            (field) => [field, classifier[field]]
-          )
-        ),
-        evidence,
-      },
-    };
-  });
+export function withoutClassifierText<T extends Row>(event: T): T {
+  if (event.classifier == null) return event;
+  const { misuse_score, usage_type } = isRecord(event.classifier)
+    ? event.classifier
+    : ({} as Row);
+  return { ...event, classifier: { misuse_score, usage_type } };
 }

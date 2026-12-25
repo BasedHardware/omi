@@ -3,7 +3,7 @@ import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
 import { auditUserDataRead } from "@/lib/audit-user-read";
-import { withoutDeletedEvidence } from "@/lib/deleted-content";
+import { withoutClassifierText } from "@/lib/deleted-content";
 
 export const dynamic = "force-dynamic";
 
@@ -53,13 +53,11 @@ export async function GET(
       .limit(50)
       .get();
 
-    const visibleEvents = await withoutDeletedEvidence(
-      db.collection("users").doc(uid),
-      eventsSnapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }))
-    );
-    const events = visibleEvents.map((data: FirebaseFirestore.DocumentData) => {
+    const events = eventsSnapshot.docs.map((doc) => {
+      const data = withoutClassifierText(doc.data());
       return {
         ...data,
+        id: doc.id,
         created_at:
           data.created_at?.toDate?.()?.toISOString() || data.created_at,
         resolved_at:

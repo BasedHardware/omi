@@ -5,7 +5,10 @@ import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
 import { auditUserDataRead } from "@/lib/audit-user-read";
 import {
   linesAreClear,
+  NEARBY_LEAD_MS,
+  NEARBY_WINDOW_MS,
   readVisibleContent,
+  type SentMessage,
   type VisibleConversation,
 } from "@/lib/deleted-content";
 import zlib from "zlib";
@@ -80,21 +83,6 @@ function linkedIdsOf(message: any): string[] | null {
   return Array.isArray(ids) && ids.every(isSafeDocumentId) ? ids : null;
 }
 
-type Nearby = { id: string; conversation?: VisibleConversation };
-
-/** Whether `card` is a visible conversation made from `recording`. */
-function isMadeFrom(card: Nearby, recording: VisibleConversation): boolean {
-  if (!card.conversation) return false;
-  const { claims } = recording.row;
-  const recordings = card.conversation.row.v3_recording_ids;
-  const ids = [card.id, card.conversation.id];
-  return (
-    (Array.isArray(recordings) && recordings.includes(recording.id)) ||
-    (Array.isArray(claims) &&
-      claims.some((claim) => ids.includes(claim?.conversation_id)))
-  );
-}
-
 export async function GET(request: NextRequest) {
   const authResult = await requireScope(request, "users:content:read");
   if (authResult instanceof NextResponse) return authResult;
@@ -137,8 +125,8 @@ export async function GET(request: NextRequest) {
       .limit(200)
       .get();
 
-    const conversationIds = new Set<string>();
     const rawMessages: any[] = [];
+    const sent: SentMessage[] = [];
     for (const doc of messagesSnap.docs) {
       if (rawMessages.length >= 20) break;
       const data = doc.data();
@@ -148,9 +136,13 @@ export async function GET(request: NextRequest) {
       if (data.sender && data.sender !== "ai") continue;
       // Must have an app/plugin source (skip desktop chat messages which have null plugin_id)
       if (!data.plugin_id && !data.app_id) continue;
-      const message = { id: doc.id, ...data };
-      for (const id of linkedIdsOf(message) ?? []) conversationIds.add(id);
-      rawMessages.push(message);
+      rawMessages.push({ id: doc.id, ...data });
+      sent.push({
+        at:
+          data.created_at?.toDate?.() ??
+          (data.created_at ? new Date(data.created_at) : new Date()),
+        links: linkedIdsOf(data),
+      });
     }
 
     // 2. Fetch recent conversations (sorted by time) to match with notifications by timestamp
@@ -177,7 +169,7 @@ export async function GET(request: NextRequest) {
     // linked conversations (in case memories_id is populated).
     const visible = await readVisibleContent(userRef, {
       conversations: new Map(allConversations.map((c) => [c.id, c.data])),
-      linked: conversationIds,
+      messages: sent,
       memories: new Map(memoriesSnap.docs.map((doc) => [doc.id, doc.data()])),
     });
 
@@ -244,7 +236,7 @@ export async function GET(request: NextRequest) {
 
     const contexts = new Map<string, ConvoContext | null>();
     const contextOf = (
-      conversation: VisibleConversation | undefined
+      conversation: VisibleConversation | null
     ): ConvoContext | null => {
       if (!conversation) return null;
       const known = contexts.get(conversation.id);
@@ -255,50 +247,44 @@ export async function GET(request: NextRequest) {
     };
 
     // 7. Format notifications (enhanced-protection text stays encrypted)
-    const notifications = rawMessages.map((msg: any) => {
-      const createdAt =
-        msg.created_at?.toDate?.() ??
-        (msg.created_at ? new Date(msg.created_at) : new Date());
+    const notifications = rawMessages.map((msg: any, index) => {
+      const { at: createdAt, links } = sent[index];
 
       // Get linked conversation context with transcript
-      const linkedIds = linkedIdsOf(msg);
-      const linked = (linkedIds ?? []).map((id) =>
-        contextOf(visible.conversations.get(id))
+      const linked = (links ?? []).map((id) =>
+        contextOf(visible.linked(id, createdAt))
       );
-      const linkHidden = linkedIds === null || linked.includes(null);
       let linkedConversations = linked.filter(
         (context, i): context is ConvoContext =>
           context !== null && linked.indexOf(context) === i
       );
 
-      const text = linkHidden
+      const hidden =
+        links === null ||
+        linked.includes(null) ||
+        visible.isNearDeleted(sent[index]);
+      const text = hidden
         ? UNAVAILABLE_PLACEHOLDER
         : msg.data_protection_level === "enhanced"
         ? ENCRYPTED_PLACEHOLDER
         : msg.text || "";
 
       // If the message names no conversation, find the closest one by timestamp
-      if (linkedIds?.length === 0) {
+      if (links?.length === 0) {
         const notifTime = createdAt.getTime();
         // A notification is sent during or shortly after a conversation:
         // within 30 min after conversation start
         const nearby = allConversations
           .map(({ id, createdAt: start }) => ({
             id,
-            conversation: visible.conversations.get(id),
             diff: notifTime - start.getTime(),
           }))
-          .filter(({ diff }) => diff >= -60000 && diff < 30 * 60 * 1000)
+          .filter(
+            ({ diff }) => diff >= -NEARBY_LEAD_MS && diff < NEARBY_WINDOW_MS
+          )
           .sort((a, b) => Math.abs(a.diff) - Math.abs(b.diff));
-        for (const { conversation } of nearby) {
-          // A recording does not compete with a conversation made from it.
-          const madeInto =
-            conversation?.row.recording === true &&
-            nearby.some(
-              (card) =>
-                isMadeFrom(card, conversation) && contextOf(card.conversation)
-            );
-          const context = madeInto ? null : contextOf(conversation);
+        for (const { id } of nearby) {
+          const context = contextOf(visible.conversation(id));
           if (context) {
             linkedConversations = [context];
             break;
@@ -331,6 +317,7 @@ export async function GET(request: NextRequest) {
         : "No active goals set.";
 
     return authResult.json({
+      partial: visible.partial,
       notifications,
       user_context: {
         user_name: userName,

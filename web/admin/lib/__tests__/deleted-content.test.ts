@@ -54,6 +54,7 @@ beforeEach(() => {
   state.accountCreated = undefined;
   inflate = vi.spyOn(zlib, "inflateSync");
   vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -164,14 +165,13 @@ function failReads(collection: string) {
 }
 
 const HIDDEN_ROWS: [string, Record<string, unknown>][] = [
-  ["deleted", { recording: true, deleted: true }],
-  ["erased", { recording: true, v3_audio_erased: true }],
+  ["deleted", { deleted: true }],
+  ["erased", { v3_audio_erased: true }],
   ["waiting for its audio purge", { v3_audio_purge_pending: true }],
   ["absorbed", { sync_merged_into: "c2" }],
   [
     "partly deleted, with living claims",
     {
-      recording: true,
       claims: [claim("card")],
       deleted_spans: [claim("gone")],
     },
@@ -181,12 +181,9 @@ const HIDDEN_ROWS: [string, Record<string, unknown>][] = [
   ["malformed erased flag", { v3_audio_erased: 0 }],
   ["malformed deleted_spans", { deleted_spans: "none" }],
   ["malformed merge link", { sync_merged_into: 7 }],
-  ["malformed claims", { recording: true, claims: "card" }],
-  ["malformed claim id", { recording: true, claims: [claim("a/b")] }],
-  [
-    "claim without bounds",
-    { recording: true, claims: [{ conversation_id: "card" }] },
-  ],
+  ["malformed claims", { claims: "card" }],
+  ["malformed claim id", { claims: [claim("a/b")] }],
+  ["claim without bounds", { claims: [{ conversation_id: "card" }] }],
 ];
 
 describe("user-notifications conversation context", () => {
@@ -207,11 +204,8 @@ describe("user-notifications conversation context", () => {
       await expectHidden();
     });
 
-    it("hides a recording whose claiming card has a deletion marker", async () => {
-      conversation("c1", {
-        recording: true,
-        claims: [claim("kept"), claim("card")],
-      });
+    it("hides a row with a claim of a deleted conversation", async () => {
+      conversation("c1", { claims: [claim("kept"), claim("card")] });
       mark("card");
       await expectHidden();
     });
@@ -237,7 +231,7 @@ describe("user-notifications conversation context", () => {
       [
         "with clear marks",
         {
-          recording: true,
+          recording: false,
           deleted: false,
           v3_audio_erased: null,
           v3_audio_purge_pending: false,
@@ -267,7 +261,7 @@ describe("user-notifications conversation context", () => {
     notification();
     const getAll = vi.spyOn(state.db, "getAll");
     await readNotifications();
-    // Three markers; two source rows with markers; two statuses per memory.
+    // Three markers; two statuses per memory; two source rows with markers.
     expect(getAll.mock.calls.map((refs) => refs.length)).toEqual([3, 5, 5]);
   });
 });
@@ -516,12 +510,6 @@ describe("user-notifications match by time", () => {
     expect(await shownIds()).toEqual(["c1"]);
   });
 
-  it("shows a recording that has no conversation yet", async () => {
-    conversation("c1", { created_at: iso(T0 - MINUTE) });
-    recording("rec", { ...near, claims: [] });
-    expect(await shownIds()).toEqual(["rec"]);
-  });
-
   it.each([
     ["when it was loaded", { created_at: iso(T0 - MINUTE) }],
     ["when it is older than the window", { created_at: iso(T0 - 1e9) }],
@@ -555,6 +543,125 @@ describe("user-notifications match by time", () => {
     conversation("to", { created_at: iso(T0 - 1e9) });
     mark("c1");
     await expectHidden();
+  });
+});
+
+describe("user-notifications raw recordings", () => {
+  // Its words may be a second copy of audio whose conversation was deleted.
+  it.each<[string, Record<string, unknown>]>([
+    ["no claims", { claims: [] }],
+    ["unset claims", { claims: null }],
+    ["a pending plan", { claims: [], v3_pending: true }],
+    ["a claim", {}],
+  ])("never shows one with %s", async (_case, fields) => {
+    recording("rec", { created_at: iso(T0), ...fields });
+    notification();
+    await expectHidden();
+    notification(["rec"]);
+    await expectHidden();
+    expect((await readNotifications()).text).toBe("[not available]");
+  });
+
+  it("shows the conversation that claims a linked one at that time", async () => {
+    recording("rec", {
+      claims: [part("c0", -30, 0), part("c1", 0, 10), part("c2", 10, 20)],
+    });
+    for (const id of ["c0", "c1", "c2"])
+      conversation(id, { created_at: iso(T0 - 1e9) });
+    notification(["rec"]);
+    const { text, context } = await readNotifications();
+    expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+    expect(text).toBe("A notification");
+  });
+
+  it.each<[string, () => void]>([
+    ["is deleted", () => conversation("c1", { deleted: true })],
+    ["is gone", () => {}],
+    [
+      "ended long before the message",
+      () => (
+        conversation("c1"), recording("rec", { claims: [part("c1", -90, -60)] })
+      ),
+    ],
+    [
+      "sits beside a deleted part",
+      () => (
+        conversation("c1"),
+        recording("rec", { deleted_spans: [part("gone", 20, 21)] })
+      ),
+    ],
+  ])(
+    "shows nothing for a linked one whose claimer %s",
+    async (_case, setUp) => {
+      recording("rec");
+      setUp();
+      notification(["rec"]);
+      await expectHidden();
+      expect((await readNotifications()).text).toBe("[not available]");
+    }
+  );
+});
+
+/** Fail or hang the queries on one of the owner's collections. */
+function breakQueries(collection: string, broken: () => Promise<never>) {
+  const query = Object.getPrototypeOf(state.db.collection("any"));
+  const get = query.get;
+  vi.spyOn(query, "get").mockImplementation(function (this: any) {
+    return this.name.endsWith(collection) ? broken() : get.call(this);
+  });
+}
+
+describe("user-notifications text near a deleted conversation", () => {
+  /** A deletion marker; the notification is sent one minute after T0. */
+  const markAt = (times: Record<string, unknown>) =>
+    table("deleted_conversations").set("gone", times);
+  const at = (minutes: number) => new Date(T0 + minutes * MINUTE);
+
+  it.each<[string, Record<string, unknown>]>([
+    ["started just before", { started_at: at(0) }],
+    ["started 29 minutes before", { started_at: at(-28) }],
+    ["started within the minute after", { started_at: at(2) }],
+    ["only has a creation time", { created_at: at(0) }],
+  ])("is hidden when one %s", async (_case, times) => {
+    markAt(times);
+    conversation("c1");
+    notification();
+    const { text, context } = await readNotifications();
+    expect(text).toBe("[not available]");
+    // The living conversation from the same minutes stays.
+    expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+  });
+
+  it("is hidden when the markers cannot be queried", async () => {
+    conversation("c1");
+    notification();
+    breakQueries("deleted_conversations", () =>
+      Promise.reject(new Error("synthetic query failure"))
+    );
+    const { text, body } = await readNotifications();
+    expect(text).toBe("[not available]");
+    expect(body.partial).toBe(true);
+  });
+
+  it("is hidden when it names a recording", async () => {
+    markAt({ started_at: at(0) });
+    recording("rec");
+    conversation("c1");
+    notification(["rec"]);
+    expect((await readNotifications()).text).toBe("[not available]");
+  });
+
+  it.each<[string, string[], Record<string, unknown>]>([
+    ["is outside the window", [], { started_at: at(-29), created_at: at(3) }],
+    ["has no usable time", [], { started_at: null, created_at: "unknown" }],
+    ["is not the linked one", ["c1"], { started_at: at(0) }],
+  ])("is shown when the deleted one %s", async (_case, links, times) => {
+    markAt(times);
+    conversation("c1");
+    notification(links);
+    const { text, body } = await readNotifications();
+    expect(text).toBe("A notification");
+    expect(body.partial).toBe(false);
   });
 });
 
@@ -699,25 +806,80 @@ describe("bounded mark reads", () => {
       );
       expect(body.user_context.user_facts).not.toContain("SECRET");
       expect(context).toHaveLength(collection.startsWith("memory") ? 1 : 0);
+      expect(body.partial).toBe(true);
     }
   );
 
-  it("stops at the document limit and hides what it did not check", async () => {
-    conversation("c1");
+  it("ends a hung marker query with the text hidden", async () => {
     notification();
-    table("memories").set("m", {
-      content: "SECRET fact",
-      evidence: Array.from({ length: MAX_MARK_DOCUMENTS }, (_, i) => ({
-        source_id: `s${i}`,
-      })),
-    });
+    breakQueries("deleted_conversations", () => new Promise(() => {}));
+    const { text, body } = await withHungReads("none", readNotifications);
+    expect(text).toBe("[not available]");
+    expect(body.partial).toBe(true);
+  });
+
+  it("stops at the document limit, after the conversations", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    card("c1");
+    recording("rec");
+    notification();
+    // 1,000 memories of conversations with two recordings, each of them also
+    // claimed by three others: more than one request may read.
+    for (let i = 0; i < 1_000; i++) {
+      table("memories").set(`m${i}`, {
+        content: "SECRET fact",
+        memory_id: `s${i}`,
+      });
+      card(`s${i}`, [`r${i}`, `q${i}`], { created_at: iso(T0 - 1e9) });
+      for (const rid of [`r${i}`, `q${i}`]) {
+        recording(rid, {
+          created_at: iso(T0 - 1e9),
+          claims: [
+            part(`s${i}`, 0, 10),
+            ...[1, 2, 3].map((n) => part(`${rid}-${n}`, 10, 12)),
+          ],
+        });
+        mark(`${rid}-1`);
+      }
+    }
+    // The most recent rows are loaded; these are not among them.
     const getAll = vi.spyOn(state.db, "getAll");
-    const { body } = await readNotifications();
-    expect(body.user_context.user_facts).not.toContain("SECRET");
+    const { body, context } = await readNotifications();
+    expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+    expect(body.partial).toBe(true);
     const documents = getAll.mock.calls
       .flat()
       .filter((ref) => ref instanceof FakeDocRef);
-    expect(documents).toHaveLength(MAX_MARK_DOCUMENTS);
+    // Two more went to the marker query for the notification.
+    expect(documents).toHaveLength(MAX_MARK_DOCUMENTS - 2);
+    expect(warn.mock.calls).toEqual([
+      [
+        expect.stringMatching(
+          /^Hid content: \d+ deletion marks were not read$/
+        ),
+      ],
+    ]);
+  }, 60_000);
+
+  it("keeps the conversation when a memory's sources cannot be read", async () => {
+    card("c1");
+    recording("rec");
+    notification();
+    card("s1", ["broken"], { created_at: iso(T0 - 1e9) });
+    table("memories").set("m", { content: "SECRET fact", memory_id: "s1" });
+    const getAll = state.db.getAll.bind(state.db);
+    state.db.getAll = async (...args: any[]) => {
+      if (args.some((ref) => ref.id === "broken"))
+        throw new Error("synthetic read failure");
+      return getAll(...args);
+    };
+    // Only the 50 newest conversations are loaded with the page.
+    for (let i = 0; i < 50; i++)
+      conversation(`new${i}`, { created_at: iso(T0 - 2 * 60 * MINUTE) });
+    const { body, context } = await readNotifications();
+    expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+    expect(body.user_context.user_facts).not.toContain("SECRET");
+    expect(body.partial).toBe(true);
   });
 });
 
@@ -804,141 +966,59 @@ describe("user-notifications memories", () => {
   });
 });
 
-describe("fair-use classifier evidence", () => {
-  const entry = (conversation_id: unknown, title: string) => ({
-    conversation_id,
-    title,
-    reason: `${title} looks like a book`,
-  });
-  const classifier = (evidence: unknown) => ({
-    misuse_score: 0.8,
-    usage_type: "audiobook",
-    evidence,
-    reasoning: "SECRET title and others",
-  });
-  const event = (evidence: unknown) =>
+describe("fair-use classifier output", () => {
+  const event = (classifier: unknown) =>
     table("fair_use_events").set("e1", {
       case_ref: "FU-1",
+      new_stage: "warning",
       created_at: iso(T0),
-      classifier: classifier(evidence),
+      classifier,
     });
-
+  const get = () => adminRequest(firebaseToken("owner"), "GET", "/x");
   const routes: [string, () => Promise<any>][] = [
     [
       "user detail",
       async () => {
-        const response = await fairUseUserGET(
-          adminRequest(firebaseToken("owner"), "GET", "/x"),
-          { params: Promise.resolve({ uid: UID }) }
-        );
-        expect(response.status).toBe(200);
+        const params = Promise.resolve({ uid: UID });
+        const response = await fairUseUserGET(get(), { params });
         return (await response.json()).events[0];
       },
     ],
     [
       "case lookup",
       async () => {
-        const response = await fairUseCaseGET(
-          adminRequest(firebaseToken("owner"), "GET", "/x"),
-          { params: Promise.resolve({ caseRef: "FU-1" }) }
-        );
-        expect(response.status).toBe(200);
-        return response.json();
+        const params = Promise.resolve({ caseRef: "FU-1" });
+        return (await fairUseCaseGET(get(), { params })).json();
       },
     ],
   ];
 
   describe.each(routes)("%s", (_name, read) => {
-    const readClassifier = async () => {
-      const result = await read();
-      const { evidence, ...rest } = result.classifier;
-      // Its text can quote conversations that the event does not list.
-      expect(JSON.stringify(result)).not.toMatch(/reason/);
-      expect(rest).toEqual({ misuse_score: 0.8, usage_type: "audiobook" });
-      return evidence;
-    };
-    const expectDropped = async () => {
-      const evidence = await readClassifier();
-      expect(JSON.stringify(evidence)).not.toContain("SECRET");
-      return evidence;
-    };
-    const shown = (conversation_id: string, title: string) => ({
-      conversation_id,
-      title,
-    });
-
-    it.each<[string, () => void]>([
-      ["marked deleted", () => (conversation("c1"), mark("c1"))],
-      ["flagged on its row", () => conversation("c1", { deleted: true })],
-      ["gone", () => {}],
+    const score = { misuse_score: 0.8, usage_type: "audiobook" };
+    it.each<[string, unknown, unknown]>([
       [
-        "unreadable",
-        () => (conversation("c1"), failReads("deleted_conversations")),
+        "its text",
+        {
+          ...score,
+          evidence: [
+            { conversation_id: "c1", title: "SECRET", reason: "SECRET" },
+          ],
+          reasoning: "SECRET",
+          summary: "SECRET",
+        },
+        score,
       ],
-      ["unavailable", () => (conversation("c1"), failReads("/conversations"))],
-      [
-        "merged into a deleted one",
-        () => (
-          conversation("c1", { deleted: true, sync_merged_into: "to" }),
-          conversation("to", { deleted: true })
-        ),
-      ],
-      [
-        "from before the pairing",
-        () => conversation("c1", { pre_pairing_quarantined: true }),
-      ],
-      ...HIDDEN_CARDS.map(([name, setUp]): [string, () => void] => [
-        `made from ${name}`,
-        setUp,
-      ]),
-    ])("drops the title of a conversation that is %s", async (_case, setUp) => {
-      event([entry("c1", "SECRET title")]);
-      setUp();
-      expect(await expectDropped()).toEqual([]);
-    });
-
-    it.each<[string, () => void]>([
-      ["alone", () => conversation("c1")],
-      [
-        "merged",
-        () => (
-          conversation("c1", { deleted: true, sync_merged_into: "to" }),
-          conversation("to")
-        ),
-      ],
-      ...LIVING_CARDS,
-    ])("keeps the title of a living one: %s", async (_case, setUp) => {
-      event([entry("c1", "Chapter 1")]);
-      setUp();
-      expect(await readClassifier()).toEqual([shown("c1", "Chapter 1")]);
-    });
-
-    it("keeps the title of a living conversation beside a deleted one", async () => {
-      conversation("c1", { deleted: true });
-      conversation("c2");
-      event([entry("c1", "SECRET title"), entry("c2", "Chapter 2")]);
-      expect(await expectDropped()).toEqual([shown("c2", "Chapter 2")]);
-    });
-
-    it.each([
-      ["without a conversation id", [{ title: "SECRET title" }]],
-      ["that is not a list", "SECRET title"],
-    ])("drops evidence %s", async (_case, evidence) => {
-      event(evidence);
-      expect(await expectDropped()).toEqual([]);
-    });
-
-    it("drops the reasoning of an event without evidence", async () => {
-      event([]);
-      expect(await readClassifier()).toEqual([]);
-    });
-
-    it("ends a hung read with no titles", async () => {
+      ["a malformed output", "SECRET", {}],
+      ["nothing when there is none", null, null],
+    ])("leaves out %s", async (_case, stored, returned) => {
       conversation("c1");
-      event([entry("c1", "SECRET title")]);
-      expect(
-        await withHungReads("deleted_conversations", expectDropped)
-      ).toEqual([]);
+      event(stored);
+      const getAll = vi.spyOn(state.db, "getAll");
+      const result = await read();
+      expect(result.classifier).toEqual(returned);
+      expect(result).toMatchObject({ case_ref: "FU-1", new_stage: "warning" });
+      expect(JSON.stringify(result)).not.toContain("SECRET");
+      expect(getAll).not.toHaveBeenCalled();
     });
   });
 });
