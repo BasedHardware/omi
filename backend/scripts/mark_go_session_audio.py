@@ -21,19 +21,26 @@ exists, because a save would settle that file as ``staged_missing`` for good. ``
 conversations and reads --leave-out again for each step, and the save repeats its own checks for each recording. The
 save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit nobody with a
 recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is refused:
-rebuild both and run again with the same journal. ``--leave-out-recordings FILE SHA256`` leaves out single recordings,
-one {"uid", "session"} a line. ``mark`` refuses a file with another checksum before it asks the ledger anything, and
-counts them as ``recordings_left_out``.
+rebuild both and run again with the same journal.
+
+``mark`` needs ``--leave-out-recordings FILE SHA256`` or ``--no-recordings-left-out``. The file names single recordings,
+one {"uid", "session"} a line, and is read once, at the start. ``recordings_left_out`` were taken off the list,
+``recordings_left_out_too_late`` are in the journal already, so an earlier run marked them, and
+``recordings_left_out_unknown`` are in neither. ``mark`` also needs the checksum that --leave-out has at the start. A
+file with another checksum is refused before the ledger is asked anything.
 
 ``list`` reads every piece in the ledger. So it, ``check`` and the start of ``mark`` ask one question at a time, rest as
 long as each answer took, ask nothing while the ledger's CPU is at 65% or above, and end at 75%, after an hour of
 waiting, or after 20 lost connections. Every five minutes they say what they do. The ledger itself answers only one
-question of this script at a time, whoever asks: a second command gets ``LockNotAvailable`` and tries again.
+question of this script at a time, whoever asks: a second command gets ``LockNotAvailable`` and tries again. Only
+``undo`` never waits for another. Run nothing else beside ``mark --apply``: it ends when it gets no answer 10 times.
 
 What ``list`` has read is kept in ``<output>.part``, which is private too. Run it again with the same --output to go on.
 It reads parts older than 12 hours again, and refuses parts made with another --leave-out file, other buckets, another
 database or another version of itself. The list is written only when every owner was read. ``owners_unread`` says that
-some could not be, because even their own question took too long. Run it again when the ledger is quieter.
+some could not be, because even their own question took too long. Run it again when the ledger is quieter. Owners in
+--leave-out are not asked about at all (``owners_left_out``), so naming one who is always too slow lets the list end.
+The last line of the list is the number of its recordings, and ``mark`` refuses a list without it.
 
 New recordings go first: workerd asks for one when it is published, without the retry list that marks wait in. But
 their saves and summaries share a queue with these. So marking is limited to --files-per-minute, at most 299 recordings
@@ -61,7 +68,8 @@ run. When the staging bucket deletes a file is read from its rule for each step.
     leave_out         the --leave-out file is empty or older than a day
     blind             a check could not be read 10 times in a row. Nothing is marked meanwhile
 
-Every end leaves the open marks as they are: workerd finishes them. ``undo`` takes back those it has not taken.
+Every end leaves the open marks as they are: workerd finishes them. ``undo`` takes back those it has not taken, the
+newest first, and says how many also when it is cut short. Repeating it is safe.
 
 Run it on the operator's machine, from backend/. It needs gcloud and kubectl access to production, application default
 credentials that read Firestore and the buckets, and this environment:
@@ -70,8 +78,9 @@ credentials that read Firestore and the buckets, and this environment:
     BUCKET_BATCH_PIPELINE=based-hardware-batch-pipeline-staging BUCKET_PRIVATE_CLOUD_SYNC=omi-private-cloud-sync
 
     python scripts/mark_go_session_audio.py list --leave-out P/leave-out.txt --copies-bucket B --output P/list.jsonl
-    python scripts/mark_go_session_audio.py mark --leave-out P/leave-out.txt --input P/list.jsonl \\
-        --journal P/journal.jsonl --stop-file P/STOP [--limit 10] [--apply]
+    python scripts/mark_go_session_audio.py mark --leave-out P/leave-out.txt --leave-out-sha256 SHA256 \\
+        --leave-out-recordings P/recordings.jsonl SHA256 --input P/list.jsonl --journal P/journal.jsonl \\
+        --stop-file P/STOP [--limit 10] [--apply]
 """
 
 from __future__ import annotations
@@ -141,11 +150,13 @@ try:
     dsn = conninfo_to_dict(base64.b64decode(sys.stdin.buffer.readline()).decode())
     request = json.loads(sys.stdin.buffer.read())
     options = '-c statement_timeout=25000 -c lock_timeout=500 -c timezone=UTC -c max_parallel_workers_per_gather=0'
-    options += ' -c default_transaction_read_only='
+    # The second ends a connection whose caller is gone before the question, and with it the lock below.
+    options += ' -c idle_in_transaction_session_timeout=25000 -c default_transaction_read_only='
     dsn.update(connect_timeout=5, application_name='session_audio_marks', options=options + request['read_only'])
     with psycopg.connect(**dsn, autocommit=True) as db, db.transaction():
         # The server frees it when the question ends, also when the one who asked is long gone.
-        db.execute("SELECT pg_advisory_xact_lock(hashtextextended('session_audio_marks', 0))")
+        if request['alone']:
+            db.execute("SELECT pg_advisory_xact_lock(hashtextextended('session_audio_marks', 0))")
         rows = psycopg.RawCursor(db).execute(request['sql'], request['args']).fetchall()
     sys.stdout.buffer.write(zlib.compress(json.dumps(rows).encode()))
 except Exception as error:
@@ -164,6 +175,7 @@ OVERDUE = 'sum(increase(omi_go_session_audio_purge_passes_total{result=~"overdue
 
 
 TOO_LONG = 'QueryCanceled'  # The server itself ended the statement.
+REFUSED = 'LockNotAvailable', TOO_LONG  # The server says that nothing was written.
 
 
 class Unreadable(Exception):
@@ -196,6 +208,7 @@ class Ledger:
             self.dsn = self._out(secret)
         request = {'sql': self.sql[name], 'args': [json.dumps(arg) for arg in args]}
         request['read_only'] = 'off' if write else 'on'
+        request['alone'] = name != 'undo'  # The way back waits for nobody.
         stdin = self.dsn + b'\n' + json.dumps(request).encode()
         out = self._out(('exec', '-i', POD, '--', 'nice', 'python', '-B', '-c', REMOTE), stdin)
         return json.loads(zlib.decompress(out))
@@ -238,8 +251,8 @@ class Gently:
         """From here on nobody asks. The first reason stays."""
         if self.ended is None:
             self.ended = why
+            self.over.set()  # First, because nobody may be reading what it says.
             self._say(f'ending_{why}')
-            self.over.set()
 
     def _say(self, state: str, **more) -> None:
         at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -256,7 +269,7 @@ class Gently:
             if time.monotonic() - self.said >= SAY_EVERY:
                 state = 'reading' if cpu < CPU_PAUSE else 'waiting_for_the_ledger'
                 self._say(state, ledger_cpu=round(cpu, 3) if math.isfinite(cpu) else None)
-            if cpu < CPU_PAUSE:
+            if cpu < CPU_PAUSE and self.ended is None:
                 return
             blind = 0 if math.isfinite(cpu) else blind + 1  # No answer is no permission.
             if cpu >= CPU_LIMIT:
@@ -483,7 +496,7 @@ def parts_read(path: Path, now: float, made_with: dict) -> list[dict]:
             part = json.loads(line)
         except ValueError:
             continue
-        if part['at'] <= now - PART_AGE:
+        if not now - PART_AGE < part['at'] <= now:
             continue
         if (rules_then := part.get('rules', {})) != made_with:
             changed = [name for name in made_with if rules_then.get(name) != made_with[name]]
@@ -542,6 +555,8 @@ def build(ledger, records, staging, copies, now, parts=(), keep=lambda part: Non
         rows += part['rows']
         totals.update(part['counts'])
     done = {uid for part in parts for uid in part['owners']}
+    named = {uid for uid in owners if records.named & {uid, owner_key(uid)}}
+    totals['owners_left_out'] = len(named)  # Not even asked about.
     writing = threading.Lock()
 
     def read_part(uids):
@@ -553,7 +568,7 @@ def build(ledger, records, staging, copies, now, parts=(), keep=lambda part: Non
 
     with ThreadPoolExecutor(4) as pool:
         try:
-            for kept, counts in pool.map(read_part, batches([uid for uid in owners if uid not in done], 25)):
+            for kept, counts in pool.map(read_part, batches([uid for uid in owners if uid not in done | named], 25)):
                 rows += kept
                 totals.update(counts)
         except BaseException:  # Also Ctrl-C: leaving the pool waits for its threads, and they must not ask on.
@@ -701,7 +716,17 @@ class Run:
         self.open.update({identity(row): {**row, 'since': time.time()} for row in good})
         # Counted before the answer, which may get lost: --limit is never exceeded.
         self.totals['marked'] += len(good)
-        marked = {(uid, session) for uid, session in self.ledger.run('mark', list(map(as_mark, good)), write=True)}
+        try:
+            answer = self.ledger.run('mark', list(map(as_mark, good)), write=True)
+        except Unreadable as error:
+            if str(error) in REFUSED:
+                for row in good:
+                    del self.open[identity(row)]
+                self.totals['marked'] -= len(good)
+                self.next_step -= spent
+                ahead.extendleft(reversed(good))
+            raise
+        marked = {(uid, session) for uid, session in answer}
         for row in good:
             if identity(row) not in marked:
                 del self.open[identity(row)]
@@ -764,15 +789,39 @@ class Run:
 
 
 def journaled(path: Path) -> list[dict]:
-    """The last mark of every recording. One that was undone and marked again has two lines."""
+    """The last mark of every recording, in the order of marking. One that was undone and marked again has two lines."""
     found = {}
     for line in path.read_text().splitlines():
         try:
             row = json.loads(line)
         except ValueError:  # Empty, or cut off by a full disk: the marks of an incomplete write are never sent.
             continue
+        found.pop(identity(row), None)
         found[identity(row)] = row
     return list(found.values())
+
+
+def write_list(path: Path, rows: list[dict]) -> None:
+    """All of it or nothing. The last line says how many there are."""
+    new = path.with_name(path.name + '.new')
+    new.unlink(missing_ok=True)
+    with private(new, 'x') as out:
+        out.writelines(json.dumps(row) + '\n' for row in [*rows, {'recordings': len(rows)}])
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(new, path)
+
+
+def read_list(path: Path) -> list[dict]:
+    try:
+        *rows, last = map(json.loads, path.read_text().splitlines())
+    except ValueError:  # Empty, or a line that is cut off.
+        rows, last = [], None
+    if last != {'recordings': len(rows)}:
+        raise SystemExit('the list does not end with the number of its recordings: it is cut or from an older script')
+    if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
+        raise SystemExit('the list is empty or older than a day: rebuild it')
+    return rows
 
 
 def private(path: Path, mode: str):
@@ -783,21 +832,48 @@ def private(path: Path, mode: str):
     return os.fdopen(descriptor, 'w' if mode == 'x' else 'a')
 
 
-def named_people(path: Path) -> set[str]:
-    names = {line.strip() for line in path.read_text().splitlines() if line.strip()}
+def with_checksum(option: str, path: Path, checksum: str) -> bytes:
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != checksum:
+        raise SystemExit(f'{option} is not the file with that checksum')
+    return raw
+
+
+def named_people(path: Path, checksum: str | None = None) -> set[str]:
+    raw = with_checksum('--leave-out', path, checksum) if checksum is not None else path.read_bytes()
+    names = {line.strip() for line in raw.decode().splitlines() if line.strip()}
     if not names or time.time() - path.stat().st_mtime > MAX_AGE:
         raise Unreadable('--leave-out is empty or older than a day: rebuild it')
     return names
 
 
 def named_recordings(path: str, checksum: str) -> set[tuple[str, str]]:
-    raw = Path(path).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != checksum:
-        raise SystemExit('--leave-out-recordings is not the file with that checksum')
-    return {identity(json.loads(line)) for line in raw.splitlines() if line.strip()}
+    raw = with_checksum('--leave-out-recordings', Path(path), checksum)
+    if not (named := {identity(json.loads(line)) for line in raw.splitlines() if line.strip()}):
+        raise SystemExit('--leave-out-recordings is empty: use --no-recordings-left-out')
+    return named
 
 
-def main() -> int:
+def open_buckets():
+    from google.cloud import storage
+
+    return storage.Client()
+
+
+def open_records(names: set[str]) -> Records:
+    from database._client import get_firestore_client
+
+    return Records(get_firestore_client(), names)
+
+
+class World:
+    """What the commands use outside their own files. Tests bring their own."""
+
+    ledger, gently, run, buckets, records = Ledger, Gently, Run, open_buckets, open_records
+    trouble, delete_after = trouble, delete_after
+
+
+def main(arguments: list[str] | None = None, world=World) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     listing, marking, undoing, checking = (commands.add_parser(name) for name in ('list', 'mark', 'undo', 'check'))
@@ -806,7 +882,10 @@ def main() -> int:
     listing.add_argument('--copies-bucket', required=True, help='the bucket with other copies of staged audio')
     listing.add_argument('--output', type=Path, required=True)
     marking.add_argument('--input', type=Path, required=True)
-    marking.add_argument('--leave-out-recordings', nargs=2, metavar=('FILE', 'SHA256'), help='never mark these')
+    marking.add_argument('--leave-out-sha256', required=True, help='the checksum of --leave-out at the start')
+    single = marking.add_mutually_exclusive_group(required=True)
+    single.add_argument('--leave-out-recordings', nargs=2, metavar=('FILE', 'SHA256'), help='never mark these')
+    single.add_argument('--no-recordings-left-out', action='store_true')
     marking.add_argument('--stop-file', type=Path, required=True)
     marking.add_argument('--limit', type=int, help='mark at most this many recordings')
     marking.add_argument('--others', type=int, default=OTHERS, help='mark only while at most this many others owe')
@@ -815,14 +894,18 @@ def main() -> int:
         command.add_argument('--journal', type=Path, required=True)
     for command in (marking, undoing):
         command.add_argument('--apply', action='store_true')
-    args = parser.parse_args()
-    ledger = Ledger()
+    args = parser.parse_args(arguments)
+    ledger = world.ledger()
 
     if args.command == 'undo':
         marks = journaled(args.journal)
         if args.apply:
-            undone = [ledger.run('undo', list(map(as_mark, part)), write=True) for part in batches(marks, 1000)]
-            print(json.dumps({'mode': 'undo', 'undone': sum(map(len, undone))}))
+            undone = 0
+            try:
+                for part in batches(marks[::-1], 1000):  # The newest first: they are the ones still open.
+                    undone += len(ledger.run('undo', list(map(as_mark, part)), write=True))
+            finally:
+                print(json.dumps({'mode': 'undo', 'undone': undone}), flush=True)
         else:
             print(json.dumps({'mode': 'dry_run', **Counter(state for state, _ in poll(ledger, marks).values())}))
         return 0
@@ -830,14 +913,10 @@ def main() -> int:
     if unset := [name for name in ENVIRONMENT if not os.environ.get(name)]:
         parser.error('not set: ' + ', '.join(unset))
 
-    from google.cloud import storage
-
-    from database._client import get_firestore_client
-
-    buckets, gently = storage.Client(), Gently(ledger)
+    buckets, gently = world.buckets(), world.gently(ledger)
     bucket = buckets.bucket(os.environ['BUCKET_PRIVATE_CLOUD_SYNC'])
     if args.command == 'check':
-        records, marks = Records(get_firestore_client(), set()), journaled(args.journal)
+        records, marks = world.records(set()), journaled(args.journal)
         counts: Counter = Counter()
         for state, pieces in poll(gently, marks).values():
             counts[state] += 1
@@ -846,7 +925,8 @@ def main() -> int:
         print(json.dumps({'mode': 'check', **dict(sorted(counts.items())), 'files_after_delete': late}))
         return int(late > 0)
 
-    records = Records(get_firestore_client(), named_people(args.leave_out))
+    named = named_people(args.leave_out, args.leave_out_sha256 if args.command == 'mark' else None)
+    records = world.records(named)
     if args.command == 'list':
         staging, copies = buckets.bucket(os.environ['BUCKET_BATCH_PIPELINE']), buckets.bucket(args.copies_bucket)
         now, partial = time.time(), args.output.with_name(args.output.name + '.part')
@@ -875,19 +955,21 @@ def main() -> int:
                 gap = {'ended': 'owners_unread', 'owners_unread': counts['owners_unread']}
                 print(json.dumps({'mode': 'list', **gap}))
                 return 1
-            with private(args.output, 'x') as out:
-                out.writelines(json.dumps(row) + '\n' for row in rows)
+            write_list(args.output, rows)
             partial.unlink()
         print(json.dumps({'mode': 'list', **dict(sorted(counts.items()))}))
         return 0
 
-    rows = [json.loads(line) for line in args.input.read_text().splitlines()]
-    if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
-        raise SystemExit('the list is empty or older than a day: rebuild it')
-    others_run = named_recordings(*args.leave_out_recordings) if args.leave_out_recordings else set()
-    listed = len(rows)
-    rows = [row for row in rows if identity(row) not in others_run]
-    left_out = listed - len(rows)
+    rows = read_list(args.input)
+    single = named_recordings(*args.leave_out_recordings) if args.leave_out_recordings else set()
+    listed = set(map(identity, rows))
+    marked = set(map(identity, journaled(args.journal))) if args.journal.exists() else set()
+    left_out = {
+        'recordings_left_out': len(single & listed - marked),
+        'recordings_left_out_too_late': len(single & marked),
+        'recordings_left_out_unknown': len(single - listed - marked),
+    }
+    rows = [row for row in rows if identity(row) not in single]
     states = poll(gently, rows)
     # Files that an earlier save already found missing are expected too.
     ahead = deque(
@@ -900,7 +982,7 @@ def main() -> int:
     owners = [uid for uid, in gently.run('owners')]
 
     def checks():
-        return trouble(ledger.saving_on, prometheus)
+        return world.trouble(ledger.saving_on, prometheus)
 
     if not args.apply:
         end, pause = checks()
@@ -908,17 +990,17 @@ def main() -> int:
         plan = {'to_mark': len(ahead), 'files': files, 'hours_at_least': round(files / args.files_per_minute / 60, 1)}
         plan.update({'others_open': gently.run('others')[0][0], 'would_end': end, 'would_pause': pause})
         plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
-        soon = time.time() + ERASE_MARGIN - delete_after(staging)
+        soon = time.time() + ERASE_MARGIN - world.delete_after(staging)
         expiring = sum(bool(row['staged_at']) and row['staged_at'] < soon for row in ahead)
-        plan['recordings_left_out'] = left_out
-        print(json.dumps({'mode': 'dry_run', 'listed': listed, **plan, 'expiring': expiring}))
+        print(json.dumps({'mode': 'dry_run', 'listed': len(listed), **plan, **left_out, 'expiring': expiring}))
         return 0
+    print(json.dumps({'mode': 'start', 'listed': len(listed), 'to_mark': len(ahead), **left_out}), flush=True)
     with private(args.journal, 'a') as journal:
         try:
             fcntl.flock(journal, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SystemExit('another run uses this journal') from None
-        run = Run(
+        run = world.run(
             ledger,
             records,
             journal,
@@ -926,13 +1008,12 @@ def main() -> int:
             trouble=checks,
             late=lambda closed: records.after_delete(closed, bucket),
             names=lambda: named_people(args.leave_out),
-            delete_after=lambda: delete_after(staging),
+            delete_after=lambda: world.delete_after(staging),
             owners=owners,
             limit=args.limit,
             others=args.others,
             files_per_minute=args.files_per_minute,
         )
-        run.totals['recordings_left_out'] = left_out
         marks = journaled(args.journal)
         run.resume(marks, poll(gently, marks))
         end = run.go(ahead)

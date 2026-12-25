@@ -48,7 +48,7 @@ class Ledger:
     def __init__(self):
         self.pace, self.pieces, self.takes = 30, {'saved': 15}, True
         self.marks, self.done, self.order, self.most, self.others = {}, {}, [], 0, 0
-        self.refuses, self.lost, self.never, self.time = set(), 0, set(), lambda: 0.0
+        self.refuses, self.lost, self.never, self.time, self.errors = set(), 0, set(), lambda: 0.0, []
 
     def run(self, name, *args, write=False):
         assert write == (name in ('mark', 'undo'))
@@ -56,6 +56,8 @@ class Ledger:
             return [[len(self.marks) + self.others, datetime.fromtimestamp(self.time(), timezone.utc).isoformat()]]
         rows = [(row['uid'], row['session'], row['at']) for row in args[0]]
         if name == 'mark':
+            if self.errors:
+                raise marker.Unreadable(self.errors.pop())
             assert [at for *_, at in rows] == sorted({at for *_, at in rows})
             free = [row for row in rows if row[:2] not in {*self.marks, *self.done, *self.refuses}]
             self.marks.update({(uid, session): [at, 'waiting'] for uid, session, at in free})
@@ -164,6 +166,15 @@ def test_the_limit_holds_even_when_the_answer_to_a_mark_is_lost(start):
     start.ledger.lost = 1
     assert start.begin(rows(50, start.clock), limit=10) == 'limit'
     assert len(start.ledger.order) == 10
+
+
+@pytest.mark.parametrize('error', ['LockNotAvailable', 'QueryCanceled'])
+def test_marks_that_the_ledger_refused_are_tried_again_and_not_counted(start, error):
+    start.ledger.errors = [error] * 3
+    assert start.begin(rows(250, start.clock), limit=240) == 'limit'
+    assert start.ledger.order == [('owner', f's{i:05d}') for i in range(240)]
+    refused = [line for line in start.said if line['state'] == 'unreadable_Unreadable']
+    assert [(line['open'], line['marked'], line['left_in_list']) for line in refused] == [(0, 0, 250)] * 3
 
 
 def test_nothing_is_marked_while_new_recordings_wait(start):
@@ -366,7 +377,8 @@ def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody(monkeypa
         if 'secret' in command:
             return SimpleNamespace(returncode=0, stdout=b'ZHNu')
         dsn, _, request = input.partition(b'\n')
-        sent.append((dsn, json.loads(request)['read_only']))
+        asked = json.loads(request)
+        sent.append((dsn, asked['read_only'], asked['alone']))
         if len(sent) == 3:
             error = b'QueryCanceled\ncommand terminated: owner@example.com\n'
             return SimpleNamespace(returncode=1, stdout=b'', stderr=error)
@@ -380,22 +392,31 @@ def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody(monkeypa
     )
     fake = SimpleNamespace(connect=lambda **given: nullcontext(done.append(given) or db), RawCursor=lambda _db: asks)
     fake.conninfo = SimpleNamespace(conninfo_to_dict=lambda text: {'text': text})
-    stdin = io.BytesIO(dsn + b'\n' + json.dumps({'sql': 'S', 'args': ['1'], 'read_only': 'on'}).encode())
-    with monkeypatch.context() as pod:
-        pod.setitem(sys.modules, 'psycopg', fake)
-        pod.setitem(sys.modules, 'psycopg.conninfo', fake.conninfo)
-        pod.setattr('sys.stdin', SimpleNamespace(buffer=stdin))
-        pod.setattr('sys.stdout', SimpleNamespace(buffer=(out := io.BytesIO())))
-        exec(marker.REMOTE, {})
-    assert json.loads(zlib.decompress(out.getvalue())) == [[1]]
+
+    def pod_does(alone):
+        done.clear()
+        request = {'sql': 'S', 'args': ['1'], 'read_only': 'on', 'alone': alone}
+        stdin = io.BytesIO(dsn + b'\n' + json.dumps(request).encode())
+        with monkeypatch.context() as pod:
+            pod.setitem(sys.modules, 'psycopg', fake)
+            pod.setitem(sys.modules, 'psycopg.conninfo', fake.conninfo)
+            pod.setattr('sys.stdin', SimpleNamespace(buffer=stdin))
+            pod.setattr('sys.stdout', SimpleNamespace(buffer=(out := io.BytesIO())))
+            exec(marker.REMOTE, {})
+        assert json.loads(zlib.decompress(out.getvalue())) == [[1]]
+        return done[1:]
+
+    assert pod_does(alone=False) == ['begin', ('S', ['1'])]
+    begin, lock, *rest = pod_does(alone=True)
+    assert begin == 'begin' and 'pg_advisory_xact_lock' in lock and rest == [('S', ['1'])]
     assert {'text': 'dsn', 'autocommit': True}.items() <= done[0].items()
-    for option in ('max_parallel_workers_per_gather=0', 'statement_timeout=25000', 'default_transaction_read_only=on'):
+    options = 'max_parallel_workers_per_gather=0', 'statement_timeout=25000', 'default_transaction_read_only=on'
+    for option in (*options, 'idle_in_transaction_session_timeout=25000'):
         assert f'-c {option}' in done[0]['options']
-    assert done[1] == 'begin' and 'pg_advisory_xact_lock' in done[2] and done[3:] == [('S', ['1'])]
 
     ledger = marker.Ledger(call)
     assert ledger.run('others') == [[1]] and ledger.run('mark', [], write=True) == [[1]]
-    assert sent == [(b'ZHNu', 'on'), (b'ZHNu', 'off')]
+    assert sent == [(b'ZHNu', 'on', True), (b'ZHNu', 'off', True)]
     with pytest.raises(marker.Unreadable, match='^QueryCanceled$'):
         ledger.run('others')
 
@@ -404,6 +425,8 @@ def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody(monkeypa
 
     with pytest.raises(marker.Unreadable, match='^kubectl timed out$'):
         marker.Ledger(slow).run('others')
+    ledger.run('undo', [], write=True)
+    assert sent[-1] == (b'ZHNu', 'off', False)  # The way back never waits for another command.
 
 
 class Firestore:
@@ -565,7 +588,7 @@ def test_the_list_keeps_what_can_be_saved_and_leaves_out_files_with_another_copy
     assert listed[0]['staged_at'] == (DAY + timedelta(hours=3)).timestamp() and listed[2]['staged_at'] is None
     assert [row['missing'] for row in listed] == [1, 0, 0]
     assert set(listed[0]) == {'uid', 'session', 'conversation', 'files', 'missing', 'staged_at', 'listed_at'}
-    want = {'recordings': 3, 'files': 3, 'files_already_gone': 1, 'people': 1, 'owners_unread': 1}
+    want = {'recordings': 3, 'files': 3, 'files_already_gone': 1, 'people': 1, 'owners_left_out': 2}
     want.update({'left_out_copy_elsewhere': 3, 'files_left_out_copy_elsewhere': 2, 'left_out_nothing_staged': 1})
     want.update({'left_out_erasure': 1, 'names': 3, 'names_unmatched': 1})
     assert +counts == Counter(want)
@@ -677,6 +700,21 @@ def test_the_end_cuts_a_rest_short():
     assert not waiting.is_alive()
 
 
+def test_an_end_during_the_cpu_check_or_with_nobody_reading_still_ends():
+    def say(*_args, **_options):
+        raise BrokenPipeError
+
+    def value(_query):
+        with pytest.raises(BrokenPipeError):
+            gently.end('interrupted')
+        return 0.5
+
+    gently = marker.Gently(SimpleNamespace(run=lambda _name: pytest.fail('asked')), value, say=say)
+    with pytest.raises(marker.Ended):
+        gently.run('owners')
+    assert gently.over.is_set()
+
+
 def test_a_lost_connection_is_waited_out_and_only_a_statement_that_was_too_long_is_split():
     slept, lost = [], [marker.Unreadable('kubectl failed'), marker.Unreadable(marker.TOO_LONG)]
     *world, asked = _asks((), slept.append, lambda _uids: lost.pop(0) if lost else None)
@@ -729,7 +767,8 @@ def test_a_list_that_ends_goes_on_where_it_was_with_the_same_result(cpu, end, tm
     assert sum(len(line['owners']) for line in marker.parts_read(part, 5.0, MADE_WITH)) == 60
     with pytest.raises(SystemExit, match='another staging'):
         marker.parts_read(part, 5.0, {'staging': 'other'})
-    assert not marker.parts_read(part, 5.0 + marker.PART_AGE, {'staging': 'other'})
+    for another_time in (5.0 + marker.PART_AGE, 4.0):
+        assert not marker.parts_read(part, another_time, {'staging': 'other'})
     assert part.stat().st_mode & 0o777 == 0o600
 
 
@@ -762,26 +801,32 @@ def test_parts_depend_on_the_buckets_the_people_left_out_and_the_code(monkeypatc
         marker.parts_read(tmp_path / 'part', 5.0, one)
 
 
+def _people(tmp_path):
+    names = tmp_path / 'names'
+    return '--leave-out', names, '--leave-out-sha256', hashlib.sha256(names.read_bytes()).hexdigest()
+
+
 @pytest.fixture
 def command(tmp_path, monkeypatch, capsys):
     """Runs the script's own ``main`` on a ledger with the given CPU values. Returns its code and its last line."""
     (tmp_path / 'names').write_text('a\n')
     for name in marker.ENVIRONMENT:
         monkeypatch.setenv(name, name)
-    gently = marker.Gently
 
-    def run(cpu, ledger, *arguments):
-        monkeypatch.setattr(marker, 'Gently', gently)
-        world, values = _asks(), _asks(cpu)[0].value
-        buckets = {'BUCKET_BATCH_PIPELINE': world[2], 'copies': world[3], 'BUCKET_PRIVATE_CLOUD_SYNC': None}
-        world[2].name, world[3].name = 'staging', 'copies'
-        monkeypatch.setattr(storage, 'Client', lambda: SimpleNamespace(bucket=buckets.get))
-        monkeypatch.setattr('database._client.get_firestore_client', lambda: None)
-        monkeypatch.setattr(marker, 'Records', lambda _client, _named: world[1])
-        monkeypatch.setattr(marker, 'Ledger', lambda: ledger or world[0].ledger)
-        monkeypatch.setattr(marker, 'Gently', lambda asked: gently(asked, values, lambda _seconds: None))
-        monkeypatch.setattr('sys.argv', ['x', *map(str, arguments)])
-        code = marker.quietly(marker.main)
+    def run(cpu, ledger, *arguments, **own):
+        asks, values = _asks(), _asks(cpu)[0].value
+        buckets = {'BUCKET_BATCH_PIPELINE': asks[2], 'copies': asks[3], 'BUCKET_PRIVATE_CLOUD_SYNC': None}
+        asks[2].name, asks[3].name = 'staging', 'copies'
+        outside = {
+            'ledger': lambda: ledger or asks[0].ledger,
+            'gently': lambda asked: marker.Gently(asked, values, lambda _seconds: None),
+            'buckets': lambda: SimpleNamespace(bucket=buckets.get),
+            'records': lambda _names: asks[1],
+            'trouble': lambda *_views: (None, None),
+            'delete_after': lambda _bucket: 0,
+            'run': marker.Run,
+        }
+        code = marker.quietly(lambda: marker.main([*map(str, arguments)], SimpleNamespace(**{**outside, **own})))
         out = capsys.readouterr().out.splitlines()
         return code, json.loads(out[-1]) if out else None
 
@@ -812,24 +857,24 @@ def test_the_list_command_keeps_its_parts_until_the_list_is_written(tmp_path, co
         with pytest.raises(SystemExit, match='another run'):
             command((), None, *arguments)
     code, said = command((), None, *arguments)
-    assert (code, said['recordings'], len(output.read_text().splitlines())) == (0, 60, 60) and not part.exists()
+    assert (code, said['recordings'], len(output.read_text().splitlines())) == (0, 60, 61) and not part.exists()
+    assert len(marker.read_list(output)) == 60
     with pytest.raises(SystemExit):
         command((), None, *arguments)
 
 
 @pytest.mark.parametrize('cpu, end', [((0.75,), 'ledger_cpu'), ((NO_ANSWER,) * 10, 'blind')])
 @pytest.mark.parametrize('what', ['check', 'mark', 'mark --apply', 'restart', 'dry run'])
-def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, command, monkeypatch, cpu, end, what):
+def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, command, cpu, end, what):
     asked = []
-    monkeypatch.setattr(marker, 'trouble', lambda *_views: (None, None))
     ledger = SimpleNamespace(saving_on=None, run=lambda name, *_args, **_options: asked.append(name) or [])
     journal, listed = tmp_path / 'journal', tmp_path / 'listed'
     row = {'uid': 'u', 'session': 's', 'at': DAY.isoformat(), 'listed_at': time.time(), 'files': 1, 'missing': 0}
     journal.write_text(json.dumps(row) + '\n')
-    listed.write_text(json.dumps(row) + '\n')
+    marker.write_list(listed, [row])
     arguments = ['check', '--journal', journal]
     if what != 'check':
-        arguments = ['mark', '--leave-out', tmp_path / 'names', '--input', listed, '--journal', journal]
+        arguments = ['mark', *_people(tmp_path), '--no-recordings-left-out', '--input', listed, '--journal', journal]
         arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if what in ('mark --apply', 'restart') else [])]
     # Busy only once the list is polled and the owners are read: the journal's marks or the others come next.
     if what in ('restart', 'dry run'):
@@ -840,38 +885,109 @@ def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, comm
     assert asked == (['poll', 'owners'] if what in ('restart', 'dry run') else [])
 
 
-@pytest.mark.parametrize('apply', [False, True])
-def test_recordings_left_out_are_never_marked_and_their_file_is_checked_first(tmp_path, command, monkeypatch, apply):
-    asked, plain = [], [{'uid': 'u', 'session': s, 'listed_at': time.time(), 'files': 1, 'missing': 0} for s in 'abc']
-    listed, theirs = tmp_path / 'listed', tmp_path / 'theirs'
-    listed.write_text(''.join(json.dumps({**row, 'staged_at': None}) + '\n' for row in plain))
-    # The same session of another person, and one that is not on the list, change nothing.
-    theirs.write_text(
-        ''.join(json.dumps(dict(uid=u, session=s)) + '\n' for u, s in (('u', 'b'), ('v', 'a'), ('u', 'z')))
-    )
+@pytest.fixture
+def leaving_out(tmp_path, command):
+    """Runs ``mark`` on recordings a, b and c. ``asked`` is what the ledger was asked, ``ahead`` what may be marked."""
+    now, asked, ahead = time.time(), [], []
+    listed, theirs, journal = (tmp_path / name for name in ('listed', 'theirs', 'journal'))
+    rows = [{'uid': 'u', 'session': s, 'listed_at': now, 'files': 1, 'missing': 0, 'staged_at': None} for s in 'abc']
+    marker.write_list(listed, rows)
 
     def answer(name, arguments=(), **_options):
         asked.append((name, [row['session'] for row in arguments] if name == 'poll' else None))
         states = [['u', row['session'], 'unmarked', {}] for row in arguments]
         return {'poll': states, 'others': [[0, '']]}.get(name, [['u']])
 
-    ahead = []
-    monkeypatch.setattr(marker, 'trouble', lambda *_: (None, None))
-    monkeypatch.setattr(marker, 'delete_after', lambda _bucket: 0)
-    monkeypatch.setattr(marker.Run, 'go', lambda run, rows: ahead.append((run.totals, rows)) or 'done')
-    arguments = ['mark', '--leave-out', tmp_path / 'names', '--input', listed, '--journal', tmp_path / 'journal']
-    arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if apply else []), '--leave-out-recordings', theirs]
+    class Run(marker.Run):
+        def go(self, ahead_now):
+            started()
+            return ahead.extend(row['session'] for row in ahead_now) or 'done'
+
+    started = lambda: None
     ledger = SimpleNamespace(run=answer, saving_on=lambda: True)
+
+    def mark(*choice, people=None, apply=False, before_marking=lambda: None):
+        nonlocal started
+        started = before_marking
+        arguments = ['mark', *(people or _people(tmp_path)), '--input', listed, '--journal', journal]
+        arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if apply else []), *choice]
+        return command((), ledger, *arguments, run=Run)
+
+    def recordings(*pairs):
+        theirs.write_text(''.join(json.dumps({'uid': uid, 'session': session}) + '\n' for uid, session in pairs))
+        return '--leave-out-recordings', theirs, hashlib.sha256(theirs.read_bytes()).hexdigest()
+
+    return SimpleNamespace(mark=mark, recordings=recordings, journal=journal, asked=asked, ahead=ahead)
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_recordings_left_out_are_never_marked_and_their_file_is_checked_first(leaving_out, apply):
+    # The same session of another person, and one that is not on the list, change nothing.
+    choice = leaving_out.recordings(('u', 'b'), ('v', 'a'), ('u', 'z'))
     with pytest.raises(SystemExit, match='checksum'):
-        command((), ledger, *arguments, 'f' * 64)
-    assert not asked
-    code, said = command((), ledger, *arguments, hashlib.sha256(theirs.read_bytes()).hexdigest())
-    assert code == 0 and asked[0] == ('poll', ['a', 'c'])
+        leaving_out.mark(*choice[:2], 'f' * 64, apply=apply)
+    assert not leaving_out.asked
+    code, said = leaving_out.mark(*choice, apply=apply)
+    assert code == 0 and leaving_out.asked[0] == ('poll', ['a', 'c'])
     if apply:
-        [(totals, rows)] = ahead
-        assert totals['recordings_left_out'] == 1 and [row['session'] for row in rows] == ['a', 'c']
+        assert leaving_out.ahead == ['a', 'c']
     else:
-        assert (said['listed'], said['recordings_left_out'], said['to_mark']) == (3, 1, 2)
+        assert (said['listed'], said['to_mark']) == (3, 2)
+        assert _left_out(said) == (1, 0, 2)
+
+
+def _left_out(said):
+    return tuple(said['recordings_left_out' + name] for name in ('', '_too_late', '_unknown'))
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_mark_says_whether_recordings_are_left_out(leaving_out, apply):
+    both = '--no-recordings-left-out', *leaving_out.recordings(('u', 'b'))
+    for choice in ((), both):
+        with pytest.raises(SystemExit):
+            leaving_out.mark(*choice, apply=apply)
+    with pytest.raises(SystemExit, match='empty'):
+        leaving_out.mark(*leaving_out.recordings(), apply=apply)
+    assert not leaving_out.asked
+    assert leaving_out.mark('--no-recordings-left-out', apply=apply)[0] == 0
+    assert leaving_out.asked[0] == ('poll', ['a', 'b', 'c'])
+
+
+def test_a_recording_that_was_marked_before_it_was_left_out_is_counted_apart(leaving_out, capsys):
+    marks = [{'uid': 'u', 'session': session, 'at': DAY.isoformat()} for session in 'bz']
+    leaving_out.journal.write_text(''.join(json.dumps(mark) + '\n' for mark in marks))
+    choice = leaving_out.recordings(('u', 'a'), ('u', 'b'), ('u', 'z'), ('u', 'y'))
+    assert _left_out(leaving_out.mark(*choice)[1]) == (1, 2, 1)
+
+    said = []  # A real run says it before its first mark.
+    leaving_out.mark(*choice, apply=True, before_marking=lambda: said.append(json.loads(capsys.readouterr().out)))
+    assert _left_out(said[0]) == (1, 2, 1) and said[0]['to_mark'] == 1
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_mark_starts_only_with_the_expected_people_left_out(tmp_path, leaving_out, apply):
+    people = _people(tmp_path)
+    (tmp_path / 'names').write_text('b\n')  # Newer, and not the file that was meant.
+    with pytest.raises(SystemExit, match='--leave-out is not the file'):
+        leaving_out.mark('--no-recordings-left-out', people=people, apply=apply)
+    with pytest.raises(SystemExit):
+        leaving_out.mark('--no-recordings-left-out', people=people[:2], apply=apply)
+    assert not leaving_out.asked
+
+
+def test_a_list_is_whole_or_not_there(tmp_path):
+    path, row = tmp_path / 'list', {'uid': 'u', 'listed_at': time.time()}
+    with pytest.raises(TypeError):
+        marker.write_list(path, [row, object()])  # Ends while it writes, like Ctrl-C.
+    assert not path.exists()
+    marker.write_list(path, [row, row])
+    assert marker.read_list(path) == [row, row] and [*tmp_path.iterdir()] == [path]
+    assert path.stat().st_mode & 0o777 == 0o600
+    whole = path.read_text()
+    for cut in ('', whole[:-3], ''.join(whole.splitlines(True)[:2]), ''.join(whole.splitlines(True)[1:])):
+        path.write_text(cut)
+        with pytest.raises(SystemExit, match='does not end with'):
+            marker.read_list(path)
 
 
 def test_private_files_are_new_and_the_named_people_recent(tmp_path, monkeypatch):
@@ -893,21 +1009,32 @@ def test_private_files_are_new_and_the_named_people_recent(tmp_path, monkeypatch
         marker.named_people(names)
 
 
-def test_undo_takes_back_only_marks_that_wait(start, monkeypatch, capsys):
+def test_undo_takes_back_only_marks_that_wait(start, capsys):
     start.at = (1, start.stop_file.touch)
     start.ledger.takes = False
     assert start.begin(rows(3, start.clock)) == 'stop_file'
     start.ledger.marks[('owner', 's00000')][1] = 'taken'
-    monkeypatch.setattr(marker, 'Ledger', lambda: start.ledger)
-    argv = ['mark', 'undo', '--journal', str(start.path)]
+    world = SimpleNamespace(ledger=lambda: start.ledger)
     for more, want in (
         ([], {'mode': 'dry_run', 'taken': 1, 'waiting': 2}),
         (['--apply'], {'mode': 'undo', 'undone': 2}),
     ):
-        monkeypatch.setattr(marker.sys, 'argv', argv + more)
-        assert marker.main() == 0
+        assert marker.main(['undo', '--journal', str(start.path), *more], world) == 0
         assert json.loads(capsys.readouterr().out) == want
     assert list(start.ledger.marks) == [('owner', 's00000')]
+
+    # The newest marks are the ones still open. What was undone is said also when the next question fails.
+    start.path.write_text(''.join(json.dumps(row) + '\n' for row in rows(1200, start.clock)))
+    answers = [lambda marks: [[row['uid'], row['session']] for row in marks]]
+    start.ledger.run = lambda _name, marks, write: answers.pop()(marks) if answers else asked_again(marks)
+
+    def asked_again(marks):
+        assert [row['session'] for row in marks] == [f's{i:05d}' for i in range(199, -1, -1)]
+        raise marker.Unreadable('kubectl failed')
+
+    with pytest.raises(marker.Unreadable):
+        marker.main(['undo', '--journal', str(start.path), '--apply'], world)
+    assert json.loads(capsys.readouterr().out) == {'mode': 'undo', 'undone': 1000}
 
 
 def test_errors_show_no_text_that_could_name_a_person():
