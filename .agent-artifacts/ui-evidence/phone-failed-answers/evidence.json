@@ -58,28 +58,28 @@
       "source": "visual-audit"
     },
     {
-      "file": "009-mobile-ios-openglass-not-supported-retry-dark-before.png",
+      "file": "009-mobile-ios-openglass-no-wifi-retry-dark-before.png",
       "platform": "mobile-ios",
       "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, before (dark mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "010-mobile-ios-openglass-not-supported-retry-dark-after.png",
+      "file": "010-mobile-ios-openglass-no-wifi-retry-dark-after.png",
       "platform": "mobile-ios",
       "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, after (dark mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "011-mobile-ios-openglass-not-supported-retry-light-before.png",
+      "file": "011-mobile-ios-openglass-no-wifi-retry-light-before.png",
       "platform": "mobile-ios",
       "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, before (light mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "012-mobile-ios-openglass-not-supported-retry-light-after.png",
+      "file": "012-mobile-ios-openglass-no-wifi-retry-light-after.png",
       "platform": "mobile-ios",
       "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, after (light mode), sample data",
       "captured_by": "agent",
@@ -198,56 +198,56 @@
       "source": "visual-audit"
     },
     {
-      "file": "029-mobile-ios-paid-app-subscription-not-read-dark-before.png",
+      "file": "029-mobile-ios-paid-app-not-read-dark-before.png",
       "platform": "mobile-ios",
       "description": "A paid app whose subscription could not be read, before (dark mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "030-mobile-ios-paid-app-subscription-not-read-dark-after.png",
+      "file": "030-mobile-ios-paid-app-not-read-dark-after.png",
       "platform": "mobile-ios",
       "description": "A paid app whose subscription could not be read, after (dark mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "031-mobile-ios-paid-app-subscription-not-read-light-before.png",
+      "file": "031-mobile-ios-paid-app-not-read-light-before.png",
       "platform": "mobile-ios",
       "description": "A paid app whose subscription could not be read, before (light mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "032-mobile-ios-paid-app-subscription-not-read-light-after.png",
+      "file": "032-mobile-ios-paid-app-not-read-light-after.png",
       "platform": "mobile-ios",
       "description": "A paid app whose subscription could not be read, after (light mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "033-mobile-ios-home-after-live-activity-end-dark-before.png",
+      "file": "033-mobile-ios-home-after-end-dark-before.png",
       "platform": "mobile-ios",
       "description": "Home right after End on the Live Activity, before (dark mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "034-mobile-ios-home-after-live-activity-end-dark-after.png",
+      "file": "034-mobile-ios-home-after-end-dark-after.png",
       "platform": "mobile-ios",
       "description": "Home right after End on the Live Activity, after (dark mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "035-mobile-ios-home-after-live-activity-end-light-before.png",
+      "file": "035-mobile-ios-home-after-end-light-before.png",
       "platform": "mobile-ios",
       "description": "Home right after End on the Live Activity, before (light mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "036-mobile-ios-home-after-live-activity-end-light-after.png",
+      "file": "036-mobile-ios-home-after-end-light-after.png",
       "platform": "mobile-ios",
       "description": "Home right after End on the Live Activity, after (light mode), sample data",
       "captured_by": "agent",
