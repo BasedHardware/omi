@@ -264,6 +264,7 @@ class UsageProvider with ChangeNotifier {
         ..._subscription!.toJson(),
         'processing_backlog': snapshot.toJson(),
       });
+      if (snapshot.isCapped) unawaited(fetchSubscription(fresh: true)); // A refusal carries no counts.
       _backlogIdempotencyKey = null; // A validated success definitively acknowledges this action.
       _scheduleBacklogRefresh();
       notifyListeners();

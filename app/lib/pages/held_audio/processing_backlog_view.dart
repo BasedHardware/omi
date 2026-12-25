@@ -6,88 +6,116 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+
+NumberFormat _percentFormat(BuildContext context) => NumberFormat.decimalPattern(
+      Localizations.localeOf(context).toLanguageTag(),
+    )..maximumFractionDigits = 0;
+
+/// A paying reader with no allowance left this month. A free reader at the cap needs a plan instead.
+bool paidLimitUsed(UserSubscriptionResponse? subscription) =>
+    subscription != null &&
+    subscription.subscription.plan.isPaid &&
+    subscription.processingBacklog?.isLimitUsed == true;
+
+/// Says the month's limit is used up and offers the plans where this build sells them.
+Future<void> showProcessingLimitUsed(BuildContext context) async {
+  final l10n = context.l10n;
+  // The surface that asked may leave the screen with its choice, so the answer lives on the navigator.
+  final host = Navigator.of(context, rootNavigator: true).context;
+  if (context.read<UsageProvider?>()?.showSubscriptionUI != true) {
+    return showOmiAlert(host, title: l10n.onDeviceAtCapTitle, message: l10n.processingStored);
+  }
+  final seePlans = await showOmiConfirm(
+    host,
+    title: l10n.onDeviceAtCapTitle,
+    message: l10n.processingStored,
+    confirmLabel: l10n.paywallComparePlans,
+    cancelLabel: l10n.paywallNotNow,
+  );
+  if (seePlans && host.mounted) await openHeldAudioPlansAsync(host);
+}
+
+/// The one confirmation for waiting recordings, opened from Activity and from Home.
+Future<void> confirmProcessingBacklog(BuildContext context) async {
+  if (!context.mounted) return;
+  final label = context.l10n.processingAction;
+  try {
+    await _confirm(context);
+  } catch (error, stack) {
+    OmiButton.reportOnPressedError(error, stack, label: label);
+  }
+}
+
+Future<void> _confirm(BuildContext context) async {
+  final usage = context.read<UsageProvider>();
+  final session = usage.accountSession;
+  bool isCurrent() =>
+      context.mounted && identical(context.read<UsageProvider?>(), usage) && usage.accountSession == session;
+  final l10n = context.l10n;
+  final hours = NumberFormat.decimalPattern(
+    Localizations.localeOf(context).toLanguageTag(),
+  )..maximumFractionDigits = 1;
+  final percent = _percentFormat(context);
+  ({String hours, String percent, bool exceedsRemaining}) displayEstimate(
+    ProcessingBacklog backlog,
+  ) =>
+      (
+        hours: hours.format(backlog.estimatedHours),
+        percent: percent.format(backlog.estimatedPercent.round()),
+        exceedsRemaining: backlog.exceedsRemaining,
+      );
+
+  while (!usage.isProcessingBacklog) {
+    if (paidLimitUsed(usage.subscription)) return showProcessingLimitUsed(context);
+    final backlog = usage.subscription?.processingBacklog;
+    if (backlog == null || !backlog.isWaitingChoice) return;
+    final estimate = displayEstimate(backlog);
+    final confirmed = await showOmiConfirm(
+      context,
+      title: l10n.processingAction,
+      message: [
+        l10n.processingEstimate(estimate.hours, estimate.percent),
+        if (estimate.exceedsRemaining) l10n.processingNewestFirst,
+      ].join('\n\n'),
+      confirmLabel: l10n.processingAction,
+      cancelLabel: l10n.paywallNotNow,
+    );
+    if (!context.mounted || !isCurrent()) return;
+    if (!confirmed) {
+      usage.cancelBacklogDecision();
+      return;
+    }
+    final latest = usage.subscription?.processingBacklog;
+    if (latest != null && latest.isWaitingChoice && !latest.isLimitUsed && displayEstimate(latest) == estimate) break;
+  }
+  if (usage.isProcessingBacklog) return;
+  final success = await usage.processBacklog();
+  if (!context.mounted || !isCurrent()) return;
+  if (success && usage.subscription?.processingBacklog?.isProcessing == true) {
+    OmiFeedback.confirm(context, l10n.processingProgress);
+  } else if (paidLimitUsed(usage.subscription)) {
+    await showProcessingLimitUsed(context);
+  } else if (!success && usage.subscription?.processingBacklog?.isWaitingChoice == true) {
+    OmiFeedback.error(
+      context,
+      l10n.somethingWentWrong,
+      actionLabel: l10n.tryAgain,
+      onAction: () {
+        if (isCurrent()) unawaited(confirmProcessingBacklog(context));
+      },
+    );
+  }
+}
 
 /// Activity offers the choice only when the server reports room for waiting recordings.
 class ProcessingBacklogChoiceCard extends StatelessWidget {
   const ProcessingBacklogChoiceCard({super.key});
 
   static bool hasContent(UsageProvider? usage) => usage?.subscription?.processingBacklog?.isWaitingChoice == true;
-
-  NumberFormat _percentFormat(BuildContext context) => NumberFormat.decimalPattern(
-        Localizations.localeOf(context).toLanguageTag(),
-      )..maximumFractionDigits = 0;
-
-  void _openConfirmation(BuildContext context) {
-    if (!context.mounted) return;
-    final label = context.l10n.processingAction;
-    unawaited(
-      _confirm(context).catchError((Object error, StackTrace stack) {
-        OmiButton.reportOnPressedError(error, stack, label: label);
-      }),
-    );
-  }
-
-  Future<void> _confirm(BuildContext context) async {
-    final usage = context.read<UsageProvider>();
-    final session = usage.accountSession;
-    bool isCurrent() =>
-        context.mounted && identical(context.read<UsageProvider?>(), usage) && usage.accountSession == session;
-    final l10n = context.l10n;
-    final hours = NumberFormat.decimalPattern(
-      Localizations.localeOf(context).toLanguageTag(),
-    )..maximumFractionDigits = 1;
-    final percent = _percentFormat(context);
-    ({String hours, String percent, bool exceedsRemaining}) displayEstimate(
-      ProcessingBacklog backlog,
-    ) =>
-        (
-          hours: hours.format(backlog.estimatedHours),
-          percent: percent.format(backlog.estimatedPercent.round()),
-          exceedsRemaining: backlog.exceedsRemaining,
-        );
-
-    while (!usage.isProcessingBacklog) {
-      final backlog = usage.subscription?.processingBacklog;
-      if (backlog == null || !backlog.isWaitingChoice) return;
-      final estimate = displayEstimate(backlog);
-      final confirmed = await showOmiConfirm(
-        context,
-        title: l10n.processingAction,
-        message: [
-          l10n.processingEstimate(estimate.hours, estimate.percent),
-          if (estimate.exceedsRemaining) l10n.processingNewestFirst,
-        ].join('\n\n'),
-        confirmLabel: l10n.processingAction,
-        cancelLabel: l10n.paywallNotNow,
-      );
-      if (!isCurrent()) return;
-      if (!confirmed) {
-        usage.cancelBacklogDecision();
-        return;
-      }
-      final latest = usage.subscription?.processingBacklog;
-      if (latest == null || !latest.isWaitingChoice) return;
-      if (displayEstimate(latest) == estimate) break;
-    }
-    if (usage.isProcessingBacklog) return;
-    final success = await usage.processBacklog();
-    if (!context.mounted || !isCurrent()) return;
-    if (success && usage.subscription?.processingBacklog?.isProcessing == true) {
-      OmiFeedback.confirm(context, l10n.processingProgress);
-    } else if (!success && usage.subscription?.processingBacklog?.isWaitingChoice == true) {
-      OmiFeedback.error(
-        context,
-        l10n.somethingWentWrong,
-        actionLabel: l10n.tryAgain,
-        onAction: () {
-          if (isCurrent()) _openConfirmation(context);
-        },
-      );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -130,7 +158,7 @@ class ProcessingBacklogChoiceCard extends StatelessWidget {
                 expand: true,
                 isLoading: submitting,
                 maxLines: null,
-                onPressed: submitting ? null : () => _openConfirmation(context),
+                onPressed: submitting ? null : () => unawaited(confirmProcessingBacklog(context)),
               ),
             ],
           ),
