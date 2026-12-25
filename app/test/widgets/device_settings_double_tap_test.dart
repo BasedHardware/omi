@@ -233,6 +233,22 @@ void main() {
     expect(find.text('Pause/Resume Recording'), findsNothing);
   });
 
+  testWidgets('selecting Ask Omi saves double-tap action 3 and shows that single tap is off', (tester) async {
+    final provider = _StubDeviceProvider();
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(_app(provider));
+    await tester.pump();
+    await tester.tap(find.text('Mute / Unmute'));
+    await tester.pumpAndSettle();
+
+    final ask = find.text('Ask Omi (single tap off)');
+    await tester.tap(ask);
+    await tester.pumpAndSettle();
+    expect(SharedPreferencesUtil().doubleTapAction, 3);
+    expect(ask, findsOneWidget);
+    expect(find.text('Mute / Unmute'), findsNothing);
+  });
+
   testWidgets('Find triggers one guarded request for a connected Omi', (tester) async {
     final findCompleter = Completer<bool>();
     final provider = _StubDeviceProvider(

@@ -18371,4 +18371,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }

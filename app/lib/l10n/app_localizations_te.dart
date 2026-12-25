@@ -18302,4 +18302,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }

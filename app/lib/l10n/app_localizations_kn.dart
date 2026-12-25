@@ -18289,4 +18289,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'ನಿಮ್ಮ ಟ್ರಯಲ್ ಮುಗಿಯುವ ಮೊದಲು ನಾವು ನಿಮಗೆ ನೆನಪಿಸುತ್ತೇವೆ.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }

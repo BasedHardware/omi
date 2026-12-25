@@ -2459,11 +2459,14 @@ class CaptureController extends ChangeNotifier
   /// [pendantEndPacket]: on a double tap from newer firmware, the last audio packet captured before
   /// the tap (end checkpoint).
   void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
+    final tutorial = deviceOnboardingProvider;
+    final doubleTapAsks = tutorial?.isOnboardingActive != true && SharedPreferencesUtil().doubleTapAsks;
+    if (doubleTapAsks && (buttonState == 1 || buttonState == 3)) return;
+
     unawaited(DebugLogManager.logEvent('pendant_button_event', {'state': buttonState}));
     _lockedPark.unpark('button');
     // Only an admitted capture transition may move the question UI. Raw
     // presses can be ignored (auto-submit grace / a reply already pending).
-    final tutorial = deviceOnboardingProvider;
     if (tutorial?.isOnboardingActive == true) {
       if (tutorial!.currentStep != DeviceOnboardingProvider.askQuestionStep) {
         if (buttonState == 1) _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.tutorialConsumed);
@@ -2484,6 +2487,11 @@ class CaptureController extends ChangeNotifier
 
     if (buttonState < 1 || buttonState > 5) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.unknownButtonState);
+      return;
+    }
+
+    if (buttonState == (doubleTapAsks ? 2 : 1)) {
+      _toggleVoiceCommandSession(deviceId, link);
       return;
     }
 
@@ -2553,44 +2561,6 @@ class CaptureController extends ChangeNotifier
       return;
     }
 
-    // Single tap (buttonState == 1) - toggle voice question mode
-    // Tap once to start, tap again to end
-    if (buttonState == 1) {
-      debugPrint("Single tap detected");
-      if (_voiceCommandSession == null) {
-        final autoSubmittedAt = _lastVoiceCommandAutoSubmitAt;
-        if (autoSubmittedAt != null && _now().difference(autoSubmittedAt) <= _voiceCommandAutoSubmitGrace) {
-          _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.autoEndGrace);
-          return;
-        }
-        // Start voice question session (new toggle mode)
-        unawaited(_acknowledgeButton(deviceId, link, level: _questionStartedPulse));
-        debugPrint("Starting voice question session (toggle mode)");
-        // Cut off any in-flight voice playback from a prior reply so the
-        // new recording starts clean.
-        if (OmiVoicePlaybackService.instance.isSpeaking) {
-          OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.newVoiceQuery);
-        }
-        _lastVoiceCommandAutoSubmitAt = null;
-        _voiceCommandSession = _now();
-        _voiceCommandTrigger = _VoiceCommandTrigger.toggle;
-        _commandBytes = [];
-        _voiceCommandStartedDuringOnboarding = deviceOnboardingProvider?.isOnboardingActive == true;
-        if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
-
-        _startVoiceCommandTimeout(deviceId);
-        unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
-      } else {
-        debugPrint("Ending voice question session (toggle mode)");
-        // A stop is a gesture even when the first audio packet has not arrived.
-        if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle && _recordingDevice?.id == deviceId) {
-          unawaited(_acknowledgeButton(deviceId, link));
-        }
-        _endVoiceCommandSession(deviceId);
-      }
-      return;
-    }
-
     // Legacy support: start long press (for voice commands) - older firmware
     if (buttonState == 3 && _voiceCommandSession == null) {
       debugPrint("Legacy: Long press start detected");
@@ -2608,6 +2578,40 @@ class CaptureController extends ChangeNotifier
     if (buttonState == 5 &&
         _voiceCommandSession != null &&
         _voiceCommandTrigger == _VoiceCommandTrigger.legacyLongPress) {
+      _endVoiceCommandSession(deviceId);
+    }
+  }
+
+  void _toggleVoiceCommandSession(String deviceId, DeviceConnection? link) {
+    if (_voiceCommandSession == null) {
+      final autoSubmittedAt = _lastVoiceCommandAutoSubmitAt;
+      if (autoSubmittedAt != null && _now().difference(autoSubmittedAt) <= _voiceCommandAutoSubmitGrace) {
+        _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.autoEndGrace);
+        return;
+      }
+      // Start voice question session (new toggle mode)
+      unawaited(_acknowledgeButton(deviceId, link, level: _questionStartedPulse));
+      debugPrint("Starting voice question session (toggle mode)");
+      // Cut off any in-flight voice playback from a prior reply so the
+      // new recording starts clean.
+      if (OmiVoicePlaybackService.instance.isSpeaking) {
+        OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.newVoiceQuery);
+      }
+      _lastVoiceCommandAutoSubmitAt = null;
+      _voiceCommandSession = _now();
+      _voiceCommandTrigger = _VoiceCommandTrigger.toggle;
+      _commandBytes = [];
+      _voiceCommandStartedDuringOnboarding = deviceOnboardingProvider?.isOnboardingActive == true;
+      if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
+
+      _startVoiceCommandTimeout(deviceId);
+      unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
+    } else {
+      debugPrint("Ending voice question session (toggle mode)");
+      // A stop is a gesture even when the first audio packet has not arrived.
+      if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle && _recordingDevice?.id == deviceId) {
+        unawaited(_acknowledgeButton(deviceId, link));
+      }
       _endVoiceCommandSession(deviceId);
     }
   }

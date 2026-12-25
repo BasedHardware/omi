@@ -18271,4 +18271,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Ми нагадаємо вам до завершення пробного періоду.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }

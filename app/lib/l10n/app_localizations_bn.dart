@@ -18215,4 +18215,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }

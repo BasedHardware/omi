@@ -18223,4 +18223,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }
