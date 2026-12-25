@@ -127,24 +127,24 @@ def run_record(args: argparse.Namespace) -> int:
     return 3 if result['over_budget'] else 1 if result['stopped'] else 0
 
 
-def _judge(args: argparse.Namespace) -> judge.Judge:
+def _judge(args: argparse.Namespace) -> tuple[judge.Judge, gateway.Budget]:
+    budget = gateway.Budget(args.budget_usd, *_rates(args.judge_model, args))
     if args.judge == 'anchors':
-        return judge.AnchorJudge()
+        return judge.AnchorJudge(), budget
     endpoint = gateway.resolve_endpoint(
         args.provider, args.judge_model, base_url=args.base_url, token_file=args.token_file
     )
-    budget = gateway.Budget(args.budget_usd, *_rates(args.judge_model, args))
     chat = gateway.BudgetedChat(endpoint, args.judge_model, budget)
 
     def ask(system: str, user: str) -> str:
         return record.ask(chat, [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}])
 
-    return judge.ModelJudge(args.judge_model, ask, args.verdicts)
+    return judge.ModelJudge(args.judge_model, ask, args.verdicts), budget
 
 
 def run_score(args: argparse.Namespace) -> int:
     """Score a recording twice, as the model answered and after saving; with two recordings, compare them."""
-    data, by = dataset.load().only(args.only), _judge(args)
+    data, (by, budget) = dataset.load().only(args.only), _judge(args)
     reports = []
     recordings = [run.read_recording(path) for path in args.recordings]
     for path, texts, outcomes in zip(args.recordings, recordings, run.replay_many(data, recordings, args.workers)):
@@ -161,6 +161,7 @@ def run_score(args: argparse.Namespace) -> int:
         if args.problems:
             for row in after.scores:
                 print(*(f'{row.id}: {problem}' for problem in row.problems), sep='\n')
+    print(f'judge: {json.dumps(budget.summary())}')
     if args.out:
         rows = [
             {
@@ -209,17 +210,17 @@ def _parser() -> argparse.ArgumentParser:
     test = commands.add_parser('selftest', help='score built right, wrong and empty answers; free, a few minutes')
     test.add_argument('--quick', action='store_true', help='only the conversation that is the same in all languages')
     price = commands.add_parser('estimate', help='what a real run would cost; free')
-    price.add_argument('--model', default=gateway.DEFAULT_MODEL)
-    price.add_argument('--judge-model', default=gateway.DEFAULT_MODEL)
+    price.add_argument('--model', default=gateway.SERVING, help='`serving`, or one gateway lane for every step')
+    price.add_argument('--judge-model', default=gateway.JUDGE_LANE)
     _prices(price)
     live = commands.add_parser('record', help='ask a real model and keep its answers; costs money')
     live.add_argument('out', type=Path, help='JSONL; run again with the same file to go on where it stopped')
-    live.add_argument('--model', default=gateway.DEFAULT_MODEL)
+    live.add_argument('--model', default=gateway.SERVING, help='`serving`, or one gateway lane for every step')
     _live(live, gateway.DEFAULT_BUDGET_USD)
     scoring = commands.add_parser('score', help='score one recording, or compare two')
     scoring.add_argument('recordings', nargs='+', type=Path)
     scoring.add_argument('--judge', choices=('model', 'anchors'), default='model', help='anchors is free but coarse')
-    scoring.add_argument('--judge-model', default=gateway.DEFAULT_MODEL)
+    scoring.add_argument('--judge-model', default=gateway.JUDGE_LANE)
     scoring.add_argument('--judge-calls', type=int, default=8, help='judge calls at the same time')
     scoring.add_argument('--verdicts', type=Path, default=Path('verdicts.jsonl'), help='judge answers, reused')
     scoring.add_argument('--problems', action='store_true', help='list everything lost or wrong')

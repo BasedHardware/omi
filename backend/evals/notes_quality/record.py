@@ -39,12 +39,13 @@ class Live:
     cap_usd: float = 0.0
 
 
-_chat: gateway.BudgetedChat | None = None
+_live: Live | None = None
+_budget: gateway.Budget | None = None
 
 
 def _open(live: Live) -> None:
-    global _chat
-    _chat = gateway.BudgetedChat(live.endpoint, live.model, gateway.Budget(live.cap_usd, *live.rates))
+    global _live, _budget
+    _live, _budget = live, gateway.Budget(live.cap_usd, *live.rates)
 
 
 def ask(chat: Any, messages: Sequence[Any]) -> str:
@@ -66,8 +67,9 @@ def _record(work: tuple[Sequence[Conversation], dict[str, Texts]]) -> dict[str, 
     """Record one account. What was finished before a failure is returned with the reason it stopped."""
     conversations, known = work
     rows: dict[str, Texts] = {}
-    assert _chat is not None
-    before, stopped, over = _chat.budget.spent_usd, '', False
+    live, budget = _live, _budget
+    assert live is not None and budget is not None
+    before, stopped, over = budget.spent_usd, '', False
 
     def model_for(c: Conversation) -> runtime.Model:
         if c.id in known:
@@ -75,7 +77,8 @@ def _record(work: tuple[Sequence[Conversation], dict[str, Texts]]) -> dict[str, 
         rows[c.id] = {}
 
         def model(feature: str, messages: Any) -> str:
-            text = ask(_chat, messages)
+            chat = gateway.BudgetedChat(live.endpoint, gateway.lane_for(live.model, feature), budget)
+            text = ask(chat, messages)
             rows[c.id].setdefault(feature, []).append(text)
             return text
 
@@ -86,7 +89,7 @@ def _record(work: tuple[Sequence[Conversation], dict[str, Texts]]) -> dict[str, 
     except Exception as exc:
         rows.popitem()  # the conversation that was under way
         stopped, over = f'{type(exc).__name__}: {exc}', gateway.over_budget(exc)
-    return {'rows': rows, 'spent': _chat.budget.spent_usd - before, 'stopped': stopped, 'over_budget': over}
+    return {'rows': rows, 'spent': budget.spent_usd - before, 'stopped': stopped, 'over_budget': over}
 
 
 def record(dataset: Dataset, out: Path, live: Live, workers: int) -> dict[str, Any]:

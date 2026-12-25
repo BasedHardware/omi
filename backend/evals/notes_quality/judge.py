@@ -188,7 +188,8 @@ Return one JSON object and nothing else:
  "tasks": {"T1": 0 | null},      for each key task T*, the number of the saved task that is the same task, or null
  "tasks_in_note": [ids],         key tasks T* the note mentions, with the right person
  "tasks_wrong": [numbers],       saved tasks the owner does not have: another person's, already done, or never agreed
- "facts": [ids],                 facts F* that a saved or standing memory states correctly
+ "facts": [ids],                 facts F* stated correctly by a line under "Saved memories" or "Memories that stood
+                                 before". A fact that only the note, the tasks or the transcript has does not count
  "memories_wrong": [numbers],    saved memories that are untrue, or true of a different person than they say. A true
                                  memory that is not in the key is not wrong
  "credited": {"S1": "right" | "wrong" | "absent"}   for each S*: does the output credit it to the right person, to a
@@ -260,11 +261,14 @@ class ModelJudge:
             with self._lock, self._cache.open('a', encoding='utf-8') as out:
                 self._known[key] = verdict
                 out.write(json.dumps({'key': key, 'verdict': verdict}, ensure_ascii=False) + '\n')
-        return read_verdict(conversation, saved, self._known[key])
+        return read_verdict(conversation, saved, self._known[key], standing)
 
 
-def read_verdict(c: Conversation, saved: Saved, raw: dict[str, Any]) -> Verdict:
-    """The model's ids as a verdict. An id that does not exist is ignored; a statement it skipped was not found."""
+def read_verdict(c: Conversation, saved: Saved, raw: dict[str, Any], standing: Sequence[str]) -> Verdict:
+    """The model's ids as a verdict. An id that does not exist is ignored; a statement it skipped was not found.
+
+    Models credit a fact they read in the note, so without any memory in the account no fact is found.
+    """
 
     def ids(name: str) -> set[str]:
         value = raw.get(name)
@@ -293,7 +297,7 @@ def read_verdict(c: Conversation, saved: Saved, raw: dict[str, Any]) -> Verdict:
         task_found=tuple(found),
         task_in_note=flags('tasks_in_note', 'T', len(c.tasks)),
         task_wrong=tuple(i for i in numbers('tasks_wrong', len(saved.tasks)) if i not in used),
-        fact_found=flags('facts', 'F', len(c.facts)),
+        fact_found=flags('facts', 'F', len(c.facts)) if standing else (False,) * len(c.facts),
         memory_wrong=numbers('memories_wrong', len(saved.memories)),
         credited=tuple(
             value if (value := credited.get(f'S{i + 1}')) in (RIGHT, WRONG) else ABSENT

@@ -2,8 +2,9 @@
 
 Providers (all OpenAI-compatible chat completions):
   gateway  the Omi LLM gateway: base URL from --base-url or OMI_LLM_GATEWAY_URL, service token from --token-file
-           (an owner-only 0600 file) or OMI_LLM_GATEWAY_SERVICE_TOKEN. The model id picks the route, so
-           `gpt-6-luna` is the production baseline and a Gemini id is the Vertex PT candidate.
+           (an owner-only 0600 file) or OMI_LLM_GATEWAY_SERVICE_TOKEN. The gateway serves lanes
+           (`omi:auto:...`), not bare model names. `serving` asks each step through the lane the product
+           uses for it, so the model and its reasoning setting are the ones people get.
   vertex   the same gateway transport, for a Gemini (Vertex PT) model id; it refuses any other model.
 
 Secrets are read from the environment or a 0600 file at the moment of use, never from argv.
@@ -36,7 +37,9 @@ ROUTE_LANES = GATEWAY_CONFIG / 'lanes.yaml'
 ROUTE_ARTIFACTS = GATEWAY_CONFIG / 'route_artifacts.yaml'
 AUTO_LANE_PREFIX = 'omi:auto:'
 DREAM_LANE_MODELS = {'omi:auto:dream-reasoning': 'gemini-3.8-flash', 'omi:auto:dream-verify': 'gemini-3.8-flash'}
-DEFAULT_MODEL = os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna')
+SERVING = 'serving'
+SERVING_FEATURES = ('conv_discard', 'conv_structure', 'memory_l1')
+JUDGE_LANE = 'omi:auto:conv-structure'
 DEFAULT_BUDGET_USD = 2.0
 MAX_OUTPUT_TOKENS = 8192
 PROVIDERS = ('gateway', 'vertex')
@@ -81,6 +84,11 @@ def split_messages(messages: Sequence[Any]) -> tuple[str, str]:
     return '\n\n'.join(system), '\n\n'.join(user)
 
 
+def lane_for(model: str, feature: str) -> str:
+    """The gateway lane that answers ``feature``: the product's own for `serving`, else the one lane given."""
+    return AUTO_LANE_PREFIX + feature.replace('_', '-') if model == SERVING else model
+
+
 def lane_model(model: str) -> str | None:
     """Resolve an ``omi:auto:<lane>`` gateway lane id to its configured primary model id, or None."""
     if not model.startswith(AUTO_LANE_PREFIX):
@@ -114,6 +122,10 @@ def lane_model(model: str) -> str | None:
 
 def card_rates(model: str, path: Path = RATE_CARDS) -> tuple[float, float] | None:
     """(input, output) USD per million tokens: the highest band over every card for this model or gateway lane."""
+    if model == SERVING:
+        found = [card_rates(lane_for(model, feature), path) for feature in SERVING_FEATURES]
+        known = [rates for rates in found if rates is not None]
+        return (max(r[0] for r in known), max(r[1] for r in known)) if len(known) == len(found) else None
     resolved = lane_model(model) or model
     cards = [
         c

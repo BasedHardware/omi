@@ -11,14 +11,17 @@ python -m evals.notes_quality selftest [--quick]          # score built right, w
 python -m evals.notes_quality estimate                    # calls, tokens and price of a real run; free
 
 export OMI_LLM_GATEWAY_URL=... OMI_LLM_GATEWAY_SERVICE_TOKEN=...
-python -m evals.notes_quality record base.jsonl --budget-usd 3             # about $1.64 with gpt-6-luna
+python -m evals.notes_quality record base.jsonl --budget-usd 3             # about $1.64 at most
 python -m evals.notes_quality score base.jsonl --budget-usd 3 --problems   # judge: at most $1.63
-python -m evals.notes_quality record new.jsonl --model <other> --budget-usd 3
+python -m evals.notes_quality record new.jsonl --model omi:auto:<lane> --budget-usd 3
 python -m evals.notes_quality score base.jsonl new.jsonl --budget-usd 5    # exit 1 when the second is worse
 ```
 
-So one run costs about **$3.30** (852 calls to record, at most 892 to judge). The estimate uses the dearest band of the
-gateway's rate cards; `--budget-usd` stops a run before it passes the cap, and the same command goes on from there. Judge
+The gateway answers on lanes, not bare model names. By default each step uses the lane the product uses for it, so the
+model and its reasoning setting are the ones people get; `--model` puts every step on one other lane.
+
+So one run costs at most about **$3.30** (852 calls to record, at most 892 to judge). The first real run, on 2026-12-25,
+was charged $2.15 (857 and 846 calls). The estimate uses the dearest band of the gateway's rate cards; `--budget-usd` stops a run before it passes the cap, and the same command goes on from there. Judge
 answers are kept, so scoring again is free. `--only ja ru-zarema` takes a part. `--judge anchors` needs no model: it looks
 for the words in `match`, which is coarse, so use it for development and not to compare models.
 
@@ -88,4 +91,12 @@ writer's independent wording gets 96.6 of 100, which is roughly what a very good
   can stand beside new ones; the table counts them apart from the score.
 - The three-hour recordings are sparse: hours on the clock, not hours of text.
 - `match` words can miss an unusual but right wording, or let a wrong sentence pass that also contains "not" or "before".
-  The judge model decides in a real run. No live run has been made yet, so its own error rate is not known.
+  The judge model decides in a real run, and it is not steady: judging one recording twice moved the average of an area by
+  up to 1.5 points, of one language by up to 10, and changed 11 to 27% of the conversations. Judge both sides more than
+  once before believing a small difference, and do not compare single languages.
+- The built answers label every memory `general`, so `selftest` does not see what the product does with one the model labels
+  `sensitive`: it is stored and hidden from the owner. In the first real run that was 609 of the 1,078 that passed every
+  other check.
+- The dates of tasks follow the answer, but the product's prompt says to leave the date out when nobody said an hour. A
+  task without its date gets half, so a model that obeys the prompt loses points. In the first real run every one of the
+  336 date marks was an empty date and none was a wrong one; counting them as right moves tasks from 38 to 52.

@@ -7,7 +7,7 @@ no memory text, no names, no uids.
         WER/CER/MER scorer self-check. Exit 0 when every check passes, 1 otherwise.
 
     python -m testing.pipeline_lab.quality_eval ab --suite memory --work DIR --out ab.json \\
-        --base-model gpt-6-luna --candidate-provider vertex --candidate-model gemini-3.8-flash \\
+        --base-model serving --candidate-model omi:auto:LANE \\
         [--token-file 0600-FILE] [--budget-usd 15]
         Live, budgeted: both arms answer the notes-quality set through the Omi LLM gateway, the product saves the
         answers, and both are scored (evals/notes_quality). Exit 1 on regression, 3 when a budget stopped. `--only en`
@@ -296,7 +296,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ab.add_argument('--work', type=Path, required=True, help='private directory for predictions and transcripts')
     ab.add_argument('--budget-usd', type=float, help='total cap (default: memory $15.00, wer $0.50)')
     ab.add_argument('--base-provider', default='gateway')
-    ab.add_argument('--base-model', default=os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna'))
+    ab.add_argument('--base-model', default='serving', help='memory: `serving`, or one gateway lane for every step')
     ab.add_argument('--candidate-provider', default='vertex')
     ab.add_argument('--candidate-model')
     ab.add_argument('--only', nargs='*', default=[], help='memory: ids that start with this, such as en or ru-zarema')
@@ -306,7 +306,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         default='live',
         help='memory: a model decides what is right (its answers are kept in --work), or the free, coarse anchors',
     )
-    ab.add_argument('--judge-model', default=os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna'))
+    ab.add_argument('--judge-model', default='omi:auto:conv-structure')
     ab.add_argument(
         '--gauge-receipt',
         type=Path,

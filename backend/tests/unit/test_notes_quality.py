@@ -19,6 +19,9 @@ import pytest
 from evals.notes_quality import answers, dataset, gateway, judge, run
 from evals.notes_quality.runtime import Saved, SavedMemory, SavedTask
 from evals.notes_quality.score import Score, score
+from llm_gateway.gateway.config_loader import load_gateway_config
+from llm_gateway.gateway.errors import GatewayError
+from llm_gateway.gateway.resolver import resolve_lane
 from testing.pipeline_lab.quality_eval import memory_gauge_receipt
 from utils.conversations.owner_attribution import normalized_evidence_quote
 
@@ -107,6 +110,13 @@ def test_the_model_judge_ignores_ids_that_do_not_exist_and_asks_once(english, tm
     assert verdict.fact_found == (True,) and verdict.credited == ('absent', 'right')
 
 
+def test_a_fact_is_not_found_when_the_account_holds_no_memory(english, tmp_path):
+    saved = replace(answers.perfect(english).unsaved(), memories=())
+    by = judge.ModelJudge('m', lambda _system, _user: '{"title": true, "facts": ["F1"]}', tmp_path / 'verdicts.jsonl')
+    assert by(english, saved, []).fact_found == (False,)
+    assert by(english, saved, ['A memory from an earlier conversation']).fact_found == (True,)
+
+
 def test_a_real_loss_is_a_regression_and_noise_is_not():
     def report(values):
         return run.Report(tuple(Score(str(i), 'en', v, None, None, None) for i, v in enumerate(values)), (), 'j')
@@ -137,21 +147,26 @@ def test_the_gauge_receipt_holds_precision_and_recall_of_everything_saved(englis
 
 
 class FakeGateway:
-    """Answers one conversation correctly, in the order the product asks."""
+    """Answers one conversation correctly, in the order the product asks, on the lanes the real gateway has."""
 
     def __init__(self, c, fail_first=False):
         texts = answers.perfect(c).texts()
         self.left = [texts['conv_structure'][0], texts['memory_l1'][0]]
-        self.calls, self.fail = 0, fail_first
-        outer = self
+        self.calls, self.fail, self.lanes = 0, fail_first, []
+        outer, config = self, load_gateway_config()
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                self.rfile.read(int(self.headers['Content-Length']))
+                asked = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 outer.calls += 1
                 if outer.fail:
                     outer.fail = False
                     self.send_error(503)
+                    return
+                try:
+                    outer.lanes.append(resolve_lane(config, asked['model']).lane_id)
+                except GatewayError:
+                    self.send_error(400)
                     return
                 body = {
                     'choices': [{'message': {'content': outer.left.pop(0)}}],
@@ -181,6 +196,7 @@ def test_record_keeps_answers_retries_resumes_and_scores_them(data, tmp_path):
         first = command(*args, **env)
         assert first.returncode == 0, first.stdout + first.stderr[-2000:]
         assert server.calls == 3 and json.loads(first.stdout)['recorded'] == 1
+        assert server.lanes == ['omi:auto:conv-structure', 'omi:auto:memory-l1']
         again = command(*args, **env)
         assert again.returncode == 0 and server.calls == 3
     finally:
@@ -211,6 +227,7 @@ MESSAGES = [{'role': 'system', 'content': 's' * 300}, {'role': 'user', 'content'
 
 def test_rate_cards_price_the_baseline_at_its_dearest_band():
     assert gateway.card_rates('gpt-6-luna') == pytest.approx((0.2, 0.9))
+    assert gateway.card_rates(gateway.SERVING) == pytest.approx((0.2, 0.9))
     assert gateway.card_rates('omi:auto:memory-l1') == pytest.approx((0.2, 0.9))
     assert gateway.card_rates('omi:auto:public-shared-conversation-chat') == pytest.approx((0.2, 0.9))
     assert gateway.card_rates('omi:auto:dream-verify') is not None

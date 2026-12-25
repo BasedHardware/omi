@@ -22,8 +22,9 @@ from types import SimpleNamespace
 from typing import Any, Callable, Sequence
 
 from evals.notes_quality.dataset import Conversation
+from evals.notes_quality.gateway import SERVING_FEATURES
 
-FEATURES = ('conv_discard', 'conv_structure', 'memory_l1')
+FEATURES = SERVING_FEATURES
 Model = Callable[[str, Sequence[Any]], str]
 
 ENV = {
