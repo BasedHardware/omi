@@ -279,3 +279,15 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
         asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
     assert exc.value.status_code == 503
     assert granted == [('app-1', 'user-1', None)]
+
+
+def test_an_unknown_subscription_is_not_no_subscription(monkeypatch):
+    def _down(*_args):
+        raise TimeoutError('stripe down')
+
+    monkeypatch.setattr(payment, 'find_app_subscription', lambda *_a, **_k: None)
+    monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda *_a: [])
+    monkeypatch.setattr(payment.stripe_utils, 'find_app_subscription_ids', _down)
+    with pytest.raises(HTTPException) as error:
+        payment.get_app_subscription('app', uid='user-1')
+    assert error.value.status_code == 503

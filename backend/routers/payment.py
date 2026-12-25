@@ -3035,7 +3035,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 if app_id and uid:
                     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
                         return {"status": "success", "message": "Account deletion is in progress."}
-                    await run_blocking(db_executor, paid_app, app_id, uid, subscription.get('current_period_end'))
+                    try:
+                        await run_blocking(db_executor, paid_app, app_id, uid, subscription.get('current_period_end'))
+                    except Exception as error:
+                        # They paid and the app is not extended; only a non-2xx makes Stripe send this again.
+                        raise HTTPException(503, f"Paid app renewal: {type(error).__name__}") from None
                     logger.info(f"Paid app entitlement renewed for user {uid}. App: {app_id}")
                 if not app_id:
                     try:
@@ -3399,6 +3403,9 @@ def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_u
             subscription_ids.extend(stripe_utils.find_app_subscription_ids(app_id, uid))
         except Exception as error:
             logger.warning('App subscription search unavailable: %s', type(error).__name__)
+            if not subscription_ids:
+                # "No subscription" to someone still being billed hides the cancel button.
+                raise HTTPException(status_code=503, detail="Subscription status is unavailable. Please try again.")
 
         has_cancellable_subscription = False
         for subscription_id in dict.fromkeys(subscription_ids):
@@ -3442,6 +3449,8 @@ def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_u
             }
 
         return {"subscription": None, "has_cancellable_subscription": has_cancellable_subscription}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error getting app subscription: {e}")
         raise HTTPException(status_code=500, detail="Could not retrieve subscription information")

@@ -216,3 +216,16 @@ def test_a_live_subscription_is_reported_when_the_entitlement_cache_is_cold(monk
     assert result['subscription'] is not None
     assert result['subscription']['id'] == 'sub_1'
     assert result['subscription']['status'] == 'active'
+
+
+def test_a_renewal_that_could_not_be_stored_is_sent_again_by_stripe(webhook, monkeypatch):
+    webhook(_invoice_event('invoice.paid', 'sub_1'), {'uid': 'user-1', 'app_id': 'app-1'})
+
+    def _down(*_args):
+        raise ConnectionError('redis down')
+
+    monkeypatch.setattr(payment, 'paid_app', _down)
+
+    with pytest.raises(payment.HTTPException) as error:
+        _run_webhook()
+    assert error.value.status_code == 503
