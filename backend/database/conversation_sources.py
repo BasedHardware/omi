@@ -1,12 +1,19 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.firestore_retry import FIRESTORE_NO_RETRY
 
 T = TypeVar('T')
+
+# A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
+_TOOL_IDS = re.compile(
+    r'(?:source|conversation)_?ids?[\\"\s:\[]+([^\\"/\s,\]}]+)|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b', re.I
+)
 
 
 def _field(row, name):
@@ -27,19 +34,62 @@ def _block_source(block):
     return None
 
 
+def _metadata(row):
+    metadata = _field(row, 'metadata')
+    if isinstance(metadata, str) and metadata.lstrip().startswith('{'):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return {}
+    return metadata if isinstance(metadata, Mapping) else {}
+
+
 def _block_containers(row):
     if not isinstance(row, Mapping):
         return
     if isinstance(row.get('content_blocks'), list):
         yield row
-    metadata = row.get('metadata')
-    if isinstance(metadata, str) and metadata.lstrip().startswith('{'):
-        try:
-            metadata = json.loads(metadata)
-        except ValueError:
-            return
-    if isinstance(metadata, Mapping) and isinstance(metadata.get('content_blocks'), list):
+    metadata = _metadata(row)
+    if isinstance(metadata.get('content_blocks'), list):
         yield metadata
+
+
+def _public_sources(row):
+    """More references to a conversation. The owner keeps these cards, so only a public read checks them."""
+    for container in _block_containers(row):
+        for block in container['content_blocks']:
+            # Stored by the Mac app, which leaves memories_id empty.
+            yield _field(block, 'conversationId')
+            if _field(block, 'type') == 'citation' and _field(block, 'kind') == 'conversation':
+                yield _field(block, 'sourceId')
+            if _field(_field(block, 'subject'), 'kind') == 'capture':
+                yield _field(_field(block, 'subject'), 'id')
+            # An answer that edited a conversation stores no memories_id either, only this receipt.
+            if _field(block, 'targetKind') == 'conversation':
+                yield _field(block, 'targetId')
+    # A conversation attached to the question (Mac), or evidence for the answer (Windows).
+    metadata = _metadata(row)
+    for entries in (metadata.get('resources'), _field(metadata.get('evidence'), 'references')):
+        for entry in entries if isinstance(entries, list) else ():
+            yield _field(entry, 'conversationId')
+            if _field(entry, 'referenceKind') == 'conversation':
+                yield _field(entry, 'sourceID')
+
+
+def _names_a_document(key: str) -> bool:
+    """Firestore refuses to look up any other id, so it names no conversation."""
+    refused = re.fullmatch(r'\.\.?|__.*__|.*[/\ud800-\udfff].*', key, re.S)
+    return not refused and 0 < len(key.encode()) <= 1500
+
+
+def _tool_call_ids(row):
+    """Ids a Mac tool call mentions. Some belong to a memory or a task."""
+    for container in _block_containers(row):
+        for block in container['content_blocks']:
+            if _field(block, 'type') == 'toolCall':
+                for text in (_field(block, 'inputDetails'), _field(block, 'output')):
+                    if isinstance(text, str):
+                        yield from (named or bare for named, bare in _TOOL_IDS.findall(text))
 
 
 def memory_conversation_ids(row):
@@ -106,14 +156,55 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
-def filter_chat_sources(uid: str, messages: list[dict], *, client) -> set[str]:
+class SourceRemoved(LookupError):
+    """A message refers to a conversation its owner has deleted."""
+
+
+def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -> bool:
+    """Whether a conversation behind a public answer is gone, by its own marker or through a merge.
+
+    A merge removes a source or points it at the merged conversation, and marks neither. An id a tool
+    call only mentions may not be a conversation, so its missing row proves nothing.
+    """
+    conversations = client.collection('users').document(uid).collection('conversations')
+    required, ids, seen = set(named), named | mentioned, set()
+    while ids:
+        if deleted_ids(uid, ids, client=client):
+            return True
+        seen |= ids
+        merged_into = set()
+        refs = [conversations.document(key) for key in ids]
+        rows = client.get_all(
+            refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
+        )
+        for doc in rows:
+            row = (doc.to_dict() if doc.exists else None) or {}
+            if row.get('sync_merged_into'):
+                merged_into.add(row['sync_merged_into'])
+            elif row.get('deleted') or (not doc.exists and doc.id in required):
+                return True
+        required |= merged_into
+        ids = merged_into - seen
+    return False
+
+
+def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
-    removed = deleted_ids(uid, ids, client=client) if ids else set()
+    removed: set[str] = set()
+    if public:
+        ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str))
+        named = {key for key in ids if _names_a_document(key)}
+        mentioned = {key for msg in messages for key in _tool_call_ids(msg) if _names_a_document(key)}
+        if _source_removed(uid, named, mentioned, client=client):
+            # The text can quote the source, so removing the reference is not enough for a stranger.
+            raise SourceRemoved()
+    elif ids:
+        removed = deleted_ids(uid, ids, client=client)
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
-            msg['memories_id'] = [key for key in msg['memories_id'] if key not in removed]
+            msg['memories_id'] = [key for key in msg['memories_id'] or () if key not in removed]
             hydrate.update(msg['memories_id'])
         if 'memories' in msg and removed:
             msg['memories'] = [item for item in msg['memories'] if _field(item, 'id') not in removed]
