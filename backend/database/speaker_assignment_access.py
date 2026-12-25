@@ -3,7 +3,8 @@
 In v3 a raw recording (``recording: true``) sits next to the cards people see. It can still hold
 words the owner deleted, so a speaker edit answers for it like a missing conversation. The one
 exception is a capture still in progress: the phone's live transcript names speakers on that row
-before any card exists. Such an edit never uses or returns a line inside a deleted part.
+before any card exists. Such an edit never uses or returns a line inside a deleted part, and a
+recording with a deleted part teaches no voice.
 """
 
 from collections.abc import Mapping
@@ -23,6 +24,7 @@ _LIVE_FIELDS = (
     'recording',
     'transcript_segments',
 )
+_WITHHELD = 'speaker_edit_lines_withheld'
 
 
 def require_assignable(
@@ -70,7 +72,13 @@ def keep_readable(readable: set[str] | None, resolved: list[str]) -> list[str]:
 def drop_unreadable(readable: set[str] | None, row: dict[str, Any]) -> dict[str, Any]:
     if readable is not None:
         row['transcript_segments'] = [line for line in row['transcript_segments'] if line.get('id') in readable]
+        row[_WITHHELD] = True
     return row
+
+
+def may_teach(row: Mapping[str, Any]) -> bool:
+    """Whether the voice of a committed edit may be learned from this row."""
+    return not row.get(_WITHHELD)
 
 
 def response_row(row: dict[str, Any]) -> dict[str, Any]:

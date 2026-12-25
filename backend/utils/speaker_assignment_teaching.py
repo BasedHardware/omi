@@ -10,6 +10,7 @@ successful assignment may schedule.
 from typing import Any, List, Mapping, Optional, Sequence, TypedDict
 
 from database import conversations as conversations_db
+from database import speaker_assignment_access
 from utils.manual_speaker_assignments import teaching_segment_ids
 from utils.other.storage import delete_speech_profile_blob
 from utils.speaker_learning_jobs import run_authorized_owner_learning, run_authorized_person_learning
@@ -71,7 +72,7 @@ def commit_manual_assignment(
             removed,
             person_id=person_id,
             is_user=is_user,
-            use_for_speech_training=use_for_speech_training,
+            use_for_speech_training=use_for_speech_training and speaker_assignment_access.may_teach(raw),
         )
     return raw, resolved, removed, before
 

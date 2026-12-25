@@ -23,6 +23,7 @@ from routers import folders as folders_router
 from routers import speaker_labels as speaker_labels_router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.other import endpoints as auth
+from utils.speaker_assignment_teaching import commit_manual_assignment
 
 UID = 'synthetic-owner'
 T0 = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
@@ -190,6 +191,26 @@ def test_a_deleted_line_of_a_live_recording_teaches_nothing(speakers):
     before = copy.deepcopy(speakers.store.rows)
     assert by_lines(speakers.client, RAW, ['s1'], assign_type='person_id', value='p1').status_code == 404
     assert speakers.store.rows == before
+
+
+@pytest.mark.parametrize('spans, taught', [([], True), ([cut(9, 16)], False)], ids=['whole', 'part deleted'])
+@pytest.mark.parametrize('voice', [{'person_id': 'p1', 'is_user': False}, {'person_id': None, 'is_user': True}])
+def test_a_live_recording_with_a_deleted_part_teaches_no_voice(speakers, voice, spans, taught):
+    """The teaching job reads the recording again, so what it may join is not limited to the edited lines."""
+    speakers.row(RAW).update(status='in_progress', deleted_spans=spans)
+    jobs = SimpleNamespace(tasks=[])
+    jobs.add_task = lambda job, *args, **kwargs: jobs.tasks.append(job)
+
+    commit_manual_assignment(UID, RAW, **voice, speaker_id=4, live_capture=True, background_tasks=jobs)
+
+    assert bool(jobs.tasks) is taught
+    receipt = conversations_db.decode_manual_speaker_assignments(
+        UID,
+        speakers.row(RAW)['manual_speaker_assignments'],
+        bool(speakers.row(RAW).get('manual_speaker_assignments_compressed')),
+    )
+    allowed = [entry.get('use_for_speech_training', True) for entry in receipt['speakers'].values()]
+    assert allowed and all(allowed) is taught
 
 
 @pytest.mark.parametrize('call', [by_index, reject])

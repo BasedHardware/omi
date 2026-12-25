@@ -5573,6 +5573,8 @@ def assign_conversation_speaker(
             uid, raw.get('manual_speaker_assignments'), bool(raw.get('manual_speaker_assignments_compressed'))
         )
         readable = access.readable_line_ids(uid, current)
+        # The teaching job reads the recording again and joins its lines, so a deleted part would teach too.
+        train = use_for_speech_training and readable is None
         owner_updates = owner_confirmation_updates(
             current,
             owner_confirmation,
@@ -5589,7 +5591,7 @@ def assign_conversation_speaker(
             uid,
             current,
             expected_voices,
-            (person_id, is_user, use_for_speech_training, recording_voice_defaults),
+            (person_id, is_user, train, recording_voice_defaults),
         ):
             return access.drop_unreadable(readable, current), [], [], []
         before = copy.deepcopy(current['transcript_segments'])
@@ -5604,7 +5606,7 @@ def assign_conversation_speaker(
             segment_ids=selected_segment_ids,
             speaker_id=selected_speaker_id,
             segment_index=selected_segment_index,
-            use_for_speech_training=use_for_speech_training,
+            use_for_speech_training=train,
             rejection=rejection,
             time_range=time_range if source_segments is None else None,
             segment_only=segment_only or time_range is not None,
@@ -5646,7 +5648,7 @@ def assign_conversation_speaker(
             previous,
             person_id=person_id,
             is_user=is_user,
-            use_for_speech_training=use_for_speech_training,
+            use_for_speech_training=train,
             evidence_source=evidence_source,
             rejection=rejection,
             donor_ids=(current_id, *seen),
