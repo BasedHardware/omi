@@ -1402,7 +1402,7 @@ export function useChat(): UseChat {
             chatId: chatIdRef.current ?? 'default',
             userText: userMsg.content,
             assistantText,
-            idempotencyKey: userMsg.id
+            idempotencyKey: assistantId
           })
           .catch(() => {})
       }
