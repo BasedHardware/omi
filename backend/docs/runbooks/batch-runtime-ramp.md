@@ -178,15 +178,17 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 
 **Start.** Keep the Python purge dispatcher running.
 
-1. Check the identity, the key and each condition above. The account has no key file, no project-level role and no
-   Secret Manager role. Every one of these must be refused, on made-up names or test objects, never a customer's audio:
+1. Check the identity, the key and each condition above. The account has no key file, no project-level role but
+   the database one, and no Secret Manager role. Every one of these must be refused, on made-up names or test objects,
+   never a customer's audio:
    - in the audio bucket: get, create and delete outside `chunks/`; a list with no prefix or another prefix; a change to
      an object's settings
    - in staging: a get outside `session-staging/`, and any create or delete
    - a read of any database but `omi-uc1`
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
-2. Install `workerd` with `intake.audioSaverSecret` and leave `intake.saveSessionAudio` at `off`. Nothing is claimed.
+2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
+   `intake.saveSessionAudio` at `off`. Nothing is claimed.
 3. Trial: `audioSaver.enabled=true`, `replicas=1`, `stopUsd=2`, then `intake.saveSessionAudio=pull`. With `stopUsd` the
    saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
    starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
