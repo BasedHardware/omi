@@ -372,6 +372,21 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
+When Codemagic signs with a key that Play does not accept, dispatch
+`android_resign_upload.yml` from `main` with the Codemagic build id and the
+sha256 of its AAB. It replaces only the signature with the upload key from the
+`release` environment, compares every other file, and stops unless the
+certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
+summary and the AAB is not kept. The bundle stays the same Shorebird release.
+By default nothing is uploaded. `upload=true` publishes to the internal track
+only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
+build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.
+Update `PLAY_UPLOAD_CERT_SHA1` together with the upload key.
+An upload here leaves no distribution receipt, so the dispatcher still sees the
+source as unbuilt: while Codemagic holds the old key, set the pause again right
+after the upload. The daily train can promote the uploaded build like any other
+internal build.
+
 Manual promotion retains the held setting introduced on 2026-11-21. The brake always
 commits immediately and fails without committing when Play requires manual review.
 The daily train uses the guarded automatic path described below. Its only
