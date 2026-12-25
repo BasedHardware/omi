@@ -23,7 +23,7 @@ from database.memory_non_active_routes import (
     NonActiveRouteOutcome,
     persist_non_active_route_outcome,
 )
-from database.read_boundary import parse_snapshot_or_none
+from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict
 from models.memory_review import build_memory_review_conflict
 from models.product_memory import MemoryItem, MemoryItemStatus
 from ._client import db, get_firestore_client
@@ -191,8 +191,13 @@ def purge_stale_review_conflicts_for_memories(
     preserve_source_replacement_receipts: bool = False,
     revalidate_gate: bool = False,
     gate_kind: str = "explicit_memory_deletion",
+    keep_live: bool = False,
 ) -> List[str]:
-    """Purge every review-derived record that references removed memories."""
+    """Purge every review-derived record that references removed memories.
+
+    ``keep_live`` is for a delivery that may be older than the memory: it deletes only what the
+    stored memories, read after the reviews, show to be stale. A deletion never passes it.
+    """
     target_ids = sorted({memory_id for memory_id in memory_ids if memory_id})
     if not target_ids:
         return []
@@ -230,7 +235,10 @@ def purge_stale_review_conflicts_for_memories(
                 page = list(page_query.limit(REVIEW_PURGE_PAGE_SIZE).stream())
                 if not page:
                     break
+                live = _live_review_ids(uid, page, set(target_chunk), db_client=client) if keep_live else set()
                 for doc in page:
+                    if doc.id in live:
+                        continue
                     document_path = str(getattr(doc.reference, 'path', '') or f'{uid}:{doc.id}')
                     if document_path in seen_documents:
                         continue
@@ -254,6 +262,10 @@ def purge_stale_review_conflicts_for_memories(
                 if len(page) < REVIEW_PURGE_PAGE_SIZE:
                     break
                 cursor = page[-1]
+    if keep_live:
+        # Correction history of a memory that still exists is its owner's audit trail.
+        stored = _read_memory_items(uid, target_ids, db_client=client)
+        target_ids = [memory_id for memory_id in target_ids if _memory_is_gone(stored.get(memory_id))]
     _purge_correction_history_for_memories(
         uid,
         target_ids,
@@ -272,6 +284,41 @@ def purge_stale_review_conflicts_for_memories(
             gate_kind=gate_kind,
         )
     return sorted(purged)
+
+
+def _read_memory_items(uid: str, memory_ids: List[str], *, db_client: Any) -> Dict[str, MemoryItem]:
+    """Stored memories by id. A malformed one raises, so a caller cannot take it for a deleted one."""
+    path = f'{users_collection}/{uid}/memory_items'
+    refs = [db_client.document(f'{path}/{memory_id}') for memory_id in memory_ids]
+    found = (snapshot for snapshot in db_client.get_all(refs) if snapshot.exists) if refs else ()
+    return {snapshot.id: parse_snapshot_strict(MemoryItem, snapshot) for snapshot in found}
+
+
+def _memory_is_gone(item: Optional[MemoryItem]) -> bool:
+    return item is None or item.status == MemoryItemStatus.tombstoned
+
+
+def _live_review_ids(uid: str, page: List[Any], target_ids: Set[str], *, db_client: Any) -> Set[str]:
+    """Pending reviews on this page that still ask about their memory's current revision.
+
+    Canonical apply writes a memory and its review in one transaction, and the memories are read
+    here after the reviews. So a review that does not match has been overtaken for good, and one
+    that does match is newer than the delivery asking for the purge.
+    """
+    reviews = {doc.id: cast(Dict[str, Any], doc.to_dict() or {}) for doc in page}
+    needed = {
+        review_id: {str(review.get('fact_id') or '')} | (_review_referenced_memory_ids(review) & target_ids)
+        for review_id, review in reviews.items()
+        if _is_canonical_review_item(review) and review.get('status') in {'pending', 'pending_review'}
+    }
+    memory_ids = sorted({memory_id for ids in needed.values() for memory_id in ids if memory_id})
+    stored = _read_memory_items(uid, memory_ids, db_client=db_client)
+    return {
+        review_id
+        for review_id, ids in needed.items()
+        if not any(_memory_is_gone(stored.get(memory_id)) for memory_id in ids)
+        and _review_matches_source(reviews[review_id], stored[reviews[review_id]['fact_id']])
+    }
 
 
 def _contains_deleted_memory_identity(value: Any, target_ids: Set[str]) -> bool:
@@ -363,6 +410,17 @@ def _review_conflict_sort_key(item: Dict[str, Any]) -> tuple[float, datetime]:
     return (impact_value, created_value)
 
 
+def _review_matches_source(item: Dict[str, Any], source: MemoryItem) -> bool:
+    """Whether a canonical review was written for exactly this revision of its memory."""
+    return (
+        source.status == MemoryItemStatus.active
+        and source.ledger_commit_id == item.get('source_commit_id')
+        and source.item_revision == item.get('source_item_revision')
+        and source.content_hash == item.get('source_content_hash')
+        and (source.promotion or {}).get('route') == 'review'
+    )
+
+
 def _authoritative_canonical_review_projection(
     uid: str,
     item: Dict[str, Any],
@@ -393,13 +451,7 @@ def _authoritative_canonical_review_projection(
     source = parse_snapshot_or_none(MemoryItem, snapshot)
     if source is None:
         return {**redacted, 'status': 'tombstoned', 'reason': 'canonical_review_source_invalid'}
-    if (
-        source.status != MemoryItemStatus.active
-        or source.ledger_commit_id != item.get('source_commit_id')
-        or source.item_revision != item.get('source_item_revision')
-        or source.content_hash != item.get('source_content_hash')
-        or (source.promotion or {}).get('route') != 'review'
-    ):
+    if not _review_matches_source(item, source):
         return {**redacted, 'status': 'tombstoned', 'reason': 'canonical_review_source_stale'}
     return item
 

@@ -3248,6 +3248,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get public => 'Јавно';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Овој препис го достигна ограничувањето за измени. Вашата промена не е зачувана.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно зачување. Молиме провери твоја врска.';
 
   @override
