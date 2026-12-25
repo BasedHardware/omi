@@ -21,8 +21,8 @@ arm.
 
 ## Omi buyers (`"buyers": "open"`)
 
-**Off until Nik decides.** People who already paid for an Omi and arrive as new accounts can be let
-past the paywall that has no close. One key of the rule's payload, beside `arms`, is the whole
+**Decided Dec 25, 2026; built switched off.** People who already paid for an Omi and arrive as new
+accounts are let past the paywall that has no close. One key of the rule's payload, beside `arms`, is the whole
 switch. Any other value, or no key, is off, and the other keys are read as before.
 
 **What it does.**
@@ -36,6 +36,7 @@ switch. Any other value, or no key, is off, and the other keys are read as befor
   soft arm are left alone.
 - An answer that fails or takes over 300 ms counts as "no" (`omi_fallback_total`,
   `from=omi_buyer_lookup`). A hard reader is asked again on the next read.
+- An account on the rule's `deny_uids` stays outside the test, with the shipped flow and its close.
 - No app release: builds with this test act on `paywall_position` and `paywall_dismissible`, not on
   the arm name. Older builds are never enrolled.
 
@@ -46,7 +47,7 @@ verified.
 **The data.** `shopify_omi_orders` holds, per order, a keyed hash of the order id, a keyed hash of
 the email, how many Omi devices are left and when that was true. It is keyed by order because
 Shopify's refund webhook carries no email. The order webhooks fill it only while the switch is on
-(and `SHOPIFY_PREPAID_GRANT_MODE` is not `off`). A refund of the full amount that names no line is
+(and `SHOPIFY_PREPAID_GRANT_MODE` is not `off`; production runs `pilot`). A refund of the full amount that names no line is
 seen only by the backfill. Nothing about orders goes to PostHog, Superwall or the logs; they see the
 arm name.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# LIFECYCLE: one-time
+# LIFECYCLE: permanent
 """Fill ``shopify_omi_orders`` with the shop's last 12 months of orders (see ``utils/omi_buyers.py``).
 
 The order webhooks keep the rows only while the hard/soft paywall test's rule payload says
@@ -142,9 +142,10 @@ def main() -> None:
     if not args.dry_run:
         project = resolve_operator_project(args.project)
         store = firestore.Client(project=project, database=operator_firestore_database(project))
+    shop = os.environ['WEB_ADMIN_SHOPIFY_STORE'].strip().removeprefix('https://').strip('/')
     with httpx.Client(
-        base_url=f'https://{os.environ["WEB_ADMIN_SHOPIFY_STORE"]}/admin/api/{API_VERSION}',
-        headers={'X-Shopify-Access-Token': os.environ['WEB_ADMIN_SHOPIFY_ACCESS_TOKEN']},
+        base_url=f'https://{shop}/admin/api/{API_VERSION}',
+        headers={'X-Shopify-Access-Token': os.environ['WEB_ADMIN_SHOPIFY_ACCESS_TOKEN'].strip()},
         timeout=60.0,
     ) as client:
         counts = backfill(client, since, store)

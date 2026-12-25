@@ -357,19 +357,20 @@ def _hard_position(
     if not arms:
         return None
     buyers = buyers_open(rule.payload)
-    kept = record().get(HARD_POSITION_FIELD)
-    kept_name = kept.get('arm') if isinstance(kept, dict) else None
+    stored = record().get(HARD_POSITION_FIELD)
+    kept = stored if isinstance(stored, dict) else {}
+    kept_name = kept.get('arm')
     if kept_name:
         if buyers and kept_name == BUYER:
             return BUYER_ARM
-        arm = next((arm for arm in arms if arm.name == kept_name), None)
-        if not buyers or arm is None or arm.dismissible:
-            return arm
+        named = next((arm for arm in arms if arm.name == kept_name), None)
+        if not buyers or named is None or named.dismissible:
+            return named
         if not kept.get(BUYER_RELEASED_FIELD):
             if not buyer():
-                return arm
+                return named
             store(HARD_POSITION_FIELD, {**kept, BUYER_RELEASED_FIELD: now or datetime.now(timezone.utc)})
-        return replace(arm, dismissible=True)
+        return replace(named, dismissible=True)
     if not create or not eligible(facts()):
         return None
     arm = BUYER_ARM if buyers and buyer() else paywall_arm_for(arms, uid)

@@ -295,6 +295,17 @@ def test_endpoint_never_marks_a_reader_a_plan_already_frees(switch, monkeypatch)
     assert answer['paywall_dismissible'] is True and writes == []
 
 
+def test_an_account_on_the_rules_deny_list_stays_outside_the_test_when_the_switch_goes_on(monkeypatch):
+    """Accounts let past by hand before the switch keep the shipped flow, with a close, and no lookup."""
+    no_lookup = lambda uid: pytest.fail('no lookup')  # noqa: E731
+    for payload in (OFF, OPEN):
+        rule = _rule(payload, deny_uids=['uid_1'])
+        monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
+        for stored in (None, {'hard_position': {'arm': 'hard_start'}}):
+            for assign in (True, False):
+                assert _ask(monkeypatch, bought=no_lookup, stored=stored, assign=assign) == ({}, [])
+
+
 # --- the lookup -----------------------------------------------------------------------------------------
 
 
@@ -535,15 +546,17 @@ def test_backfill_counts_and_writes_what_the_webhook_would(store):
 
 
 def test_backfill_dry_run_opens_no_firestore_and_prints_counts_only(monkeypatch, capsys):
-    monkeypatch.setenv('WEB_ADMIN_SHOPIFY_STORE', 'shop.example')
+    monkeypatch.setenv('WEB_ADMIN_SHOPIFY_STORE', 'https://shop.example/')
     monkeypatch.setenv('WEB_ADMIN_SHOPIFY_ACCESS_TOKEN', 'token')
     monkeypatch.setattr(backfill.firestore, 'Client', lambda **kwargs: pytest.fail('no Firestore in a dry run'))
     monkeypatch.setattr(orders_db, 'get_firestore_client', lambda: pytest.fail('no Firestore in a dry run'))
     shopify = _Shopify(*_pages())
     client = type('Client', (), {'__enter__': lambda self: shopify, '__exit__': lambda self, *exc: None})()
-    monkeypatch.setattr(backfill.httpx, 'Client', lambda **kwargs: client)
+    asked = []
+    monkeypatch.setattr(backfill.httpx, 'Client', lambda **kwargs: asked.append(kwargs['base_url']) or client)
     monkeypatch.setattr('sys.argv', ['backfill', '--project', 'demo', '--dry-run'])
     backfill.main()
+    assert asked == ['https://shop.example/admin/api/2025-10']
     printed = capsys.readouterr().out
     assert 'orders read: 7' in printed and 'nothing written' in printed and 'rows changed' not in printed
     assert '@' not in printed and '1000' not in printed
