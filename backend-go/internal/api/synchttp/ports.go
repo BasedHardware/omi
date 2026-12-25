@@ -64,9 +64,11 @@ type Batch struct {
 	Files                                                                []File
 	JobID, ContentID, Conversation, Session, Repair, EndID, Device, Lane string
 	Start, End                                                           *float64
-	Received                                                             time.Time
-	Objects                                                              []Object
-	Headers                                                              map[string][]string
+	// Platform is the normalized X-App-Platform, which the new conversation stores.
+	Platform string
+	Received time.Time
+	Objects  []Object
+	Headers  map[string][]string
 }
 
 // Status describes a durable worker receipt.
