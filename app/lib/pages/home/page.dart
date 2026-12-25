@@ -1100,7 +1100,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                                 left: 16,
                                 right: 16,
                                 bottom: homeChatBarOffset(context),
-                                child: _buildChatBar(context),
+                                child: OmiReadableWidth(
+                                  maxWidth: OmiReadableWidth.control,
+                                  child: _buildChatBar(context),
+                                ),
                               ),
                             ],
                           ),

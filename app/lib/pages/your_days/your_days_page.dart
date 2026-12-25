@@ -591,7 +591,7 @@ class _YourDaysPageState extends State<YourDaysPage> {
               child: SingleChildScrollView(
                 physics: const PullToRefreshOnlyWhenFitsPhysics(),
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
-                child: grid,
+                child: OmiReadableWidth(maxWidth: OmiReadableWidth.control, child: grid),
               ),
             ),
           ),

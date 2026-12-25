@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/ui/ui.dart';
 
 /// The black bottom card every first-run step sits in, pinned to the bottom of the step.
 ///
@@ -36,21 +36,23 @@ class OnboardingCard extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: crossAxisAlignment,
-                  children: content,
+        child: OmiReadableWidth(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: crossAxisAlignment,
+                    children: content,
+                  ),
                 ),
               ),
-            ),
-            ...footer,
-          ],
+              ...footer,
+            ],
+          ),
         ),
       ),
     );

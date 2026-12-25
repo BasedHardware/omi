@@ -89,6 +89,10 @@ navigator and one path; a phone shows the last step of it and two panes show the
 - Pages that share state (two conversations, two chats) name the same `OmiPanePage.paneGroup` and
   never stand side by side; the later one covers both panes.
 - A page sizes itself from `MediaQuery.sizeOf`, which is its pane, never from `View.of`.
+- A sheet stays in the pane it was opened from, and is at most 600 pt wide over a single pane. That
+  comes with `showOmiSheet`, `showOmiSurfaceSheet` and `showOmiEditSheet`; do not size one by hand.
+- A page that covers the window keeps its text and buttons in `OmiReadableWidth`, inside the
+  background, not around it. `OmiButton(expand: true)` already stops at 440 pt.
 - The `mobile-adaptive-panes-disabled` kill switch returns every phone to one pane.
 
 ## 2. Sheets

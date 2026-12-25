@@ -633,4 +633,142 @@ void main() {
       expect(tester.takeException(), isNull);
     }, variant: both);
   });
+
+  group('sheets and dialogs', () {
+    // The sheet's surface: the BottomSheet's own box also spans the space beside a narrower one.
+    Rect sheet(WidgetTester tester) =>
+        tester.getRect(find.descendant(of: find.byType(BottomSheet).last, matching: find.byType(Material)).first);
+
+    void open(BuildContext context, [String name = 'Sheet']) => showOmiSheet<void>(
+          context: context,
+          builder: (_) => SizedBox(height: 200, width: double.infinity, child: Text('$name width')),
+        );
+
+    testWidgets('a sheet stays in the pane it was opened from, under a scrim over both', (tester) async {
+      final app = _Harness();
+      await app.pump(tester);
+      app.push('Detail');
+      await tester.pumpAndSettle();
+
+      for (final (name, left) in [('Home', 0.0), ('Detail', 445.0)]) {
+        open(_in(tester, name));
+        await tester.pumpAndSettle();
+        expect((sheet(tester).left, sheet(tester).width), (left, 445.0), reason: 'opened from $name');
+        expect(sheet(tester).bottom, 626);
+        expect(MediaQuery.sizeOf(_in(tester, 'Sheet')).width, 445);
+        // The other pane is under the scrim: a tap there closes the sheet and reaches nothing else.
+        await tester.tapAt(Offset(left == 0 ? 700 : 200, 100));
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+      }
+      expect(find.text('Home taps 0'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: both);
+
+    testWidgets('a sheet opened from the resting companion, or from a sheet, keeps that pane', (tester) async {
+      final app = _Harness();
+      await app.pump(tester);
+      open(_in(tester, 'Rest'));
+      await tester.pumpAndSettle();
+      expect(sheet(tester).left, 445);
+      open(_in(tester, 'Sheet'), 'Second');
+      await tester.pumpAndSettle();
+      expect((sheet(tester).left, sheet(tester).width), (445.0, 445.0));
+      expect(tester.takeException(), isNull);
+    }, variant: both);
+
+    testWidgets('an edit sheet is placed the same way', (tester) async {
+      final app = _Harness();
+      await app.pump(tester);
+      app.push('Detail');
+      await tester.pumpAndSettle();
+      showOmiEditSheet<void>(
+        context: _in(tester, 'Detail'),
+        builder: (_) => const SizedBox(height: 200, width: double.infinity),
+      );
+      await tester.pumpAndSettle();
+      expect((sheet(tester).left, sheet(tester).width), (445.0, 445.0));
+    }, variant: both);
+
+    testWidgets('folding and rotating move an open sheet and keep what it holds', (tester) async {
+      final app = _Harness();
+      await app.pump(tester);
+      app.push('Detail');
+      await tester.pumpAndSettle();
+      showOmiSheet<void>(
+        context: _in(tester, 'Detail'),
+        builder: (_) => const TextField(key: ValueKey('sheet field')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('sheet field')), 'kept');
+
+      await _resize(tester, _duoClosed);
+      expect((sheet(tester).left, sheet(tester).width), (0.0, 466.0), reason: 'the whole closed screen');
+      expect(find.text('kept'), findsOneWidget);
+      // One pane, but wider than a phone: a centred column.
+      await _resize(tester, _duoOpenUpright);
+      expect((sheet(tester).left, sheet(tester).width), (13.0, 600.0));
+      expect(find.text('kept'), findsOneWidget);
+      await _resize(tester, _duoOpen);
+      expect((sheet(tester).left, sheet(tester).width), (445.0, 445.0));
+      expect(find.text('kept'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: both);
+
+    testWidgets('without two panes a sheet opened any way is at most 600 wide', (tester) async {
+      final app = _Harness(enabled: false);
+      await app.pump(tester);
+      open(_in(tester, 'Home'));
+      await tester.pumpAndSettle();
+      expect((sheet(tester).left, sheet(tester).width), (145.0, 600.0));
+      await tester.tapAt(const Offset(60, 600));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing, reason: 'the space beside it is the scrim');
+      // The framework's own call, which reads the theme.
+      showModalBottomSheet<void>(
+        context: _in(tester, 'Home'),
+        builder: (_) => const SizedBox(height: 200, width: double.infinity),
+      );
+      await tester.pumpAndSettle();
+      expect((sheet(tester).left, sheet(tester).width), (145.0, 600.0));
+    }, variant: both);
+
+    testWidgets('an Android dialog keeps a dialog\'s width across two panes', (tester) async {
+      final app = _Harness();
+      await app.pump(tester);
+      showDialog<void>(
+        context: _in(tester, 'Home'),
+        builder: (_) => OmiAlertDialog(
+          title: 'Delete this?',
+          message: 'A sentence long enough to fill the whole width of an unfolded phone if nothing held it back. ' * 2,
+          actions: [OmiDialogAction(label: 'Delete', onPressed: () {})],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final material = find.descendant(of: find.byType(AlertDialog), matching: find.byType(Material)).first;
+      expect(tester.getSize(material).width, lessThanOrEqualTo(400));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a full-width button and a page column stop at a readable width', (tester) async {
+      Future<(double, double)> widths(double window) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(window, 626);
+        await tester.pumpWidget(MaterialApp(
+          theme: buildOmiTheme(),
+          home: Scaffold(
+            body: Column(children: [
+              OmiButton(label: 'Continue', expand: true, onPressed: () {}),
+              const OmiReadableWidth(child: SizedBox(key: ValueKey('column'), width: double.infinity, height: 10)),
+            ]),
+          ),
+        ));
+        final button = find.descendant(of: find.byType(OmiButton), matching: find.byType(TextButton));
+        return (tester.getSize(button).width, tester.getSize(find.byKey(const ValueKey('column'))).width);
+      }
+
+      addTearDown(tester.view.reset);
+      expect(await widths(890), (440.0, 480.0));
+      expect(await widths(375), (375.0, 375.0), reason: 'a phone is unchanged');
+    });
+  });
 }

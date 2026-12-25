@@ -44,6 +44,7 @@ export 'components/omi_cross_fade.dart';
 export 'components/omi_load_more_failed.dart';
 export 'components/omi_partial_notice.dart';
 export 'components/omi_permission_row.dart';
+export 'components/omi_readable_width.dart';
 export 'components/omi_row_menu.dart';
 export 'components/omi_search_field.dart';
 export 'components/omi_settings.dart';

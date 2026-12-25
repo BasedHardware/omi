@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'package:omi/ui/omi_tokens.dart';
 
+part 'omi_pane_anchor.dart';
 part 'omi_pane_frame.dart';
 part 'omi_pane_route.dart';
 
@@ -22,6 +23,7 @@ part 'omi_pane_route.dart';
 /// * [OmiPanesController] observes the navigator and gives every route its [OmiPaneSlot].
 /// * [OmiPaneRoute] is the route mixin that draws a page inside its slot.
 /// * [OmiPaneHost] is Home: its page on one side and Ask Omi at rest on the other.
+/// * [OmiPaneAnchor] keeps a sheet in the pane it was opened from.
 
 /// Where a route is drawn.
 enum OmiPaneSlot {
@@ -156,6 +158,15 @@ class OmiPanesController extends NavigatorObserver with ChangeNotifier {
     if (_routes.isEmpty) return false;
     final top = _routes.last;
     return identical(top, route) || identical(_beside[route], top);
+  }
+
+  /// The step [route] was opened over: [route] itself, or the one under a dialog or menu.
+  Route<dynamic>? _stepUnder(Route<dynamic>? route) {
+    var index = route == null ? _routes.length - 1 : _routes.indexOf(route);
+    while (index > 0 && _routes[index] is! PageRoute) {
+      index--;
+    }
+    return index < 0 ? null : _routes[index];
   }
 
   /// Whether a chat sheet is open anywhere, so Home does not keep a second chat alive.

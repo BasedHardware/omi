@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/components/omi_nav_buttons.dart';
+import 'package:omi/ui/components/omi_sheet.dart';
 import 'package:omi/ui/feedback/omi_dialogs.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -28,14 +29,12 @@ Future<T?> showOmiEditSheet<T>({
   bool useRootNavigator = false,
   RouteSettings? routeSettings,
 }) {
-  return showModalBottomSheet<T>(
+  return showOmiSurfaceSheet<T>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
     useRootNavigator: useRootNavigator,
     routeSettings: routeSettings,
     // The sheet draws its own surface, handle and drag (see OmiEditSheet).
-    backgroundColor: Colors.transparent,
+    surface: () => Colors.transparent,
     enableDrag: false,
     showDragHandle: false,
     builder: builder,

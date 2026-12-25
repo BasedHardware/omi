@@ -322,7 +322,10 @@ class _OmiPaneHostState extends State<OmiPaneHost> {
                       excluding: covered,
                       child: IgnorePointer(
                         ignoring: covered,
-                        child: ScaffoldMessenger(child: ClipRect(child: Builder(builder: widget.companion))),
+                        child: _PaneAnchorScope(
+                          anchor: const OmiPaneAnchor._companion(),
+                          child: ScaffoldMessenger(child: ClipRect(child: Builder(builder: widget.companion))),
+                        ),
                       ),
                     ),
                   ),

@@ -24,7 +24,8 @@ class BootRecoveryApp extends StatelessWidget {
         home: Scaffold(
           body: SafeArea(
             child: Center(
-              child: Padding(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 400),
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

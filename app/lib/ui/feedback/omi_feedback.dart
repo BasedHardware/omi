@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/navigation/omi_panes.dart';
@@ -186,9 +188,10 @@ abstract final class OmiFeedback {
     bool showClose = false,
     IconData? icon,
   }) {
+    final side = _sideMargin(context);
     return SnackBar(
       behavior: SnackBarBehavior.floating,
-      margin: EdgeInsets.fromLTRB(16, 0, 16, 12 + _extraBottom(context)),
+      margin: EdgeInsets.fromLTRB(side, 0, side, 12 + _extraBottom(context)),
       duration: duration,
       // Flutter persists any snackbar with an action unless told otherwise; ours time out, or an
       // Undo would never commit its delete.
@@ -210,6 +213,14 @@ abstract final class OmiFeedback {
           ? SnackBarAction(label: actionLabel, textColor: OmiColors.accent, onPressed: onAction)
           : null,
     );
+  }
+
+  /// A page over the whole of a wide window keeps its toasts a readable width. A docked page's toast,
+  /// and one raised without a page, shows in a pane, which is narrow already.
+  static double _sideMargin(BuildContext context) {
+    final overWindow = ModalRoute.of(context) is PageRoute && !OmiPanes.isDocked(context);
+    final width = overWindow ? MediaQuery.maybeSizeOf(context)?.width ?? 0 : 0;
+    return math.max(16, (width - 568) / 2);
   }
 
   static double _extraBottom(BuildContext context) {
