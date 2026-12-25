@@ -3242,6 +3242,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get public => 'Công khai';
 
   @override
+  String get transcriptEditLimitReached => 'Bản ghi này đã đạt giới hạn chỉnh sửa. Thay đổi của bạn chưa được lưu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Lưu thất bại. Vui lòng kiểm tra kết nối của bạn.';
 
   @override

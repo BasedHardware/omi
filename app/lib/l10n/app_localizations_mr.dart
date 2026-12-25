@@ -3240,6 +3240,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get public => 'सार्वजनिक';
 
   @override
+  String get transcriptEditLimitReached =>
+      'या ट्रान्सक्रिप्टची संपादन मर्यादा पूर्ण झाली आहे. तुमचा बदल जतन झाला नाही.';
+
+  @override
   String get failedToSaveCheckConnection => 'जतन करण्यात अयशस्वी. कृपया आपल्या कनेक्शन तपासा।';
 
   @override

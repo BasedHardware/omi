@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.",
     "failedToSaveCheckConnection": "ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

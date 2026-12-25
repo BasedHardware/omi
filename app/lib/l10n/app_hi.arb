@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "आप क्या याद रखना चाहेंगे?",
     "category": "श्रेणी",
     "public": "सार्वजनिक",
+    "transcriptEditLimitReached": "इस ट्रांसक्रिप्ट की संपादन सीमा पूरी हो गई है। आपका बदलाव सहेजा नहीं गया।",
     "failedToSaveCheckConnection": "सहेजने में विफल। कृपया अपना कनेक्शन जांचें।",
     "createMemory": "स्मृति बनाएं",
     "deleteMemoryConfirmation": "यह याद हटाएं? यह पूर्ववत नहीं किया जा सकता।",

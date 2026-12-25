@@ -3238,6 +3238,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get public => 'Javno';
 
   @override
+  String get transcriptEditLimitReached => 'Ta prepis je dosegel omejitev urejanj. Vaša sprememba ni bila shranjena.';
+
+  @override
   String get failedToSaveCheckConnection => 'Shranjevanje je spodletelo. Prosimo, preverite svojo povezavo.';
 
   @override

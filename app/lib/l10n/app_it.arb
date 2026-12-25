@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Cosa vorresti ricordare?",
     "category": "Categoria",
     "public": "Pubblico",
+    "transcriptEditLimitReached": "Questa trascrizione ha raggiunto il limite di modifiche. La tua modifica non è stata salvata.",
     "failedToSaveCheckConnection": "Salvataggio fallito. Controlla la tua connessione.",
     "createMemory": "Crea memoria",
     "deleteMemoryConfirmation": "Eliminare questo ricordo? Questa azione non può essere annullata.",

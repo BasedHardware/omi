@@ -3256,6 +3256,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get public => 'Δημόσιο';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Αυτή η μεταγραφή έφτασε το όριο επεξεργασιών. Η αλλαγή σας δεν αποθηκεύτηκε.';
+
+  @override
   String get failedToSaveCheckConnection => 'Αποτυχία αποθήκευσης. Ελέγξτε τη σύνδεσή σας.';
 
   @override

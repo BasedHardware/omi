@@ -990,6 +990,7 @@
     "whatWouldYouLikeToRemember": "Какво искате да запомните?",
     "category": "Категория",
     "public": "Публичен",
+    "transcriptEditLimitReached": "Достигнат е лимитът за редакции на този транскрипт. Промяната ви не беше запазена.",
     "failedToSaveCheckConnection": "Неуспешно запазване. Проверете връзката си.",
     "createMemory": "Създай спомен",
     "deleteMemoryConfirmation": "Да изтриете ли този спомен? Това действие не може да бъде отменено.",

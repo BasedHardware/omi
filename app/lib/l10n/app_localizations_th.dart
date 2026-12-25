@@ -3214,6 +3214,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get public => 'สาธารณะ';
 
   @override
+  String get transcriptEditLimitReached =>
+      'บันทึกคำพูดนี้ถึงขีดจำกัดการแก้ไขแล้ว การเปลี่ยนแปลงของคุณไม่ได้รับการบันทึก';
+
+  @override
   String get failedToSaveCheckConnection => 'บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อของคุณ';
 
   @override

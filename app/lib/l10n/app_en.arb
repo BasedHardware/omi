@@ -3791,6 +3791,10 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "This transcript has reached its edit limit. Your change was not saved.",
+    "@transcriptEditLimitReached": {
+        "description": "Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help."
+    },
     "failedToSaveCheckConnection": "Failed to save. Please check your connection.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

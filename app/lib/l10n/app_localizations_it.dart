@@ -3246,6 +3246,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get public => 'Pubblico';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Questa trascrizione ha raggiunto il limite di modifiche. La tua modifica non è stata salvata.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvataggio fallito. Controlla la tua connessione.';
 
   @override

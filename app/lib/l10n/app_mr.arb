@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "या ट्रान्सक्रिप्टची संपादन मर्यादा पूर्ण झाली आहे. तुमचा बदल जतन झाला नाही.",
     "failedToSaveCheckConnection": "जतन करण्यात अयशस्वी. कृपया आपल्या कनेक्शन तपासा।",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

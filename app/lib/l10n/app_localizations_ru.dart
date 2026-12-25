@@ -3241,6 +3241,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get public => 'Публичная';
 
   @override
+  String get transcriptEditLimitReached => 'Для этой расшифровки достигнут лимит правок. Ваше изменение не сохранено.';
+
+  @override
   String get failedToSaveCheckConnection => 'Не удалось сохранить. Проверьте подключение.';
 
   @override

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Mire szeretnél emlékezni?",
     "category": "Kategória",
     "public": "Nyilvános",
+    "transcriptEditLimitReached": "Ez az átirat elérte a szerkesztési korlátot. A módosításod nem lett mentve.",
     "failedToSaveCheckConnection": "Sikertelen mentés. Ellenőrizd a kapcsolatot.",
     "createMemory": "Emlékezet létrehozása",
     "deleteMemoryConfirmation": "Törlöd ezt az emléket? Ez nem vonható vissza.",

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Ne hatırlamak istersiniz?",
     "category": "Kategori",
     "public": "Herkese açık",
+    "transcriptEditLimitReached": "Bu transkript düzenleme sınırına ulaştı. Değişikliğiniz kaydedilmedi.",
     "failedToSaveCheckConnection": "Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.",
     "createMemory": "Hafıza oluştur",
     "deleteMemoryConfirmation": "Bu anı silinsin mi? Bu işlem geri alınamaz.",

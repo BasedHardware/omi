@@ -3183,6 +3183,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get public => '공개';
 
   @override
+  String get transcriptEditLimitReached => '이 텍스트의 편집 한도에 도달했습니다. 변경 사항이 저장되지 않았습니다.';
+
+  @override
   String get failedToSaveCheckConnection => '저장 실패. 연결을 확인하세요.';
 
   @override

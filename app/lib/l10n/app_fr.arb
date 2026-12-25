@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Que voulez-vous retenir?",
     "category": "Catégorie",
     "public": "Public",
+    "transcriptEditLimitReached": "Cette transcription a atteint sa limite de modifications. Votre modification n'a pas été enregistrée.",
     "failedToSaveCheckConnection": "Échec de l'enregistrement. Vérifiez votre connexion.",
     "createMemory": "Créer un souvenir",
     "deleteMemoryConfirmation": "Supprimer ce souvenir ? Cette action est irréversible.",
