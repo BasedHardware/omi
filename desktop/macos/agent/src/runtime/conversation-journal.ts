@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { structuredTurnFallbackText } from "./content-block-fallback.js";
 import {
-  conversationEvidenceById,
   conversationEvidenceExcerpt,
   conversationEvidenceForBackend,
   conversationEvidenceForBackendImport,
@@ -139,19 +138,6 @@ export interface AttachJournalEvidenceResult {
   duplicate: boolean;
 }
 
-export interface ReadJournalEvidenceInput {
-  ownerId: string;
-  conversationId: string;
-  turnId: string;
-  evidenceId: string;
-}
-
-export interface JournalEvidenceRead {
-  conversationId: string;
-  turnId: string;
-  evidence: ConversationEvidence;
-}
-
 export interface ReadConversationEvidenceInput {
   ownerId: string;
   conversationId: string;
@@ -177,13 +163,6 @@ export interface ConversationEvidenceReadResult {
   extractionCompleteness: ConversationEvidence["extractionCompleteness"];
   provenance?: Record<string, string>;
   digest?: string;
-}
-
-export interface SearchJournalEvidenceInput {
-  ownerId: string;
-  conversationId: string;
-  query: string;
-  limit?: number;
 }
 
 export interface JournalEvidenceSearchMatch {
@@ -343,10 +322,6 @@ export function chatFirstMaterializationDeferrals(
       code: candidate?.suppressedByStreamingTail ? "streaming_tail" : "tail_question",
     }];
   });
-}
-
-export function chatFirstWireRejectionMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : "Unknown chat-first materialization failure").slice(0, 300);
 }
 
 export interface RepairOrphanedJournalTurnsInput {
@@ -564,12 +539,6 @@ export interface BackendTurnAckInput {
   conversationGeneration: number;
   payloadHash: string;
   nowMs?: number;
-}
-
-export interface JournalObservabilitySnapshot {
-  turnStatusCounts: Partial<Record<ConversationTurnStatus, number>>;
-  deliveryStatusCounts: Partial<Record<BackendTurnOutboxStatus, number>>;
-  oldestPendingDeliveryCreatedAtMs: number | null;
 }
 
 /**
@@ -978,22 +947,6 @@ export function attachJournalEvidence(
   });
 }
 
-/** Read one complete bounded evidence item after the caller has established owner scope. */
-export function readJournalEvidence(
-  store: AgentStore,
-  input: ReadJournalEvidenceInput,
-): JournalEvidenceRead | null {
-  const result = readConversationEvidence(store, {
-    ...input,
-    offset: 0,
-    maxChars: 64 * 1024,
-  });
-  if (!result) return null;
-  const turn = requireJournalTurn(store, input.conversationId, input.turnId);
-  const evidence = conversationEvidenceById(turn.metadataJson, input.evidenceId);
-  return evidence ? { conversationId: input.conversationId, turnId: input.turnId, evidence } : null;
-}
-
 /**
  * Owner-scoped bounded evidence read. The cursor is a character offset into
  * the locally retained body, so the tool can page through 64 KiB without ever
@@ -1050,17 +1003,6 @@ export function readConversationEvidence(
     ...(candidate.evidence.provenance ? { provenance: candidate.evidence.provenance } : {}),
     ...(candidate.evidence.digest ? { digest: candidate.evidence.digest } : {}),
   };
-}
-
-/**
- * Search only the current journal generation. This returns bounded descriptors
- * and excerpts; callers must use readJournalEvidence for the full local body.
- */
-export function searchJournalEvidence(
-  store: AgentStore,
-  input: SearchJournalEvidenceInput,
-): JournalEvidenceSearchMatch[] {
-  return searchConversationEvidence(store, input).matches;
 }
 
 /** Search evidence with an opaque fixed-width evidence cursor. Eight slots per
@@ -1463,13 +1405,6 @@ function materializeChatFirstIntentInTransaction(
     suppressedByTailQuestion: false, suppressedByStreamingTail: false,
     turn: null, receipt: null,
   };
-}
-
-export function materializeChatFirstIntent(
-  store: AgentStore,
-  input: MaterializeChatFirstIntentInput,
-): ChatFirstIntentMaterializationResult {
-  return store.withTransaction(() => materializeChatFirstIntentInTransaction(store, input));
 }
 
 export function materializeChatFirstIntents(
@@ -3436,48 +3371,6 @@ export function failBackendTurnOutbox(
   });
 }
 
-/** State-only health projection. It intentionally never returns turn content. */
-export function getJournalObservability(
-  store: AgentStore,
-  input: { ownerId?: string } = {},
-): JournalObservabilitySnapshot {
-  const ownerTurnClause = input.ownerId
-    ? ` WHERE EXISTS (
-          SELECT 1 FROM surface_conversations sc
-          WHERE sc.conversation_id = conversation_turns.conversation_id AND sc.owner_id = ?
-        )`
-    : "";
-  const turnRows = store.allRows(
-    `SELECT status, COUNT(*) AS count FROM conversation_turns${ownerTurnClause} GROUP BY status`,
-    input.ownerId ? [input.ownerId] : [],
-  );
-  const deliveryWhere = input.ownerId ? " WHERE owner_id = ?" : "";
-  const deliveryRows = store.allRows(
-    `SELECT status, COUNT(*) AS count FROM backend_turn_outbox${deliveryWhere} GROUP BY status`,
-    input.ownerId ? [input.ownerId] : [],
-  );
-  const ownerFilter = input.ownerId ? " AND owner_id = ?" : "";
-  const oldestParams = input.ownerId ? [input.ownerId, input.ownerId, input.ownerId] : [];
-  const oldest = store.getOptionalRow(
-    `SELECT MIN(created_at_ms) AS oldest FROM (
-       SELECT created_at_ms FROM backend_turn_outbox
-       WHERE status IN ('pending', 'delivering', 'retrying')${ownerFilter}
-       UNION ALL
-       SELECT created_at_ms FROM backend_conversation_delete_outbox
-       WHERE status IN ('pending', 'delivering', 'retrying')${ownerFilter}
-       UNION ALL
-       SELECT created_at_ms FROM chat_first_deferral_outbox
-       WHERE status IN ('pending', 'delivering', 'retrying')${ownerFilter}
-     )`,
-    oldestParams,
-  );
-  return {
-    turnStatusCounts: countRows<ConversationTurnStatus>(turnRows),
-    deliveryStatusCounts: countRows<BackendTurnOutboxStatus>(deliveryRows),
-    oldestPendingDeliveryCreatedAtMs: oldest?.oldest == null ? null : Number(oldest.oldest),
-  };
-}
-
 function ensureDeliveryState(
   store: AgentStore,
   input: {
@@ -3852,17 +3745,6 @@ function stableQuestionInteractionTurnID(continuityKey: string, role: "user" | "
   return `turn_${createHash("sha256").update(`${continuityKey}\u0000${role}`).digest("hex").slice(0, 16)}`;
 }
 
-function stableChatFirstIntentTurnID(intentId: string): string {
-  return `turn_cfi_${createHash("sha256").update(intentId).digest("hex").slice(0, 24)}`;
-}
-
-function stableChatFirstMaterializationReceiptID(intentId: string, continuityKey: string): string {
-  return `cfi_receipt_${createHash("sha256")
-    .update(`${intentId}\u0000${continuityKey}`)
-    .digest("hex")
-    .slice(0, 24)}`;
-}
-
 /**
  * Return the user-visible conversation tail by immutable creation order.
  *
@@ -3887,33 +3769,6 @@ function canonicalConversationTail(
     [conversationId],
   );
   return row ? requireJournalTurn(store, conversationId, String(row.turn_id)) : null;
-}
-
-function recordValue(value: unknown, name: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${name} is invalid`);
-  return value as Record<string, unknown>;
-}
-
-function arrayValue(value: unknown, name: string): unknown[] {
-  if (!Array.isArray(value)) throw new Error(`${name} is invalid`);
-  return value;
-}
-
-function nonEmptyString(value: unknown, name: string): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${name} is invalid`);
-  return value;
-}
-
-function booleanValue(value: unknown, name: string): boolean {
-  if (typeof value !== "boolean") throw new Error(`${name} is invalid`);
-  return value;
-}
-
-function safeNonNegativeInteger(value: unknown, name: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`${name} is invalid`);
-  }
-  return value;
 }
 
 function findSelectedQuestionBlock(
@@ -4558,10 +4413,4 @@ function nonEmpty(value: string, field: string): string {
   const trimmed = value.trim();
   if (!trimmed) throw new Error(`${field} must not be empty`);
   return trimmed;
-}
-
-function countRows<T extends string>(rows: Record<string, unknown>[]): Partial<Record<T, number>> {
-  const result: Partial<Record<T, number>> = {};
-  for (const row of rows) result[String(row.status) as T] = Number(row.count);
-  return result;
 }

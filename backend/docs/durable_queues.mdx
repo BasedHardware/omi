@@ -44,7 +44,7 @@ its own SELECT/lease/retry copy.
 
 | Queue | File | 1 fault | 2 budget+DL | 3 identity | 4 priority | 5 age gauge | 6 no launder |
 |---|---|---|---|---|---|---|---|
-| `backend_turn_outbox` | `conversation-journal.ts`, `sqlite-store.ts` | Y — hash-mismatch quarantines the row | Y — 5 attempts, `failed` is the DL | Y — `turn_id` PK, `ON CONFLICT DO NOTHING` | N — FIFO | Y — `getJournalObservability().oldestPendingDeliveryCreatedAtMs` | P — stale HTTP results absorbed as superseded |
+| `backend_turn_outbox` | `conversation-journal.ts`, `sqlite-store.ts` | Y — hash-mismatch quarantines the row | Y — 5 attempts, `failed` is the DL | Y — `turn_id` PK, `ON CONFLICT DO NOTHING` | N — FIFO | N | P — stale HTTP results absorbed as superseded |
 | `backend_conversation_delete_outbox` | `conversation-journal.ts`, `sqlite-store.ts` | P — lease is per row; a throw aborts the pump batch | Y — 5 attempts | Y — `operation_id`; duplicate insert can raise on UNIQUE | N | N | Y |
 | `chat_first_deferral_outbox` | `conversation-journal.ts`, `sqlite-store.ts` | Y | Y — 5 attempts, non-retry on `*_4xx` | Y — `continuity_key` PK; reused key keeps the first payload | N | N | Y |
 | `chat_first_materialization_receipts` | `conversation-journal.ts`, `sqlite-store.ts` | Y — not a drain queue; per-intent txn | N — receipts are not retried | P — `intent_id` PK; identity mismatch throws rather than adopt | N | N | Y |
@@ -147,9 +147,7 @@ Remaining exceptions, called out because they must not change product semantics:
   failure never aborts later hours; `send_daily_summary_notification` returns
   a typed non-success outcome when any hour rejects, including per-user send
   failures and an hour whose every timezone-chunk read failed.
-- Kernel SQLite outboxes publish oldest-ready age through
-  `getJournalObservability`'s store-wide `MIN(created_at_ms)` union, not
-  `omi_queue_*`.
+- Kernel SQLite outboxes do not publish oldest-ready age.
 - Swift app-local queues stay Swift; the kernel owns the SQLite outboxes.
 
 The implementations are `utils/durable_queue_policy.py` (I/O-free),
