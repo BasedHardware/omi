@@ -46,8 +46,7 @@ class _TranscriptionPreference {
       // to see the previous private route, including during a failed write.
       if (!local && previous.provider == SttProvider.onDeviceWhisper) _leavingPhone = previous;
       if (changed && _leavingPhone == null) _sttRevision++;
-      final periodBegun =
-          OwnProviderPeriods._isOwn(value) ? OwnProviderPeriods._begin(OwnProviderPeriods._nowSeconds()) : null;
+      final periodBegun = OwnProviderPeriods._begin(value, OwnProviderPeriods._nowSeconds());
       try {
         if (!await _prefs.saveString('customSttConfig', jsonEncode(value.toJson()))) {
           throw StateError('Transcription preference was not saved');
@@ -63,7 +62,7 @@ class _TranscriptionPreference {
       } finally {
         _leavingPhone = null;
         await periodBegun;
-        await OwnProviderPeriods._endIfOmi(_prefs);
+        await OwnProviderPeriods._follow(_prefs);
       }
     } finally {
       if (identical(_sttWrites, done.future)) _sttWrites = null;

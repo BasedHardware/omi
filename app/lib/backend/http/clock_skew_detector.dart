@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -36,7 +37,21 @@ class ClockSkewDetector {
   final _controller = StreamController<ClockSkewEvent>.broadcast();
   Stream<ClockSkewEvent> get onClockSkew => _controller.stream;
 
+  /// How far this phone's clock was behind the server's at the last response, 0 within a minute.
+  int secondsBehind = 0;
+
+  void _measure(String? serverDate) {
+    if (serverDate == null) return;
+    try {
+      final behind = HttpDate.parse(serverDate).difference(DateTime.now()).inSeconds;
+      secondsBehind = behind > 60 ? behind : 0;
+    } on Exception catch (e) {
+      Logger.debug('Server date not read: ${e.runtimeType}');
+    }
+  }
+
   void checkResponse(http.Response response) {
+    _measure(response.headers['date']);
     final event = parseResponse(response);
     if (event == null) return;
 

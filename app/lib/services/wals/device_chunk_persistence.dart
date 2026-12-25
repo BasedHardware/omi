@@ -19,15 +19,21 @@ abstract final class DrainedAudioCustody {
   static void clearApproval() => _approval = null;
 
   /// [recordedAt] in epoch seconds: what was recorded after the confirmation was not part of it.
-  static bool phoneOnlyAtPersist({int recordedAt = 0}) {
+  /// With another choice now, sound that [pendant] may have recorded while this phone transcribed
+  /// stays phone-only too, unless a confirmed Sync named it.
+  static bool phoneOnlyAtPersist({int recordedAt = 0, String? pendant}) {
     final prefs = SharedPreferencesUtil();
     final approval = _approval;
-    return prefs.onDeviceSttSelected &&
-        (approval == null ||
-            approval.owner != prefs.uid ||
-            approval.revision != prefs.sttRevision ||
-            !now().isBefore(approval.until) ||
-            recordedAt * 1000 > approval.until.subtract(cloudSyncWindow).millisecondsSinceEpoch);
+    if (!prefs.onDeviceSttSelected) {
+      return pendant != null &&
+          OwnProviderPeriods.keepsOnPhone(recordedAt, pendant) &&
+          OwnProviderPeriods.pendantApproval(recordedAt, pendant) == null;
+    }
+    return approval == null ||
+        approval.owner != prefs.uid ||
+        approval.revision != prefs.sttRevision ||
+        !now().isBefore(approval.until) ||
+        recordedAt * 1000 > approval.until.subtract(cloudSyncWindow).millisecondsSinceEpoch;
   }
 
   @visibleForTesting
@@ -243,6 +249,9 @@ extension DeviceChunkPersistence on LocalWalSync {
     // LittleFS prepares its restart proof after the file flush and before the index commit.
     Future<void> Function(Wal)? beforeRegistration,
   }) async {
+    phoneOnly = phoneOnly ||
+        OwnProviderHold.onPendant(source) &&
+            DrainedAudioCustody.phoneOnlyAtPersist(recordedAt: timerStart, pendant: source.device);
     final frameCount = frames.length;
     if (frameCount == 0) throw StateError('refusing to persist an empty chunk');
     final data = encodeWalFrames(frames);

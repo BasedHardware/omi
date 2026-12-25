@@ -4,7 +4,8 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/wal.dart';
 
 /// Only a Sync the user confirms sends such a recording to Omi, and only the recordings that
-/// question was about ([approve]). While an own provider is selected this holds every recording.
+/// question was about ([approve]). While an own provider or on-device transcription is selected
+/// this holds every recording.
 /// Audio still on the pendant is not held: it moves to the phone and gets its mark there.
 abstract final class OwnProviderHold {
   /// Changes with every approval, for callers that memoize an answer.
@@ -13,8 +14,9 @@ abstract final class OwnProviderHold {
   static bool holds(Wal wal) {
     if (onPendant(wal)) return false;
     final mark = wal.ownProviderAt;
-    final own =
-        OwnProviderPeriods.isOpen || (mark == null ? OwnProviderPeriods.covers(wal.timerStart, wal.seconds) : mark > 0);
+    final own = OwnProviderPeriods.isOpen ||
+        OwnProviderPeriods.onPhone ||
+        (mark == null ? OwnProviderPeriods.covers(wal.timerStart, wal.seconds) : mark > 0);
     return own && !approved(wal);
   }
 
@@ -24,10 +26,15 @@ abstract final class OwnProviderHold {
   /// What a Sync has to ask about although Omi is selected. A Sync also takes pendant sound kept
   /// for on-device transcription, and downloads what may still be on the pendant from the period.
   static bool asksBeforeSync(Wal wal) {
+    if (keptForPhone(wal)) return !approved(wal);
     if (onPendant(wal)) return OwnProviderPeriods.stamp(wal.timerStart, wal.seconds, pendant: wal.device) > 0;
-    if (wal.processing == WalProcessing.phoneDrain) return !approved(wal);
     return !wal.onDeviceOnly && !wal.holdForUser && holds(wal);
   }
+
+  /// Pendant sound for on-device transcription, on the phone or still on the pendant.
+  static bool keptForPhone(Wal wal) => onPendant(wal)
+      ? OwnProviderPeriods.keepsOnPhone(wal.timerStart, wal.device)
+      : wal.processing == WalProcessing.phoneDrain;
 
   /// Called with the answer to the question, for exactly the [rows] it named. [pendant]: it was
   /// also about what is still on the pendant, up to now. One recording there cannot be named: its

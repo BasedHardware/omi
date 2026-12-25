@@ -39,16 +39,23 @@ Future<bool> confirmSyncForCustomStt(BuildContext context, {Iterable<Wal>? only}
       .toList();
   if (!own && asked.isEmpty) return true;
 
-  final forPhone =
-      own ? SharedPreferencesUtil().onDeviceSttSelected : asked.any((w) => w.processing == WalProcessing.phoneDrain);
+  final forPhone = own ? SharedPreferencesUtil().onDeviceSttSelected : asked.any(OwnProviderHold.keptForPhone);
   final seconds = asked.fold(0, (sum, w) => sum + max(0, w.seconds));
   if (await _ask(context, own: own, forPhone: forPhone, seconds: seconds)) {
     final pendant = only == null && (own || asked.any(OwnProviderHold.onPendant));
     OwnProviderHold.approve(asked, pendant: pendant);
-    unawaited(sync?.saveSyncApprovals());
+    final saved = sync?.saveSyncApprovals();
+    if (saved != null && context.mounted) unawaited(_tellIfNotSaved(context, saved));
     return true;
   }
   return !own && asked.length < rows.length;
+}
+
+/// The Sync goes on without waiting for this. If the yes is not saved, the app asks again after a
+/// restart, so the user is told.
+Future<void> _tellIfNotSaved(BuildContext context, Future<bool> saved) async {
+  if (await saved || !context.mounted) return;
+  OmiFeedback.error(context, context.l10n.settingNotSaved);
 }
 
 /// The same gate for "Transcribe" and "Try again" on recordings kept on the phone. The action

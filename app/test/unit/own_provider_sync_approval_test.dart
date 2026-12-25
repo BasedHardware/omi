@@ -249,6 +249,21 @@ void main() {
     expect(uploads, ['tapped.bin', 'omi.bin'], reason: 'made with Omi, and Omi is selected again');
   });
 
+  test('"This phone" selected: a yes for one recording does not send the others', () async {
+    final omi = await rec('omi.bin', at: _now() - 3600);
+    final tapped = await rec('tapped.bin', at: _now() - 7200);
+    for (final wal in [omi, tapped]) {
+      await ledger.addExternalWal(wal, admittedGeneration: ledger.sessionGeneration);
+    }
+    await SharedPreferencesUtil().saveCustomSttConfig(const CustomSttConfig(provider: SttProvider.onDeviceWhisper));
+    OwnProviderHold.approve([tapped]);
+    await ledger.syncAll();
+    expect(uploads, ['tapped.bin']);
+    await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    await ledger.syncAll();
+    expect(uploads, ['tapped.bin', 'omi.bin'], reason: 'made with Omi, and Omi is selected again');
+  });
+
   test('"Use This Month\'s Minutes" sends only what it named', () async {
     await SharedPreferencesUtil().saveCustomSttConfig(_own);
     Future<Wal> kept(String name) async => await rec(name, at: _now(), device: name)

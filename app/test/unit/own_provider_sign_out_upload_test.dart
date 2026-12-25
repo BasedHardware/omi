@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/models/local_recording.dart';
+import 'package:omi/backend/http/clock_skew_detector.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -30,6 +32,7 @@ import '../support/custody_test_helpers.dart';
 /// Audio recorded with the user's own transcription provider never goes to Omi by itself, also after
 /// a sign-out has erased that choice. Audio recorded with Omi's transcription still does.
 const _own = CustomSttConfig(provider: SttProvider.deepgramLive, apiKey: 'k');
+const _onPhone = CustomSttConfig(provider: SttProvider.onDeviceWhisper);
 
 int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -205,7 +208,7 @@ void main() {
   test('Omi and on-device transcription record no period; an unreadable value covers what was recorded', () async {
     final prefs = await SharedPreferences.getInstance();
     await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
-    await SharedPreferencesUtil().saveCustomSttConfig(const CustomSttConfig(provider: SttProvider.onDeviceWhisper));
+    await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
     await signOutAndIn('owner');
     expect(OwnProviderPeriods.isEmpty, isTrue);
     expect(prefs.containsKey(OwnProviderPeriods.key), isFalse);
@@ -328,6 +331,111 @@ void main() {
       expect(uploads, isEmpty);
     });
 
+    for (final MapEntry(key: name, value: leave) in {
+      'a sign-out': () => signOutAndIn('owner'),
+      'a second account': () => signOutAndIn('second'),
+      '"Use a Different Account"': () async {
+        await SharedPreferencesUtil().clear();
+        SharedPreferencesUtil().uid = 'second';
+      },
+      'a switch to Omi': () => SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig),
+    }.entries) {
+      test('"This phone", then $name: sound still on the pendant stays on the phone', () async {
+        await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
+        final at = _now();
+        await leave();
+        await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+        await SharedPreferencesUtil.init();
+        final kept = [await fromPendant(at), await fromPendant(0), await fromPendant(_now() + day)];
+        await automaticPass(kept);
+        expect(uploads, isEmpty);
+        expect(kept.map((w) => w.processing).toSet(), {WalProcessing.phoneDrain});
+
+        // Omi's own sound afterwards must upload.
+        await SharedPreferencesUtil().saveInt(OwnProviderPeriods.phoneKey, _now() - 3600);
+        await SharedPreferencesUtil.init();
+        final dated = await fromPendant(_now() - 600);
+        OwnProviderPeriods.pendantEmpty('pendant');
+        final afterEmpty = await fromPendant(_now() - 3 * day);
+        await automaticPass([dated, afterEmpty]);
+        expect(uploads.toSet(), {dated.filePath, afterEmpty.filePath});
+      });
+    }
+
+    test('an update while "This phone" is selected covers the sound on the pendant too', () async {
+      SharedPreferences.setMockInitialValues({
+        'uid': 'owner',
+        'batchAudioDir': dir.path,
+        'customSttConfig': jsonEncode(_onPhone.toJson()),
+      });
+      await SharedPreferencesUtil.init();
+      final at = _now() - day;
+      await signOutAndIn('owner');
+      expect((await fromPendant(at)).onDeviceOnly, isTrue);
+    });
+
+    test('a Sync confirmed on Omi takes the "This phone" sound still on the pendant', () async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
+      final at = _now();
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      final onPendant = Wal(
+          timerStart: at,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          storage: WalStorage.sdcard,
+          status: WalStatus.miss,
+          device: 'pendant');
+      expect(OwnProviderHold.asksBeforeSync(onPendant), isTrue);
+      expect(OwnProviderHold.keptForPhone(onPendant), isTrue, reason: 'the question names no other provider');
+      OwnProviderHold.approve([onPendant], pendant: true);
+      final wal = await fromPendant(at);
+      await automaticPass([wal]);
+      expect(uploads, [wal.filePath]);
+    });
+
+    test('the phone clock was behind at the switch to Omi, then corrected', () async {
+      const behind = 3600;
+      final detector = ClockSkewDetector.instance;
+      addTearDown(() => detector.secondsBehind = 0);
+      final server = DateTime.now().add(const Duration(seconds: behind));
+      detector.checkResponse(http.Response('', 200, headers: {'date': HttpDate.format(server)}));
+      expect(detector.secondsBehind, closeTo(behind, 5));
+
+      final prefs = SharedPreferencesUtil();
+      for (final choice in [_own, _onPhone]) {
+        await prefs.saveCustomSttConfig(choice);
+        await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      }
+      expect(OwnProviderPeriods.stamp(_now() + 1, 60), 0, reason: 'what the phone records now is for Omi');
+
+      // The clock is set right: all that was stored lies an hour further back.
+      final [_, end] = (jsonDecode(prefs.getString(OwnProviderPeriods.key)) as List).single as List;
+      final phoneEnd = prefs.getInt(OwnProviderPeriods.phoneKey);
+      await prefs.saveString(OwnProviderPeriods.key, '[[0,${end - behind}]]');
+      await prefs.saveInt(OwnProviderPeriods.phoneKey, phoneEnd - behind);
+      await SharedPreferencesUtil.init();
+      final wal = await fromPendant(_now() - 1800);
+      expect(wal.ownProviderAt, greaterThan(0));
+      expect(wal.onDeviceOnly, isTrue);
+      await automaticPass([wal]);
+      expect(uploads, isEmpty);
+    });
+
+    test('a server clock that is right, or no date, changes nothing', () {
+      final detector = ClockSkewDetector.instance;
+      addTearDown(() => detector.secondsBehind = 0);
+      detector.secondsBehind = 500;
+      for (final date in [null, 'broken']) {
+        detector.checkResponse(http.Response('', 200, headers: {if (date != null) 'date': date}));
+        expect(detector.secondsBehind, 500);
+      }
+      for (final ahead in [-7200, 0, 20]) {
+        final server = DateTime.now().add(Duration(seconds: ahead));
+        detector.checkResponse(http.Response('', 200, headers: {'date': HttpDate.format(server)}));
+        expect(detector.secondsBehind, 0);
+      }
+    });
+
     test('sound the phone saved itself keeps its mark over a restart, a sign-out and a changed period', () async {
       await SharedPreferencesUtil().saveCustomSttConfig(_own);
       final sync = await ledger();
@@ -376,16 +484,16 @@ void main() {
     expect(of(alone).state, AudioPipelineState.uploading, reason: 'the same list, after the confirmation');
   });
 
-  Future<BuildContext> pump(WidgetTester tester, List<Wal> missing) async {
+  Future<BuildContext> pump(WidgetTester tester, List<Wal> missing, {bool saved = true}) async {
     late BuildContext context;
     await tester.pumpWidget(ChangeNotifierProvider<SyncProvider>.value(
-      value: _Sync(missing),
+      value: _Sync(missing, saved),
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(builder: (c) {
           context = c;
-          return const SizedBox();
+          return const Scaffold();
         }),
       ),
     ));
@@ -455,6 +563,20 @@ void main() {
     expect(OwnProviderHold.holds(other), isFalse);
   });
 
+  for (final saved in [true, false]) {
+    testWidgets('a yes that ${saved ? 'is' : 'cannot be'} saved', (tester) async {
+      await tester.runAsync(() => SharedPreferencesUtil().saveCustomSttConfig(_own));
+      final context = await pump(tester, [row(_now())], saved: saved);
+      final answer = confirmSyncForCustomStt(context);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sync').last);
+      await tester.pumpAndSettle();
+      expect(await answer, isTrue);
+      await tester.pump();
+      expect(find.text("Couldn't save that change."), saved ? findsNothing : findsOneWidget);
+    });
+  }
+
   testWidgets('with the own provider still selected the text and Cancel are as before', (tester) async {
     await tester.runAsync(() => SharedPreferencesUtil().saveCustomSttConfig(_own));
     final context = await pump(tester, [row(_now()), row(_now() - 3600)]);
@@ -491,13 +613,14 @@ void main() {
 }
 
 class _Sync extends ChangeNotifier implements SyncProvider {
-  _Sync(this.missingWals);
+  _Sync(this.missingWals, this.saved);
 
   @override
   final List<Wal> missingWals;
+  final bool saved;
 
   @override
-  Future<void> saveSyncApprovals() async {}
+  Future<bool> saveSyncApprovals() async => saved;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

@@ -1259,13 +1259,13 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   StorageClearOutcome _abandonedClear(DateTime started) => verifyStorageClear(
       targets: const [], current: const [], elapsed: DateTime.now().difference(started), failed: true);
 
-  /// The user confirmed sending recordings: keep that with them over a restart. If the write is
-  /// lost, the next Sync asks again.
-  Future<void> saveSyncApprovals() async {
+  /// The user confirmed sending recordings: keep that with them over a restart. Whether it was saved.
+  Future<bool> saveSyncApprovals() async {
     try {
-      await _phoneLedger.saveSyncApprovals();
+      return await _phoneLedger.saveSyncApprovals();
     } catch (e) {
       Logger.debug('SyncProvider: sync approvals not saved: $e');
+      return false;
     }
   }
 

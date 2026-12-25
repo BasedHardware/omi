@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' show max;
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -16,6 +17,7 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/clock_skew_detector.dart';
 import 'package:omi/backend/preferences_quarantine.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
@@ -605,7 +607,7 @@ class SharedPreferencesUtil {
 
   set uid(String value) {
     saveString('uid', value);
-    unawaited(OwnProviderPeriods._endIfOmi(this));
+    unawaited(OwnProviderPeriods._follow(this));
   }
 
   String get uid => getString('uid');
@@ -2138,6 +2140,7 @@ class SharedPreferencesUtil {
       deviceIdHashKey,
       deviceIdHashPinnedKey,
       OwnProviderPeriods.key,
+      OwnProviderPeriods.phoneKey,
       RawAudioChoice.offUidsKey,
       _pendantReconnectNudgeLastShownKey
     };
