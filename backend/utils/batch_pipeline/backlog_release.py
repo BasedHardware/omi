@@ -38,7 +38,7 @@ HEARTBEAT_SECONDS = 180  # A gate document older than this has no live writer.
 # forget it at a restart; they already ask only every six hours about an upload held on the server.
 HELD_POLL_MS = {
     'closed': (4 * 60 * 60 * 1000, 6 * 60 * 60 * 1000),
-    'open': (15 * 60 * 1000, 30 * 60 * 1000),
+    'open': (60 * 60 * 1000, 120 * 60 * 1000),
 }
 OBSERVED_SECONDS = 60
 OBSERVE_TIMEOUT_SECONDS = 2

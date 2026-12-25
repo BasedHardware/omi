@@ -2,7 +2,7 @@
 
 - `GET /v2/sync-local-files/{job_id}` answered a `poll_after_ms` of 3000 when every unit of the upload is
   transcribed and at least one is a provider backlog unit that waits for the metered release. It is now four to six
-  hours while the release is closed and 15 to 30 minutes while it is open, fixed per upload.
+  hours while the release is closed and one to two hours while it is open, fixed per upload.
 - Why: such an upload changes only after an operator opens the release, and an open release takes days to reach
   every upload. Phones with many of them asked about each
   one again as fast as their own limit of 18 requests a minute allowed, for as long as the app ran.
@@ -12,5 +12,5 @@
   process. A stale, missing or unreadable gate keeps 3000. Fresh captures and uploads with work still running
   never read it.
 - After the release opens, a phone hears about a finished upload up to six hours later, or after its next app start.
-  Once it has asked again, 30 minutes is the longest.
+  Once it has asked again, two hours is the longest.
   The conversation itself does not wait for the phone.
