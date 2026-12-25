@@ -160,6 +160,10 @@ actor RewindIndexer {
     // Set up power monitor to backfill OCR when AC reconnects
     setupPowerMonitorCallback()
 
+    Task(priority: .utility) {
+      await RewindDatabase.shared.buildFrameIndexesIfNeeded()
+    }
+
     // Kick off OCR embedding backfill in background
     Task(priority: .background) {
       await OCREmbeddingService.shared.backfillIfNeeded()

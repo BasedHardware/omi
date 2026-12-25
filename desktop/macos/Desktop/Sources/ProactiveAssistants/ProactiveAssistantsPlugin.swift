@@ -888,10 +888,26 @@ public class ProactiveAssistantsPlugin: NSObject {
       }
     }
 
+    // Idle first: a local read, while the gates below query the window server. Two exemptions compose:
+    // media playback exempts HID idleness at every level (a movie viewer types nothing
+    // for an hour but is still watching — MediaPlaybackIdlePolicy), and Maximum
+    // notification level additionally extends the window to 300s for HID-idle WITHOUT
+    // media (reading a static feed). Calmer levels keep the 60s threshold.
+    let idleThreshold = SuggestionPacing.captureIdleThreshold(
+      frequencyLevel: NotificationService.currentFrequencyLevel(),
+      base: captureTrigger.idleThreshold
+    )
+    let idleSeconds = mediaPlaybackDetector.effectiveIdleSeconds(
+      hidIdleSeconds: systemIdleSeconds(),
+      threshold: idleThreshold)
+    if idleSeconds >= idleThreshold {
+      logCaptureGate("idle")
+      return
+    }
+
     // The two `NSWorkspace` reads stay here: they are main-thread API and cost nothing measurable.
-    // The two window-server scans they feed do not — see `ProactiveCaptureSystemProbe`, which takes
-    // both off the main actor in one hop so this once-a-second tick stops blocking the run loop for
-    // longer than a frame.
+    // The window-server scan they feed does — see `ProactiveCaptureSystemProbe`, which takes it off
+    // the main actor so this once-a-second tick stops blocking the run loop for longer than a frame.
     let dockIsFrontmost =
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.dock"
     let screenshotAppFrontmost = isScreenshotAppFrontmost()
@@ -920,22 +936,6 @@ public class ProactiveAssistantsPlugin: NSObject {
       return
     }
 
-    // Cheap early exits before resolving the active window. Two exemptions compose:
-    // media playback exempts HID idleness at every level (a movie viewer types nothing
-    // for an hour but is still watching — MediaPlaybackIdlePolicy), and Maximum
-    // notification level additionally extends the window to 300s for HID-idle WITHOUT
-    // media (reading a static feed). Calmer levels keep the 60s threshold.
-    let idleThreshold = SuggestionPacing.captureIdleThreshold(
-      frequencyLevel: NotificationService.currentFrequencyLevel(),
-      base: captureTrigger.idleThreshold
-    )
-    let idleSeconds = mediaPlaybackDetector.effectiveIdleSeconds(
-      hidIdleSeconds: systemIdleSeconds(),
-      threshold: idleThreshold)
-    if idleSeconds >= idleThreshold {
-      logCaptureGate("idle")
-      return
-    }
     if let currentApp = currentApp, RewindSettings.shared.isAppExcluded(currentApp) {
       logCaptureGate("excluded_app")
       return

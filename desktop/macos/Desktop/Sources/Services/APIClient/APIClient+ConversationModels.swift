@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 import OmiWAL
 
 // MARK: - Conversation Models (matching Flutter app)
@@ -168,10 +169,7 @@ struct ServerCaptureGroup: Codable, Equatable {
   }
 
   init(_ wire: OmiAPI.CaptureGroup) {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let fallback = ISO8601DateFormatter()
-    let date = { (raw: String?) in raw.flatMap { formatter.date(from: $0) ?? fallback.date(from: $0) } }
+    let date = { (raw: String?) in raw.flatMap(OmiISO8601.date(from:)) }
     id = wire.id
     primaryId = wire.primaryId
     revision = wire.revision ?? 1
@@ -370,16 +368,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     captureGroup = wire.captureGroup.map(ServerCaptureGroup.init)
   }
 
-  // Date helpers shared with Event/Structured adapters.
-  private nonisolated(unsafe) static let fractionalFormatter: ISO8601DateFormatter = {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return f
-  }()
-  private nonisolated(unsafe) static let standardFormatter = ISO8601DateFormatter()
-
   private static func parseDate(_ s: String, decoder: Decoder) throws -> Date {
-    if let d = fractionalFormatter.date(from: s) ?? standardFormatter.date(from: s) { return d }
+    if let d = OmiISO8601.date(from: s) { return d }
     throw DecodingError.dataCorrupted(
       .init(
         codingPath: decoder.codingPath,
@@ -936,10 +926,9 @@ struct Event: Codable, Identifiable, Equatable {
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     return f
   }()
-  private nonisolated(unsafe) static let standardFormatter = ISO8601DateFormatter()
 
   private static func parseDate(_ s: String) -> Date? {
-    fractionalFormatter.date(from: s) ?? standardFormatter.date(from: s)
+    OmiISO8601.date(from: s)
   }
 
   /// The wire's ISO-8601 instant, with or without fractional seconds; nil when unparseable.
@@ -1116,10 +1105,7 @@ struct ConversationPhoto: Codable, Identifiable {
     self.contentType = wire.contentType
     self.storageId = wire.storageId
     self.description = wire.description_
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let std = ISO8601DateFormatter()
-    if let s = wire.createdAt, let d = f.date(from: s) ?? std.date(from: s) {
+    if let s = wire.createdAt, let d = OmiISO8601.date(from: s) {
       self.createdAt = d
     } else {
       self.createdAt = Date()

@@ -2475,7 +2475,9 @@ actor RewindDatabase {
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)
-    return addingSpeakerLabelSourceMigration(migrator)
+    migrator = addingSpeakerLabelSourceMigration(migrator)
+    RewindHotPathSchema.registerMigrations(on: &migrator)
+    return migrator
   }
 
   /// Kept as one callable migration boundary so a populated legacy table can be exercised in a
@@ -2904,13 +2906,7 @@ actor RewindDatabase {
       throw RewindError.databaseNotInitialized
     }
 
-    return try dbQueue.read { db in
-      try Screenshot
-        .filter(Column("skippedForBattery") == true)
-        .order(Column("timestamp").asc)
-        .limit(limit)
-        .fetchAll(db)
-    }
+    return try dbQueue.read { db in try Self.batterySkippedRequest(limit: limit).fetchAll(db) }
   }
 
   /// Clear skippedForBattery flag for a screenshot that can't be processed (e.g. missing file)

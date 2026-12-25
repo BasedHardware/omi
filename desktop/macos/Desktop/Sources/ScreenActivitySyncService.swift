@@ -1,5 +1,6 @@
 import Foundation
 @preconcurrency import GRDB
+import OmiSupport
 
 private struct ScreenActivityRowsPayload: @unchecked Sendable {
   let rows: [[String: Any]]
@@ -393,7 +394,7 @@ actor ScreenActivitySyncService {
                    ORDER BY LENGTH(ocrText) DESC, id DESC
                  ) AS bucketRank
           FROM screenshots
-          WHERE screenActivitySyncState = ?
+          WHERE screenActivitySyncState = 0
             AND ocrText IS NOT NULL
             AND LENGTH(TRIM(ocrText)) > 0
             AND timestamp >= ? AND timestamp <= ?
@@ -403,7 +404,6 @@ actor ScreenActivitySyncService {
         WHERE id IN (SELECT id FROM ranked WHERE bucketRank > 1)
         """,
       arguments: [
-        ScreenActivitySyncState.pending.rawValue,
         interval.start, interval.end,
         ScreenActivitySyncState.compacted.rawValue,
       ])
@@ -418,14 +418,14 @@ actor ScreenActivitySyncService {
         SELECT id, timestamp, appName, windowTitle, ocrText, embedding, deviceName, clientDeviceId,
                screenActivitySyncState
         FROM screenshots
-        WHERE screenActivitySyncState = ?
+        WHERE screenActivitySyncState = 0
           AND ocrText IS NOT NULL
           AND LENGTH(TRIM(ocrText)) > 0
           AND timestamp >= ? AND timestamp <= ?
         ORDER BY id ASC
         LIMIT ?
         """,
-      arguments: [ScreenActivitySyncState.pending.rawValue, interval.start, interval.end, limit])
+      arguments: [interval.start, interval.end, limit])
     return rows.compactMap(syncCandidate(from:))
   }
 
@@ -481,7 +481,7 @@ actor ScreenActivitySyncService {
                    ORDER BY LENGTH(ocrText) DESC, id DESC
                  ) AS bucketRank
           FROM screenshots
-          WHERE screenActivitySyncState = ?
+          WHERE screenActivitySyncState = 0
             AND ocrText IS NOT NULL
             AND LENGTH(TRIM(ocrText)) > 0
             AND (CAST(strftime('%s', timestamp) AS INTEGER) / ? + 1) * ? <= ?
@@ -491,24 +491,27 @@ actor ScreenActivitySyncService {
         WHERE id IN (SELECT id FROM ranked WHERE bucketRank > 1)
         """,
       arguments: [
-        ScreenActivitySyncState.pending.rawValue,
         Self.compactionBucketSeconds, Self.compactionBucketSeconds,
         Self.bucketEligibilityCutoffEpoch(now: now, slack: slack),
         ScreenActivitySyncState.compacted.rawValue,
       ])
   }
 
+  /// Pending text first, then vectors whose text already shipped. Two statements because one `OR`
+  /// over both states cannot use the partial index of either.
   static func fetchSyncCandidates(
     db: Database, limit: Int, now: Date, slack: TimeInterval, embeddingGrace: TimeInterval, cloudAllowed: Bool = true
   ) throws -> [ScreenActivitySyncCandidate] {
-    let rows = try Row.fetchAll(
+    let projection = """
+      SELECT id, timestamp, appName, windowTitle, ocrText, embedding, deviceName, clientDeviceId,
+             screenActivitySyncState
+      FROM screenshots
+      """
+    var rows = try Row.fetchAll(
       db,
       sql: """
-        SELECT id, timestamp, appName, windowTitle, ocrText, embedding, deviceName, clientDeviceId,
-               screenActivitySyncState
-        FROM screenshots
-        WHERE (
-          screenActivitySyncState = ?
+        \(projection)
+        WHERE screenActivitySyncState = 0
           AND ocrText IS NOT NULL
           AND LENGTH(TRIM(ocrText)) > 0
           AND (CAST(strftime('%s', timestamp) AS INTEGER) / ? + 1) * ? <= ?
@@ -516,22 +519,27 @@ actor ScreenActivitySyncService {
             embedding IS NOT NULL
             OR (CAST(strftime('%s', timestamp) AS INTEGER) / ? + 1) * ? <= ?
           )
-        ) OR (
-          screenActivitySyncState = ?
-          AND embedding IS NOT NULL AND ?
-        )
-        ORDER BY CASE screenActivitySyncState WHEN 0 THEN 0 ELSE 1 END, id ASC
+        ORDER BY id ASC
         LIMIT ?
         """,
       arguments: [
-        ScreenActivitySyncState.pending.rawValue,
         Self.compactionBucketSeconds, Self.compactionBucketSeconds,
         Self.bucketEligibilityCutoffEpoch(now: now, slack: slack),
         Self.compactionBucketSeconds, Self.compactionBucketSeconds,
         Self.bucketEligibilityCutoffEpoch(now: now, slack: embeddingGrace),
-        ScreenActivitySyncState.textSynced.rawValue, cloudAllowed, limit,
+        limit,
       ])
-
+    if cloudAllowed, rows.count < limit {
+      rows += try Row.fetchAll(
+        db,
+        sql: """
+          \(projection)
+          WHERE screenActivitySyncState = 1 AND embedding IS NOT NULL
+          ORDER BY id ASC
+          LIMIT ?
+          """,
+        arguments: [limit - rows.count])
+    }
     return rows.compactMap(syncCandidate(from:))
   }
 
@@ -598,12 +606,7 @@ actor ScreenActivitySyncService {
     if let date = makeCanonicalTimestampFormatter().date(from: value) {
       return canonicalTimestamp(date)
     }
-    let fractionalISOFormatter = ISO8601DateFormatter()
-    fractionalISOFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractionalISOFormatter.date(from: value) {
-      return canonicalTimestamp(date)
-    }
-    return ISO8601DateFormatter().date(from: value).map(canonicalTimestamp)
+    return OmiISO8601.date(from: value).map(canonicalTimestamp)
   }
 
   static func canonicalTimestamp(_ date: Date) -> String {
