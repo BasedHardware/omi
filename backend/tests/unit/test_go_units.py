@@ -5,16 +5,20 @@ lines and workerd/session_evidence_test.go the answer.
 """
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import io
 import json
 from pathlib import Path
+import threading
+import time
 from types import SimpleNamespace
 import wave
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import fakeredis
 from google.api_core.exceptions import NotFound
 import numpy as np
 import pytest
@@ -26,7 +30,8 @@ from database.batch_pipeline_store import FirestoreStore
 from models.conversation import Conversation
 from models.structured import Structured
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.batch_pipeline import go_session, go_units
+from utils import omi_flags
+from utils.batch_pipeline import go_session, go_unit_slots, go_units
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.batch_pipeline.session_objects import _prefix
@@ -63,7 +68,8 @@ class World:
     def __init__(self):
         self.reply, self.calls, self.embedded = deepcopy(FIXTURE['reply']), [], 0
         self.down, self.during = False, lambda: None
-        self.objects = {}
+        self.objects, self.rule, self.saved = {}, {'active': True, 'rollout_percentage': 100}, []
+        self.redis = fakeredis.FakeRedis()
         self.client = StrictFirestore(
             {
                 ('users', UID): {'data_protection_level': 'standard'},
@@ -81,6 +87,10 @@ class World:
             transcript_segments=deepcopy(FIXTURE['segments']),
             private_cloud_sync_enabled=True,
         )
+
+    def resolve_flag(self, key, uid):
+        assert key == go_unit_slots.FLAG_KEY
+        return self.rule and omi_flags.evaluate(omi_flags.FlagRule.from_doc(key, self.rule), uid)
 
     # workerd
     def call(self, method, path, uid, body=None, **_):
@@ -150,7 +160,9 @@ def world(monkeypatch):
     monkeypatch.setattr(stage, 'speaker_embedding_configured', lambda: True)
     monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *_, **__: {'user': np.eye(1, 256)[0]})
     monkeypatch.setattr(stage, 'download_speaker_embedding_cache', lambda *_: None)
-    monkeypatch.setattr(stage, 'upload_speaker_embedding_cache', lambda *_: None)
+    monkeypatch.setattr(stage, 'upload_speaker_embedding_cache', lambda *_: world.saved.append(1))
+    monkeypatch.setattr(omi_flags, 'resolve', world.resolve_flag)
+    monkeypatch.setattr(go_unit_slots, '_redis', lambda: world.redis)
     monkeypatch.setattr(stage, 'extract_embedding_from_bytes', world.embed)
     return world
 
@@ -162,11 +174,11 @@ def test_owner_is_recognised_on_a_card_go_built(world):
     assert [(s.id, s.text, s.start, s.end) for s in world.conversation.transcript_segments] == before
 
 
-@pytest.mark.parametrize('seconds, inline', [(60, 1), (0, 2)])
+@pytest.mark.parametrize('seconds, inline', [(60, 1), (0, 5)])
 def test_a_privacy_check_asks_about_the_whole_card_at_once(world, monkeypatch, seconds, inline):
     monkeypatch.setattr(go_units, 'INLINE_SECONDS', seconds)
     world.resolve()
-    # The lookup, one page of words, the checks before a piece's audio reaches the model, then always a new one
+    # The lookup, one page of words, the checks before a piece and after each wait for a slot, then always a new one
     # before and after the voice cache is saved.
     assert [sorted(call['keys']) for call in world.calls] == [KEYS] * (4 + inline)
     assert [bool(call.get('results')) for call in world.calls] == [False, True] + [False] * (2 + inline)
@@ -227,6 +239,74 @@ def test_a_change_while_the_model_runs_publishes_no_name(world, change):
     world.during = lambda: change(world)
     assert world.resolve() == []
     assert world.embedded
+    assert not world.saved
+
+
+def _checks(world, during):
+    """Run ``during`` while every slot is taken, then free them."""
+    world.rule['payload'] = '{"running": 1}'
+    world.redis.zadd(go_unit_slots.SLOTS_KEY, {'someone-else': (time.time() + 60) * 1000})
+
+    def free():
+        during()
+        world.redis.zrem(go_unit_slots.SLOTS_KEY, 'someone-else')
+
+    timer = threading.Timer(0.5, free)
+    timer.start()
+    named = world.resolve()
+    timer.join()
+    return named
+
+
+def test_a_check_waits_for_a_slot(world):
+    assert len(_checks(world, lambda: world.embedded and pytest.fail('ran without a slot'))) == 2
+    assert world.saved and not world.redis.zcard(go_unit_slots.SLOTS_KEY)
+
+
+def test_a_deletion_during_the_wait_discards_the_result(world):
+    assert _checks(world, lambda: _conversation_deleted(world)) == []
+    assert not world.saved
+
+
+def test_a_long_wait_asks_again_before_the_audio_is_heard(world, monkeypatch):
+    monkeypatch.setattr(go_units, 'INLINE_SECONDS', 0.2)
+    assert _checks(world, lambda: _conversation_deleted(world)) == []
+    assert world.embedded == 0
+
+
+def test_no_more_checks_run_at_once_than_the_rule_allows(world):
+    world.rule['payload'] = '{"running": 3}'
+    now, most, lock = [0], [0], threading.Lock()
+
+    def check(_):
+        with go_unit_slots.slot(UID, time.monotonic() + 30):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            time.sleep(0.02)
+            with lock:
+                now[0] -= 1
+
+    with ThreadPoolExecutor(12) as pool:
+        list(pool.map(check, range(24)))
+    assert most[0] == 3 and not world.redis.zcard(go_unit_slots.SLOTS_KEY)
+
+
+@pytest.mark.parametrize('payload', ['{"running": 0}', 'redis down'])
+def test_no_slot_means_no_check(world, monkeypatch, payload):
+    if payload == 'redis down':
+        monkeypatch.setattr(go_unit_slots, '_redis', lambda: (_ for _ in ()).throw(ConnectionError()))
+    world.rule['payload'] = payload
+    with pytest.raises(TimeoutError):
+        with go_unit_slots.slot(UID, time.monotonic() + 0.2):
+            pytest.fail('ran without a slot')
+
+
+@pytest.mark.parametrize('rule', [None, {'active': False}, {'active': True, 'rollout_percentage': 0}])
+def test_an_account_outside_the_rollout_changes_nothing(world, rule):
+    world.rule = rule
+    assert world.resolve() == []
+    assert not world.calls and not world.embedded
 
 
 def test_deleted_audio_names_no_one(world):
@@ -278,6 +358,20 @@ def test_a_card_joined_with_one_recorded_with_sync_off_is_not_listened_to(world,
     assert world.resolve() == []
     assert world.embedded == 0
     assert 'private_cloud_disabled' in [counts.get('stop_reason') for counts in stops]
+
+
+def test_words_left_out_of_a_full_answer_are_asked_for_alone(world, monkeypatch):
+    def call(method, path, uid, body=None, **options):
+        reply = world.call(method, path, uid, body, **options)
+        if json.loads(body).get('results'):
+            for piece in reply['pieces'][1:] if len(reply['pieces']) > 1 else []:
+                piece.pop('result')
+            reply['pieces'].sort(key=lambda piece: piece['key'])
+        return reply
+
+    world.reply['pieces'].reverse()  # The first piece answered isn't the one asked for.
+    monkeypatch.setattr(go_session, '_call', call)
+    assert len(world.resolve()) == 2
 
 
 def test_lookups_are_counted_by_answer(world):

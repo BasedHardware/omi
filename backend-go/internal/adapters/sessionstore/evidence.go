@@ -16,7 +16,7 @@ type Evidence struct {
 	// Refused means the owner, the conversation or the session was deleted or is being purged, or the
 	// owner had cloud sync off when the piece's audio was settled.
 	Refused bool
-	// Expired means the source audio was deleted, or its deletion is already scheduled.
+	// Expired means the source audio was deleted, or its deletion is scheduled or due by age.
 	Expired bool
 }
 
@@ -27,7 +27,7 @@ func (s *Store) Evidence(ctx context.Context, a queue.Admitting, keys []string) 
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+`,s.conversation_id,NOT (`+visibleSession+`) OR c.audio_state IS NOT DISTINCT FROM 'sync_off',
-		c.object_uri IS NULL OR c.staging_purge_at IS NOT NULL OR c.staging_purge_if_refused_at IS NOT NULL
+		c.object_uri IS NULL OR c.staging_purge_at IS NOT NULL OR c.staging_purge_if_refused_at IS NOT NULL OR NOT (`+copyKept+`)
 		FROM session_chunks c JOIN sessions s USING (uid,session_id)
 		WHERE c.uid=$1 AND c.chunk_key=ANY($2) AND `+transcribed+`
 		AND s.conversation_id<>'' AND s.flushed>0 AND COALESCE(c.result_revision,0)<=s.flushed

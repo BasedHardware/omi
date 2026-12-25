@@ -18,7 +18,7 @@ from config.policy import ProjectionPolicy
 from database import batch_pipeline_reads
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_final_pass import ReferenceUnavailable, receipt_owners
-from utils.batch_pipeline import go_session
+from utils.batch_pipeline import go_session, go_unit_slots
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.batch_pipeline.session_objects import fetch_session_audio
@@ -28,10 +28,11 @@ logger = logging.getLogger(__name__)
 LOOKUPS = Counter(
     'omi_go_unit_evidence_total',
     'Go Batch units the speaker step looked up after Firestore had no job, by answer. Repeated privacy checks do '
-    'not count. ``unavailable``: workerd did not answer, so the unit counts as not found.',
+    'not count. ``unavailable``: workerd did not answer, so the unit counts as not found. ``held``: the rollout '
+    'does not include this account yet.',
     ['outcome'],
 )
-for _outcome in ('ready', 'absent', 'refused', 'expired', 'merged', 'unavailable'):
+for _outcome in ('ready', 'absent', 'refused', 'expired', 'merged', 'unavailable', 'held'):
     LOOKUPS.labels(_outcome)
 
 INLINE_SECONDS = 2.0  # About as long as one read and one embedding already take after a check.
@@ -47,7 +48,7 @@ class GoUnit(WorkItem):
 Reference = tuple[GoUnit, str, ProjectionBinding, ProjectionPolicy]
 
 
-def _reference(uid: str, piece: dict, sync_enabled: bool) -> Reference:
+def _reference(uid: str, piece: dict) -> Reference:
     key, start, end = piece['key'], float(piece['capture_start']), float(piece['capture_end'])
     generation = int(piece['privacy_generation'])
     item = GoUnit(
@@ -65,7 +66,7 @@ def _reference(uid: str, piece: dict, sync_enabled: bool) -> Reference:
         job_id=go_session.upload_handle([key]),
         content_id=key,
         segment_ids=(key,),
-        private_cloud_sync_enabled=sync_enabled,
+        private_cloud_sync_enabled=True,
         privacy_generation=generation,
         language=piece.get('language') or None,
         record_origin=True,
@@ -103,14 +104,20 @@ def _read(store, uid, units, conversation_id, source_ids, read_budget) -> dict[s
         )
         return not account_recording_policy_denies(user.to_dict() or {})
 
-    sync_enabled = batch_pipeline_reads.read_snapshot(store, authority, read_budget) if ready else False
+    if ready and not batch_pipeline_reads.read_snapshot(store, authority, read_budget):
+        off = ReferenceUnavailable('failed_incomplete_coverage', 'erasure')
+        refusals.update((piece['key'], ('refused', off)) for piece in ready)
+        ready = []
     found: dict[str, tuple[str, object]] = {key: refusal for key, refusal in refusals.items() if refusal is not None}
-    found.update((piece['key'], ('ready', _reference(uid, piece, sync_enabled))) for piece in ready)
+    found.update((piece['key'], ('ready', _reference(uid, piece))) for piece in ready)
     return found
 
 
 def load_references(store, uid, units: Sequence[str], conversation_id, *, source_ids=(), read_budget) -> dict:
     """``{unit: reference or ReferenceUnavailable}``. A unit neither engine knows is left out."""
+    if not go_unit_slots.admitted(uid):
+        LOOKUPS.labels('held').inc(len(units))
+        return {}
     try:
         found = _read(store, uid, units, conversation_id, source_ids, read_budget)
     except (GoAdmissionRefused, GoAdmissionUnavailable) as error:
@@ -140,13 +147,17 @@ class Results:
     def take(self, unit: str) -> dict:
         if unit not in self._pages:
             page = [unit, *(u for u in self._wanted if u != unit and u not in self._pages)][:PAGE]
-            self._budget.begin()
-            pieces = go_session.unit_evidence(self._uid, page, results=True, timeout=self._budget.timeout(10))
-            for piece in pieces or ():
-                key = piece['key']
-                if 'result' in piece and self._wanted.get(key) == f'workerd:{key}#{piece["result_sha256"]}':
-                    self._pages[key] = piece['result']
-            if unit not in self._pages:
+            # workerd fills an answer in key order, so results before this one can use up its room.
+            for keys in (page, [unit]):
+                self._budget.begin()
+                pieces = go_session.unit_evidence(self._uid, keys, results=True, timeout=self._budget.timeout(10))
+                for piece in pieces or ():
+                    key = piece['key']
+                    if 'result' in piece and self._wanted.get(key) == f'workerd:{key}#{piece["result_sha256"]}':
+                        self._pages[key] = piece['result']
+                if unit in self._pages:
+                    break
+            else:
                 raise ReferenceUnavailable('failed_incomplete_coverage', 'no_result')
         self._wanted.pop(unit, None)
         payload = dict(self._pages.pop(unit))

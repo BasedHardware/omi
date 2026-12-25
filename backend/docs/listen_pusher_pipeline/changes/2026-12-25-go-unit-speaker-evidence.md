@@ -12,7 +12,10 @@
 - **`workerd` down or too old:** the units count as `no_job`, as before, and notes do not wait.
 - **The flag.** Go writes `private_cloud_sync_enabled: true` when it creates a conversation. The same transaction refuses
   an owner whose sync is off. As for Python Batch conversations, the flag also permits voice learning.
-- **Metric.** `omi_go_unit_evidence_total{outcome}`.
-- **Order.** `workerd` first. Python alone behaves as before.
+- **Live speech first.** The Omi flag store rule `go_unit_speaker_checks` admits accounts, and its payload
+  `{"running": N}` caps how many of these voice checks run at once over all services (`go_unit_slots.py`). Changes need
+  no deploy. No rule means no lookups. A wait for a slot longer than 2 seconds is followed by a new privacy check.
+- **Metrics.** `omi_go_unit_evidence_total{outcome}` (`held`: outside the rollout) and `omi_go_unit_slot_waits_total`.
+- **Order.** `workerd` first. Then the rule at 10%. Either side alone behaves as before.
 
 Older conversations are not changed. Their repair is separate work.

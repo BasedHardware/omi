@@ -104,6 +104,7 @@ func TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse(t *testing.T) {
 		"cloud sync was off":         {"owner", "UPDATE session_chunks SET audio_state='sync_off'", "refused"},
 		"audio deleted":              {"owner", "UPDATE session_chunks SET object_uri=NULL,object_generation=NULL", "expired"},
 		"audio deletion scheduled":   {"owner", "UPDATE session_chunks SET staging_purge_at=now()+interval '1 minute'", "expired"},
+		"audio past its age limit":   {"owner", "UPDATE session_chunks SET received_at=now()-interval '14 days',object_generation=7", "expired"},
 		"audio deletion conditional": {"owner", "UPDATE session_chunks SET staging_purge_if_refused_at=now()", "expired"},
 	} {
 		t.Run(name, func(t *testing.T) {
