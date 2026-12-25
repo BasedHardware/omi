@@ -1004,8 +1004,24 @@ def test_shutdown_waits_for_held_audio_within_the_pods_grace():
         command = values['lifecycle']['preStop']['exec']['command']
         before_sigterm = int(command[command.index('-m') + 1])
         after_sigterm = values['terminationGracePeriodSeconds'] - before_sigterm
-        assert hold.DRAIN_SECONDS_AFTER_SIGTERM + 40 <= after_sigterm
+        # At their limits: stragglers and writers 3 s, batch serving 8, cap-held audio 28, background tasks 10,
+        # spend ledger 1, metrics 2, last writers 2.
+        assert hold.DRAIN_SECONDS_AFTER_SIGTERM + 54 <= after_sigterm
         assert hold.DRAIN_SECONDS_AFTER_SIGTERM > 60  # Longer than uvicorn's own graceful shutdown.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('since_sigterm,waits', [(10, 75), (60, 25), (80, 8), (200, 8)])
+async def test_the_wait_counts_from_sigterm_and_keeps_a_last_attempt(monkeypatch, since_sigterm, waits):
+    drain_packs = AsyncMock()
+    monkeypatch.setattr(hold, 'drain_elapsed', lambda: since_sigterm)
+    monkeypatch.setattr(hold, '_drain_packs', drain_packs)
+    monkeypatch.setattr(hold, '_holding', {})
+    await hold.drain_held_audio()
+    drain_packs.assert_not_awaited()
+    monkeypatch.setattr(hold, '_holding', {object(): None})
+    await hold.drain_held_audio()
+    drain_packs.assert_awaited_once_with(waits)
 
 
 @pytest.mark.asyncio

@@ -227,8 +227,8 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
   storage has recovered by then, so the client can connect to another pod. The packs still get their retries after that.
 - Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 220 s of the 360 s grace.
   Retries keep running through uvicorn's graceful shutdown, which can use its whole 60 s; the drain then waits for the
-  rest of the first 100 s after SIGTERM, but at least 8 s. What is left is then counted as expired. A process that
-  holds no audio does not wait.
+  rest of the first 85 s after SIGTERM, but at least 8 s. What is left is then counted as expired. A process without
+  held audio or unsettled writers does not wait.
 
 `omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
 `merged`, `expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
@@ -250,8 +250,8 @@ A `limit` event while storage is healthy means the process limit is too low. Whe
 Undecodable frames are stored but have no duration, so they do not appear in these seconds. Alert
 `omi-live-audio-not-stored` fires on any of the last five reasons. A pod in shutdown is no longer scraped, so its last
 counts never reach Prometheus. Every expiry also logs `event=live_audio_hold outcome=expired` with the length of the
-lost audio (`lost_seconds`, no content), and the log metric and alert in
-`backend/deploy/monitoring/live-audio-expired.*.json` count that line. No workflow applies those two files, so an
+lost audio (`lost_seconds`, per channel like the counter, no content; 0 for undecodable frames), and the log metric and
+alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. No workflow applies those two files, so an
 operator with log-metric and alert-policy write access runs this once, from the repository root:
 
 ```bash
