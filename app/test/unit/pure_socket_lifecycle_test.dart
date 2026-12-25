@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/services/sockets/pure_socket.dart';
+import 'package:omi/services/sockets/listen_reconnect.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import '../test_helpers/loopback_http_overrides_scope.dart';
@@ -39,6 +40,7 @@ class _Listener implements IPureSocketListener {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final loopbackHttp = LoopbackHttpOverridesScope();
   late HttpServer server;
   late List<WebSocket> peers;
@@ -255,6 +257,27 @@ void main() {
     expect(listener.closed, 1);
     expect(socket.status, PureSocketStatus.disconnected);
     expect(() => socket.channel, throwsException);
+  });
+
+  test('silent phone sends one private close and reports it on reconnect', () async {
+    final reports = <String?>[];
+    beforeUpgrade = (request) async {
+      reports.add(request.headers.value('X-Omi-Reconnect'));
+    };
+    echoPeerMessages = false;
+    socket = PureSocket('ws://127.0.0.1:${server.port}',
+        headersProvider: () async => {}, reconnect: ListenReconnect(const Duration(milliseconds: 200)));
+    socket.setListener(listener);
+    listener.connectionClosed = Completer<void>();
+    expect(await socket.connect(), isTrue);
+    socket.send([1, 2]);
+    await listener.connectionClosed!.future.timeout(const Duration(seconds: 5));
+    await peerClosed.single.future.timeout(const Duration(seconds: 5));
+    expect(peers.single.closeCode, 4024);
+    expect(listener.closed, 1);
+    expect(await socket.connect(), isTrue);
+    expect(reports.first, isNull);
+    expect(reports.last, startsWith('v=1;g=1;c=silence;'));
   });
 
   test('live audio and transcript survive remote close followed by reconnect', () async {

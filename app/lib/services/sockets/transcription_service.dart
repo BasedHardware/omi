@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/shared.dart' as http;
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/sockets/listen_reconnect.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/backend/schema/geolocation.dart';
@@ -168,6 +169,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     this.geolocation,
     this.clientConversationId,
     this.localPreview = false,
+    ListenReconnect? reconnect,
     AuthSessionSnapshot? custodyOwner,
   }) {
     final uid = SharedPreferencesUtil().uid;
@@ -227,6 +229,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
 
     _socket = PureSocket(
       url,
+      reconnect: reconnect,
       headersProvider: audioCustodyEnabled
           ? () => http.buildHeaders(
                 requireAuthCheck: true,
@@ -587,6 +590,7 @@ class TranscriptSocketServiceFactory {
     Geolocation? geolocation,
     String? clientConversationId,
     bool localPreview = false,
+    ListenReconnect? reconnect,
     AuthSessionSnapshot? custodyOwner,
   }) {
     return TranscriptSegmentSocketService.create(
@@ -599,6 +603,7 @@ class TranscriptSocketServiceFactory {
       geolocation: geolocation,
       clientConversationId: clientConversationId,
       localPreview: localPreview,
+      reconnect: reconnect,
       custodyOwner: custodyOwner,
     );
   }

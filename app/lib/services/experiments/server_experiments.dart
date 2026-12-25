@@ -15,6 +15,10 @@ import 'package:omi/services/auth_service.dart';
 /// Read through [ServerExperiments.arm] and [ServerExperiments.value].
 typedef ServerArm = ({String arm, Map<String, dynamic> payload});
 
+abstract final class ListenSilenceExperiment {
+  static const enabledFlag = 'mobile-listen-silence';
+}
+
 /// Experiments whose arm the server assigns (`backend/utils/flag_experiments.py`,
 /// `product/experiments/README.md`). The split, the audience and each arm's payload live in the
 /// experiment's rule in the Omi flag store and change without an app build. The server stores the arm
@@ -30,7 +34,7 @@ final class ServerExperiments {
 
   /// The experiments this build can show. The server assigns only the keys asked for, so a build that
   /// cannot show an experiment never joins it. Add the key in the change that adds its reader.
-  static const List<String> shown = [];
+  static const List<String> shown = [ListenSilenceExperiment.enabledFlag];
 
   static const refreshEvery = Duration(minutes: 15);
   static const _storeKey = 'server_experiments.v1';

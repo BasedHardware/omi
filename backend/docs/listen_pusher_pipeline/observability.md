@@ -335,3 +335,23 @@ Page zero can include up to 192 `capture_intervals` from the last day, newest fi
 - `pending_ranges` and `pending_wals` are end-of-interval snapshots of unacknowledged journal leaves and eligible post-enrollment disk WALs awaiting upload. Never sum these snapshots. Journal and WAL coverage can differ. Native-only capture and the independent ring reader do not establish a live Dart subscription.
 
 Named support operators can post `uid`, a 12-hour UTC `window` and the optional `after` cursor to `/v1/admin/chunk-diagnostics/lookup`. Follow `next` for additional pages. Distinguish capture intervals, server acceptance, server completion and mobile confirmation. Missing evidence is unknown. See the [report fields, retention setup and cost examples](changes/2026-12-02-private-chunk-timeline.md).
+
+### Phone Listen reconnect timing
+
+SCA-9435 uses one optional X-Omi-Reconnect request header after a drop.
+Example `v=1;g=1;c=silence;q=24000;b=0;n=2;w=3000;k=100;d=500`.
+Go listend ignores duplicate, invalid or over-96-byte reports. In order, the fields give
+version 1, group (0 control or 1 treatment), cause (peer, busy, error or silence),
+last inbound frame age at close, background bit, failed attempts (capped at 999),
+elapsed time from close to the current attempt, authentication header preparation,
+and cumulative failed dial time already included in elapsed time. Durations are
+milliseconds capped at one hour. Successful dial latency is unknown at request time.
+
+On the first new binary audio message, omi_listend_reconnect_seconds uses the
+same pod's previous audio timestamp when available (salted recording fingerprint,
+4096 slots, one hour maximum). Otherwise basis=client measures q+w+k, a proxy
+from the last server frame to dial start. Compare bases separately. The failed
+tries counter covers reconnects that resume audio. Code 4024 identifies a treatment
+timeout. omi_listend_silence_close_total reports under5, 5to15, over15 or none
+(no audio). A lost close may yield a silence report without a known age. Do not
+add reports and received closes together.

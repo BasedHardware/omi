@@ -43,6 +43,7 @@ type vadModel interface {
 }
 
 type server struct {
+	reconnect     *reconnectMetrics
 	census        [classCount]occupancy
 	directPercent float64
 	policy        policyPin
@@ -140,7 +141,7 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
 	go s.drainSession(ctx, stop, s.drain)
-	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc),
+	listen.Relay(ctx, s.wall, s.observePhone(r, listenws.New(client, s.wall, s.closeErrors.Inc)),
 		listenws.New(upstream, s.wall, s.closeErrors.Inc),
 		audio, s.refusedControl.Inc)
 }

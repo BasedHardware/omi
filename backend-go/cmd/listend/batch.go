@@ -82,6 +82,6 @@ func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) 
 	lifetime, stop := context.WithCancel(r.Context())
 	defer stop()
 	go s.drainSession(lifetime, stop, s.directDrain)
-	b.Run(lifetime, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc))
+	b.Run(lifetime, s.wall, s.observePhone(r, listenws.New(client, s.wall, s.closeErrors.Inc)))
 	return true
 }
