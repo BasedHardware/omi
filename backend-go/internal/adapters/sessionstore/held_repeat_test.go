@@ -53,6 +53,15 @@ func TestASettlementDoesNotChargeHeldAudioThatAConversationHas(t *testing.T) {
 	}
 }
 
+// A repeat costs nothing, so one that is longer than the seconds left must not keep other audio waiting.
+func TestALongRepeatDoesNotKeepOtherHeldAudioWaiting(t *testing.T) {
+	f := heldRepeat(t)
+	admitWithMetadata(t, f.Store, "owner", 9000, 10, iPhoneClip, &session.AllowanceClaim{Seconds: 40, Period: thisMonth()})
+	if aside, freed, reserved := f.one(repeatsAside), f.one(othersFreed), f.one(monthlyReserved); aside != 1 || freed != 1 || reserved != 40 {
+		t.Fatalf("%v repeats set aside, %v others released, %v reserved; want 1, 1 and 40", aside, freed, reserved)
+	}
+}
+
 // A hold that ran out waits only for a worker to close it. It is not released, and is not in the way of the next.
 func TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting(t *testing.T) {
 	f := newCoverFixture(t)

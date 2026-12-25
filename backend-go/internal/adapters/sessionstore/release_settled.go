@@ -39,27 +39,22 @@ func (s *Store) releaseReplayed(ctx context.Context, uid, period string) {
 	}
 }
 
-// oldestHeldSQL is the length of the audio a release would start with. heldChunk is releaseHeldSQL's own condition,
-// so a hold that ran out and waits for a worker to close it is in neither.
-const oldestHeldSQL = `SELECT c.capture_end_s-c.capture_start_s` + ownerCoverable + ` AND ` + heldChunk + oldestFirst + ` LIMIT 1`
+// heldFitsSQL is true when some held audio is as short as the seconds left. Which one is the oldest that no
+// conversation has takes a read of Firestore, so this first spares that read when nothing could be released.
+// heldChunk is releaseHeldSQL's own condition, so a hold that ran out and waits for a worker to close it is in neither.
+const heldFitsSQL = `SELECT EXISTS (SELECT` + ownerCoverable + ` AND ` + heldChunk + ` AND c.capture_end_s-c.capture_start_s<=$2)`
 
 // setAsideHeldSQL leaves alone what another release took up since it was compared.
 const setAsideHeldSQL = setAsideSQL + ` AND c.state='pending' AND ` + parkedChunk
 
-// releaseFitting releases the oldest held audio that the seconds left cover and charges it to the month, except
-// what the owner's conversations already have, which it sets aside. Admission reserves clip length, so audio can
+// releaseFitting sets aside the held audio that the owner's conversations already have, whatever its length, and then
+// releases the oldest of the rest that the seconds left cover and charges it to the month. Admission reserves clip length, so audio can
 // be held behind seconds that settling later gives back.
 func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period string) error {
 	uid := a.Tenant()
 	fits := false
 	err := s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
-		rows, err := tx.Query(ctx, oldestHeldSQL, uid)
-		if err != nil {
-			return err
-		}
-		oldest, err := pgx.CollectRows(rows, pgx.RowTo[float64])
-		fits = len(oldest) > 0 && oldest[0] <= left
-		return err
+		return tx.QueryRow(ctx, heldFitsSQL, uid, left).Scan(&fits)
 	})
 	if err != nil || !fits {
 		return err
