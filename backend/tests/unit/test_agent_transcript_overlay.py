@@ -419,6 +419,73 @@ def test_a_line_its_id_cannot_name_is_found_by_place_and_start(ids):
     assert [line['text'] for line in transcripts.apply_entries(lines, [entry])] == ['Same words', 'Corrected']
     with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
         transcripts.apply_entries([{**line, 'start': line['start'] + 1} for line in lines], [entry])
+    # The line before it is gone, so its place is too.
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
+        transcripts.apply_entries([{**lines[1], 'id': None}], [{**entry, 'segment_id': None}])
+
+
+@pytest.mark.parametrize(
+    'line, segment_id',
+    [
+        ({'id': None, 'start': 1, 'end': 6, 'text': 'Same words'}, None),
+        ({'id': 'one', 'start': 0, 'end': 5, 'text': 'Other words'}, 'one'),
+    ],
+    ids=['moved-without-an-id', 'other-words-under-the-id'],
+)
+def test_a_correction_refuses_a_line_it_cannot_be_sure_of(line, segment_id):
+    entry = {'undone': False, 'segment_index': 0, 'segment_id': segment_id, 'start': 0, 'kind': 'transcript'}
+    with pytest.raises(review_store.ReviewConflict):
+        transcripts.apply_entries([line], [{**entry, 'before': 'Same words', 'after': 'Corrected'}])
+
+
+def test_two_lines_with_one_id_keep_their_corrections_apart(store, monkeypatch):
+    setup(store, monkeypatch)
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    twins = [
+        {'id': 'twin', 'start': at, 'end': at + 5, 'text': text} for at, text in ((0, 'Hello.'), (5, 'Qorby said.'))
+    ]
+    row.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': twins}, 'enhanced'))
+
+    def seen():
+        return conversations.prepare_conversation_for_read(row, UID)
+
+    monkeypatch.setattr(tools, 'proposal_record', lambda uid, ref, snapshot: seen())
+    assert manual(store, 'Hello there.', line='twin') == 'ok'
+    tools.apply_edit(UID, correction('conversations/one'), {'conversations/one': seen()}, authority='user')
+    first, second = entries(store)
+    assert (first['segment_index'], second['segment_index'], second['depends_on']) == (0, 1, [])
+    assert [line['text'] for line in seen()['transcript_segments']] == ['Hello there.', 'Qorbi said.']
+    review_changes.set_undone(UID, first['change_id'], True)
+    assert [line['text'] for line in seen()['transcript_segments']] == ['Hello.', 'Qorbi said.']
+
+
+def test_undo_of_an_old_edit_in_the_speech_sees_a_newer_correction_that_moved(store, monkeypatch):
+    from datetime import datetime, timezone
+    from models.review import ReviewChange
+    from database.review_changes import AgentEdit
+
+    setup(store, monkeypatch)
+    assert manual(store, 'Qorbix plans, corrected by hand.') == 'ok'
+    gain_earlier_speech(store)
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    before = deepcopy(row['transcript_segments'])
+    lines = conversations.decode_transcript_segments_verified(UID, before, True)
+    lines[1]['text'] = lines[1]['text'].replace('invented', 'other')
+    edited = conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced')
+    old = ReviewChange(change_id='old', kind='rename', title='Old edit', created_at=datetime.now(timezone.utc))
+    patch = {'transcript_segments': edited['transcript_segments']}
+    review_changes.record_agent_change(
+        UID, old, [AgentEdit(collection='conversations', document_id='one', patch=patch)], edit_key='old-key'
+    )
+    with pytest.raises(review_store.ReviewConflict, match='dependent newer correction'):
+        review_changes.set_undone(UID, 'old', True)
+
+
+def test_a_line_without_times_answers_with_a_conflict_not_an_error():
+    line = {'id': 'one', 'start': 7.0, 'end': 9.0, 'text': 'x'}
+    row = conversations.encode_conversation_for_write(UID, {'transcript_segments': [line]}, 'enhanced')
+    was = {'segment_id': 'one', 'segment_index': 0, 'start': None}
+    assert transcripts.original_fingerprint(UID, row, corrections=[was]) == transcripts.original_fingerprint(UID, row)
 
 
 def test_the_reprocess_guard_follows_a_moved_line():

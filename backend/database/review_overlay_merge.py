@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database import review_store as store
-from utils.agent_capabilities.transcripts import apply_entries, line_index, line_places, original_fingerprint
+from utils.agent_capabilities.transcripts import apply_entries, corrected_line, line_places, original_fingerprint
 
 
 def transfer(
@@ -98,8 +98,11 @@ def transfer(
                 rows = store.require_doc(uid, overlay)['source']
                 places = line_places(captured)
                 for row in rows:
+                    line = corrected_line(captured, places, row)
+                    if line is None:
+                        continue  # Its line is gone, so no reader showed it. It must not land on another line.
                     moved = deepcopy(row)
-                    moved['segment_index'] = positions[line_index(places, moved)]
+                    moved['segment_index'] = positions[line]
                     anchor = segments[moved['segment_index']]
                     moved.update(
                         segment_id=anchor.get('id'),

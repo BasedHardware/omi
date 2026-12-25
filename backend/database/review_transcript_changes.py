@@ -26,7 +26,7 @@ from utils.review_projection import (
     sync_conversations,
     sync_transcript_chunks,
 )
-from utils.agent_capabilities.transcripts import apply_entries, original_fingerprint, same_line
+from utils.agent_capabilities.transcripts import apply_entries, line_index, line_places, original_fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ def record_change(
             uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
         )
         projected = apply_entries(segments, data['source'])
-        enriched = deepcopy(corrections)
+        enriched, places = deepcopy(corrections), line_places(segments)
         for correction in enriched:
             index = correction['segment_index']
             if index >= len(projected) or correction['before'] not in projected[index]['text']:
@@ -97,7 +97,7 @@ def record_change(
                     row['change_id']
                     for row in data['source']
                     if not row['undone']
-                    and same_line(row, correction)
+                    and line_index(places, row) == index
                     and (
                         correction['kind'] == 'transcript'
                         or row['kind'] == 'transcript'
@@ -200,6 +200,12 @@ def set_undone(uid, change_id, undone):
         selected = [row for row in rows if row['change_id'] == change_id]
         if len(selected) != len(receipt['corrections']):
             raise store.ReviewConflict('Transcript correction receipt changed')
+        from database.conversations import decode_transcript_segments_verified
+
+        speech = decode_transcript_segments_verified(
+            uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
+        )
+        places = line_places(speech)
         # Later active overlays may depend on this spelling; do not silently
         # disable a newer correction when Undo changes its input.
         for row in selected:
@@ -209,7 +215,7 @@ def set_undone(uid, change_id, undone):
                 if (
                     not later['undone']
                     and later['change_id'] != change_id
-                    and same_line(later, row)
+                    and line_index(places, later) == line_index(places, row)
                     and (
                         row['kind'] == 'transcript'
                         or change_id in later.get('depends_on', [])
@@ -237,11 +243,6 @@ def set_undone(uid, change_id, undone):
         # matches the projection after this reversal.
         candidate = restored_fields.get('client_processing')
         if isinstance(candidate, dict) and isinstance(candidate.get('transcript_sha256'), str):
-            from database.conversations import decode_transcript_segments_verified
-
-            speech = decode_transcript_segments_verified(
-                uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
-            )
             if candidate['transcript_sha256'] != transcript_sha256_for_binding(apply_entries(speech, updated)):
                 restored_fields['client_processing'] = firestore.DELETE_FIELD
 

@@ -142,24 +142,40 @@ func (s Store) entries(uid string, m row) ([]row, error) {
 	return entries, nil
 }
 
+// linePlaces maps a line's id to its index, for ids that only one line has.
+func linePlaces(segments []row) map[string]int {
+	places, seen := map[string]int{}, map[string]bool{"": true}
+	for i, v := range segments {
+		id := str(v["id"])
+		if seen[id] {
+			delete(places, id)
+			continue
+		}
+		places[id], seen[id] = i, true
+	}
+	return places
+}
+
+// lineIndex finds the corrected line by its id. A finished conversation can gain speech from before that line, which
+// moves it; the stored index serves lines without an id of their own.
+func lineIndex(places map[string]int, entry row) (int, bool) {
+	if i, ok := places[str(entry["segment_id"])]; ok {
+		return i, true
+	}
+	return int(number(entry["segment_index"])), false
+}
+
 func applyEntries(segments, entries []row) error {
 	for i, v := range segments {
 		segments[i] = maps.Clone(v)
 		segments[i]["original_text"] = v["text"]
 	}
-	places := map[string][]int{}
-	for i, v := range segments {
-		places[str(v["id"])] = append(places[str(v["id"])], i)
-	}
+	places := linePlaces(segments)
 	for _, entry := range entries {
 		if entry["undone"] == true {
 			continue
 		}
-		// A finished conversation can gain speech from before the corrected line: find the line by its id.
-		i, byID := int(number(entry["segment_index"])), false
-		if at := places[str(entry["segment_id"])]; str(entry["segment_id"]) != "" && len(at) == 1 {
-			i, byID = at[0], true
-		}
+		i, byID := lineIndex(places, entry)
 		if i < 0 || i >= len(segments) {
 			return conflict()
 		}

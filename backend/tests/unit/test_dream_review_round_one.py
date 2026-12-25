@@ -234,6 +234,30 @@ def test_merge_finds_a_corrected_line_that_moved_before_the_merge(store, monkeyp
     assert first == 'Qorby is here first.' and second.startswith('Qorbi plans')
 
 
+def test_merge_leaves_out_a_correction_whose_line_is_gone(store, monkeypatch):
+    """No reader showed it any more. On its old place it would change what another line says."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    lines = [
+        {'id': 'other', 'start': 0.0, 'end': 5.0, 'text': 'Qorby is another person here.'},
+        {'id': 'kept', 'start': 5.0, 'end': 9.0, 'text': 'Qorby again.'},
+    ]
+    source = store.rows[('users', UID, 'conversations', 'one')]
+    source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+    merged = deepcopy(source)
+    merged.update(id='merged', has_transcript_corrections=False)
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    assert transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    assert [line['text'] for line in projected['transcript_segments']] == [line['text'] for line in lines]
+    assert store.rows[('users', UID, 'conversations', 'one')]['transcript_corrections_moved_to'] == 'merged'
+
+
 def test_dynamic_kill_short_cache_and_outage_preserve_an_observed_stop(monkeypatch):
     from config import dream_control
 

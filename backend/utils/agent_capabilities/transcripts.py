@@ -31,10 +31,20 @@ def line_index(places, correction):
     return places.get(correction.get('segment_id'), correction['segment_index'])
 
 
-def same_line(left, right):
-    """Whether two corrections change one line. Their indices differ when the line moved between them."""
-    ids = left.get('segment_id'), right.get('segment_id')
-    return ids[0] == ids[1] if all(ids) else left['segment_index'] == right['segment_index']
+def corrected_line(segments, places, correction):
+    """Index of the corrected line, or None when these lines do not hold it."""
+    index, sid = line_index(places, correction), correction['segment_id']
+    if sid in places:
+        return index
+    if not 0 <= index < len(segments):
+        return None
+    segment = segments[index]
+    anchors = {segment.get('id'), segment.get('segment_id')}
+    if correction.get('legacy_anchor') and not segment.get('id') and not segment.get('segment_id'):
+        anchors.add(legacy_conversation_segment_id(correction['conversation_id'], index))
+    if (sid and sid not in anchors) or segment.get('start') != correction['start']:
+        return None
+    return index
 
 
 def original_fingerprint(uid, raw, indices=None, *, corrections=()):
@@ -49,11 +59,13 @@ def original_fingerprint(uid, raw, indices=None, *, corrections=()):
         indices = sorted({line_index(places, correction) for correction in corrections})
         for correction in corrections:
             index = places.get(correction['segment_id'])
-            if index is not None and segments[index].get('start') != correction['start']:
+            if index is None:
+                continue
+            line, was = segments[index], correction['start']
+            start, end = line.get('start'), line.get('end')
+            if start is not None and end is not None and was is not None and start != was:
                 # The conversation starts earlier now, which moved both times of the line by the same amount.
-                moved = segments[index]['start'] - correction['start']
-                end = round(segments[index]['end'] - moved, 6)
-                segments[index] = {**segments[index], 'start': correction['start'], 'end': end}
+                segments[index] = {**line, 'start': was, 'end': round(end - (start - was), 6)}
     if indices is not None:
         if any(index < 0 or index >= len(segments) for index in indices):
             raise review_store.ReviewConflict('Transcript correction anchor unavailable')
@@ -199,17 +211,10 @@ def apply_entries(original_segments, corrections):
     for correction in corrections:
         if correction['undone']:
             continue
-        index = line_index(places, correction)
-        if index >= len(segments):
-            raise review_store.ReviewConflict('Transcript correction anchor unavailable')
+        index = corrected_line(segments, places, correction)
+        if index is None:
+            raise review_store.ReviewConflict('Transcript correction anchor changed')
         segment = segments[index]
-        anchors = {segment.get('id'), segment.get('segment_id')}
-        if correction.get('legacy_anchor') and not segment.get('id') and not segment.get('segment_id'):
-            anchors.add(legacy_conversation_segment_id(correction['conversation_id'], index))
-        if correction['segment_id'] and correction['segment_id'] not in anchors:
-            raise review_store.ReviewConflict('Transcript correction anchor changed')
-        if correction['segment_id'] not in places and segment.get('start') != correction['start']:
-            raise review_store.ReviewConflict('Transcript correction anchor changed')
         if correction['kind'] == 'transcript':
             if segment.get('text', '') != correction['before']:
                 raise review_store.ReviewConflict('Transcript correction input changed')
