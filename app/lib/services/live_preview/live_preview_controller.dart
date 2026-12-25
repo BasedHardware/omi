@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
@@ -410,6 +411,35 @@ class LivePreviewController extends ChangeNotifier {
     if (_phase == LivePreviewPhase.inactive || retryAutomatic) _begin(language);
   }
 
+  // Whether someone can see the preview. In the background the recogniser is stopped: it is display only,
+  // and decoding a locked phone's audio costs more CPU than capture itself.
+  bool _visible = true;
+  AppLifecycleListener? _lifecycle;
+
+  /// Follow the app's lifecycle with [setVisible] until [dispose]. A start in the background has no
+  /// lifecycle state yet, and that is not visible.
+  void followLifecycle() {
+    _lifecycle ??= AppLifecycleListener(onStateChange: _onLifecycle);
+    _onLifecycle(WidgetsBinding.instance.lifecycleState);
+  }
+
+  void _onLifecycle(AppLifecycleState? state) =>
+      setVisible(state == AppLifecycleState.resumed || state == AppLifecycleState.inactive);
+
+  /// Stops the recogniser while the preview cannot be seen and starts it again when it can. The admission,
+  /// the lines and the End cuts stay. The new run gets its own audio clock, so the first words after an
+  /// hour in the background are not timed an hour early.
+  void setVisible(bool visible) {
+    if (_visible == visible) return;
+    _visible = visible;
+    if (_phase == LivePreviewPhase.inactive || _phase == LivePreviewPhase.unavailable) return;
+    final generation = ++_generation;
+    _stopEngine();
+    _phase = LivePreviewPhase.starting;
+    notifyListeners();
+    _startEngine(generation);
+  }
+
   void _begin(String language) {
     final generation = ++_generation;
     _language = language;
@@ -432,6 +462,7 @@ class LivePreviewController extends ChangeNotifier {
       platform == LivePreviewPlatform.ios && OwnDraftLanguage.isAutomatic(language);
 
   void _startEngine(int generation) {
+    if (!_visible) return; // [setVisible] starts it.
     _serial = _serial.then((_) async {
       if (generation != _generation) return;
       // Reliability experiment live_words_cascade: no draft from the phone's recogniser for a language
@@ -1001,6 +1032,7 @@ class LivePreviewController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     endCapture();
     notes.dispose();
     super.dispose();

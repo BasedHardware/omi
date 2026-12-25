@@ -23,8 +23,12 @@ def endpoint(request, db, monkeypatch):
     app = FastAPI()
     register_account_gate_handlers(app)
     app.include_router(developer.router if dev else conversations.router)
-    auth = developer.get_uid_with_conversations_write if dev else conversations.auth.get_current_user_uid
-    app.dependency_overrides[auth] = lambda: UID
+    if dev:
+        app.dependency_overrides[developer.get_auth_for_conversation_delete] = lambda: developer.ApiKeyAuth(
+            uid=UID, scopes=['conversations:write']
+        )
+    else:
+        app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     path = '/v1/dev/user/conversations/c' if dev else '/v1/conversations/c?cascade=false'
 
     row = {'id': 'c', 'sync_merged_from': ['donor']}

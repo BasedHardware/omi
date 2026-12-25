@@ -57,6 +57,7 @@ from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database.conversation_finalization_jobs import FINALIZATION_JOBS_COLLECTION
 from database.conversations_v3 import user_conversations
 from database.firestore_index_registry import FINALIZATION_BYOK_ABANDONED_WINDOW_QUERY
+from database.conversations_v3_processing import MEMORY_MAX_ATTEMPTS
 from database.conversations_v3_row_codec import decode_row
 from database.go_conversation_purge import GO_SESSION_BINDING
 from models.finalization_owner import python_owns_finalization
@@ -75,6 +76,9 @@ MAX_CARDS = 200
 # begin_processing fails a card for good at its third pass, and every pass is paid for. The automatic summary retry
 # may then write full notes once, whatever the card's length.
 MAX_PASSES = 2
+# Extracting a card's memories and deciding which to keep: two calls on the notes' model, each at most a notes call,
+# for every attempt the memory stage may make.
+MEMORY_CALLS = 2 * MEMORY_MAX_ATTEMPTS
 OUTSIDE = ('too_recent', 'unknown_time', 'age_guard_disabled', 'desktop_suggestion', 'first_open', 'missing_mark')
 
 
@@ -322,8 +326,14 @@ def forecast(uid, snapshot):
         cards_full_notes_to_write=full,
         cards_short_task_call=not full,
         home_cards_failed_to_notes=shown and full,
-        estimated_micro_usd=round((usd * MAX_PASSES + notes_usd) * 1_000_000),
+        estimated_micro_usd=round((usd * MAX_PASSES + notes_usd + memories_usd(words)) * 1_000_000),
     )
+
+
+def memories_usd(words):
+    size = backfill.NOTES_TOKENS
+    call = tokens_usd(size['in'] + words * backfill.TOKENS_PER_WORD, size['out'])
+    return MEMORY_CALLS * call
 
 
 def full_notes_usd(words):

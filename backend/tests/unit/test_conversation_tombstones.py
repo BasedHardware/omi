@@ -439,7 +439,7 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     data_plane = Store()
     store.rows['users/u/conversations/c/pipeline_ledger/live_archive_repair'] = {'payload': b'private'}
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())  # this fake selects ids only
@@ -590,7 +590,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'services.conversation_frame_evidence': frame_evidence,
         }
     ):
-        result = delete('c', 'u')
+        result = delete('c', False, 'u')
 
     assert result == {"success": True}
     assert calls == ['prompt', 'audio', 'frames', 'parent']
@@ -642,7 +642,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         }
     ):
         with pytest.raises(RuntimeError, match='cleanup failed'):
-            delete('c', 'u')
+            delete('c', False, 'u')
     assert tombstones.is_deleted('u', 'c')
 
 

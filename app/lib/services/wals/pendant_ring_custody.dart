@@ -334,6 +334,14 @@ class LivePacketOrdinals {
   int? get lastCounter => _lastCounter;
   int get nextOrdinal => _nextOrdinal;
 
+  /// Someone else received the packets that follow, an unknown number of them. The next packet starts
+  /// a new run at any counter. Ordinals never restart, and the one skipped here belongs to no packet,
+  /// so no durable frames can ever cover both sides.
+  void resumeAfterUnknownGap() {
+    _lastCounter = null;
+    _nextOrdinal++;
+  }
+
   int? observe(int packetCounter, int fragmentIndex) {
     if (_broken) return null;
     if (fragmentIndex != 0) {
@@ -346,19 +354,23 @@ class LivePacketOrdinals {
       _lastCounter = counter;
       return _nextOrdinal++;
     }
-    if (counter == ((last + 1) & 0xFFFF)) {
-      _lastCounter = counter;
-      return _nextOrdinal++;
+    // A forward step skips one ordinal per lost packet, so nothing durable can cover the hole. A
+    // repeated or reversed counter has no safe position.
+    final step = (counter - last) & 0xFFFF;
+    if (step == 0 || step >= 0x8000) {
+      _broken = true;
+      return null;
     }
-    _broken = true;
-    return null;
+    _lastCounter = counter;
+    _nextOrdinal += step;
+    return _nextOrdinal - 1;
   }
 
   int? ordinalBoundaryFor(int liveIndex) {
     if (_broken) return null;
     final last = _lastCounter;
     if (last == null) {
-      return liveIndex == 0 ? 0 : null;
+      return liveIndex == 0 && _nextOrdinal == 0 ? 0 : null;
     }
     final idx = liveIndex & 0xFFFF;
     final fwd = (idx - last) & 0xFFFF;
@@ -390,11 +402,18 @@ class _DeviceCustody {
   final List<_LiveMark> marks = [];
 
   int? liveAnchorSeq;
+
+  /// The first ordinal of the current unbroken packet run. A mark below it describes an earlier run.
+  int anchorFloor = 0;
+
   final List<_LiveChunk> durableLiveChunks = [];
   final List<LiveRangeProof> releasedLiveRanges = [];
   static const int maxReleasedLiveRanges = 64;
 
   bool evidenceBroken = false;
+
+  /// A live mark named another ring: this checkpoint no longer describes the pendant's flash.
+  bool ringMismatch = false;
 
   Future<int?> Function(int seq)? advanceCallback;
 
@@ -417,6 +436,23 @@ class _DeviceCustody {
 
 typedef LiveFrameObservation = int?;
 
+/// A live mark a native park wrote beside its audio: ring record [seq] starts at live packet [packet].
+typedef ParkedLiveMark = ({int seq, int packet});
+
+/// The live evidence of one natively parked file, in its park's own ordinals.
+typedef ParkedCutEvidence = ({String deviceId, String session, int start, int end});
+
+typedef _ParkedRun = ({
+  String session,
+  String deviceId,
+  int ringId,
+  int? ringEpoch,
+  int nextPacket,
+  int nextOrdinal,
+  double endSeconds,
+  _LiveMark? lastMark,
+});
+
 /// One read's index authority, never a cache of successful file hashes.
 /// An unrelated index mutation revokes it; only the read's own durable write
 /// obtains a replacement snapshot. Account/session fences remain independent.
@@ -429,6 +465,9 @@ class CustodyReadValidation {
 }
 
 class PendantRingCustody with RingCustodyProgress {
+  /// Each frame in a record costs a size byte and at least one payload byte.
+  static const _maxFramesPerRecord = RingProtocol.audioPayloadBytes ~/ 2;
+
   final Map<String, _DeviceCustody> _devices = {};
   final PendantCustodyStore _store;
   final CustodyWalValidator _walValidator;
@@ -437,6 +476,14 @@ class PendantRingCustody with RingCustodyProgress {
   final Future<String> Function(File)? _fileDigest;
 
   Future<void> _saveQueue = Future.value();
+
+  /// The pendant whose live packets the native locked park is writing, until its files are taken in.
+  String? _nativeLiveDevice;
+  _ParkedRun? _parkedRun;
+
+  /// Parked proofs whose pendant was not connected at intake; its next connection adopts them.
+  final Map<String, ({int ringId, _BatchLiveSession session})> _parkedSessions = {};
+  final Set<String> _seenDeviceIds = {};
 
   /// How long non-terminal checkpoint progress may stay only in memory. Every
   /// ADVANCE, invalidation, restore, disconnect, pause and [flush] writes at once.
@@ -480,6 +527,18 @@ class PendantRingCustody with RingCustodyProgress {
     } catch (_) {
       return (_) async => false;
     }
+  }
+
+  /// An index write that overlaps a validation fails it closed, but says nothing about the file: a park
+  /// flushes the phone's own WAL while the batch file it needs is validated. Look again while the index
+  /// keeps moving; a failure on a still index is final.
+  Future<bool> _validAcrossWrites(CustodyWalRef ref, Future<CustodyWalValidator> Function() validator) async {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final revision = WalFileManager.indexRevision;
+      if (await (await validator())(ref)) return true;
+      if (revision == WalFileManager.indexRevision) return false;
+    }
+    return false;
   }
 
   Future<CustodyReadValidation> createReadValidator() async {
@@ -579,6 +638,7 @@ class PendantRingCustody with RingCustodyProgress {
     Future<int?> Function(int seq)? onAdvanceReady,
   }) async {
     final token = sessionToken ?? Object();
+    _seenDeviceIds.add(deviceId);
     // A deferred write of a replaced session must reach the queue before any
     // load below, and must never land after this session's own writes.
     unawaited(_queueDeferred(deviceId));
@@ -608,7 +668,9 @@ class PendantRingCustody with RingCustodyProgress {
     state.releasedLiveRanges.clear();
     state.durableLiveChunks.clear();
     state.evidenceBroken = false;
+    state.ringMismatch = false;
     state.incarnationInvalid = false;
+    state.anchorFloor = 0;
     state.ordinals = LivePacketOrdinals();
 
     final caps = effectiveCaps ?? info.effectiveCaps;
@@ -653,6 +715,11 @@ class PendantRingCustody with RingCustodyProgress {
       if (!_isSession(state, deviceId, epoch, token)) return;
     }
 
+    final parked = _parkedSessions[deviceId];
+    if (parked != null && ringId != null) {
+      _parkedSessions.remove(deviceId);
+      if (parked.ringId == ringId) _addBatchSession(state.checkpoint, parked.session);
+    }
     if (batchRingProofEnabled && ringId != null && state.checkpoint._batchSessions.isNotEmpty) {
       await _restoreBatchProofs(state, deviceId, epoch, token);
       if (!_isSession(state, deviceId, epoch, token)) return;
@@ -705,49 +772,91 @@ class PendantRingCustody with RingCustodyProgress {
   LiveFrameObservation observeLiveFrame(String deviceId, int epoch, int packetCounter, int fragmentIndex) {
     final state = _state(deviceId, epoch);
     if (state == null || !state.liveEnabled) return null;
+    final expected = state.ordinals.nextOrdinal;
+    final first = state.ordinals.lastCounter == null;
     final ordinal = state.ordinals.observe(packetCounter, fragmentIndex);
-    if (ordinal == null) _breakEvidence(state);
+    if (ordinal == null) {
+      _breakEvidence(state);
+    } else if (first ? state.marks.isNotEmpty && packetCounter & 0xFFFF != 0 : ordinal != expected) {
+      // Packets are missing between the marks held so far and this one. Marks from here on prove the
+      // audio after the hole; the hole itself stays on the pendant for a ring read.
+      _restartLiveRun(state, ordinal);
+    }
     return ordinal;
   }
+
+  /// Forgets the marks before [floor]. The next mark at or past it anchors a new provable run, under a
+  /// new batch session so a batch file never joins the two.
+  void _restartLiveRun(_DeviceCustody state, int floor) {
+    state.marks.clear();
+    state.liveAnchorSeq = null;
+    state.anchorFloor = floor;
+    state.durableLiveChunks.removeWhere((c) => c.end <= floor);
+    state.batchSessionId = const Uuid().v4();
+  }
+
+  /// The ordinal a run's first mark stands for, or null when the mark cannot be placed: no packet seen
+  /// yet, or it points before this run.
+  int? _anchorBoundary(_DeviceCustody state, LiveMarkNotification mark, int knownWriteSeq) {
+    final ordinals = state.ordinals;
+    if (ordinals.nextOrdinal - state.anchorFloor >= 0x8000) {
+      // Too many unmarked packets: this u16 index could name either of two of them. Start over here.
+      state.anchorFloor = ordinals.nextOrdinal;
+      return null;
+    }
+    // Once the counter can have wrapped, only a mark at the write head is certainly a fresh one.
+    if (ordinals.nextOrdinal >= 0x8000 && mark.ringSeq < knownWriteSeq) return null;
+    final boundary = ordinals.ordinalBoundaryFor(mark.liveIndex);
+    return boundary == null || boundary < state.anchorFloor ? null : boundary;
+  }
+
+  /// The native locked park accepted [deviceId]'s live packets. Marks no longer describe packets this
+  /// app has seen, and a ring read would only fetch what native is writing.
+  void beginNativeLive(String deviceId) {
+    _nativeLiveDevice = deviceId;
+    final state = _devices[deviceId];
+    if (state == null) return;
+    state.ordinals.resumeAfterUnknownGap();
+    _restartLiveRun(state, state.ordinals.nextOrdinal);
+  }
+
+  /// The parked files have been taken in: ring reads may fetch whatever they do not prove.
+  void endNativeLive() => _nativeLiveDevice = null;
+
+  bool nativeOwnsLive(String deviceId) => _nativeLiveDevice == deviceId;
 
   void observeLiveMark(String deviceId, int epoch, LiveMarkNotification mark) {
     final state = _state(deviceId, epoch);
     if (state == null || !state.liveEnabled || state.incarnationInvalid || state.evidenceBroken) return;
     if (state.checkpoint.ringId != mark.ringId) {
+      state.ringMismatch = true;
       _breakEvidence(state);
       return;
     }
+    if (nativeOwnsLive(deviceId) && state.ordinals.lastCounter == null) return;
+    final knownWriteSeq = state.checkpoint.reportedWriteSeq;
     if (mark.ringSeq > state.checkpoint.reportedWriteSeq) {
       state.checkpoint.reportedWriteSeq = mark.ringSeq;
     }
     int? boundary;
-    if (state.marks.isEmpty) {
-      if (mark.liveIndex == 0 && state.ordinals.lastCounter == null) {
-        boundary = 0;
-      } else if (state.ordinals.nextOrdinal < 0x8000) {
-        boundary = state.ordinals.ordinalBoundaryFor(mark.liveIndex);
-      }
-    } else {
-      final prev = state.marks.last;
-      if (prev.ringSeq == mark.ringSeq && prev.liveIndex == mark.liveIndex) {
+    final last = state.marks.lastOrNull;
+    if (last != null) {
+      if (last.ringSeq == mark.ringSeq && last.liveIndex == mark.liveIndex) return;
+      if (mark.ringSeq <= last.ringSeq) {
+        _breakEvidence(state);
         return;
       }
-      if (mark.ringSeq > prev.ringSeq) {
-        final deltaRecords = mark.ringSeq - prev.ringSeq;
-        final maxPackedFrames = deltaRecords * (RingProtocol.audioPayloadBytes ~/ 2);
-        final deltaIdx = (mark.liveIndex - prev.liveIndex) & 0xFFFF;
-        if (maxPackedFrames < 0x8000 && deltaIdx > 0 && deltaIdx < 0x8000 && deltaIdx <= maxPackedFrames) {
-          final candidate = prev.ordinalBoundary + deltaIdx;
-          if (candidate > prev.ordinalBoundary && candidate <= state.ordinals.nextOrdinal) {
-            boundary = candidate;
-          }
-        }
+      final maxPackedFrames = (mark.ringSeq - last.ringSeq) * _maxFramesPerRecord;
+      final deltaIdx = (mark.liveIndex - last.liveIndex) & 0xFFFF;
+      if (maxPackedFrames < 0x8000 && deltaIdx > 0 && deltaIdx <= maxPackedFrames) {
+        final candidate = last.ordinalBoundary + deltaIdx;
+        if (candidate <= state.ordinals.nextOrdinal) boundary = candidate;
       }
+      // The records since the last mark cannot be placed. Leave them to a ring read and go on from here.
+      if (boundary == null) _restartLiveRun(state, last.ordinalBoundary);
     }
-    if (boundary == null) {
-      _breakEvidence(state);
-      return;
-    }
+    boundary ??= _anchorBoundary(state, mark, knownWriteSeq);
+    if (boundary == null) return;
     if (WalSourcePositions.enabled && state.marks.isNotEmpty) {
       final prev = state.marks.last;
       // INFO must independently cover this commit. A dropped INFO can hide
@@ -863,6 +972,7 @@ class PendantRingCustody with RingCustodyProgress {
     // The receipt above is the durable record of this range. The session
     // checkpoint is rewritten durably before any ADVANCE can spend it.
     _persistSoon(state.checkpoint);
+    notifyCustodyProgress(deviceId);
   }
 
   bool get _customValidation => _customSnapshot != null || _walValidator != walFileManagerCustodyValidator;
@@ -1051,11 +1161,16 @@ class PendantRingCustody with RingCustodyProgress {
     for (final r in state.checkpoint.liveRanges) {
       if (r.endSeq > from && r.startSeq < target) refs.addAll(r.wals);
     }
+    final revision = WalFileManager.indexRevision;
     final CustodyWalValidator validate = readValidator == null ? await _validationSnapshot() : readValidator.call;
     final checked = <String>{};
     for (final w in refs) {
       if (!checked.add(jsonEncode(w.toJson()))) continue;
-      final ok = _referenceScopeMatches(w, deviceId, ringId) && await validate(w);
+      final ok = _referenceScopeMatches(w, deviceId, ringId) &&
+          (await validate(w) ||
+              (readValidator == null &&
+                  revision != WalFileManager.indexRevision &&
+                  await _validAcrossWrites(w, _validationSnapshot)));
       final s = _state(deviceId, epoch);
       if (s == null || !identical(s.sessionToken, token) || s.checkpoint.ringId != cpRingId) return null;
       if (readValidator != null && !readValidator.isCurrent) return null;
@@ -1113,6 +1228,7 @@ class PendantRingCustody with RingCustodyProgress {
     // Post-ACK bookkeeping only: a stale file holds already-spent proofs, and
     // the next connection takes the read position from the pendant's INFO.
     _persistSoon(state.checkpoint);
+    notifyCustodyProgress(deviceId);
   }
 
   /// The pendant acknowledged an advance to [seq], so its read pointer is at
@@ -1162,15 +1278,16 @@ class PendantRingCustody with RingCustodyProgress {
   }
 
   /// The connected pendant's firmware ring is holding every live frame until the app writes it to disk
-  /// and sends ADVANCE: the same conditions as [sourceMarks] for the current session. While this holds,
-  /// a frame still in the phone's memory buffer is also on the pendant, so the phone may flush less often.
+  /// and sends ADVANCE. While this holds, a frame still in the phone's memory buffer is also on the
+  /// pendant, so the phone may flush less often. Broken live evidence does not change that: the pendant
+  /// keeps what is not proven, and a ring read fetches it.
   bool livePersistActive(String deviceId) {
     final s = _devices[deviceId];
     return s != null &&
         s.connected &&
         s.liveEnabled &&
         !s.incarnationInvalid &&
-        !s.evidenceBroken &&
+        !s.ringMismatch &&
         s.checkpoint.ringId != null;
   }
 
@@ -1194,14 +1311,107 @@ class PendantRingCustody with RingCustodyProgress {
     final s = _devices[context.deviceId]!;
     final ordinal = observeLiveFrame(context.deviceId, context.epoch, counter, fragment);
     if (ordinal == null) return null;
-    final sessions = s.checkpoint._batchSessions;
-    if (!sessions.containsKey(context.sessionId)) {
-      if (sessions.length >= 64) sessions.remove(sessions.keys.first);
-      sessions[context.sessionId] = _BatchLiveSession(context.sessionId)
-        ..marks.addAll(s.marks)
-        ..chunks.addAll(s.durableLiveChunks);
+    if (s.batchSessionId != context.sessionId) {
+      // This packet exposed a gap after the writer had put it in the old session's file, which can no
+      // longer prove it. The new run starts at the next packet, in the next file.
+      s.anchorFloor = ordinal + 1;
+      return null;
+    }
+    if (!s.checkpoint._batchSessions.containsKey(context.sessionId)) {
+      _addBatchSession(
+          s.checkpoint,
+          _BatchLiveSession(context.sessionId)
+            ..marks.addAll(s.marks)
+            ..chunks.addAll(s.durableLiveChunks));
     }
     return ordinal;
+  }
+
+  static void _addBatchSession(RingCustodyCheckpoint checkpoint, _BatchLiveSession session) {
+    final sessions = checkpoint._batchSessions;
+    if (sessions.length >= 64) sessions.remove(sessions.keys.first);
+    sessions[session.id] = session;
+  }
+
+  /// Places one natively parked file, in capture order, on the timeline of its park, and records what
+  /// its marks say about the ring. The marks prove nothing until the file's WAL row, stamped with the
+  /// returned evidence, is durable ([recordDurableBatchWal]); a mark pair then proves only records
+  /// whose every packet is in such a file. Null when the metadata does not add up.
+  ParkedCutEvidence? recordParkedCut({
+    required String deviceId,
+    required int ringId,
+    required int? ringEpoch,
+    required int firstPacket,
+    required int packetCount,
+    required double startSeconds,
+    required double endSeconds,
+    required List<ParkedLiveMark> marks,
+  }) {
+    if (!batchRingProofEnabled || packetCount <= 0 || packetCount >= 0x8000) return null;
+    // Native lower-cases peripheral ids; custody and the WAL index use the id the app connected with.
+    final id = _seenDeviceIds.firstWhere((d) => d.toLowerCase() == deviceId.toLowerCase(), orElse: () => deviceId);
+    final checkpoint = _devices[id]?.checkpoint;
+    if (checkpoint != null && (_devices[id]!.incarnationInvalid || checkpoint.ringId != ringId)) return null;
+
+    // Consecutive counters written back to back are one run. The clock rules out a u16 lookalike.
+    final prior = _parkedRun;
+    final run = prior != null &&
+            prior.deviceId == id &&
+            prior.ringId == ringId &&
+            prior.ringEpoch == ringEpoch &&
+            prior.nextPacket == firstPacket & 0xFFFF &&
+            (startSeconds - prior.endSeconds).abs() < 60
+        ? prior
+        : null;
+    final base = run?.nextOrdinal ?? 0;
+    final placed = <_LiveMark>[];
+    var last = run?.lastMark;
+    for (final mark in marks) {
+      final offset = (mark.packet - firstPacket) & 0xFFFF;
+      if (mark.seq < 0 || offset > packetCount) continue; // Describes packets outside this file.
+      final ordinal = base + offset;
+      if (last != null) {
+        if (mark.seq == last.ringSeq && ordinal == last.ordinalBoundary) continue;
+        // Every record holds at least one frame and at most a payload of two-byte entries.
+        final records = mark.seq - last.ringSeq, frames = ordinal - last.ordinalBoundary;
+        if (records <= 0 || frames < records || frames > records * _maxFramesPerRecord) {
+          _parkedRun = null;
+          return null;
+        }
+      }
+      last = (ringSeq: mark.seq, liveIndex: mark.packet & 0xFFFF, ordinalBoundary: ordinal);
+      placed.add(last);
+    }
+
+    final sessionId = run?.session ?? const Uuid().v4();
+    var session = checkpoint?._batchSessions[sessionId] ?? _parkedSessions[id]?.session;
+    if (session == null || session.id != sessionId) {
+      session = _BatchLiveSession(sessionId);
+      if (run?.lastMark case final mark?) session.marks.add(mark);
+      if (checkpoint != null) {
+        _addBatchSession(checkpoint, session);
+      } else {
+        _parkedSessions[id] = (ringId: ringId, session: session);
+      }
+    }
+    // One mark per file is enough inside a run; an overnight park must stay within the session's bound.
+    if (placed.isNotEmpty) {
+      if (session.marks.isEmpty && placed.length > 1) session.marks.add(placed.first);
+      if (session.marks.length >= 4096) session.marks.removeAt(0);
+      session.marks.add(placed.last);
+    }
+    final end = base + packetCount;
+    _parkedRun = (
+      session: sessionId,
+      deviceId: id,
+      ringId: ringId,
+      ringEpoch: ringEpoch,
+      nextPacket: (firstPacket + packetCount) & 0xFFFF,
+      nextOrdinal: end,
+      endSeconds: endSeconds,
+      lastMark: last,
+    );
+    return (deviceId: id, session: sessionId, start: base, end: end);
   }
 
   static void _addBatchChunk(_BatchLiveSession session, CustodyWalRef ref) {
@@ -1265,7 +1475,7 @@ class PendantRingCustody with RingCustodyProgress {
         liveDeviceId: wal.liveDeviceId,
         ownerUid: wal.ownerUid,
         fileSha256: wal.fileSha256);
-    if (!await _walValidator(ref) || !_isSession(s, device, epoch, token)) return;
+    if (!await _validAcrossWrites(ref, () async => _walValidator) || !_isSession(s, device, epoch, token)) return;
     if (!identical(s.checkpoint, checkpoint) ||
         checkpoint.ringId != wal.liveRingId ||
         !identical(checkpoint._batchSessions[wal.batchLiveSession], session) ||
@@ -1283,6 +1493,7 @@ class PendantRingCustody with RingCustodyProgress {
     _foldBatchSession(s, session);
     _foldProvenRanges(s);
     _persistSoon(s.checkpoint);
+    notifyCustodyProgress(device);
   }
 
   Future<void> _restoreBatchProofs(_DeviceCustody s, String device, int epoch, Object token) async {
@@ -1377,7 +1588,10 @@ class PendantRingCustody with RingCustodyProgress {
   /// when no pre-connection ring record remains unread (`reportedReadSeq >= liveAnchorSeq`),
   /// live marks cover `reportedWriteSeq`, and every record through `reportedWriteSeq`
   /// is already contiguously proved durable on disk.
-  bool canHandLiveToNativePark(String deviceId, {bool requireProvedToWriteHead = true}) {
+  ///
+  /// The write head moves every few seconds, so an entry that waits for storage passes [provedThrough],
+  /// the [nativeParkCut] it took before sealing: later packets are in the WAL and still on the ring.
+  bool canHandLiveToNativePark(String deviceId, {bool requireProvedToWriteHead = true, int? provedThrough}) {
     final state = _devices[deviceId];
     if (state == null || !state.connected || !state.liveEnabled) return false;
     if (state.evidenceBroken || state.incarnationInvalid) return false;
@@ -1386,7 +1600,7 @@ class PendantRingCustody with RingCustodyProgress {
     if (anchor == null || cp.ringId == null || state.marks.isEmpty) return false;
     if (cp.reportedReadSeq < anchor) return false;
     if (!requireProvedToWriteHead) return true;
-    if (state.marks.last.ringSeq < cp.reportedWriteSeq) return false;
+    if (provedThrough == null && state.marks.last.ringSeq < cp.reportedWriteSeq) return false;
     final ranges = <(int, int)>[
       for (final r in cp.ringRanges) (r.startSeq, r.endSeq),
       for (final r in cp.liveRanges) (r.startSeq, r.endSeq),
@@ -1395,7 +1609,27 @@ class PendantRingCustody with RingCustodyProgress {
     for (final r in ranges) {
       if (r.$1 <= frontier && r.$2 > frontier) frontier = r.$2;
     }
-    return frontier >= cp.reportedWriteSeq;
+    return frontier >= (provedThrough ?? cp.reportedWriteSeq);
+  }
+
+  /// The last live mark, when it covers every ring record the pendant has reported: sealing the packets
+  /// received so far proves the ring through here. Null while a record without a mark is waiting.
+  int? nativeParkCut(String deviceId) {
+    final state = _devices[deviceId];
+    if (state == null || !canHandLiveToNativePark(deviceId, requireProvedToWriteHead: false)) return null;
+    final seq = state.marks.last.ringSeq;
+    return seq >= state.checkpoint.reportedWriteSeq ? seq : null;
+  }
+
+  /// The first ring record past [seq] the phone already holds, so a read of the hole before it can stop there.
+  int? nextProvenStart(String deviceId, int epoch, int seq) {
+    final cp = _state(deviceId, epoch)?.checkpoint;
+    if (cp == null) return null;
+    int? next;
+    for (final start in [for (final r in cp.ringRanges) r.startSeq, for (final r in cp.liveRanges) r.startSeq]) {
+      if (start > seq && (next == null || start < next)) next = start;
+    }
+    return next;
   }
 
   int? durableFrontierFor(String deviceId, int epoch) {
@@ -1441,7 +1675,9 @@ class PendantRingCustody with RingCustodyProgress {
       state.releasedLiveRanges.clear();
       state.durableLiveChunks.clear();
       state.evidenceBroken = false;
+      state.ringMismatch = false;
       state.incarnationInvalid = false;
+      state.anchorFloor = 0;
       state.ordinals = LivePacketOrdinals();
       state.batchSessionId = const Uuid().v4();
       final ncp = state.checkpoint;

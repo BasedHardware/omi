@@ -160,7 +160,8 @@ async def test_expired_record_only_returns_202_for_a_proven_durable_alias(world,
 @pytest.mark.parametrize('state', sorted(live_upload.record_wal_packet_diff.RETRYABLE))
 async def test_expired_transient_packet_proof_can_retry_identical_audio(world, monkeypatch, state):
     monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
-    proof = AsyncMock(side_effect=[state, 'matched'])
+    packets = live_upload.record_wal_packet_diff.PacketDiff
+    proof = AsyncMock(side_effect=[packets(state), packets('matched')])
     monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', proof)
     audio = world.bad.read_bytes()
     alias = ('content', 'synthetic-owner/' + compute_sync_content_id('synthetic-owner', [world.bad]))
@@ -177,7 +178,7 @@ async def test_expired_transient_packet_proof_can_retry_identical_audio(world, m
 
 async def test_frame_overlap_uses_pcm_then_bounded_recovery(world, monkeypatch):
     monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
-    proof = AsyncMock(return_value='frame_overlap')
+    proof = AsyncMock(return_value=live_upload.record_wal_packet_diff.PacketDiff('frame_overlap'))
     monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', proof)
     monkeypatch.setattr(live_upload, 'time', lambda: 10000)
     original = world.bad.read_bytes()
@@ -434,7 +435,7 @@ async def test_shadow_probes_fresh_checks_only_and_writes_no_alias(world, monkey
 
 async def test_enforce_bypasses_shadow_negative_and_uses_existing_alias(world, monkeypatch):
     async def evaluate(**_kwargs):
-        return 'matched'
+        return live_upload.record_wal_packet_diff.PacketDiff('matched')
 
     monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', evaluate)
 

@@ -10,8 +10,8 @@ provider error) sends the caller to the legacy generator, and a failure is count
 action item, and the reply names at most ``MAX_THREADS`` threads (each one or more episodes) as highlights. Each
 episode carries its rounded duration, and a conversation id is kept only in the first thread that names it.
 
-Rows from before the local day are not a window bug here: the caller reads the since-last-recap window
-(``utils.other.recap_window``), which starts where the previous stored recap ended.
+Rows from before the local day are not a window bug here: the caller reads the uncovered conversations
+of the last few days (``utils.other.recap_window``), which may have started before the previous recap.
 """
 
 from __future__ import annotations
