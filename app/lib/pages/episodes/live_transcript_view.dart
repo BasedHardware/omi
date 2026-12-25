@@ -24,6 +24,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -45,6 +46,7 @@ import 'package:omi/widgets/speaker_label.dart';
 import 'package:omi/widgets/speaker_label_badge.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 
 /// The live transcript: the capture's recovery and upload banners, then every line as it arrives,
 /// photos in the timeline, speaker naming and Omi's speaker suggestions.
@@ -937,7 +939,12 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       text = retryable ? context.l10n.audioUploadFailedTapRetry(label) : context.l10n.audioUploadFailedKeptLocal(label);
     } else if (retrying) {
       dotColor = OmiColors.textTertiary;
-      text = context.l10n.audioUploadRetrying(label);
+      // With automatic upload off no retry starts until the reader taps Sync, so none is promised.
+      final manual = autoUploadOffShown(syncing: context.read<SyncProvider?>()?.syncState.isSyncing ?? false) != null &&
+          unsyncedWals.any(walWaitsForManualSync);
+      text = manual
+          ? '${context.l10n.syncStatusAutoUploadOff} · ${context.l10n.audioSavedLocally(label)}'
+          : context.l10n.audioUploadRetrying(label);
     } else if (uploading) {
       dotColor = OmiColors.textTertiary;
       text = context.l10n.uploadingAudioForTranscription(label);
@@ -966,9 +973,11 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                 decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
-              Text(
-                text,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
+              Flexible(
+                child: Text(
+                  text,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
+                ),
               ),
               if (!failed && !retrying && uploading) ...[
                 const SizedBox(width: 8),
