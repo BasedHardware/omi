@@ -579,6 +579,10 @@
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
+  "backend/scripts/backfill_user_signup_platform.py:collection": {
+    "policy": "operator",
+    "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
+  },
   "backend/scripts/capture_empty_recovery.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -608,6 +612,10 @@
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
   "backend/scripts/listen_lifecycle_emulator_test.py:collection": {
+    "policy": "operator",
+    "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
+  },
+  "backend/scripts/migrate_conversation_timestamps.py:collection": {
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },

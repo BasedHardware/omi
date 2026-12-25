@@ -634,6 +634,43 @@ def test_purge_finish_uses_opening_revision_or_rechecks_generation(world, monkey
     assert final['generation'] == generation + (intervening_write == 'new_purge')
 
 
+def test_standalone_platform_backfill_installs_fence_before_admin_client(world, monkeypatch):
+    import sys
+    from scripts import backfill_user_signup_platform as backfill
+
+    w = world
+    w.user.collection('fcm_tokens').document('macos_synthetic').set({'created_at': datetime.now(timezone.utc)})
+    before = w.token.get().to_dict()
+    w.requests.clear()
+    installed = []
+    install = w.fence.install_write_fence
+
+    def record_install():
+        install()
+        installed.append(True)
+
+    monkeypatch.setattr(w.fence, 'install_write_fence', record_install)
+    monkeypatch.setattr(sys, 'argv', ['backfill', '--force', '--limit', '1', '--no-scan-conversations'])
+    monkeypatch.setattr(backfill.fa, 'initialize_app', lambda: None)
+    # Limit enumeration to this synthetic owner, retaining the real document
+    # reference and writer, protobuf encoding, Commit and server behavior.
+    query = SimpleNamespace()
+    query.order_by = query.limit = query.start_after = lambda *a: query
+    query.stream = lambda: iter([w.user.get()])
+
+    def client(app):
+        assert installed, 'standalone producer must install before client construction'
+        return SimpleNamespace(collection=lambda name: query)
+
+    monkeypatch.setattr(backfill, 'migration_firestore_client', client)
+    backfill.main()
+    assert w.user.get().to_dict()['signup_platform'] == 'desktop'
+    assert w.token.get().to_dict()['memo_token'] != before['memo_token']
+    assert w.token.get().to_dict()['generation'] == 7
+    assert len(w.requests) == 1
+    assert w.requests[0].writes[-1].update.name == w.token._document_path
+
+
 def test_absent_cloud_sync_consent_is_allowed_then_explicit_opt_out_invalidates(world):
     from google.cloud import firestore
     from database.batch_privacy_attempt import batch_privacy_attempt

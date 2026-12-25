@@ -10,6 +10,7 @@ import database.mcp_api_key as mcp_api_key_db
 import database.api_key_cache as api_key_cache
 from database.api_key_metadata import ApiKeyCacheReadMode, ApiKeyCacheReadResult, ApiKeyValidationError
 from tests.unit.fixtures.api_key_revocation_fakes import AtomicKeyBatch, RedisStore
+import scripts.backfill_mcp_key_full_access as backfill_mcp_keys
 
 
 @pytest.fixture(autouse=True)
@@ -521,6 +522,38 @@ def test_fake_update_rejects_unescaped_mcp_default_app_field_path():
     )
     with pytest.raises(ValueError):
         grant_ref.update({f"grants.mcp.apps.{mcp_api_key_db.MCP_DEFAULT_APP_ID}.keys.{key_id}": firestore.DELETE_FIELD})
+
+
+def test_backfill_normalized_scopes_treats_invalid_scope_shape_as_empty():
+    scopes = backfill_mcp_keys._normalized_scopes("memories.read")
+
+    assert "m" not in scopes
+    assert set(mcp_api_key_db.MCP_FULL_ACCESS_SCOPES).issubset(set(scopes))
+
+
+def test_backfill_grant_check_requires_all_memory_grant_scopes():
+    assert (
+        backfill_mcp_keys._grant_ok(
+            {
+                "enabled": True,
+                "write": True,
+                "default_read": True,
+                "scopes": ["memories.write"],
+            }
+        )
+        is False
+    )
+    assert (
+        backfill_mcp_keys._grant_ok(
+            {
+                "enabled": True,
+                "write": True,
+                "default_read": True,
+                "scopes": mcp_api_key_db.MCP_MEMORY_GRANT_SCOPES,
+            }
+        )
+        is True
+    )
 
 
 def test_create_mcp_key_with_explicit_readonly_scopes_stays_narrowed_through_create_and_auth(monkeypatch):
