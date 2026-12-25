@@ -204,17 +204,21 @@ async def test_audio_that_does_not_match_its_checksum_refuses_the_recording(worl
     assert 'record_audio_partial' not in world.rows[ROW]
 
 
-def just_before_admission(monkeypatch, change):
-    """Run ``change`` after the audio was read and before the real admission. The list gets its answers."""
+def admit_through(monkeypatch, answer):
+    """Let ``answer`` decide about the admission. It gets the real one and its arguments; the list gets its answers."""
     real, results = live.admit_with_gaps, []
 
     def admission(*args, **kwargs):
-        change()
-        results.append(real(*args, **kwargs))
+        results.append(answer(real, *args, **kwargs))
         return results[-1]
 
     monkeypatch.setattr(live, 'admit_with_gaps', admission)
     return results
+
+
+def just_before_admission(monkeypatch, change):
+    """Run ``change`` after the audio was read and before the real admission."""
+    return admit_through(monkeypatch, lambda real, *args, **kwargs: (change(), real(*args, **kwargs))[1])
 
 
 @pytest.mark.parametrize(
@@ -278,22 +282,20 @@ async def test_audio_kept_without_transcription_is_not_admitted(world, monkeypat
 async def test_an_erased_account_is_not_admitted(world, monkeypatch):
     """The privacy generation is read again in the transaction that turns the recording into a partial one."""
     await world.pass_(NOW)
-    real, seen = live.admit_with_gaps, []
 
-    def older(store, pending, barrier, *, now):
-        with pytest.raises(BatchPrivacyBlocked) as refused:
+    def older(real, store, pending, barrier, *, now):
+        with pytest.raises(BatchPrivacyBlocked):
             real(store, {**pending, 'privacy_generation': pending['privacy_generation'] + 1}, barrier, now=now)
-        seen.append(refused.type)
         return 'privacy_refused'
 
-    monkeypatch.setattr(live, 'admit_with_gaps', older)
+    results = admit_through(monkeypatch, older)
     await world.pass_(READY)
-    assert seen and 'record_audio_partial' not in world.rows[ROW]
+    assert results == ['privacy_refused'] and 'record_audio_partial' not in world.rows[ROW]
 
 
 async def test_the_refusal_names_why_the_recording_was_not_admitted(world, monkeypatch):
     await world.pass_(NOW)
-    monkeypatch.setattr(live, 'admit_with_gaps', lambda *_, **__: 'recording_gone')
+    admit_through(monkeypatch, lambda *_, **__: 'recording_gone')
     job = await world.pass_(NOW + 86400)
     assert job['state'] == 'dead' and job['record_refusal_code'] == 'recording_gone'
 
