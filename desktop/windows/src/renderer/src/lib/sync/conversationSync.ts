@@ -31,9 +31,7 @@ export const MAX_SLOW_SYNC_ATTEMPTS = MAX_AUTO_SYNC_ATTEMPTS + 30
 
 const RETRYABLE: ConversationSyncState[] = ['pending', 'posting', 'failed', 'unconfirmed']
 
-// POSTs in flight in THIS process — the one case where a 'posting' row is not a
-// crash leftover. Everything found 'posting' outside this set is recovered as
-// 'unconfirmed' (the app died mid-POST: ambiguous by definition).
+// Rows this window is working on.
 const inFlight = new Set<string>()
 
 /** Classify an axios failure for the outbox: an HTTP error RESPONSE proves the
@@ -158,6 +156,13 @@ async function driveOutbox(
             ? { ...patch, syncError: COMPACTED_PREFIX + patch.syncError }
             : patch
         ),
+      // The row can have moved on while the check was out: count only what still waits.
+      countFailedCheck: (id) =>
+        window.omi.updateLocalConversationSync(id, {
+          syncState: 'unconfirmed',
+          onlyFrom: 'unconfirmed',
+          attempts: manual ? 'restart' : 'add'
+        }),
       // Reset the attempt cap only when the manual retry wins the database claim.
       claim: async (id) => {
         ticket = await window.omi.beginUpload()
@@ -165,7 +170,7 @@ async function driveOutbox(
       }
     },
     getPreferences().language
-  ).finally(() => (ticket === null ? undefined : window.omi.endUpload()))
+  ).finally(() => (ticket === null ? undefined : window.omi.endUpload(row.id)))
   if (compacted && out.status !== 'skipped') {
     trackRecordingRecovery(
       {
@@ -201,16 +206,9 @@ async function driveConversation(
   try {
     const fresh = await window.omi.getLocalConversation(id)
     if (!fresh || (manual && !fresh.segments?.length)) return null
-    let state = fresh.syncState ?? 'local_only'
-    if (state === 'posting') {
-      // A 'posting' row with no in-process owner is a crash mid-POST (ambiguous):
-      // recover to 'unconfirmed' so the dedupe check runs before any re-post.
-      await window.omi.updateLocalConversationSync(fresh.id, {
-        syncState: 'unconfirmed',
-        syncError: 'recovered: app closed during a previous post'
-      })
-      state = 'unconfirmed'
-    }
+    const state = fresh.syncState ?? 'local_only'
+    // Another window is sending it: reading a row recovers a leftover 'posting'.
+    if (state === 'posting') return null
     return await driveOutbox(fresh, state, manual, pass)
   } finally {
     inFlight.delete(id)
@@ -237,21 +235,27 @@ function slowRetryIsDue(now: number): boolean {
 function mayStillArrive(c: LocalConversation): boolean {
   return (
     c.syncState === 'unconfirmed' ||
-    c.syncState === 'posting' ||
     /^(compacted: )?HTTP (401|408|429|502|503|504)\b/.test(c.syncError ?? '')
   )
 }
 
-/** No automatic retry is left, so only the person can send this row again. */
-export function isOutOfRetries(c: LocalConversation): boolean {
+/** The list's badge. 'failed' offers Retry, so it includes a row with no automatic retry left. */
+export function syncBadgeFor(c: LocalConversation): 'pending' | 'failed' | undefined {
+  if (c.kind === 'chat') return undefined
+  const s = c.syncState
+  if (s === 'failed' || (s === 'unconfirmed' && isOutOfRetries(c))) return 'failed'
+  if (s === 'pending' || s === 'posting' || s === 'unconfirmed') return 'pending'
+  return undefined
+}
+
+function isOutOfRetries(c: LocalConversation): boolean {
   return (c.syncAttempts ?? 0) >= MAX_SLOW_SYNC_ATTEMPTS
 }
 
 /** Rows that need the cloud list go last, so a failing list cannot hold back the others;
  * then fewest attempts first, so one row that always times out cannot either. */
 function byRetryOrder(a: LocalConversation, b: LocalConversation): number {
-  const needsList = (c: LocalConversation): number =>
-    Number(c.syncState === 'unconfirmed' || c.syncState === 'posting')
+  const needsList = (c: LocalConversation): number => Number(c.syncState === 'unconfirmed')
   return needsList(a) - needsList(b) || (a.syncAttempts ?? 0) - (b.syncAttempts ?? 0)
 }
 

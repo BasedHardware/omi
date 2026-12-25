@@ -70,15 +70,16 @@ local_only ─▶ pending ─▶ posting ─▶ done
   from the DB** before deciding (bails if already `done`), and the CAS gates the
   single POST — the loser returns `{status:'skipped'}` and never posts. This is
   what makes duplicate-prevention independent of backend list freshness.
-- A row found `posting` with no in-flight request in this process is a crash
-  mid-POST → recovered as `unconfirmed` (dedupe then runs before any re-post).
+- Reading a `posting` row that no window is sending (`uploadGate.ts` knows which are) turns it
+  into `unconfirmed`: the app or window closed mid-POST (`src/main/ipc/conversationOutbox.ts`).
 - A retry pass sends one request per row, with none of the API client's own retries. The
   first answer that points at the server (no answer, 401, 408, 429, 502, 503, 504) ends the
   pass, and the next pass waits for its Retry-After. Rows with fewer attempts go first.
 - Frequent auto-retries stop after `MAX_AUTO_SYNC_ATTEMPTS` (10). A row whose last error was
   such an outage, or whose answer was lost (`unconfirmed`, so the cloud list is checked before
   it is sent again), goes on once a day, also across restarts, up to `MAX_SLOW_SYNC_ATTEMPTS`
-  (40) in all. After that the row stays visible as
+  (40) in all. A cloud check that fails counts as an attempt too, and sends nothing.
+  After that the row stays visible as
   **Sync failed** with a **Retry** action (`resyncConversation`, resets the
   attempt counter via `claimConversationForPosting(id, resetAttempts=true)`).
 - The server accepts at most 500 segments, so `compactSegments` merges neighbours

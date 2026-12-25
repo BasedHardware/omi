@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LocalConversation, SyncSegment } from '../../../../shared/types'
+import type { ConversationSyncPatch, LocalConversation, SyncSegment } from '../../../../shared/types'
 
 // axios + firebase are pulled in transitively; stub the network client so nothing
 // leaves the process. We drive behavior through the window.omi fake + claim/post.
@@ -26,9 +26,9 @@ import * as gate from '../../../../main/ipc/uploadGate'
 import {
   MAX_SLOW_SYNC_ATTEMPTS,
   __resetRetryThrottle,
-  isOutOfRetries,
   resyncConversation,
   retryUnsyncedConversations,
+  syncBadgeFor,
   syncLocalConversation
 } from './conversationSync'
 
@@ -51,6 +51,22 @@ function row(over: Partial<LocalConversation>): LocalConversation {
 
 let store: Map<string, LocalConversation>
 let claim: ReturnType<typeof vi.fn>
+// What the main process does (conversationOutbox.ts, tested there against SQLite).
+const read = (id: string): LocalConversation | null => {
+  const r = store.get(id)
+  if (r?.syncState === 'posting' && !gate.isBeingSent(id)) {
+    store.set(id, { ...r, syncState: 'unconfirmed' })
+  }
+  return store.get(id) ?? null
+}
+const update = (id: string, patch: ConversationSyncPatch): void => {
+  const r = store.get(id)
+  if (!r || (patch.onlyFrom && r.syncState !== patch.onlyFrom)) return
+  const { attempts, onlyFrom: _onlyFrom, ...fields } = patch
+  const tried = r.syncAttempts ?? 0
+  const syncAttempts = attempts === 'restart' ? 1 : attempts === 'add' ? tried + 1 : tried
+  store.set(id, { ...r, ...fields, syncAttempts })
+}
 
 beforeEach(() => {
   firebase.auth.currentUser = { uid: 'a' }
@@ -70,11 +86,8 @@ beforeEach(() => {
   })
   vi.stubGlobal('window', {
     omi: {
-      getLocalConversation: vi.fn(async (id: string) => store.get(id) ?? null),
-      updateLocalConversationSync: vi.fn(async (id: string, patch) => {
-        const r = store.get(id)
-        if (r) store.set(id, { ...r, ...patch, syncState: patch.syncState })
-      }),
+      getLocalConversation: vi.fn(async (id: string) => read(id)),
+      updateLocalConversationSync: vi.fn(async (id: string, patch) => update(id, patch)),
       claimConversationForPosting: claim,
       beginUpload: async () => gate.beginUpload(),
       mayUpload: async (ticket: number | null) => gate.mayUpload(ticket),
@@ -240,7 +253,7 @@ describe('a retry pass over a backlog', () => {
       store.set(r.id, r)
       return r
     })
-  const rows = (): LocalConversation[] => [...store.values()]
+  const rows = (): LocalConversation[] => [...store.keys()].map((id) => read(id)!)
   const postedIds = (): string[] => post.mock.calls.map((c) => c[1].client_session_id)
 
   it.each([429, 502, 503, 504, undefined])('ends at the first outage (%s)', async (status) => {
@@ -338,10 +351,61 @@ describe('a retry pass over a backlog', () => {
     backlog(1, { syncState: 'unconfirmed', syncAttempts: MAX_SLOW_SYNC_ATTEMPTS - 1 })
     post.mockRejectedValue(answer())
     const start = Date.now()
-    expect(isOutOfRetries(rows()[0])).toBe(false)
+    expect(syncBadgeFor(rows()[0])).toBe('pending')
     for (const day of [0, 1, 2]) await passAfterRestart(start + day * DAY)
     expect(post).toHaveBeenCalledTimes(1)
-    expect(isOutOfRetries(rows()[0])).toBe(true)
+    expect(syncBadgeFor(rows()[0])).toBe('failed')
+  })
+
+  it('offers Retry, and sends nothing, when the app closed during the last try', async () => {
+    backlog(1, { syncState: 'posting', syncAttempts: MAX_SLOW_SYNC_ATTEMPTS })
+    await passAfterRestart(Date.now())
+    expect(listRecent).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    expect(syncBadgeFor(rows()[0])).toBe('failed')
+  })
+
+  it('leaves a row alone that another window is sending', async () => {
+    backlog(1, { syncState: 'posting', syncAttempts: MAX_SLOW_SYNC_ATTEMPTS })
+    gate.markBeingSent('row-0', 2)
+    await passAfterRestart(Date.now())
+    expect(await resyncConversation('row-0')).toBeNull()
+    expect(syncBadgeFor(rows()[0])).toBe('pending')
+    gate.stoppedSending('row-0', 2)
+    expect(syncBadgeFor(rows()[0])).toBe('failed')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([503, 500, undefined])(
+    'offers Retry after the same limit when the check in the cloud keeps failing (%s)',
+    async (status) => {
+      backlog(1, { syncState: 'unconfirmed', syncAttempts: 1 })
+      listRecent.mockRejectedValue(answer(status))
+      const start = Date.now()
+      // The quick tries, then one a day.
+      for (let i = 0; i < 9; i++) await passAfterRestart(start + i * MINUTE)
+      for (let day = 1; day < 30; day++) await passAfterRestart(start + day * DAY)
+      expect(syncBadgeFor(rows()[0])).toBe('pending')
+      for (let day = 30; day < 50; day++) await passAfterRestart(start + day * DAY)
+      expect(syncBadgeFor(rows()[0])).toBe('failed')
+      expect(listRecent).toHaveBeenCalledTimes(MAX_SLOW_SYNC_ATTEMPTS - 1)
+
+      // Retry starts the count again, even when its own check fails.
+      expect(await resyncConversation('row-0')).toMatchObject({ status: 'unconfirmed' })
+      expect(rows()[0].syncAttempts).toBe(1)
+      expect(syncBadgeFor(rows()[0])).toBe('pending')
+      expect(post).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not reopen a row that was found in the cloud while its check failed', async () => {
+    backlog(1, { syncState: 'unconfirmed', syncAttempts: 1 })
+    listRecent.mockImplementationOnce(async () => {
+      update('row-0', { syncState: 'done', cloudId: 'cloud-0' }) // the list page found it
+      throw answer(503)
+    })
+    await retryUnsyncedConversations(rows())
+    expect(rows()[0]).toMatchObject({ syncState: 'done', cloudId: 'cloud-0', syncAttempts: 1 })
   })
 
   it('does not wait for a date far ahead after the clock was set back', async () => {
