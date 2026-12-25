@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { mintMcpKey, listMcpKeys, deleteMcpKey } from './mcpMintClient'
+import { mintMcpKey, deleteMcpKey } from './mcpMintClient'
 
 const API = 'https://api.omi.me'
 const TOKEN = 'firebase-id-token'
@@ -42,30 +42,6 @@ describe('mintMcpKey', () => {
     await expect(
       mintMcpKey(API, TOKEN, 'Omi Desktop', fetchImpl as unknown as typeof fetch)
     ).rejects.toThrow('402')
-  })
-})
-
-describe('listMcpKeys', () => {
-  it('parses a bare array', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse([
-        { id: 'a', name: 'one' },
-        { id: 'b', name: 'two' }
-      ])
-    )
-    const r = await listMcpKeys(API, TOKEN, fetchImpl as unknown as typeof fetch)
-    expect(r).toEqual([
-      { id: 'a', name: 'one' },
-      { id: 'b', name: 'two' }
-    ])
-  })
-
-  it('parses a {keys:[…]} envelope and skips rows without ids', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({ keys: [{ id: 'a', name: 'one' }, { name: 'no-id' }] })
-    )
-    const r = await listMcpKeys(API, TOKEN, fetchImpl as unknown as typeof fetch)
-    expect(r).toEqual([{ id: 'a', name: 'one' }])
   })
 })
 

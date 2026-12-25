@@ -4,7 +4,6 @@ import {
   offscreenStageBounds,
   boundsSizeDrifted,
   OFFSCREEN_STAGE_MARGIN,
-  displayForPoint,
   isCursorInPeekFootprint,
   isCursorOverPill,
   BAR_WINDOW_WIDTH,
@@ -208,14 +207,5 @@ describe('boundsSizeDrifted (fullscreen cross-DPI reveal-size guard)', () => {
   it('flags a drift beyond the rounding tolerance', () => {
     expect(boundsSizeDrifted(bar, { x: 680, y: 0, width: 563, height: 640 })).toBe(true)
     expect(boundsSizeDrifted(bar, { x: 680, y: 0, width: 560, height: 644 })).toBe(true)
-  })
-})
-
-describe('displayForPoint', () => {
-  it('picks the containing display, else the nearest', () => {
-    expect(displayForPoint([primary, secondary], { x: 100, y: 100 }).id).toBe(1)
-    expect(displayForPoint([primary, secondary], { x: 3000, y: 10 }).id).toBe(2)
-    // Point outside every display → nearest center.
-    expect(displayForPoint([primary, secondary], { x: 9000, y: 0 }).id).toBe(2)
   })
 })

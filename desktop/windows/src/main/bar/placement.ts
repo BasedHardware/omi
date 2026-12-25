@@ -146,27 +146,3 @@ export function boundsSizeDrifted(requested: Rect, actual: Rect): boolean {
     Math.abs(actual.width - requested.width) > 2 || Math.abs(actual.height - requested.height) > 2
   )
 }
-
-/** The display whose bounds contain the point, else the nearest by center
- *  distance (mirrors screen.getDisplayNearestPoint for unit tests). */
-export function displayForPoint(
-  displays: DisplayLike[],
-  pt: { x: number; y: number }
-): DisplayLike {
-  for (const d of displays) {
-    const b = d.bounds
-    if (pt.x >= b.x && pt.x < b.x + b.width && pt.y >= b.y && pt.y < b.y + b.height) return d
-  }
-  let best = displays[0]
-  let bestDist = Infinity
-  for (const d of displays) {
-    const cx = d.bounds.x + d.bounds.width / 2
-    const cy = d.bounds.y + d.bounds.height / 2
-    const dist = (cx - pt.x) ** 2 + (cy - pt.y) ** 2
-    if (dist < bestDist) {
-      bestDist = dist
-      best = d
-    }
-  }
-  return best
-}

@@ -15,7 +15,6 @@
 //  - ALLOWED_APPS          — the positive whitelist (Task gates on this, NOT the
 //                            builtin exclude list the other assistants use)
 //  - BROWSER_APPS          — browsers, whose window title must also clear a keyword
-//  - PROMPT_MESSAGING_APPS — whether to append the "THIS IS A MESSAGING APP" block
 
 import { MESSAGING_APPS } from '../core/distributionGate'
 
@@ -117,17 +116,6 @@ export const BROWSER_KEYWORDS: readonly string[] = [
   'pending'
 ]
 
-/** The messaging-reminder set (Mac TA:894 — 6 entries → 5 distinct after the
- *  WhatsApp variants collapse). Gates ONLY the "THIS IS A MESSAGING APP" prompt
- *  block; distinct from MESSAGING_APPS (the fast-path set). */
-export const PROMPT_MESSAGING_APPS: readonly string[] = [
-  'telegram',
-  'whatsapp',
-  'messages',
-  'slack',
-  'discord'
-]
-
 function matchesAny(value: string, list: readonly string[]): boolean {
   const v = value.toLowerCase()
   return list.some((entry) => v.includes(entry))
@@ -153,9 +141,4 @@ export function isBrowserApp(app: string): boolean {
 export function isWindowAllowed(app: string, windowTitle: string): boolean {
   if (!isBrowserApp(app)) return true
   return matchesAny(windowTitle, BROWSER_KEYWORDS)
-}
-
-/** Whether to append the messaging-reminder block to the user prompt (Mac TA:894). */
-export function isPromptMessagingApp(app: string): boolean {
-  return matchesAny(app, PROMPT_MESSAGING_APPS)
 }

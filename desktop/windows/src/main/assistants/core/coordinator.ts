@@ -32,9 +32,6 @@ import { mayAnalyzeFrame } from './privacy'
  *  hands it back to the assistant's own `handleResult`. */
 export type AssistantResult = Record<string, unknown>
 
-/** Single fan-in point for assistant events (UI bridge). */
-export type SendEvent = (type: string, data: Record<string, unknown>) => void
-
 /** Mac's `ProactiveAssistant` protocol. Optional members have the same defaults
  *  Mac's protocol extension supplies. */
 export interface ProactiveAssistant {
@@ -43,7 +40,7 @@ export interface ProactiveAssistant {
   /** Per-assistant on/off (its own setting), checked on every frame. */
   isEnabled(): boolean | Promise<boolean>
   analyze(frame: RewindFrame): Promise<AssistantResult | null>
-  handleResult(result: AssistantResult, sendEvent: SendEvent): void | Promise<void>
+  handleResult(result: AssistantResult): void | Promise<void>
   stop(): void | Promise<void>
   /** The assistant's own cadence policy. Default: analyze every frame. */
   shouldAnalyze?(frameNumber: number, timeSinceLastAnalysisMs: number): boolean
@@ -145,7 +142,6 @@ export class AssistantCoordinator {
   private pendingFlushAt: number | null = null
   /** When the assistants last actually got a frame (drives the fallback interval). */
   private lastDistributedAt: number | null = null
-  private eventCallback: SendEvent | null = null
   private lastTickErrorAt = 0
 
   constructor(deps: Partial<CoordinatorDeps> = {}) {
@@ -157,10 +153,6 @@ export class AssistantCoordinator {
     // -Infinity, Mac's `.distantPast`: the first frame always reads as "never
     // analyzed", so a cadence policy of "at most every N seconds" fires at once.
     this.lastAnalysisAt.set(assistant.identifier, -Infinity)
-  }
-
-  setEventCallback(cb: SendEvent | null): void {
-    this.eventCallback = cb
   }
 
   /** Current tick interval — Mac's `effectiveCaptureInterval`. */
@@ -373,7 +365,7 @@ export class AssistantCoordinator {
 
       const result = await a.analyze(frame)
       if (!result) return
-      await a.handleResult(result, (type, data) => this.eventCallback?.(type, data))
+      await a.handleResult(result)
     } catch (e) {
       console.warn(`[assistants] ${a.identifier} analysis failed:`, e)
     } finally {

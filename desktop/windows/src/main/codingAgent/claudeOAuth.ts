@@ -244,19 +244,6 @@ export function validateClaudeOAuthUrl(urlString: string | null | undefined): UR
   return url
 }
 
-/**
- * A fresh bridge/flow-issued authorize URL represents a new OAuth attempt (e.g.
- * after the bounded callback timeout), so the one-launch-per-attempt browser
- * latch may reset. Same URL = same in-flight flow = do not relaunch.
- * Port of macOS ChatProvider.isNewClaudeOAuthAttempt.
- */
-export function isNewClaudeOAuthAttempt(
-  previousAuthUrl: string | null | undefined,
-  nextAuthUrl: string | null | undefined
-): boolean {
-  return previousAuthUrl !== nextAuthUrl
-}
-
 // --- Token exchange ---
 
 export interface ClaudeOAuthResult {

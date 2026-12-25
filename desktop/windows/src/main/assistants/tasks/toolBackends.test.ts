@@ -19,7 +19,6 @@ import type { ActionItemInput, StagedTaskInput } from '../../../shared/types'
 import type { TaskSimilarity } from '../../tasks/taskEmbeddingService'
 import {
   buildFtsQuery,
-  encodeSearchResults,
   executeKeywordSearchWith,
   executeVectorSearchWith,
   type KeywordSearchDeps,
@@ -274,62 +273,5 @@ describe('executeKeywordSearchWith (real FTS)', () => {
     expect(results.filter((r) => r.id === 1)).toHaveLength(2)
     expect(results.find((r) => r.description === 'review the Falcon budget')?.source).toBe('action_item')
     expect(results.find((r) => r.description === 'draft the Falcon launch email')?.source).toBe('staged_task')
-  })
-})
-
-// --- encodeSearchResults ---
-describe('encodeSearchResults', () => {
-  it('emits the Mac snake_case JSON keys and preserves null similarity', () => {
-    const encoded = encodeSearchResults([
-      {
-        id: 5,
-        description: 'x',
-        status: 'active',
-        similarity: null,
-        match_type: 'fts',
-        relevance_score: 2
-      }
-    ])
-    expect(JSON.parse(encoded)).toEqual([
-      {
-        id: 5,
-        description: 'x',
-        status: 'active',
-        similarity: null,
-        match_type: 'fts',
-        relevance_score: 2
-      }
-    ])
-    expect(encoded).toContain('"match_type"')
-    expect(encoded).toContain('"relevance_score"')
-  })
-
-  it('encodes an empty result set as "[]"', () => {
-    expect(encodeSearchResults([])).toBe('[]')
-  })
-
-  it('strips the Windows-only source/backendId enrichment (extraction-loop JSON stays Mac-shaped)', () => {
-    const encoded = encodeSearchResults([
-      {
-        id: 7,
-        description: 'x',
-        status: 'active',
-        similarity: 0.5,
-        match_type: 'vector',
-        relevance_score: null,
-        source: 'action_item',
-        backendId: 'be-7'
-      }
-    ])
-    expect(encoded).not.toContain('backendId')
-    expect(encoded).not.toContain('source')
-    expect(Object.keys(JSON.parse(encoded)[0]).sort()).toEqual([
-      'description',
-      'id',
-      'match_type',
-      'relevance_score',
-      'similarity',
-      'status'
-    ])
   })
 })

@@ -7,7 +7,6 @@ import { once } from 'events'
 import {
   buildClaudeAuthUrl,
   validateClaudeOAuthUrl,
-  isNewClaudeOAuthAttempt,
   exchangeClaudeCodeForToken,
   startClaudeOAuthFlow,
   writeClaudeCredentials,
@@ -108,23 +107,6 @@ describe('validateClaudeOAuthUrl', () => {
     for (const u of invalid) {
       expect(validateClaudeOAuthUrl(u), `expected reject: ${u}`).toBeNull()
     }
-  })
-})
-
-describe('isNewClaudeOAuthAttempt (one-launch latch reset)', () => {
-  it('same URL is the same in-flight attempt; a different URL is a new attempt', () => {
-    expect(
-      isNewClaudeOAuthAttempt(
-        'https://claude.com/cai/oauth/authorize?state=current',
-        'https://claude.com/cai/oauth/authorize?state=current'
-      )
-    ).toBe(false)
-    expect(
-      isNewClaudeOAuthAttempt(
-        'https://claude.com/cai/oauth/authorize?state=expired',
-        'https://claude.com/cai/oauth/authorize?state=retry'
-      )
-    ).toBe(true)
   })
 })
 

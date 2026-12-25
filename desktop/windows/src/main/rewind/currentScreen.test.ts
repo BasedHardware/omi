@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import {
   setCurrentScreen,
   getCurrentScreen,
-  currentScreenAgeMs,
   screenCacheFresh,
   CACHE_FRESH_MS
 } from './currentScreen'
@@ -26,13 +25,6 @@ describe('currentScreen cache', () => {
     setCurrentScreen('first')
     setCurrentScreen('second')
     expect(getCurrentScreen().text).toBe('second')
-  })
-
-  it('stamps the time on set, so age reflects how stale the text is', () => {
-    vi.setSystemTime(new Date('2026-06-09T00:00:00Z'))
-    setCurrentScreen('on screen')
-    vi.advanceTimersByTime(1500)
-    expect(currentScreenAgeMs()).toBe(1500)
   })
 })
 

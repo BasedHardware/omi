@@ -13,9 +13,8 @@
 // the real PR-A storage + embedding functions and are what the loop calls.
 //
 // Faithfulness notes (Mac is the reference; verified against the running oracle):
-//  - Both backends return `TaskSearchResult[]`; `encodeSearchResults` remains for
-//    consumers that need the Mac-shaped model context.
-//  - The empty / no-session / error outcome is an EMPTY array (encodes to `[]`),
+//  - Both backends return `TaskSearchResult[]`.
+//  - The empty / no-session / error outcome is an EMPTY array,
 //    NOT a prose "no similar tasks" string — Mac's `catch` returns `[]`.
 //  - Keyword search marks the source table and does NOT dedupe across the two tables: `action_items` and
 //    `staged_tasks` have independent rowid spaces, so a shared id is two different
@@ -34,18 +33,14 @@ import type { ActionItemRecord, StagedTaskRecord, TaskEmbeddingSource } from '..
 import type { TaskSimilarity } from '../../tasks/taskEmbeddingService'
 
 /** Mac's `TaskSearchResult` (TaskModels.swift:530), ported field-for-field with its
- *  exact Codable JSON keys (`match_type` / `relevance_score` are snake_case). This
- *  is the object `encodeSearchResults` emits ONLY
- *  these Mac fields) as each search tool's functionResponse.
+ *  exact Codable JSON keys (`match_type` / `relevance_score` are snake_case).
  *
  *  `backendId` + `source` are Windows-only enrichment for the `search_tasks` product
  *  tool: `id` is the LOCAL rowid of the source table (staged/action rowid spaces
  *  overlap, so it is NOT a stable cross-tool handle), whereas the product tool must
  *  hand the model an id the mutation tools (update/complete/delete) can resolve. Only
  *  an `action_item` carries a mutatable id (its `backendId`, or `local:<rowid>` before
- *  it syncs); a `staged_task` is an extraction draft with no action-item identity.
- *  These fields are stripped by `encodeSearchResults` so the extraction-loop JSON
- *  stays byte-for-byte Mac-faithful. */
+ *  it syncs); a `staged_task` is an extraction draft with no action-item identity. */
 export type TaskSearchResult = {
   id: number
   description: string
@@ -222,32 +217,6 @@ export async function executeKeywordSearchWith(
     // Mac logs and returns the partial list — never propagate into the tool loop.
   }
   return out
-}
-
-/**
- * JSON-encode search results into the tool functionResponse string, exactly as
- * Mac's dispatch does (`JSONEncoder().encode(searchResults)`, falling back to the
- * literal `"[]"` if encoding somehow fails). The loop sends this string as the
- * `result` of the `search_similar` / `search_keywords` functionResponse.
- */
-export function encodeSearchResults(results: TaskSearchResult[]): string {
-  try {
-    // Emit ONLY Mac's Codable fields — the Windows-only `source`/`backendId`
-    // enrichment (for the `search_tasks` product tool) must not leak into the
-    // extraction-loop functionResponse the model de-dupes against.
-    return JSON.stringify(
-      results.map((r) => ({
-        id: r.id,
-        description: r.description,
-        status: r.status,
-        similarity: r.similarity,
-        match_type: r.match_type,
-        relevance_score: r.relevance_score
-      }))
-    )
-  } catch {
-    return '[]'
-  }
 }
 
 /** Narrow a full record to the `ResolvedTask` projection the backend needs. The
