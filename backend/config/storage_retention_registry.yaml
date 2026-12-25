@@ -92,6 +92,7 @@ firestore_collections:
   experiments: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   feedback_events: {"retention_class": "user_data", "owner": "field:uid", "keep": ["surface", "target_kind", "feedback_kind", "value", "created_at", "model_name", "model_version", "prompt_name", "prompt_commit"], "notes": "Ratings; the account wipe keeps them unlinked"}
   feedback_reports: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  go_late_notes_budget: {"retention_class": "user_data", "owner": "none", "notes": "One count per UTC day of extra Go late-words notes runs (SCA-10978); no owner, conversation or text"}
   go_paid_releases: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   held_summary_credits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   lake_upload_candidates: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
