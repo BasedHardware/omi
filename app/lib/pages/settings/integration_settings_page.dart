@@ -30,6 +30,7 @@ Future<bool> saveTaskDestination(BuildContext context, TaskIntegrationApp app, M
 /// tap tries again.
 void _confirmDefault(BuildContext context, TaskIntegrationProvider provider, TaskIntegrationApp app) {
   if (!provider.owesDefault(app)) {
+    if (!provider.isAppConnected(app)) return; // Removed while the choice was on its way.
     OmiFeedback.confirm(context, context.l10n.connectedToApp(app.displayName));
     return;
   }
@@ -38,8 +39,9 @@ void _confirmDefault(BuildContext context, TaskIntegrationProvider provider, Tas
     context.l10n.taskAppNotDefault(app.displayName),
     actionLabel: context.l10n.tryAgain,
     onAction: () => unawaited(() async {
-      await provider.setSelectedApp(app);
-      if (context.mounted) _confirmDefault(context, provider, app);
+      final isDefault = await provider.retryDefault(app);
+      // Another app was chosen since: this one no longer waits for anything.
+      if (context.mounted && (isDefault || provider.owesDefault(app))) _confirmDefault(context, provider, app);
     }()),
   );
 }
