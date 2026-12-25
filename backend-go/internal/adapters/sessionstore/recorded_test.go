@@ -21,7 +21,7 @@ func recording(start float64, held ...span) map[string]any {
 	for _, s := range held {
 		spans = append(spans, map[string]any{"start": s.start, "end": s.end})
 	}
-	return map[string]any{"started_at": moment(start), "source": "omi", "has_content": true, "record_sealed_at": start + 0.5,
+	return map[string]any{"started_at": moment(start), "source": "omi", "client_device_id": "phone", "has_content": true, "record_sealed_at": start + 0.5,
 		"record_units_landed_seal_at": start + 0.5, "record_audio_closed": true, "audio_files": []any{map[string]any{"chunk_spans": spans}}}
 }
 
@@ -48,13 +48,17 @@ func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
 		"a long recording":                       {recording(50000-11*3600, span{49000, 51000}), 40},
 		"a deleted recording":                    {with(same, "deleted", true), 40},
 		"one that Go joined":                     {with(same, "sync_batch_session_id", "another"), 40},
-		"another device's recording":             {with(same, "source", "phone"), 0},
+		"another source":                         {with(same, "source", "phone"), 0},
+		"another phone in another room":          {with(same, "client_device_id", "second"), 0},
+		"a recording of an unknown phone":        {with(same, "client_device_id", nil), 0},
 		"a recording without words":              {with(same, "has_content", false), 0},
 		"audio stored, no unit landed":           {with(same, "record_units_landed_seal_at", nil), 0},
 		"units landed for an older seal only":    {with(same, "record_sealed_at", 49100.0), 0},
 		"a conversation that is no batch lane's": {with(with(same, "record_sealed_at", nil), "record_units_landed_seal_at", nil), 0},
 		"another merged into it":                 {with(same, "sync_merged_from", []any{"donor"}), 0},
 		"assigned to it, none merged":            {with(same, "sync_merged_from", []any{}), 40},
+		"merged in a way not known here":         {with(same, "sync_merged_from", "donor"), 0},
+		"kept without its words":                 {with(same, "retained_without_transcription_at", nil), 0},
 		"a smart merge's survivor":               {with(same, "smart_merge", map[string]any{"role": "survivor"}), 0},
 		"a manual merge":                         {with(same, "external_data", map[string]any{"merge_metadata": map[string]any{"x": 1}}), 0},
 		"data of an app":                         {with(same, "external_data", map[string]any{"x": 1}), 40},
@@ -122,14 +126,23 @@ func TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt(t *testing.T) {
 	}
 }
 
-// A guessed time cannot show a repeat, so that audio is released as before.
-func TestAudioWithAGuessedTimeIsNotCompared(t *testing.T) {
-	f := newCoverFixture(t)
-	f.conversation("c", recording(1000, span{1000, 1040}))
-	admitRecording(t, f.Store, "owner", 1000, 40)
-	f.exec(`UPDATE session_chunks SET metadata='{"untrusted_capture":true}'`)
-	if got := f.release("payment", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40}) {
-		t.Fatalf("release = %+v", got)
+// Without an exact time and a known phone nothing shows a repeat, so that audio is released as before.
+func TestAudioOfAnUnknownTimeOrPhoneIsNotCompared(t *testing.T) {
+	for name, metadata := range map[string]string{
+		"a guessed time":   `metadata||'{"untrusted_capture":true}'`,
+		"an unknown phone": `metadata-'client_device_id'`,
+		"another phone":    `metadata||'{"client_device_id":"second"}'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			f.conversation("c", recording(1000, span{1000, 1040}))
+			f.conversation("unknown", with(recording(1000, span{1000, 1040}), "client_device_id", nil))
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			f.exec("UPDATE session_chunks SET metadata=" + metadata)
+			if got := f.release("payment", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40}) {
+				t.Fatalf("release = %+v", got)
+			}
+		})
 	}
 }
 

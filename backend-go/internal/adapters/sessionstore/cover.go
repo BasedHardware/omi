@@ -55,8 +55,8 @@ const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
 const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation` + ownerCoverable + ` AND c.state='failed'` + oldestFirst
 
 const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
- COALESCE(NULLIF(c.metadata->>'source',''),'omi'),
- c.kind='external_upload' AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
+ COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
+ c.kind='external_upload' AND COALESCE(c.metadata->>'client_device_id','')<>'' AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
  AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
 	ownerCoverable + oldestFirst
 
