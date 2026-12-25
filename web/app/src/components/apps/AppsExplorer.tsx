@@ -271,6 +271,8 @@ export function AppsExplorer() {
   const hasExploreCache = isCacheValid('appGroups');
   const [isLoading, setIsLoading] = useState(!hasExploreCache);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [tabFailed, setTabFailed] = useState(false);
 
   // Data - initialize from cache
   const [appGroups, setAppGroups] = useState<AppGroup[]>(appsCache.appGroups || []);
@@ -364,6 +366,8 @@ export function AppsExplorer() {
 
   // Search or filter apps
   useEffect(() => {
+    // Only the newest search may answer.
+    let isCurrent = true;
     async function performSearch() {
       const hasFilters =
         filters.category || filters.capability || filters.rating || filters.sort;
@@ -371,10 +375,12 @@ export function AppsExplorer() {
 
       if (!hasFilters && !hasQuery) {
         setSearchResults([]);
+        setIsSearching(false);
         return;
       }
 
       setIsSearching(true);
+      setSearchFailed(false);
       try {
         const response = await searchApps({
           q: debouncedQuery || undefined,
@@ -386,18 +392,27 @@ export function AppsExplorer() {
           my_apps: activeTab === 'my-apps' ? true : undefined,
           limit: 50,
         });
-        setSearchResults(response.data || []);
+        if (isCurrent) setSearchResults(response.data || []);
       } catch (err) {
         console.error('Search failed:', err);
+        if (isCurrent) {
+          setSearchResults([]);
+          setSearchFailed(true);
+        }
       } finally {
-        setIsSearching(false);
+        if (isCurrent) setIsSearching(false);
       }
     }
     performSearch();
+    return () => {
+      isCurrent = false;
+    };
   }, [debouncedQuery, filters, activeTab]);
 
   // Load installed apps when switching to installed tab
   useEffect(() => {
+    let isCurrent = true;
+    setTabFailed(false);
     async function loadInstalled(backgroundRefresh = false) {
       if (activeTab !== 'installed') return;
 
@@ -413,6 +428,7 @@ export function AppsExplorer() {
         appsCache.timestamp = Date.now();
       } catch (err) {
         console.error('Failed to load installed apps:', err);
+        if (isCurrent) setTabFailed(true);
       } finally {
         setIsLoading(false);
       }
@@ -430,10 +446,15 @@ export function AppsExplorer() {
       }
       loadInstalled();
     }
+    return () => {
+      isCurrent = false;
+    };
   }, [activeTab]);
 
   // Load my apps when switching to my-apps tab
   useEffect(() => {
+    let isCurrent = true;
+    setTabFailed(false);
     async function loadMyApps(backgroundRefresh = false) {
       if (activeTab !== 'my-apps') return;
 
@@ -449,6 +470,7 @@ export function AppsExplorer() {
         appsCache.timestamp = Date.now();
       } catch (err) {
         console.error('Failed to load my apps:', err);
+        if (isCurrent) setTabFailed(true);
       } finally {
         setIsLoading(false);
       }
@@ -466,6 +488,9 @@ export function AppsExplorer() {
       }
       loadMyApps();
     }
+    return () => {
+      isCurrent = false;
+    };
   }, [activeTab]);
 
   const clearFilters = useCallback(() => {
@@ -503,6 +528,10 @@ export function AppsExplorer() {
 
   const isShowingSearchResults =
     debouncedQuery.trim().length > 0 || activeFilterCount > 0;
+
+  const showLoadError = isShowingSearchResults
+    ? searchFailed
+    : tabFailed && (activeTab === 'installed' ? installedApps : myApps).length === 0;
 
   // Get group title from capability or category
   const getGroupTitle = (group: AppGroup): string => {
@@ -662,6 +691,10 @@ export function AppsExplorer() {
           <div className="flex justify-center py-12">
             <Loader2 className="w-6 h-6 text-text-tertiary animate-spin" />
           </div>
+        ) : showLoadError ? (
+          <p role="alert" className="py-12 text-center text-text-tertiary">
+            Could not load apps. Check your connection and try again.
+          </p>
         ) : activeTab === 'installed' || activeTab === 'my-apps' ? (
           // Installed or My Apps view
           <div>
