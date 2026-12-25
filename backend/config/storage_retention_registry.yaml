@@ -62,7 +62,10 @@ firestore_collections:
   channel_capacity: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   channel_identities: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   channel_link_proofs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
-  client_telemetry_rate: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  client_telemetry_attempts: {"retention_class": "user_data", "owner": "field:owner", "notes": "Upload attempt state per account"}
+  client_telemetry_dedup: {"retention_class": "user_data", "owner": "field:owner", "notes": "Accepted event ids per account"}
+  client_telemetry_observations: {"retention_class": "user_data", "owner": "field:owner", "notes": "Raw client observations per account"}
+  client_telemetry_rate: {"retention_class": "user_data", "owner": "field:owner", "notes": "Batch rate window per account"}
   client_telemetry_signal_hour_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   client_telemetry_signal_memberships: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_batch_purge_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
