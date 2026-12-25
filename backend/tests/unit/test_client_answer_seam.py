@@ -9,8 +9,12 @@ removed once it is no longer true.
 import ast
 import re
 from pathlib import Path
+from typing import get_args
 
 import pytest
+
+from database.sync_jobs import TERMINAL_STATUSES
+from models.sync_job_status import SyncJobStatusResponse
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / 'backend'
@@ -102,16 +106,9 @@ def test_every_listen_event_reaches_the_client_that_shows_it(reader, case, ignor
 # --- Sync job status ---------------------------------------------------------
 
 
-def terminal_words_python():
-    for node in ast.parse(read('backend/database/sync_jobs.py')).body:
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', None) == 'TERMINAL_STATUSES':
-            return strings(node.value)
-    raise AssertionError('TERMINAL_STATUSES moved')
-
-
 def test_both_servers_and_both_apps_agree_when_a_sync_job_is_over():
     """An app that misses a final word polls for ever; one that adds a word deletes audio early."""
-    python = terminal_words_python()
+    python = set(TERMINAL_STATUSES)
     # The Go receipt wait returns on exactly the words that end a job.
     go = between(read(GO_JOB_ROUTE), '!held(s.Reason) && slices.Contains([]string{', '}')
     phone = between(read(PHONE_JOB), 'bool get isTerminal =>', ';')
@@ -126,14 +123,11 @@ def test_sync_job_writers_send_every_field_the_mac_cannot_decode_without():
     required = {names.get(field, field) for field in re.findall(r'let (\w+): \w+\n', response)}
     assert {'job_id', 'status', 'failed_segments'} <= required
 
-    python = set()
-    for node in ast.walk(ast.parse(read('backend/models/sync_job_status.py'))):
-        if isinstance(node, ast.ClassDef) and node.name == 'SyncJobStatusResponse':
-            python = {
-                item.target.id
-                for item in node.body
-                if isinstance(item, ast.AnnAssign) and 'None' not in ast.unparse(item.annotation)
-            }
+    python = {
+        name
+        for name, field in SyncJobStatusResponse.model_fields.items()
+        if type(None) not in get_args(field.annotation)
+    }
     status = between(read(GO_JOB_WIRE), 'type Status struct {', '\n}')
     go = {name for name, options in re.findall(r'`json:"(\w+)([^"]*)"`', status) if 'omitempty' not in options}
     assert required - python == set(), 'Python may leave these out'

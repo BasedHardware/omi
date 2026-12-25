@@ -1,0 +1,3 @@
+{
+  "change": "Recordings that use your own transcription provider keep their last words when you stop, and a chat that fails to load says so instead of greeting you again."
+}
