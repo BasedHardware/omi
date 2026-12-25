@@ -76,8 +76,10 @@ def _loaded_notifications() -> Iterator[tuple[ModuleType, ModuleType, ModuleType
     redis_db = _module(
         'database.redis_db',
         has_credit_limit_notification_been_sent=lambda _uid: False,
+        release_credit_limit_notification_sent=lambda uid: cache_writes['credit'].remove(uid),
         set_credit_limit_notification_sent=lambda uid: take('credit', uid),
         has_silent_user_notification_been_sent=lambda _uid: False,
+        release_silent_user_notification_sent=lambda uid: cache_writes['silent'].remove(uid),
         set_silent_user_notification_sent=lambda uid: take('silent', uid),
     )
     database_auth = _module('database.auth', get_user_from_uid=lambda _uid: None)
@@ -233,6 +235,35 @@ def test_two_sessions_of_one_account_send_one_push(send: str) -> None:
             await asyncio.gather(getattr(notifications, send)('user-6'), getattr(notifications, send)('user-6'))
 
         asyncio.run(both())
+        assert len(pushes) == 1
+
+
+@pytest.mark.parametrize('send', ['send_credit_limit_notification', 'send_silent_user_notification'])
+def test_a_push_whose_send_raised_is_sent_by_the_next_session_once(send: str) -> None:
+    with _loaded_notifications() as (notifications, notification_db, messaging, _cache_writes):
+        pushes: list[Any] = []
+        token_reads = iter([RuntimeError('token store unavailable')])
+
+        def get_all_tokens(_uid: str) -> list[str]:
+            for error in token_reads:
+                raise error
+            return ['device-token']
+
+        def send_each(messages: list[Any]) -> SimpleNamespace:
+            pushes.extend(messages)
+            return _success_response()
+
+        notification_db.get_all_tokens = get_all_tokens
+        messaging.send_each = send_each
+
+        with pytest.raises(RuntimeError, match='token store unavailable'):
+            asyncio.run(getattr(notifications, send)('user-7'))
+        assert pushes == []
+
+        async def two_sessions() -> None:
+            await asyncio.gather(getattr(notifications, send)('user-7'), getattr(notifications, send)('user-7'))
+
+        asyncio.run(two_sessions())
         assert len(pushes) == 1
 
 

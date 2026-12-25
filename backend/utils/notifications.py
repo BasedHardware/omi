@@ -14,8 +14,10 @@ import database.notifications as notification_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from database.redis_db import (
+    release_credit_limit_notification_sent,
     set_credit_limit_notification_sent,
     has_credit_limit_notification_been_sent,
+    release_silent_user_notification_sent,
     set_silent_user_notification_sent,
     has_silent_user_notification_been_sent,
 )
@@ -518,6 +520,14 @@ async def send_subscription_paid_personalized_notification(user_id: str, data: O
     await send_notification_async(user_id, title, body, data)
 
 
+async def _release_notification_mark(release: Callable[[str], None], user_id: str) -> None:
+    """Best-effort: a failed release must not hide why the send raised."""
+    try:
+        await run_blocking(db_executor, release, user_id)
+    except Exception as e:
+        logger.error('notification mark release failed error_type=%s', type(e).__name__[:64])
+
+
 async def send_credit_limit_notification(user_id: str) -> None:
     """Send a personalized credit limit notification if not sent recently"""
     # Check if notification was sent recently (within 6 hours). Offloaded: the Redis read is sync
@@ -545,7 +555,11 @@ async def send_credit_limit_notification(user_id: str) -> None:
     # Offloaded: the Redis write is sync and blocks the event loop in this async path.
     if not await run_blocking(db_executor, set_credit_limit_notification_sent, user_id):
         return
-    await send_notification_async(user_id, title, body)
+    try:
+        await send_notification_async(user_id, title, body)
+    except Exception:
+        await _release_notification_mark(release_credit_limit_notification_sent, user_id)
+        raise
     logger.info(f"Credit limit notification sent to user {user_id}")
 
 
@@ -576,7 +590,11 @@ async def send_silent_user_notification(user_id: str) -> None:
     # Offloaded: the Redis write is sync and blocks the event loop in this async path.
     if not await run_blocking(db_executor, set_silent_user_notification_sent, user_id):
         return
-    await send_notification_async(user_id, title, body)
+    try:
+        await send_notification_async(user_id, title, body)
+    except Exception:
+        await _release_notification_mark(release_silent_user_notification_sent, user_id)
+        raise
     logger.info(f"Silent user notification sent to user {user_id}")
 
 

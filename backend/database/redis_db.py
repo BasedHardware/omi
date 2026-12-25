@@ -1172,6 +1172,11 @@ def set_credit_limit_notification_sent(uid: str, ttl: int = 60 * 60 * 24) -> boo
     return bool(r.set(f'users:{uid}:credit_limit_notification_sent', '1', ex=ttl, nx=True))
 
 
+def release_credit_limit_notification_sent(uid: str) -> None:
+    """Give the credit limit notification back so one whose send raised can be tried again."""
+    r.delete(f'users:{uid}:credit_limit_notification_sent')
+
+
 def has_credit_limit_notification_been_sent(uid: str) -> bool:
     """Check if credit limit notification was already sent to user recently"""
     return r.exists(f'users:{uid}:credit_limit_notification_sent')
@@ -1180,6 +1185,11 @@ def has_credit_limit_notification_been_sent(uid: str) -> bool:
 def set_silent_user_notification_sent(uid: str, ttl: int = 60 * 60 * 24) -> bool:
     """Take the user's one silent user notification per 24 hours (by default). True iff this caller may send it."""
     return bool(r.set(f'users:{uid}:silent_notification_sent', '1', ex=ttl, nx=True))
+
+
+def release_silent_user_notification_sent(uid: str) -> None:
+    """Give the silent user notification back so one whose send raised can be tried again."""
+    r.delete(f'users:{uid}:silent_notification_sent')
 
 
 def has_silent_user_notification_been_sent(uid: str) -> bool:
