@@ -1940,3 +1940,33 @@ def test_firestore_same_material_publication_returns_one_winner(fake_firestore, 
         recommendation_db.get_projection('u1', device_scope='device-1', now=NOW, firestore_client=fake_firestore)
         == first
     )
+
+
+def test_product_state_ranks_every_open_task_before_the_cut(fake_firestore):
+    for index in range(700):
+        # Finished, deleted and undated open rows whose ids sort ahead of the urgent one.
+        row = {'completed': index < 300, 'deleted': index in (301, 302), 'status': 'active', 'created_at': NOW}
+        fake_firestore.rows[('users', 'u1', 'action_items', f'a{index:04d}')] = row
+    for index in range(200):
+        fake_firestore.rows[('users', 'u1', 'action_items', f'b{index:04d}')] = {'completed': False, 'created_at': NOW}
+    fake_firestore.rows[('users', 'u1', 'action_items', 'z-urgent')] = {'completed': False, 'due_at': NOW}
+    for index in range(250):
+        fake_firestore.rows[('users', 'u1', 'candidates', f'a{index:04d}')] = {'status': 'rejected'}
+    fake_firestore.rows[('users', 'u1', 'candidates', 'z-pending')] = {'status': 'pending'}
+
+    state = recommendation_db.load_canonical_product_state('u1', firestore_client=fake_firestore)
+
+    assert len(state['tasks']) == 500
+    assert state['tasks'][0]['id'] == 'z-urgent'
+    assert not any(task['completed'] or task.get('deleted') for task in state['tasks'])
+    assert [candidate['id'] for candidate in state['candidates']] == ['z-pending']
+
+
+def test_product_state_keeps_old_tasks_without_a_completion_state(fake_firestore):
+    fake_firestore.rows[('users', 'u1', 'action_items', 'old')] = {'created_at': NOW}
+    fake_firestore.rows[('users', 'u1', 'action_items', 'open')] = {'completed': False, 'due_at': NOW}
+    fake_firestore.rows[('users', 'u1', 'action_items', 'done')] = {'completed': True, 'created_at': NOW}
+
+    state = recommendation_db.load_canonical_product_state('u1', firestore_client=fake_firestore)
+
+    assert [task['id'] for task in state['tasks']] == ['open', 'old']
