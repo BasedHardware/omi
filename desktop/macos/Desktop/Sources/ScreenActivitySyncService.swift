@@ -149,7 +149,7 @@ actor ScreenActivitySyncService {
 
   private func currentSyncInterval() -> UInt64 {
     if consecutiveFailures > 0 {
-      // Exponential backoff: 10s, 20s, 40s, 80s, capped at 120s
+      // Exponential backoff: 120s, 240s, then capped at 300s
       let backoff = baseSyncInterval * UInt64(1 << min(consecutiveFailures, 4))
       return min(backoff, maxSyncInterval)
     }
