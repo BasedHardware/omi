@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -816,6 +817,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     required bool transcriptionInterrupted,
   }) {
     if (!provider.pendantCaptureVerified) return '';
+    // Nothing is being recorded, so no line below that promises a transcript is true.
+    if (LiveConversationPauseButton.readerPaused(provider)) return context.l10n.phoneOnlyRecordingPaused;
     if (provider.localSttFailure != null) return context.l10n.transcriptionUnavailableRecordingSaved;
     if (usage.isOutOfCredits && !provider.transcribingOnPhoneAtCap && !provider.transcribingOnPhone) {
       return context.l10n.transcriptionUnavailableRecordingSaved;
