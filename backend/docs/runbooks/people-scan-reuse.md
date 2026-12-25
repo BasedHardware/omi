@@ -150,6 +150,17 @@ emulator contract (31 checks) and the speaker auto-enroll Firestore proof pass.
 Only `retract_conversation` and `retract_conversation.commit` are re-pinned; the
 merge had left both fingerprints behind, which kept the inventory test red on main.
 
+## Creator-app holdback scope audit 2026-12-24
+
+`purge_user_subtree` now reads the `account_deletions/{uid}` marker's
+`preserve_plugin_app_ids` list fail-closed at entry and again right before
+enumerating creator-owned apps via `_creator_owned_apps(uid, client)`, skipping
+matching creator-owned `plugins_data` documents, their subcollections, and their
+Redis caches (including owner reviews on those preserved creator apps). Re-audit
+confirmed no People documents or generation writes changed; the recursive
+subtree walk and final `generation_ref(user_ref).delete()` order are unchanged.
+Only `purge_user_subtree` is re-pinned.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

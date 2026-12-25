@@ -22,7 +22,7 @@ snapshot. Require the stored rating UID to match the caller.
 | GET daily-summaries | 2294–2309 | Newest first, valid rows before offset. Go bounds the scan at 1,000 rows. |
 | GET daily-summaries/search | 2390–2411 | All folded terms across readable fields, newest 365 rows. |
 | GET daily-summaries/{summary_id} | 2414–2426 | Missing yields 404, malformed yields 503. |
-| GET /v1/daily-summaries/{summary_id}/shared | 2572–2610 | Public. Resolve Redis owner, check deletion and visibility, project public fields and omit hourly detail. |
+| GET /v1/daily-summaries/{summary_id}/shared | 2572–2610 | Public. Resolve Redis owner, check deletion and visibility, answer 404 when a source conversation is deleted and 503 when that cannot be read, project public fields and omit hourly detail. |
 | GET people | 786–807 | Active people, optional conversation stats, sample signing requested by default. |
 | GET people/{person_id} | 766–783 | Hide dismissed and malformed people. Sample signing defaults off. |
 | GET developer/webhook/{wtype} | 593–595 | Read raw Redis setting, empty when absent. |

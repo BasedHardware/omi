@@ -1683,7 +1683,7 @@ def _canonical_quote_ref(
 
 
 # A memory extracted from a conversation older than this is a backfill, not something learned now.
-MEMORY_BACKFILL_AGE = timedelta(days=7)
+MEMORY_BACKFILL_AGE = timedelta(days=3)
 
 
 def _canonical_conversation_write_payload(
