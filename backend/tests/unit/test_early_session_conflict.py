@@ -22,7 +22,6 @@ from fastapi.responses import JSONResponse
 import pytest
 
 from config import go_batch
-from config.batch_pipeline_coverage_wait import coverage_recovery_enabled
 from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SETTLED_FIELD
@@ -565,33 +564,36 @@ def _later_generation(rows):
     rows[ROW_KEY]['external_data'] = {'recording_origin_id': SESSION}
 
 
-def test_an_upload_refused_early_is_accepted_once_the_rollover_cohort_opens(send, monkeypatch):
-    """#29719 accepts these inside this cohort. It is not merged, so a stand-in accepts in its place."""
-    current = live_upload._registered_record_response
+def test_an_upload_refused_early_is_accepted_once_a_late_session_change_may_act(send, monkeypatch):
+    """No such change is on main yet, so a stand-in accepts in its place."""
+    current, active = live_upload._registered_record_response, []
 
-    async def accepting(*, uid, **request):
-        if coverage_recovery_enabled(uid):
+    async def accepting(**request):
+        if active:
             return JSONResponse(status_code=202, content={'job_id': 'bp_x', 'status': 'completed'})
-        return await current(uid=uid, **request)
+        return await current(**request)
 
     monkeypatch.setattr(live_upload, '_registered_record_response', accepting)
-    case = Case(409, HIT, rows=_later_generation)
-    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '0')
-    refused = send(case, switch=True)
+    monkeypatch.setattr(early, 'late_session_may_act', lambda uid: uid in active)
+    refused = send(CASES['session_mismatch'], switch=True)
     assert (refused.status, refused.outcome, refused.staged) == (409, HIT, 0)
-    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
-    accepted = send(case, switch=True)
-    assert (accepted.status, accepted.outcome, accepted.staged) == (202, 'rollover_identity', 1)
+    active.append(UID)
+    accepted = send(CASES['session_mismatch'], switch=True)
+    assert (accepted.status, accepted.outcome, accepted.staged) == (202, 'late_session', 1)
 
 
-@pytest.mark.parametrize(
-    'rows',
-    [lambda rows: None, lambda rows: (_later_generation(rows), rows.pop(BINDING_KEY))],
-    ids=['origin', 'binding'],
-)
-def test_the_rollover_cohort_only_passes_uploads_it_could_accept(send, monkeypatch, rows):
+def _committed(rows):
+    _later_generation(rows)
+    rows['batch_pipeline_prod_intakes', 'bp_' + RECORD] = {'segment_ids': ['segment']}
+    rows['batch_pipeline_prod_jobs', 'segment'] = {'state': 'committed'}
+
+
+def test_a_change_that_accepts_these_uploads_must_update_the_hook(send, monkeypatch):
+    """#29719 would accept this one inside this cohort. If this fails, ``late_session_may_act`` was not updated."""
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
-    assert send(Case(409, HIT, rows=rows), switch=True).outcome == HIT
+    case = Case(409, HIT, rows=_committed)
+    on, off = send(case, switch=True), send(case, switch=False)
+    assert (on.status, on.headers, on.body) == (off.status, off.headers, off.body)
 
 
 @pytest.mark.parametrize(
@@ -616,10 +618,33 @@ def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, 
     monkeypatch.setattr(live_upload.record_wal_device_shadow, 'observe', step)
     assert send(CASES['session_mismatch'], switch=True).outcome == HIT
     step.assert_not_awaited()
-    answer = send(CASES['other_device'], switch=True)
+    # The recording id is bound to an earlier conversation and is this conversation's own origin.
+    changed = Case(
+        409, 'record', rows=lambda rows: (_later_generation(rows), rows[ROW_KEY].update(client_device_id='ios_9'))
+    )
+    answer = send(changed, switch=True)
     assert (answer.outcome, answer.staged) == ('record', 1)
     step.assert_awaited_once()
     assert step.await_args is not None and len(step.await_args.kwargs['paths']) == 1
+
+
+def test_the_rollover_probe_keeps_its_uploads(send, monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', '1')
+    answer = send(CASES['session_mismatch'], switch=True)
+    assert (answer.outcome, answer.staged) == ('request', 1)
+
+
+def test_the_refused_speech_count_loses_no_upload(send, monkeypatch):
+    """#29757 measures only uploads with no Go replay pin, and the early check answers only Go-custody owners."""
+    launch = Mock()
+    monkeypatch.setattr(live_upload.refused_speech, 'launch', launch)
+    for case in CASES.values():
+        if case.outcome == HIT:
+            send(case, switch=False)
+    launch.assert_not_called()
+    assert send(CASES['python_owner'], switch=True).outcome == 'owner'
+    launch.assert_called_once()
 
 
 def test_a_failed_read_takes_the_full_route(send, monkeypatch):

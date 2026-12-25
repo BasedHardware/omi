@@ -23,10 +23,11 @@ receipt answers them, and only the hash can find it.
 so a changed or released conversation is never answered from an old refusal.
 
 **Uploads other changes may keep** always take the full route:
-- A changed device id (#29935 saves that audio) fails the device check, whatever that change's switch says.
-- A later conversation of the same recording (#29719 accepts it) falls through as `rollover_identity` for accounts in
-  `SYNC_RECORD_COVERAGE_RECOVERY_PERCENT`, the cohort #29719 uses, now 5% in production. Widening that cohort also
-  shrinks what this check saves.
+- A changed device id fails the device check. `RECORD_WAL_DEVICE_SHADOW_ENABLED` and #29935's save step depend on that.
+- `late_session_may_act(uid)` in `config/batch_pipeline_record_wal_handoff.py` returns `False` today. Any change that
+  accepts, saves or measures late session-mismatched uploads (#29719, for example) must return `True` there for its
+  accounts. They then fall through as `late_session`. The parity tests open #29719's cohort, so a change that starts
+  accepting these uploads without updating the hook fails them.
 
 **Reads after the shared gates, per refusal:** 19 plus one per record job before, 10 after, counted over the unit
 matrix. A qualifying upload whose binding matches costs one extra read, and a later mismatch ten, or up to 13 with existing receipts.

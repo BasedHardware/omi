@@ -18,9 +18,8 @@ ordinary Go receipt or settled for another recording, the full route labels the 
 ``receipt_status_missing``. This check never sees the bytes, so it labels it ``session_mismatch`` with a rollover outcome.
 
 Nothing is remembered: there is no refusal cache, and every attempt reads the conversation, binding and receipts
-again, so a changed or released conversation is never answered from an old refusal. A changed device id (#29935
-saves that audio) and a later conversation of the same recording inside the coverage-recovery cohort (#29719
-accepts it) always take the full route.
+again, so a changed or released conversation is never answered from an old refusal. An upload the full route may
+accept, save or measure always goes there: a changed device id, and any account ``late_session_may_act`` names.
 
 A Python-custody owner is answered from any earlier content receipt, which only the hash can find, so it always
 takes the full route. ``SYNC_EARLY_SESSION_CONFLICT_ENABLED`` (ops kill, default on) turns this off.
@@ -36,7 +35,7 @@ from prometheus_client import Counter
 
 from config import mobile_late_upload, record_seal_rules, record_wal_rollover_shadow
 from config.account_cloud_sync import account_cloud_sync_setting
-from config.batch_pipeline_coverage_wait import coverage_recovery_enabled
+from config.batch_pipeline_record_wal_handoff import late_session_may_act
 from config.go_batch import byok_sync_route_contains, go_decision, session_log_configured, step0_session_cohort_contains
 from config.go_routing import Decision
 from config.policy import BatchUnitPolicy
@@ -75,7 +74,7 @@ _REASONS = (
     'owner',
     'binding',
     'record',
-    'rollover_identity',
+    'late_session',
     'receipt',
     'clock_anchor',
     'error',
@@ -174,6 +173,8 @@ def _snapshot_verdict(
     user, row = rows['user'], rows['conversations'][cid]
     if not account_cloud_sync_setting(user) or (requires_python_byok(user) and not byok_sync_route_contains(uid)):
         return 'owner', snapshot.exists
+    # A changed device id must reach the full route: ``RECORD_WAL_DEVICE_SHADOW_ENABLED`` measures those uploads there
+    # and #29935 saves their audio. Both depend on the device check below, even though the answer is still a 409.
     if (
         row.get('record_lane_owner') != live_upload.OWNER
         or row.get('source') != source
@@ -181,11 +182,6 @@ def _snapshot_verdict(
         or any(row.get(field) for field in ('deleted', 'sync_merged_into', MERGE_TARGET_FIELD, SETTLED_FIELD))
     ):
         return 'record', snapshot.exists
-
-    # #29719 (SCA-9435) accepts a later conversation of the same recording inside this cohort.
-    origin = (row.get('external_data') or {}).get('recording_origin_id')
-    if snapshot.exists and origin == session and coverage_recovery_enabled(uid):
-        return 'rollover_identity', True
 
     record, _ = record_identity(uid, cid)
     if has_deciding_receipt(view.client, uid, record, transaction=view.transaction):
@@ -217,6 +213,8 @@ async def _decide(
         trailing_slack,
     ):
         return 'request', False
+    if late_session_may_act(uid):
+        return 'late_session', False
     assert conversation_id is not None and recording_session_id is not None
     await warm_go_intake()
 
