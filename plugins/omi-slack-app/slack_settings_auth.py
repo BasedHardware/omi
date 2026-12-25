@@ -8,7 +8,8 @@ Slack OAuth token.
 
 After a successful Slack OAuth callback the plugin issues an HMAC-signed
 session cookie bound to that uid, and every settings write requires the cookie
-to name the same uid with a valid signature. ``/auth/callback`` also refuses to
+to name the same uid with a valid signature, or the Omi plugin session that
+opening the settings page from Omi issues. ``/auth/callback`` also refuses to
 rebind a uid that already has a stored access token unless that signed session
 or the shared Omi plugin session for the uid is present. Users who linked
 before this guard shipped recover by opening settings from Omi, which issues
@@ -24,6 +25,8 @@ import os
 from typing import Any, Optional
 
 from fastapi import HTTPException, Request
+
+from omi_plugin_auth import session_uid
 
 SECRET_ENV = "SLACK_SETTINGS_SECRET"
 COOKIE_NAME = "omi_slack_settings"
@@ -87,11 +90,5 @@ def require_settings_session(request: Request, uid: str) -> None:
     if secret is None:
         _raise_http_error(503, "slack settings auth is not configured")
 
-    cookie = _request_cookies(request).get(COOKIE_NAME)
-    if not cookie or not isinstance(cookie, str):
-        _raise_http_error(401, "unauthorized")
-    cookie_uid, _, signature = cookie.rpartition(".")
-    if not cookie_uid or not signature or cookie_uid != uid:
-        _raise_http_error(401, "unauthorized")
-    if not hmac.compare_digest(signature, _signature(secret, uid)):
+    if not session_matches(request, uid) and (not uid or session_uid(request) != uid):
         _raise_http_error(401, "unauthorized")

@@ -7,7 +7,8 @@ provider, or repository binding.
 
 After a successful GitHub OAuth callback the plugin now issues an HMAC-signed
 session cookie bound to that uid, and every settings write requires the cookie
-to name the same uid with a valid signature. ``/auth/callback`` also refuses to
+to name the same uid with a valid signature, or the Omi plugin session that
+opening the settings page from Omi issues. ``/auth/callback`` also refuses to
 rebind a uid that already has a stored access token unless that signed session
 is present or the OAuth token belongs to the same GitHub identity that is
 already stored, so an attacker cannot overwrite an existing GitHub binding by
@@ -26,6 +27,8 @@ import os
 from typing import Optional
 
 from fastapi import HTTPException, Request
+
+from omi_plugin_auth import session_uid
 
 SECRET_ENV = "GITHUB_SETTINGS_SECRET"
 COOKIE_NAME = "omi_github_settings"
@@ -72,11 +75,5 @@ def require_settings_session(request: Request, uid: str) -> None:
     if secret is None:
         raise HTTPException(status_code=503, detail="github settings auth is not configured")
 
-    cookie = request.cookies.get(COOKIE_NAME)
-    if not cookie:
-        raise HTTPException(status_code=401, detail="unauthorized")
-    cookie_uid, _, signature = cookie.rpartition(".")
-    if not cookie_uid or not signature or cookie_uid != uid:
-        raise HTTPException(status_code=401, detail="unauthorized")
-    if not hmac.compare_digest(signature, _signature(secret, uid)):
+    if not session_matches(request, uid) and (not uid or session_uid(request) != uid):
         raise HTTPException(status_code=401, detail="unauthorized")
