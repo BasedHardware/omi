@@ -3220,6 +3220,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Denne transskription har nået grænsen for redigeringer. Din ændring blev ikke gemt.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kunne ikke gemme. Tjek din forbindelse.';
 
   @override
@@ -13102,7 +13106,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Jeg har en Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13258,10 +13262,13 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Optag dine telefonopkald med Omi';
+
+  @override
   String get paywallTrialHeadline => 'Sådan fungerer din gratis prøveperiode.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Ubegrænsede resuméer, gemt for evigt';
+  String get paywallTrialSlideSummariesTitle => 'Ubegrænsede resuméer, altid åbne med Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13532,6 +13539,31 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Tryk på din Omi for at forbinde.';
+
+  @override
+  String get waitingRoomTitle => 'Du skal bruge en Omi for at komme i gang';
+
+  @override
+  String get waitingRoomBody => 'Det er et lille vedhæng, du har på. Det gør dine samtaler til resuméer og opgaver.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Din Omi er på vej';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Når den kommer, så vend tilbage hertil og tilslut den. Det tager cirka et minut.';
+
+  @override
+  String get waitingRoomArrived => 'Min Omi er kommet';
+
+  @override
+  String get waitingRoomStepOrdered => 'Bestilt';
+
+  @override
+  String get waitingRoomTrackOrder => 'Spor ordre';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Log ind med den e-mail, du bestilte med';
 
   @override
   String get onboardingNoOmiYet => 'Har du ikke din Omi endnu?';
@@ -16068,6 +16100,39 @@ class AppLocalizationsDa extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Gemt sikkert · behandling sat på pause';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ældre noter',
+      one: '1 ældre note',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Over 30 dage gammel · ikke slettet';
+
+  @override
+  String get olderNotesTitle => 'Ældre end 30 dage';
+
+  @override
+  String get olderNotesPlan => 'Gratisplanen viser noter fra de seneste 30 dage. Pro viser de ældre igen.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Ældre noter kræver Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Fra $date viser gratisplanen noter fra de seneste $days dage. Ældre noter er skjult, ikke slettet. Pro viser dem alle igen. Du kan når som helst eksportere alt i Indstillinger under $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Intet er slettet. Du kan eksportere alt i Indstillinger under $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Tager længere tid end sædvanligt';
 
   @override
@@ -17958,4 +18023,210 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Har du ikke en Omi? Få en';
+
+  @override
+  String get freshKickerPrivacy => 'Privatliv';
+
+  @override
+  String get freshDataEncrypted => 'Krypteret';
+
+  @override
+  String get freshDataEncryptedDetail => 'Under overførsel og lagring';
+
+  @override
+  String get freshDataOpenSource => 'Open source';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Alle kan tjekke, hvad den gør';
+
+  @override
+  String get freshDataDelete => 'Slet når som helst';
+
+  @override
+  String get freshDataDeleteDetail => 'En enkelt samtale eller alle dine data';
+
+  @override
+  String get freshKickerImportant => 'Vigtigt';
+
+  @override
+  String get freshPermissionsTitle => 'Slå notifikationer og placering til';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Din iPhone spørger om hver af dem.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Din telefon spørger om hver af dem.';
+
+  @override
+  String get freshSampleNotification => 'Snak med Sam: 3 opfølgninger';
+
+  @override
+  String get freshSamplePlace => 'Kaffe med Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centrum · 10.30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Notifikationer er slået fra';
+
+  @override
+  String get freshNotificationsOffBody => 'Du får ikke besked, når et resumé eller en opgave er klar.';
+
+  @override
+  String get freshLocationOffTitle => 'Placering er slået fra';
+
+  @override
+  String get freshLocationOffBody => 'Dine samtaler viser ikke, hvor de fandt sted.';
+
+  @override
+  String get freshTurnOnInSettings => 'Slå til i Indstillinger';
+
+  @override
+  String get freshContinueWithout => 'Fortsæt uden';
+
+  @override
+  String get freshMoreLanguages => 'Flere sprog';
+
+  @override
+  String get freshRedLightReady => 'Rødt lys betyder, at den er klar til at oprette forbindelse.';
+
+  @override
+  String get freshKickerTour => 'Rundvisning';
+
+  @override
+  String get freshTourBody => 'En hurtig, praktisk rundvisning. Cirka 2 minutter.';
+
+  @override
+  String get freshKickerAsk => 'Spørg';
+
+  @override
+  String get freshAskTitle => 'Omi kan svare på dine spørgsmål';
+
+  @override
+  String get freshOneShortPress => 'Ét kort tryk';
+
+  @override
+  String get freshAskOutLoud => 'Spørg om hvad som helst højt';
+
+  @override
+  String get freshPressAgain => 'Tryk på knappen igen, når du er færdig';
+
+  @override
+  String get freshVoiceOffDetail => 'Svarene bliver på skærmen';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privat, kun i dine ører';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Telefonens højttaler, når der ikke er hovedtelefoner';
+
+  @override
+  String get freshKickerPower => 'Tænd og sluk';
+
+  @override
+  String get freshTurnOffTitle => 'Vi viser dig, hvordan du slukker din Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Lyset går ud, og Omi slukker';
+
+  @override
+  String get freshTurnOnTitle => 'Vi viser dig, hvordan du tænder din Omi';
+
+  @override
+  String get freshTurnOnPress => 'Tryk på knappen én gang';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibrerer og begynder at optage igen';
+
+  @override
+  String get freshLightBlue => 'Blå';
+
+  @override
+  String get freshLightRed => 'Rød';
+
+  @override
+  String get freshLightNone => 'Intet lys';
+
+  @override
+  String get freshLightReady => 'Klar til at oprette forbindelse';
+
+  @override
+  String get freshDoubleTapTitle => 'Vælg, hvad et dobbelttryk gør';
+
+  @override
+  String get freshMuteDetail => 'Sæt optagelsen på pause, når du vil være privat';
+
+  @override
+  String get freshEndDetail => 'Gem den, og start en ny';
+
+  @override
+  String get freshStarDetail => 'Markér den som vigtig';
+
+  @override
+  String get freshAskSummary => 'Tryk, tal, tryk igen';
+
+  @override
+  String get freshVoiceAnswers => 'Talte svar';
+
+  @override
+  String get freshHoldButton => 'Hold knappen nede';
+
+  @override
+  String get freshReplay => 'Se rundvisningen igen når som helst i Indstillinger.';
+
+  @override
+  String get freshKickerFirstRecording => 'Første optagelse';
+
+  @override
+  String get freshWorkTitle => 'Hvad laver du?';
+
+  @override
+  String get freshWorkFounder => 'Stifter';
+
+  @override
+  String get freshWorkManager => 'Leder';
+
+  @override
+  String get freshWorkEngineer => 'Ingeniør';
+
+  @override
+  String get freshWhyTitle => 'Hvorfor Omi?';
+
+  @override
+  String get freshChooseAny => 'Vælg gerne flere';
+
+  @override
+  String get freshWhyMeetings => 'Møder';
+
+  @override
+  String get freshWhyStudying => 'Studier';
+
+  @override
+  String get freshKickerOneQuestion => 'Ét spørgsmål';
+
+  @override
+  String get freshKickerAiTools => 'AI-værktøjer';
+
+  @override
+  String get freshAiToolsTitle => 'Giv din AI ører';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Forbind $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Næsten færdig';
+
+  @override
+  String get freshUseOnMac => 'Brug Omi på din Mac';
+
+  @override
+  String get freshWhileYouWait => 'Mens du venter';
+
+  @override
+  String get freshTrialReminder => 'Vi minder dig om det, før din prøveperiode slutter.';
 }

@@ -2,12 +2,14 @@
 
 import hashlib
 import logging
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
+from itertools import groupby
+from typing import Any, NamedTuple
 
+from config import audio_archive
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span, get_extension_for_path, span_valid
 from utils import encryption
-from utils.other.raw_audio_read import uncovered_raw_packs
+from utils.other.raw_audio_read import read_pack, uncovered_raw_packs
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +30,17 @@ def stored_chunk_pcm(bucket: Any, uid: str, chunk: dict[str, Any]) -> bytes | No
     The ordinary chunk reader may answer from the raw file, which is what needs proof here. A failed
     download raises, so a timeout is never taken for missing audio.
     """
+    pinned = {'if_generation_match': int(chunk['generation'])} if chunk.get('generation') else {}
+    if chunk['path'].startswith(f'raw-live/{uid}/'):
+        if not pinned or not audio_archive.admitted(uid, 'READ'):
+            return None
+        try:
+            return read_pack(bucket, chunk['path'], uid, pinned, sample_rate=int(chunk['capture_rate']))
+        except (KeyError, TypeError, ValueError):
+            return None
     extension = get_extension_for_path(chunk['path'])
     if 'opus' in extension:
         return None  # Lossy, so it can't match a digest.
-    pinned = {'if_generation_match': int(chunk['generation'])} if chunk.get('generation') else {}
     data = bucket.blob(chunk['path']).download_as_bytes(**pinned)
     if not extension.endswith('enc'):
         return data
@@ -66,17 +75,116 @@ def _uncovered(start: float, end: float, chunks: list[dict[str, Any]]) -> tuple[
     return seconds, hole or seconds > min(EDGE_TOLERANCE_SECONDS, EDGE_TOLERANCE_SHARE * (end - start))
 
 
+class _CaptureRun(NamedTuple):
+    keys: tuple[int, ...]
+    samples: memoryview
+    rate: int
+    streaming_digest: str | None = None
+
+
+def _capture_runs(packs, read_chunk) -> Iterator[_CaptureRun]:
+    """Decode one immutable pack at a time. Frame offsets count samples, excluding clock gaps."""
+
+    def identity(item):
+        run = item['run']
+        return run.get('bucket'), run['path'], run['generation']
+
+    ordered = sorted((p for p in packs if 'run' in p), key=lambda p: p['start'])
+    for _, group in groupby(ordered, identity):
+        items = list(group)
+        first = items[0]['run']
+        pcm = read_chunk(first)
+        digest = first.get('pcm_sha256')
+        if not pcm or not digest:
+            return
+        rate = int(first['capture_rate'])
+        if rate <= 0:
+            return
+        streaming = hashlib.sha256(pcm).hexdigest() != digest
+        if streaming and first.get('capture_codec') != 'opus':
+            return
+        cursor = 0
+        for item in items:
+            run = item['run']
+            if run.get('raw_capture_rate', rate) != rate:
+                return
+            start = run.get('raw_capture_offset_samples', 0) * 2
+            size = run.get('raw_capture_samples', round((item['end'] - item['start']) * rate)) * 2
+            # Playback tolerates a sample of rounding. Deleting the source requires every sample.
+            expected = item['frame_samples'] * 2 if item['frame_samples'] is not None else size
+            if len(pcm) != expected or size <= 0 or start < 0 or start + size > len(pcm):
+                return
+            if streaming:
+                # Listen hashes the continuous decoder output sent to Pusher. A fresh Opus
+                # decoder lacks that history. Only the complete pack has a streaming digest.
+                if start != cursor:
+                    return
+                cursor += size
+            else:
+                yield _CaptureRun((id(item),), memoryview(pcm)[start : start + size], rate)
+        if streaming:
+            if cursor != len(pcm):
+                return
+            yield _CaptureRun(tuple(map(id, items)), memoryview(pcm), rate, digest)
+
+
+class _CaptureCoverage:
+    """Match whole runs in order, consuming each projected sample at most once per source."""
+
+    def __init__(self, packs, read_chunk):
+        self.runs = _capture_runs(packs, read_chunk)
+        self.pending = next(self.runs, None)
+        self.tail = b''
+
+    def consume(self, pcm, rate, held):
+        if not pcm or len(pcm) % 2:
+            self.tail = b''  # No match may bridge an unreadable chunk.
+            return
+        data = self.tail + pcm
+        self.tail = b''
+        offset = 0
+        while self.pending:
+            keys, run, capture_rate, digest = self.pending
+            if str(16000 if rate is None else rate) != str(capture_rate):
+                return
+            if digest:
+                # Hash once at the next unconsumed sample, even across chunk boundaries.
+                # Never scan every possible offset or substitute a fresh decoder's audio.
+                index = offset
+                candidate = memoryview(data)[index : index + len(run)]
+                if len(candidate) < len(run):
+                    self.tail = data[index:]
+                    return
+                if hashlib.sha256(candidate).hexdigest() != digest:
+                    self.pending = None
+                    return
+            else:
+                index = offset if data.startswith(run, offset) else data.find(run, offset)
+                while index >= 0 and index % 2:
+                    index = data.find(run, index + 1)
+                if index < 0:
+                    # Only this suffix can start a match across the next chunk boundary.
+                    self.tail = data[max(offset, len(data) - len(run) + 2) :]
+                    return
+            held.update(keys)
+            offset = index + len(run)
+            self.pending = next(self.runs, None)
+
+
 def _held_in_projections(
     packs: list[dict[str, Any]], chunks: list[dict[str, Any]], read_chunk: Callable[[dict[str, Any]], bytes | None]
 ) -> set[int]:
-    """Ids of the packs whose exact PCM is inside a chunk that has no recorded length.
+    """Ids of packs and runs whose exact PCM is in this source's spanless chunks.
 
     Sessions without a capture clock store each window twice: a pack on an estimated clock, which no
     listing can place, and its PCM joined in order into one chunk. The pack's own digest is the only
-    proof; the start time just picks which chunk to read.
+    proof; the start time just picks which chunk to read. Capture-clock runs prove a separate
+    copy against the same stream, independent of those estimated times.
     """
     windows = []
     for item in packs:
+        if 'run' in item:
+            continue
         bounds = _bounds(item)
         try:
             size = round((bounds[1] - bounds[0]) * int(item['sample_rate'])) * 2 if bounds else 0
@@ -86,11 +194,14 @@ def _held_in_projections(
             windows.append((bounds[0], size, item['pcm_sha256'], id(item)))
     windows.sort(key=lambda window: window[0])
     held: set[int] = set()
-    for chunk in chunks:
+    capture = _CaptureCoverage(packs, read_chunk)
+    for chunk in sorted(chunks, key=lambda chunk: chunk['timestamp']):
         # Chunk names round the first window's start to a millisecond.
         first = next((i for i, w in enumerate(windows) if abs(w[0] - chunk['timestamp']) <= 0.001), None)
-        pcm = read_chunk(chunk) if first is not None else None
-        if not pcm:
+        pcm = read_chunk(chunk) if first is not None or capture.pending else None
+        if capture.pending:
+            capture.consume(pcm, chunk.get('record_sample_rate'), held)
+        if not pcm or first is None:
             continue
         view, offset, digests = memoryview(pcm), 0, {}
         for _, size, digest, key in windows[first:]:
@@ -138,7 +249,7 @@ def require_skipped_audio_covered(
             # An estimated clock says nothing about when its audio was recorded, so time never covers it.
             missing, lost = _uncovered(*bounds, [] if item['reason'] == 'arrival_clock' else measured)
             skipped_seconds += bounds[1] - bounds[0]
-            if lost:
+            if lost or ('run' in item and missing > 0):
                 unplaced.append((item, missing))
             else:
                 uncovered += missing

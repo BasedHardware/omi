@@ -3234,6 +3234,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get public => 'Veřejné';
 
   @override
+  String get transcriptEditLimitReached => 'Tento přepis dosáhl limitu úprav. Vaše změna nebyla uložena.';
+
+  @override
   String get failedToSaveCheckConnection => 'Uložení se nezdařilo. Zkontrolujte připojení.';
 
   @override
@@ -13120,7 +13123,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Mám Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13276,10 +13279,13 @@ class AppLocalizationsCs extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Nahrávejte své telefonní hovory s Omi';
+
+  @override
   String get paywallTrialHeadline => 'Takto funguje vaše bezplatná zkušební verze.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neomezené souhrny, uchované navždy';
+  String get paywallTrialSlideSummariesTitle => 'Neomezené souhrny, vždy přístupné s Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13552,13 +13558,37 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Klepnutím na Omi se připojíte.';
 
   @override
+  String get waitingRoomTitle => 'Na začátek potřebujete Omi';
+
+  @override
+  String get waitingRoomBody => 'Je to malý přívěsek, který nosíte. Mění vaše rozhovory na souhrny a úkoly.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Váš Omi je na cestě';
+
+  @override
+  String get waitingRoomOrderedBody => 'Až dorazí, vraťte se sem a připojte ho. Zabere to asi minutu.';
+
+  @override
+  String get waitingRoomArrived => 'Můj Omi dorazil';
+
+  @override
+  String get waitingRoomStepOrdered => 'Objednáno';
+
+  @override
+  String get waitingRoomTrackOrder => 'Sledovat objednávku';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Přihlaste se e-mailem použitým při objednávce';
+
+  @override
   String get onboardingNoOmiYet => 'Ještě nemáte Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Ještě neobjednáno';
+  String get onboardingOmiNotOrdered => 'Ještě není objednaný';
 
   @override
-  String get onboardingOmiOrdered => 'Už jsem ho objednal/a';
+  String get onboardingOmiOrdered => 'Už je objednaný';
 
   @override
   String get onboardingPermissionTapToFix => 'Klepnutím opravíte';
@@ -16077,6 +16107,39 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Bezpečně uloženo · zpracování pozastaveno';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Starší poznámky: $count',
+      one: '1 starší poznámka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Starší než 30 dní · nesmazáno';
+
+  @override
+  String get olderNotesTitle => 'Starší než 30 dní';
+
+  @override
+  String get olderNotesPlan => 'Bezplatný tarif zobrazuje poznámky za posledních 30 dní. Pro znovu zobrazí i starší.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Starší poznámky budou vyžadovat Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Od $date zobrazuje bezplatný tarif poznámky za posledních $days dní. Starší poznámky jsou skryté, ne smazané. Pro je znovu zobrazí všechny. Vše můžete kdykoli exportovat v Nastavení, v části $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nic není smazáno. Vše můžete exportovat v Nastavení, v části $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Trvá to déle než obvykle';
 
   @override
@@ -17958,4 +18021,210 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Nemáte Omi? Pořiďte si ho';
+
+  @override
+  String get freshKickerPrivacy => 'Soukromí';
+
+  @override
+  String get freshDataEncrypted => 'Šifrováno';
+
+  @override
+  String get freshDataEncryptedDetail => 'Při přenosu i uložení';
+
+  @override
+  String get freshDataOpenSource => 'Otevřený kód';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Každý si může ověřit, co dělá';
+
+  @override
+  String get freshDataDelete => 'Smažte kdykoli';
+
+  @override
+  String get freshDataDeleteDetail => 'Jakoukoli konverzaci nebo všechna data';
+
+  @override
+  String get freshKickerImportant => 'Důležité';
+
+  @override
+  String get freshPermissionsTitle => 'Zapněte oznámení a polohu';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone se vás zeptá na každé zvlášť.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Telefon se vás zeptá na každé zvlášť.';
+
+  @override
+  String get freshSampleNotification => 'Rozhovor se Samem: 3 navazující úkoly';
+
+  @override
+  String get freshSamplePlace => 'Káva se Samem';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centrum · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Oznámení jsou vypnutá';
+
+  @override
+  String get freshNotificationsOffBody => 'Nedozvíte se, kdy je hotový souhrn nebo úkol.';
+
+  @override
+  String get freshLocationOffTitle => 'Poloha je vypnutá';
+
+  @override
+  String get freshLocationOffBody => 'U konverzací neuvidíte, kde proběhly.';
+
+  @override
+  String get freshTurnOnInSettings => 'Zapnout v Nastavení';
+
+  @override
+  String get freshContinueWithout => 'Pokračovat bez toho';
+
+  @override
+  String get freshMoreLanguages => 'Další jazyky';
+
+  @override
+  String get freshRedLightReady => 'Červené světlo znamená, že je připraveno k připojení.';
+
+  @override
+  String get freshKickerTour => 'Prohlídka';
+
+  @override
+  String get freshTourBody => 'Rychlá praktická prohlídka. Asi 2 minuty.';
+
+  @override
+  String get freshKickerAsk => 'Zeptejte se';
+
+  @override
+  String get freshAskTitle => 'Omi umí odpovídat na vaše otázky';
+
+  @override
+  String get freshOneShortPress => 'Jedno krátké stisknutí';
+
+  @override
+  String get freshAskOutLoud => 'Zeptejte se nahlas na cokoli';
+
+  @override
+  String get freshPressAgain => 'Až domluvíte, stiskněte tlačítko znovu';
+
+  @override
+  String get freshVoiceOffDetail => 'Odpovědi zůstanou na obrazovce';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Soukromě, jen do vašich uší';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Reproduktor telefonu, když nemáte sluchátka';
+
+  @override
+  String get freshKickerPower => 'Zapnutí a vypnutí';
+
+  @override
+  String get freshTurnOffTitle => 'Ukážeme vám, jak Omi vypnout';
+
+  @override
+  String get freshTurnOffDetail => 'Světlo zhasne a Omi se vypne';
+
+  @override
+  String get freshTurnOnTitle => 'Ukážeme vám, jak Omi zapnout';
+
+  @override
+  String get freshTurnOnPress => 'Stiskněte tlačítko jednou';
+
+  @override
+  String get freshTurnOnDetail => 'Omi zavibruje a začne znovu nahrávat';
+
+  @override
+  String get freshLightBlue => 'Modrá';
+
+  @override
+  String get freshLightRed => 'Červená';
+
+  @override
+  String get freshLightNone => 'Nesvítí';
+
+  @override
+  String get freshLightReady => 'Připraveno k připojení';
+
+  @override
+  String get freshDoubleTapTitle => 'Vyberte, co udělá dvojité klepnutí';
+
+  @override
+  String get freshMuteDetail => 'Pozastavte nahrávání, když chcete soukromí';
+
+  @override
+  String get freshEndDetail => 'Uložte ji a začněte novou';
+
+  @override
+  String get freshStarDetail => 'Označte ji jako důležitou';
+
+  @override
+  String get freshAskSummary => 'Stiskněte, mluvte, znovu stiskněte';
+
+  @override
+  String get freshVoiceAnswers => 'Hlasové odpovědi';
+
+  @override
+  String get freshHoldButton => 'Podržte tlačítko';
+
+  @override
+  String get freshReplay => 'Prohlídku si můžete kdykoli zopakovat v Nastavení.';
+
+  @override
+  String get freshKickerFirstRecording => 'První nahrávka';
+
+  @override
+  String get freshWorkTitle => 'Co děláte?';
+
+  @override
+  String get freshWorkFounder => 'Zakladatel';
+
+  @override
+  String get freshWorkManager => 'Manažer';
+
+  @override
+  String get freshWorkEngineer => 'Inženýr';
+
+  @override
+  String get freshWhyTitle => 'Proč Omi?';
+
+  @override
+  String get freshChooseAny => 'Můžete vybrat více možností';
+
+  @override
+  String get freshWhyMeetings => 'Schůzky';
+
+  @override
+  String get freshWhyStudying => 'Studium';
+
+  @override
+  String get freshKickerOneQuestion => 'Jedna otázka';
+
+  @override
+  String get freshKickerAiTools => 'AI nástroje';
+
+  @override
+  String get freshAiToolsTitle => 'Ať vaše AI také slyší';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Připojit $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Už to skoro je';
+
+  @override
+  String get freshUseOnMac => 'Používejte Omi na Macu';
+
+  @override
+  String get freshWhileYouWait => 'Zatímco čekáte';
+
+  @override
+  String get freshTrialReminder => 'Než zkušební období skončí, připomeneme vám to.';
 }
