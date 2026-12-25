@@ -39,6 +39,28 @@ const externalFlag = "go_batch_external"
 const cursorField = "go_batch_handback_cursor"
 const rampKey = "go-batch-bucket-percent"
 
+// IntakeDocument is the separate pause control. It is not part of the `_ramp`
+// document, whose older readers reject any name they do not know.
+const IntakeDocument = "go-batch-intake"
+
+// ExternalIntakeOpen reports whether an operator has opened Go intake for
+// production. A missing, malformed, mistyped or other-environment document is
+// closed, so no deploy can resume intake by itself.
+func ExternalIntakeOpen(doc map[string]any) bool {
+	return doc["schema_version"] == int64(1) && doc["environment"] == "prod" && doc["open"] == true
+}
+
+func externalIntake(tx *docstore.Tx) error {
+	_, doc, err := externalRead(tx, "rollout_cohorts", IntakeDocument)
+	if err != nil {
+		return err
+	}
+	if !ExternalIntakeOpen(doc) {
+		return queue.ErrState
+	}
+	return nil
+}
+
 func (e ExternalOwners) valid(uid string) bool {
 	return e.Stage == "prod" && e.Docs != nil && e.Sessions != nil &&
 		uid != "" && uid != e.ProtectedUID && len(uid) <= 256 && utf8.ValidString(uid) &&
@@ -88,8 +110,9 @@ func externalRamp(tx *docstore.Tx, uid string, rollback bool) error {
 	return CheckExternalRamp(ramp, uid, rollback)
 }
 
-// CheckExternalRamp checks the same snapshot for admission and owner transitions.
-// Only an explicit zero authorizes starting a handback.
+// CheckExternalRamp checks the same snapshot for a first move to Go, or for
+// an explicit-zero handback. The percentage never applies to an owner that is
+// already to_go or go.
 func CheckExternalRamp(ramp map[string]any, uid string, rollback bool) error {
 	revision, ok := ramp["revision"].(int64)
 	if !ok || revision < 0 || ramp["schema_version"] != int64(1) {
@@ -169,7 +192,15 @@ func (e ExternalOwners) Enroll(ctx context.Context, live docstore.Live, upload E
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
 	var epoch int64
 	err := e.Docs.Fenced(ctx, live, uid, func(tx *docstore.Tx) error {
-		if err := externalRamp(tx, uid, false); err != nil {
+		if intakeErr := externalIntake(tx); intakeErr != nil {
+			return intakeErr
+		}
+		ref, owner, readErr := externalRead(tx, "batch_pipeline_prod_owners", hash)
+		if readErr != nil {
+			return readErr
+		}
+		replay := owner["batch_engine"] == "to_go" || owner["batch_engine"] == "go"
+		if err := externalFirstMove(tx, uid, replay); err != nil {
 			return err
 		}
 		_, prior, err := externalRead(tx, "users", uid, "sync_content_ledger", upload.ContentID)
@@ -179,11 +210,6 @@ func (e ExternalOwners) Enroll(ctx context.Context, live docstore.Live, upload E
 		if prior != nil {
 			return ErrReceiptConflict
 		}
-		ref, owner, err := externalRead(tx, "batch_pipeline_prod_owners", hash)
-		if err != nil {
-			return err
-		}
-		replay := owner["batch_engine"] == "to_go" || owner["batch_engine"] == "go"
 		privacy, _, err := externalPrivacy(tx, uid, hash, true, replay)
 		if err != nil {
 			return err
@@ -201,6 +227,43 @@ func (e ExternalOwners) Enroll(ctx context.Context, live docstore.Live, upload E
 		return 0, err
 	}
 	return epoch, nil
+}
+
+// externalFirstMove applies the percentage to a first move only. An owner already
+// in Go custody is stopped by the pause alone.
+func externalFirstMove(tx *docstore.Tx, uid string, replay bool) error {
+	if replay {
+		return nil
+	}
+	// An upload Python already answered 202 and is holding must drain on Python first: moving the
+	// owner now would strand it behind a Go pin (as begin_go_handoff refuses in Python).
+	_, quota, err := externalRead(tx, "batch_pipeline_prod_coalesce_quota", "global")
+	if err != nil {
+		return err
+	}
+	var owners map[string]any
+	if raw, set := quota["owners"]; set {
+		var ok bool
+		if owners, ok = raw.(map[string]any); !ok {
+			return queue.ErrState
+		}
+	}
+	if held(owners[fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))]) {
+		return queue.ErrState
+	}
+	return externalRamp(tx, uid, false)
+}
+
+func held(count any) bool {
+	switch n := count.(type) {
+	case int64:
+		return n != 0
+	case int:
+		return n != 0
+	case float64:
+		return n != 0
+	}
+	return false
 }
 
 func claimExternal(tx *docstore.Tx, ref docstore.Ref, owner externalRow) (int64, error) {

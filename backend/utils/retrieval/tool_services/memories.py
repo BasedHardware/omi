@@ -168,7 +168,7 @@ def search_memories_text(
     """Semantic vector search for memories, formatted as LLM-ready text."""
     # Preserve request compatibility while all searches use the current view.
     _ = view, as_of
-    logger.info(f"search_memories_text - uid: {uid}, query: {query}, limit: {limit}")
+    logger.info("search_memories_text - uid: %s, limit: %s", uid, limit)
 
     limit = max(1, min(limit, 20))
 

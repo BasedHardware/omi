@@ -10,7 +10,7 @@ from typing import Any
 
 from pydub import AudioSegment
 
-from utils.other.audio_opus import _get_opuslib  # type: ignore[reportPrivateUsage]  # shared lazy native binding
+from utils.other.audio_opus import _get_opuslib, opus_packet_samples  # type: ignore[reportPrivateUsage]
 from utils.other.audio_pcm_storage import compact_pcm
 
 WAL_FORMAT = 'omi-wal-uint32le-opus-v1'
@@ -85,11 +85,9 @@ def packet_provenance(raw: bytes, metadata: dict[str, Any]) -> dict[str, Any]:
     try:
         packets = list(wal_packets(raw))
         result = {**metadata, 'sequence_count': len(packets)}
-        api = _get_opuslib().api.decoder
         rate = int(metadata['sample_rate'])
-        samples = sum(
-            api.packet_get_nb_frames(packet) * api.packet_get_samples_per_frame(packet, rate) for packet in packets
-        )
+        # opuslib 3.0.1's samples-per-frame wrapper returns the frame count instead.
+        samples = sum(opus_packet_samples(packet, rate) for packet in packets)
         result['capture_end'] = float(metadata['capture_start']) + samples / rate
         result['frame_size'] = 'variable-opus-packet-header'
         return result

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "worker-handback-drained",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "e3f4a3c75a87b1dd8a00ab30906271a5b4666fd0a3d21ce481a15c3105ceecb7"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "After the handback the restored Go receipt still owns this content, so a repeated upload is busy and Python makes no second unit.",
+  "stages": {
+    "worker": {
+      "expect_stop_stage": "worker",
+      "expect_reason": "^worker:uncommitted:missing$"
+    }
+  }
+}

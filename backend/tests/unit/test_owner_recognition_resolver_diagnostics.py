@@ -47,6 +47,8 @@ def test_unavailable_resolver_refusal_is_attributable_with_zero_comparisons(env,
     if gate == 'placement_deadline':
         monkeypatch.setenv('CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS', '0')
     if gate == 'global_manifest_ambiguity':
+        # A cached beta marker for the shared test uid would select per-window abstention.
+        monkeypatch.setattr(stage, 'per_window_evidence', lambda uid, segments: False)
         duplicate = conversation.audio_files[0].model_copy(deep=True)
         duplicate.id = 'duplicate'
         conversation.audio_files.append(duplicate)

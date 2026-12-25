@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -95,6 +95,30 @@ describe('appSettings', () => {
     expect(sanitizeAppSettings({ betaUpdatesEnabled: 'yes' } as never).betaUpdatesEnabled).toBe(
       false
     )
+  })
+
+  it.each([true, false])('keeps the saved beta choice %s on a failed channel write', (before) => {
+    setAppSettings({ betaUpdatesEnabled: before })
+    const listener = vi.fn()
+    const unsubscribe = onAppSettingsChanged(listener)
+    // A directory at the file path refuses replacement even on privileged runners.
+    const target = join(dir, 'app-settings.json')
+    const backup = join(dir, 'saved-settings.json')
+    renameSync(target, backup)
+    mkdirSync(target)
+    try {
+      const result = setAppSettings({ betaUpdatesEnabled: !before })
+      expect(result.betaUpdatesEnabled).toBe(before)
+      expect(getAppSettings().betaUpdatesEnabled).toBe(before)
+      expect(listener).not.toHaveBeenCalled()
+    } finally {
+      unsubscribe()
+      rmSync(target, { recursive: true })
+      renameSync(backup, target)
+    }
+    expect(setAppSettings({ betaUpdatesEnabled: !before }).betaUpdatesEnabled).toBe(!before)
+    _resetForTests()
+    expect(getAppSettings().betaUpdatesEnabled).toBe(!before)
   })
 
   it('round-trips a rebound record hotkey', () => {

@@ -122,6 +122,7 @@ def router():
         "database.conversations_v3_fence": v3_fence,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.account_deletion_marker": _pkg("database.account_deletion_marker"),
         "database.legal_holds": _pkg("database.legal_holds"),

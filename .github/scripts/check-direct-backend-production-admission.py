@@ -76,8 +76,7 @@ def validate_listen_control_admission(text: str) -> list[str]:
         "name: Checkout\n"
         "        uses: actions/checkout@v7\n"
         "        with:\n"
-        f"          {LISTEN_PINNED_CHECKOUT}\n"
-        "          fetch-depth: 0"
+        f"          {LISTEN_PINNED_CHECKOUT}"
     )
     errors = []
     if not re.search(
@@ -125,7 +124,7 @@ def validate_gateway_release_admission(text: str) -> list[str]:
             "gateway production admission must require release_sha to be merged into fresh main",
         ),
         (
-            "actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}",
+            "actions/workflows/release-eligibility.yml/runs?status=completed&head_sha=${DEPLOY_SHA}",
             "gateway production admission must query Release Eligibility for the exact SHA",
         ),
         (

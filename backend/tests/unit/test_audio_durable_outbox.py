@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -76,6 +77,20 @@ class Blob:
         self.stored_metadata = dict(self.metadata)
         self.generation = 17
 
+    def exists(self, **kwargs):
+        return self.data is not None
+
+    def open(self, mode, *, if_generation_match=None, **kwargs):
+        blob = self
+
+        class Writer(io.BytesIO):
+            def close(self):
+                if not self.closed:
+                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match or 0)
+                super().close()
+
+        return Writer()
+
     def reload(self, **kwargs):
         if self.data is None:
             raise NotFound('missing')
@@ -102,6 +117,17 @@ class Bucket:
         if generation is not None and blob.generation != generation:
             raise NotFound('pinned generation missing')
         return blob
+
+    def get_blob(self, name, **kwargs):
+        blob = self.blobs.get(name)
+        return blob if blob is not None and blob.data is not None else None
+
+    def copy_blob(self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None):
+        if if_source_generation_match not in (None, source.generation):
+            raise PreconditionFailed('source generation changed')
+        copy = bucket.blob(name)
+        copy.metadata = dict(source.stored_metadata)
+        copy.upload_from_string(source.data, if_generation_match=if_generation_match)
 
     def list_blobs(self, prefix, **kwargs):
         return [blob for name, blob in self.blobs.items() if name.startswith(prefix) and blob.data is not None]
@@ -665,6 +691,7 @@ async def test_raw_upload_failure_keeps_only_copy_and_retries_exact_pack(remote,
 
 @pytest.mark.asyncio
 async def test_four_concurrent_commits_backpressure_fifth_without_clearing(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     release = asyncio.Event()
@@ -714,7 +741,8 @@ async def test_cancelled_commit_keeps_frozen_pack_unacknowledged(remote, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote):
+async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     await archive.append(b'\x01\x00', 'conversation', 1000, 1)

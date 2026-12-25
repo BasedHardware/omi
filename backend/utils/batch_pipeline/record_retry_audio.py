@@ -79,7 +79,7 @@ def _timeout(deadline: float) -> float:
     return min(remaining, 10)
 
 
-def _read(bucket, path, uid, data, required, deadline, *, original_for=None):
+def _read(bucket, path, uid, data, required, deadline, *, original_for=None, require_link=False):
     blob = bucket.blob(path)
     blob.reload(timeout=_timeout(deadline), retry=None)
     generation = int(blob.generation or 0)
@@ -100,6 +100,8 @@ def _read(bucket, path, uid, data, required, deadline, *, original_for=None):
             attrs.get('conversation_id') not in (None, 'unknown', original_for)
             or not isinstance(links, list)
             or any(link != original_for for link in links)
+            # A late original must be reachable by conversation erasure before any chunk is written.
+            or (require_link and attrs.get('conversation_id') != original_for and original_for not in links)
         ):
             raise ValueError('retry original belongs to another record')
     stored = blob.download_as_bytes(
@@ -201,7 +203,7 @@ def validate_retry_audio(uid: str, paths: list[str], *, content_id: str) -> tupl
     return start, _end(pieces)
 
 
-def _original(bucket, uid: str, cid: str, piece: _Piece, deadline: float) -> RetryReceipt:
+def _original(bucket, uid: str, cid: str, piece: _Piece, deadline: float, *, require_link=False) -> RetryReceipt:
     name, raw, sha = piece.name, piece.raw, piece.sha
     return _read(
         bucket,
@@ -216,6 +218,7 @@ def _original(bucket, uid: str, cid: str, piece: _Piece, deadline: float) -> Ret
         },
         deadline,
         original_for=cid,
+        require_link=require_link,
     )
 
 
@@ -339,6 +342,7 @@ def retain_retry_audio(
     check_authority: Callable[[], bool],
     create_chunk: Callable,
     deadline: float,
+    require_link: bool = False,
 ) -> RetryAudio:
     """Prove each file independently. A gap is never a claim of stored audio.
 
@@ -395,7 +399,7 @@ def retain_retry_audio(
     if start < started.timestamp() or end > finished.timestamp():
         raise ValueError('record retry outside recording')
     bucket = storage.get_private_cloud_sync_bucket()
-    originals = [_original(bucket, uid, cid, piece, deadline) for piece in decoded]
+    originals = [_original(bucket, uid, cid, piece, deadline, require_link=require_link) for piece in decoded]
     pieces = {
         gap.gap_fill_chunk_path(uid, cid, piece.capture, 'enhanced'): (piece.capture, piece.pcm, original)
         for piece, original in zip(decoded, originals, strict=True)

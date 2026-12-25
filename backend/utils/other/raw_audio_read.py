@@ -108,9 +108,11 @@ def list_packs(
     source_metadata=False,
     memo: ReadMemo | None = None,
     refusals: list | None = None,
+    skipped: list | None = None,
 ):
     """``refusals``: a pack ``strict`` would raise on is appended (span or None) and skipped instead,
-    so the caller can raise only when that pack is needed for uncovered coverage."""
+    so the caller can raise only when that pack is needed for uncovered coverage.
+    ``skipped``: every pack left out, whatever the reason, for a caller about to delete the originals."""
     key = (getattr(bucket, 'name', ''), uid, conversation_id)
     strict_cache = strict or refusals is not None
     with _index_lock:
@@ -144,11 +146,25 @@ def list_packs(
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture index budget exhausted')
         metadata = blob.metadata or {}
+
+        def skip(reason, metadata=metadata):
+            exclude(reason)
+            if skipped is not None:
+                skipped.append(
+                    {
+                        'reason': reason,
+                        'start': metadata.get('capture_start'),
+                        'end': metadata.get('capture_end'),
+                        'sample_rate': metadata.get('sample_rate'),
+                        'pcm_sha256': metadata.get('pcm_sha256'),
+                    }
+                )
+
         if metadata.get('clock_source') == 'arrival_estimate':
             # Legacy pusher clocks cannot position independent raw packs on a
             # capture timeline. Keep them recoverable by immutable receipt;
             # ordinary playback uses the legacy continuous PCM projection.
-            exclude('arrival_clock')
+            skip('arrival_clock')
             continue
         start = end = None
         try:
@@ -156,19 +172,19 @@ def list_packs(
             framed = metadata.get('frame_schema') == FRAME_SCHEMA
             gapped = not framed and int(metadata['gap_count']) != 0
             if gapped and not gapped_enabled:
-                exclude('disabled')
+                skip('disabled')
                 continue
             if not span_valid(start, end):
-                exclude('bounds')
+                skip('bounds')
                 continue
             if int(metadata['channels']) != 1:
-                exclude('channels')
+                skip('channels')
                 continue
             if metadata['codec'] not in {'opus', 'flac', 'pcm16', 'pcm8'}:
-                exclude('codec')
+                skip('codec')
                 continue
             if metadata.get('source_layout', 'mono') != 'mono':
-                exclude('layout')
+                skip('layout')
                 continue
             source = {
                 'timestamp': start,
@@ -217,7 +233,7 @@ def list_packs(
                     )
                 manifest = manifests.get(media_name(blob.name, uid))
                 if manifest is None:
-                    exclude('ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest')
+                    skip('ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest')
                     if strict:
                         raise ValueError(RAW_CAPTURE_NO_MANIFEST)
                     if refusals is not None:
@@ -254,7 +270,7 @@ def list_packs(
             else:
                 packs.append(source)
         except (KeyError, ValueError, TypeError, NotFound):
-            exclude('invalid')
+            skip('invalid')
             if strict:
                 raise
             if refusals is not None:
@@ -303,6 +319,7 @@ def raw_chunks_for_listing(
     memo=None,
     on_archive_error=None,
     strict_raw=False,
+    skipped=None,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
@@ -321,12 +338,27 @@ def raw_chunks_for_listing(
                 timeout=timeout or 10,
                 max_count=max_count or 10000,
                 **({'source_metadata': True} if source_metadata else {}),
+                **({'skipped': skipped} if skipped is not None else {}),
                 **strict,
             )
             if include_raw or require_archive
             else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}), **strict)
         )
         raw_chunks = packs if include_raw else uncovered_raw_packs(packs, chunks)
+        if skipped is not None:
+            # uncovered_raw_packs drops a readable pack when a chunk without a length starts inside it.
+            stamps = [chunk['timestamp'] for chunk in chunks if not chunk_span(chunk)]
+            skipped.extend(
+                {
+                    'reason': 'unmeasured_chunk',
+                    'start': pack['timestamp'],
+                    'end': pack['raw_end'],
+                    'sample_rate': pack.get('raw_capture_rate', pack['span']['sample_rate']),
+                    'pcm_sha256': pack.get('pcm_sha256'),
+                }
+                for pack in packs
+                if any(pack['timestamp'] <= stamp < pack['raw_end'] for stamp in stamps)
+            )
         if refusals:
             raise_uncovered_refusals(refusals, chunks)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:

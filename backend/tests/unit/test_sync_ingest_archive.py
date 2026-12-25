@@ -254,6 +254,26 @@ def test_mobile_original_archived_before_decode(monkeypatch, buckets, tmp_path):
     assert blob.metadata['frame_size'] == '160'
 
 
+@pytest.mark.parametrize(
+    'packets, milliseconds',
+    [
+        ([b'\x40'], 10),
+        ([b'\x48'], 20),
+        ([b'\x50'], 40),
+        ([b'\x49'], 40),  # Two 20 ms frames in one packet.
+        ([b'\x43\x03', b'\x48'], 50),  # Three 10 ms frames, then a 20 ms packet.
+        ([b'\x40'] * 3700, 37000),
+    ],
+)
+def test_mobile_archive_duration_uses_opus_headers(buckets, tmp_path, packets, milliseconds):
+    path = tmp_path / 'audio_omimobilebatchphonemic001_opus_16000_1_fs160_1000.bin'
+    path.write_bytes(b''.join(struct.pack('<I', len(packet)) + packet for packet in packets))
+    storage.archive_mobile_batch_raw_files('owner', [str(path)])
+    metadata = next(iter(buckets['canonical'].blobs.values())).metadata
+    assert int(metadata['sequence_count']) == len(packets)
+    assert float(metadata['capture_end']) - float(metadata['capture_start']) == pytest.approx(milliseconds / 1000)
+
+
 def test_device_sync_original_is_not_archived(buckets, tmp_path):
     audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
     audio.write_bytes(b'original')

@@ -140,7 +140,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       if (result.status == FirmwareUpdateCheck.releaseUnavailable) return _failCheck();
       // This pendant already took this release and kept its firmware: it is on the newest it supports.
       final held = result.status == FirmwareUpdateCheck.updateAvailable &&
-          (await FirmwareUpdateHold.load()).isHeld(deviceId: device.id, version: result.version);
+          await FirmwareUpdateHold.heldFor(device, result.version);
       if (mounted) {
         setState(() {
           isHeldRelease = held;
@@ -360,6 +360,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     final batteryWarning = _batteryWarning();
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
+      FirmwareUpdateFailure.bluetoothOff => context.l10n.pairingBluetoothOff,
       FirmwareUpdateFailure.install => context.l10n.firmwareUpdateFailedMessage,
       FirmwareUpdateFailure.notInstalled =>
         firmwareNotInstalledMessage(context.l10n, widget.device, observedFirmwareVersion ?? ''),

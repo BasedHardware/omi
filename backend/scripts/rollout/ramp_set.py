@@ -144,7 +144,15 @@ def main(argv: Sequence[str] | None = None, *, client_factory: Callable[..., Any
             return 2
         change, reason = planned
         widening = live_preflight.widens_exposure(entry, change)
-    except live_preflight.MixedWrite as error:
+        if args.env == 'prod' and store.GO_BATCH_BUCKET_PERCENT in change.get('percents', {}):
+            before = entry or store.empty_ramp_env()
+            after = store.apply_ramp_change(before, change)
+            if widening and args.expected_revision != revision:
+                print('ramp revision changed, re-read with --show', file=sys.stderr)
+                return 3
+            audit_reason = live_preflight.override_reason(reason, args.accept_not_live if widening else None)
+            store.require_go_batch_entry(args.env, before, after, revision, args.actor, audit_reason)
+    except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2
     if not args.apply:

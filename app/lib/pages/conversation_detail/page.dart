@@ -1059,8 +1059,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// shows Undo while the provider holds the server delete back.
   Future<void> _handleDelete(BuildContext context, ConversationDetailProvider provider) async {
     HapticFeedback.mediumImpact();
-    if (!await confirmConversationDelete(context) || !context.mounted) return;
     final conversation = provider.conversation;
+    if (!await confirmConversationDelete(context, conversation) || !context.mounted) return;
     final listContext = Navigator.of(context).context;
     Navigator.pop(context, {'deleted': true}); // Close detail page
     unawaited(deleteConversationsWithUndo(listContext, [conversation]));

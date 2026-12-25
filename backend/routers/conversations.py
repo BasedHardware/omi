@@ -24,7 +24,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from google.api_core.exceptions import Aborted, InvalidArgument
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -38,6 +37,9 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_disclosure import disclose
+from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -118,6 +120,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from utils.conversations import media_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -151,6 +154,7 @@ from utils.executors import (
     submit_with_context,
 )
 from utils.memory.memory_service import MemoryService
+from utils.home_feed.windows_retention import OMI_WINDOWS_RETENTION_GUARD_TOTAL, is_legacy_retention_sweep
 from utils.metrics import OMI_CONVERSATION_LIST_PAGES_TOTAL, record_lazy_desktop_deferral
 from utils.memory.retraction_scope import retraction_can_be_skipped
 from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
@@ -338,19 +342,36 @@ def _get_valid_conversation_by_id(
         conversation = conversations_db.get_sync_redirected_conversation(
             uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
         )
-        if (
-            not conversation
-            or conversations_db.is_soft_deleted(conversation)
-            or is_pre_pairing_quarantined(conversation)
-        ):
+        if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
-    if conversation.get('recording') and not allow_recording:
+    if not follow_sync_bridge:
+        _require_shareable_conversation(uid, conversation_id)
+    visible = (
+        media_disclosure.is_visible(uid, conversation.get('id'), conversation)
+        if follow_sync_bridge
+        else media_disclosure.pairing_allows(uid, conversation)
+    )
+    if not visible:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    # Finalization can return a source on a retry, including after losing the admission race.
+    # A reduced transcript is output-only and cannot authorize a new projection.
+    if (conversation.get('recording') and not allow_recording) or (
+        allow_recording and disclose(uid, conversation, capture=True).row is not conversation
+    ):
         raise HTTPException(status_code=404, detail="Conversation not found")
     _heal_locked_conversations_if_eligible(uid, [conversation])
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
+    if follow_sync_bridge:
+        card = media_disclosure.project_card(uid, conversation['id'], conversation, owner=True)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if card is not conversation:
+            _assert_detail_visible(conversation, None)
+            return card
     return conversation
 
 
@@ -1336,6 +1357,7 @@ def execute_reprocess(
     response,
     *,
     first_party_only: bool = False,
+    automatic_retry: bool = False,
     user_kept: bool = False,
     derived_effects_transcript_sha256: Optional[str] = None,
 ):
@@ -1355,6 +1377,7 @@ def execute_reprocess(
         ),
         speaker_receipt_observer=receipt_applied.append,
         first_party_only=first_party_only,
+        automatic_retry=automatic_retry,
         derived_effects_transcript_sha256=derived_effects_transcript_sha256,
     )
 
@@ -1424,6 +1447,9 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
     if future.cancelled():
         return
     error = future.exception()
+    if isinstance(error, ConversationMarkersUnavailable) and error.budget_or_timeout:
+        # The wall deadline already handled this abandoned read.
+        return
     if error is not None and not isinstance(error, ListReadBudgetExhausted):
         logger.error(
             'conversation_list_abandoned_work_failed',
@@ -1518,6 +1544,13 @@ def get_conversations(
     reject_oversized_filter(status_filter, "statuses")
     reject_oversized_filter(source_list, "sources")
 
+    # Old Windows cleanup treats redacted or pending transcripts as empty and deletes them.
+    # Retire this guard once those builds can no longer issue automatic cloud deletes.
+    if limit == 200 and offset == 0 and is_legacy_retention_sweep(request):
+        response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
+        OMI_WINDOWS_RETENTION_GUARD_TOTAL.inc()
+        return []
+
     from utils.home_feed import list_transcript
 
     # Request-scoped budget: the server-side offset is charged before the
@@ -1534,6 +1567,9 @@ def get_conversations(
     )
     budget = list_read_budget_for_request(request, route='conversations', **budget_options)
     wall_budget = wall_budget and budget is not None
+    if budget is not None:
+        budget.large_conversation_page = limit > 50
+        budget.standard_conversation_page = limit == 50
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
     day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
@@ -1579,6 +1615,8 @@ def get_conversations(
             # The index was rolled back for this owner: its continuation restarts at page one.
             page_offset, page_cursor = 0, None
         read_options = {'metadata_only': True, 'on_prepared': record_prepared} if wall_budget else {}
+        if wall_budget and accepts_compact:
+            read_options['rewind_prepared'] = rewind_prepared
         options = dict(
             include_discarded=include_discarded,
             statuses=status_filter,
@@ -1631,6 +1669,10 @@ def get_conversations(
     def record_prepared(row, checkpoint):
         prepared.append((row, checkpoint))
 
+    def rewind_prepared(count):
+        del prepared[-count:]
+
+    compact_marker_prefix = False
     try:
         raw, page_result, show_held = (
             _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
@@ -1641,8 +1683,25 @@ def get_conversations(
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
-    except ListReadBudgetExhausted as error:
-        budget.mark_exhausted(error.reason)
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
+        # The worker can still be running. Only on_prepared checkpoints have
+        # passed visibility and preparation, including during a lean refill.
+        scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
+        if isinstance(error, ConversationMarkersUnavailable):
+            if not scanned or not error.budget_or_timeout:
+                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+            budget.mark_partial()
+            compact_marker_prefix = (
+                limit == 50
+                and default_home
+                and accepts_compact
+                and indexed_list_reads_enabled()
+                and list_transcript.owner_certified(uid)
+            )
+        elif budget.visibility_pending and not scanned:
+            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+        else:
+            budget.mark_exhausted(error.reason)
         record_fallback(
             component='firestore_read',
             from_mode='complete_page',
@@ -1651,12 +1710,11 @@ def get_conversations(
             outcome='degraded',
             log=logger,
         )
-        scanned = prepared.copy()
-        rows = [row for row, _ in scanned if row is not None]
+        rows = [row for row, _ in scanned]
         # A wall deadline can expire before the reader publishes its first
         # checkpoint. Keep the caller at the same offset and report that the
         # incomplete scan may have more rows, so pagination can retry it.
-        page_result = scanned[-1][1] if scanned else {'storage_rows': 0, 'has_more': True}
+        page_result = dict(scanned[-1][1], has_more=True) if scanned else {'storage_rows': 0, 'has_more': True}
         show_held = default_home and read_mode == 'legacy'
 
     read_done = time.monotonic()
@@ -1716,6 +1774,7 @@ def get_conversations(
             finish_page()
         conversations = [row for row, _ in finished]
     except ListReadBudgetExhausted as error:
+        compact_marker_prefix = False
         budget.mark_exhausted(error.reason)
         record_fallback(
             component='conversation_finalization',
@@ -1731,6 +1790,15 @@ def get_conversations(
             'storage_rows': 0,
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
+
+    # Some released clients replace their local index on a short page.
+    # A late marker query cannot invalidate a prepared compact Home prefix
+    # that finished redaction and can resume at its last verified checkpoint.
+    if budget is not None and (
+        (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
+        or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
+    ):
+        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -1978,6 +2046,8 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
+    if isinstance(conversation, media_disclosure.IntervalView):
+        return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
@@ -2373,19 +2443,6 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
-    except (
-        DestructiveGateTakeover,
-        DestructiveOperationInProgress,
-        LegalHoldActive,
-        LegalHoldAuthorityUnavailable,
-    ) as error:
-        raise account_gate_busy_http_exception() from error
-    # Raw Firestore transaction decorators report these two retryable failures
-    # outside the typed gate refusals. Keep unrelated ValueErrors unchanged.
-    except (Aborted, InvalidArgument, ValueError) as error:
-        if db_client_module.firestore_failure_reason(error) not in {'contention', 'expired_transaction'}:
-            raise
-        raise account_gate_busy_http_exception() from error
 
 
 # Same-account deletes queue behind each other; stays under the released app's 30 s read timeout.
@@ -2543,6 +2600,9 @@ def _delete_privacy_audio_after_response(
     uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
 ) -> None:
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+    from database.firestore_transaction_retry import FirestoreContentionExhausted
+    from google.api_core.exceptions import Aborted, InvalidArgument
+    from utils.other.firestore_contention import is_contention
 
     try:
         delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
@@ -2561,6 +2621,22 @@ def _delete_privacy_audio_after_response(
             'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
             sanitize(error),
         )
+        return
+    except (
+        DestructiveOperationInProgress,
+        DestructiveGateTakeover,
+        LegalHoldAuthorityUnavailable,
+        FirestoreContentionExhausted,
+        Aborted,
+        InvalidArgument,
+        ValueError,
+    ) as error:
+        if isinstance(error, (InvalidArgument, ValueError)) and not is_contention(error):
+            raise
+        # The 204 is already sent. Leave the runner's revision intact or arm a retry.
+        if owed_revision is None:
+            conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
+        logger.info('event=conversation_audio_purge outcome=gate_busy')
         return
     if owed_revision is not None:
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
@@ -2659,19 +2735,14 @@ def _delete_conversation_under_gate(
         # have no other cleanup path once the parent doc is gone.
         delete_conversation_screen_frames(uid, conversation_id)
     else:
-        # Primary audio is primary conversation content, not cascade-only derived
-        # data. Non-cascade deletes hold no outer explicit_memory_deletion gate:
-        # acquire the audio gate before committing delete intent so a held or
-        # contended account fails closed with 409 without stranding a tombstone
-        # on a live row, wait out transient explicit_memory_deletion peers (e.g.
-        # background batch-purge units), purge primary audio and screen frames
-        # synchronously before removing the parent row, and release the gate
-        # before delete_conversation_and_frame_evidence so any retained sync-donor
-        # cleanup cannot hit a nested gate-kind conflict. Never arm
-        # conversation_erasure_jobs here because its runner cascades.
+        # Acquire before intent so contention leaves no tombstone. Keep exclusion through
+        # prompt, audio and frames, delegating only the replayable GCS prefix deletes.
+        # Release before retained sync-donor cleanup needs a different gate kind.
+        # Never arm conversation_erasure_jobs here because its runner cascades.
         with destructive_operation_gate(
             uid,
             kind='audio_conversation_deletion',
+            delegate_audio_prefixes=True,
             firestore_client=db_client,
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),
@@ -2948,11 +3019,6 @@ def _assign_manual_speaker(
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
         )
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
-        # The write fence stays exclusive; while a destructive operation owns the
-        # account gate the edit is retryable, not a server fault (#SCA-4074).
-        # Released clients map every 409 from this legacy route to stale speaker data.
-        raise account_gate_busy_http_exception(status_code=503) from error
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:
@@ -3110,6 +3176,14 @@ class SendShareEmailResponse(BaseModel):
     sent_to: List[str]
 
 
+def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
+    try:
+        if deleted_ids(uid, [conversation_id]):
+            raise HTTPException(status_code=404, detail='Conversation not found')
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3118,6 +3192,7 @@ class SendShareEmailResponse(BaseModel):
 def get_conversation_share_recipients(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Who the meeting summary could be sent to: calendar-detected participants minus the owner."""
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    _require_shareable_conversation(uid, conversation_id)
     recipients = share_email.get_share_recipients(uid, conversation)
     return {'recipients': recipients}
 
@@ -3143,6 +3218,7 @@ def send_conversation_share_email(
     share link) so the emailed link resolves.
     """
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    _require_shareable_conversation(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3215,6 +3291,7 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
+        _require_shareable_conversation(uid, conversation_id)
         share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
@@ -3266,6 +3343,7 @@ def send_conversation_share_email(
         _release_reservation_and_quota()
         raise HTTPException(status_code=502, detail="Email delivery service temporarily unavailable.")
     except HTTPException:
+        _release_reservation_and_quota()
         raise
     except Exception:
         # Any other pre-delivery failure (e.g. Redis raising inside the publish
@@ -3297,25 +3375,21 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     if not uid:
         raise HTTPException(status_code=404, detail="Conversation is private")
 
+    # A deletion marker revokes the link even while the card still exists.
     try:
-        if account_deletion_blocks_user_work(uid):
-            raise HTTPException(status_code=404, detail="Conversation is private")
+        revoked = account_deletion_blocks_user_work(uid) or conversation_tombstones.is_deleted(uid, conversation_id)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-
-    # A delete that failed after its tombstone leaves the row: the tombstone still revokes the link.
-    # Checked before the full read, so a revoked link answers like a private one.
-    try:
-        tombstoned = conversation_tombstones.is_deleted(uid, conversation_id)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    if tombstoned:
+    if revoked:
         raise HTTPException(status_code=404, detail="Conversation is private")
 
     try:
         conversation = _get_valid_conversation_by_id(uid, conversation_id)
+        conversation = media_disclosure.project_card(uid, conversation_id, conversation)
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
         if exc.status_code == 404:
             raise HTTPException(status_code=404, detail="Conversation is private") from exc
@@ -3455,7 +3529,12 @@ async def _browse_speaker_conversations(
             db_executor,
             lambda: browse_conversations_by_speaker(
                 conversation_scan_db.speaker_browse_scan(
-                    uid, include_discarded=include_discarded, start_date=start_dt, end_date=end_dt, budget=budget
+                    uid,
+                    include_discarded=include_discarded,
+                    start_date=start_dt,
+                    end_date=end_dt,
+                    budget=budget,
+                    matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
                 ),
                 search_request.speaker_id,
                 page=browse_page,
@@ -3465,6 +3544,8 @@ async def _browse_speaker_conversations(
                 can_recover_locked=recovery.can_recover,
             ),
         )
+        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
+            raise ListReadBudgetExhausted('deadline')
         await run_blocking(db_executor, recovery.heal, browse_results['items'])
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise HTTPException(
@@ -3504,9 +3585,13 @@ async def search_conversations_endpoint(
     try:
         async with asyncio.timeout(timeout_seconds):
             return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}
+        ) from exc
     except (TimeoutError, ListReadBudgetExhausted) as exc:
         error = tag_raise_site(
-            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            HTTPException(status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}),
             CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
         )
         _log_conversation_search_503(error, started)
@@ -3729,14 +3814,13 @@ _SUGGESTED_APP_HYDRATION_CONCURRENCY = 3
 
 
 def _hydrate_suggested_app(app_id: str, uid: str) -> Optional[App]:
-    """One suggested app with full data (similar to /v1/apps), or None when unavailable."""
+    """One suggested app as GET /v1/apps/{app_id} shows it to this user, or None when unavailable."""
     # Function-scope for the same isolation reason as _validate_reprocess_app_selection.
-    from utils.apps import get_available_app_by_id_with_reviews, get_is_user_paid_app
+    from utils.apps import app_for_viewer, get_available_app_by_id_with_reviews, get_is_user_paid_app
 
-    app_data = get_available_app_by_id_with_reviews(app_id, uid)
-    if not app_data:
+    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
+    if not app:
         return None
-    app = App(**app_data)
     # Add user-specific data
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
 

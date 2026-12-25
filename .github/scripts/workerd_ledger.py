@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-PHASES = ("ledger-before", "ledger-after")
+PHASES = ("ledger-before", "ledger-after", "apply-approved")
 
 # Return one complete JSON document, including for empty ledgers. A truncated log cannot pass.
 SQL = """
@@ -42,6 +42,15 @@ def inventory(root):
     return expected
 
 
+def unapproved(root, expected, missing, approved):
+    """SQL a full `workerd migrate` would execute now whose bytes are not approved: the pending files, plus the
+    privacy files, which have no ledger and are replayed each time."""
+    files = {f"{ledger}/{name}": expected[ledger, name] for ledger, name in missing}
+    for file in (root / "adapters/sessionprivacy/migrations").glob("*.sql"):
+        files[f"privacy/{file.name}"] = hashlib.sha256(file.read_bytes()).hexdigest()
+    return sorted(name for name, sha in files.items() if sha not in approved)
+
+
 def job(name):
     # Same pinned client as backend-go-checks. Only the runtime URL enters the pod.
     container = {
@@ -68,8 +77,8 @@ def job(name):
     }
 
 
-def observe():
-    name = f"workerd-ledger-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+def observe(phase):
+    name = f"workerd-{phase}-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     kubectl = ["kubectl", "-n", "prod-omi-backend"]
     subprocess.run([*kubectl, "create", "-f", "-"], input=json.dumps(job(name)), text=True, check=True)
     subprocess.run([*kubectl, "wait", "--for=condition=complete", f"job/{name}", "--timeout=150s"], check=True)
@@ -90,8 +99,8 @@ def compare(phase, expected, observation):
     missing = sorted(expected.keys() - actual.keys())
     counts = {"queue": 0, "session": 0}
     lines = [f"{phase} observed {utc}"]
-    # Before a migration something must be pending; after it nothing may be.
-    ok = bool(missing) if phase == "ledger-before" else not missing
+    # Before a migration something must be pending; after it nothing may be. An approved install allows both.
+    ok = {"ledger-before": bool(missing), "ledger-after": not missing, "apply-approved": True}[phase]
     for key in sorted(expected.keys() | actual.keys()):
         ledger, name = key
         if key in missing:
@@ -110,15 +119,22 @@ def compare(phase, expected, observation):
     lines.append(f"missing files: {pending or 'none'}")
     totals = Counter(ledger for ledger, _ in expected)
     lines.append("matches " + " ".join(f"{ledger}={counts[ledger]}/{totals[ledger]}" for ledger in counts))
-    return ok, "\n".join(lines)
+    return ok, "\n".join(lines), missing
 
 
-def main(phase):
-    if phase not in PHASES:
+def main(phase, approved=None):
+    if phase not in PHASES or (phase == "apply-approved") != bool(
+        re.fullmatch("[0-9a-f]{64}(,[0-9a-f]{64})*", approved or "")
+    ):
         raise SystemExit("Invalid ledger phase")
     try:
-        expected = inventory(Path("backend-go/internal"))
-        ok, report = compare(phase, expected, observe())
+        root = Path("backend-go/internal")
+        expected = inventory(root)
+        ok, report, missing = compare(phase, expected, observe(phase))
+        if phase == "apply-approved":
+            refused = unapproved(root, expected, missing, approved.split(","))
+            report += f"\nunapproved SQL: {', '.join(refused) or 'none'}"
+            ok = ok and not refused
     except (OSError, ValueError, TypeError, subprocess.CalledProcessError):
         raise SystemExit("Ledger or release inventory unreadable. Hold migration and installs.") from None
     print(report)  # Step summaries are not readable through the API; the job log is.
@@ -129,4 +145,4 @@ def main(phase):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

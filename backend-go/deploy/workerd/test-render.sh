@@ -88,7 +88,8 @@ if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
 fi
 
 # SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
-for fragment in '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+# SCA-10220: prod vendor slots stay above the binary default, which cannot keep up at 100% Go.
+for fragment in '{name: GO_BATCH_VENDOR_CONCURRENCY, value: "24+7"}' '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
@@ -97,6 +98,52 @@ quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string in
 if render "${intake[@]}" --set-string intake.nativeRecord=true >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.routeMetrics=on >/dev/null 2>&1; then
   echo 'intake accepted a nativeRecord/routeMetrics value the binary would not read' >&2; exit 1
+fi
+
+# SCA-10393: the second transcriber is on in the binary; the chart renders only an explicit choice.
+[[ "$intake_render" != *GO_BATCH_GPU_SECOND_TRANSCRIBER* ]] || { echo 'default intake pinned the second transcriber switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.gpuSecondTranscriber=off)" == *'{name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: "off"}'* ]] ||
+  { echo 'second transcriber kill switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/null 2>&1; then
+  echo 'intake accepted a second transcriber value the binary would not read' >&2; exit 1
+fi
+
+# SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
+[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.chunkRecovery=count)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || exit 1
+[[ "$(render "${intake[@]}" --set intake.chunkRecovery=50)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "50"}'* ]] || { echo 'recovery refused a limit' >&2; exit 1; }
+! render "${intake[@]}" --set-string intake.chunkRecovery=on >/dev/null 2>&1 || { echo 'recovery accepted a value without a limit' >&2; exit 1; }
+[[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.keepStagedAudio=off)" == *'{name: GO_BATCH_KEEP_STAGED_AUDIO, value: "off"}'* ]] ||
+  { echo 'staged audio kill switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
+  echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
+fi
+[[ "$intake_render" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
+  { echo 'audio save kill switch did not render' >&2; exit 1; }
+
+# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
+# neither until Release turns them on, together, after SCA-2520.
+[[ "$intake_render" != *CONVERSATIONS_V3_MULTIPART_WRITE* && "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'default render pinned the multipart transcript switch' >&2; exit 1; }
+multipart="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohort=uid:fixture)"
+for fragment in '{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}' \
+    '{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'; do
+  [[ "$multipart" == *"$fragment"* ]] || { echo "multipart render missing $fragment" >&2; exit 1; }
+done
+# As workerd-install renders it: values-prod.yaml, then the release values. A value in a values file
+# reaches the pod; without one neither variable renders.
+multipart_values="$(mktemp)"
+printf 'intake:\n  multipartWrites: "on"\n  multipartWriteCohort: "uid:fixture"\n' > "$multipart_values"
+multipart_release="$(render "${intake[@]}" -f "$multipart_values")"
+rm -f "$multipart_values"
+[[ "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
+   "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'* ]] ||
+  { echo 'a values-file multipart switch did not reach the pod' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.multipartWrites=on >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.multipartWrites=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+  echo 'intake accepted a multipart switch without a cohort or a value the chart does not allow' >&2; exit 1
 fi
 
 # SCA-9476: intake projects the monitored image revision by default. The kill
@@ -124,7 +171,7 @@ if result="$(render "${intake[@]}" --set-string intake.summaryCohort=false 2>&1)
   echo 'expected boolean validation for intake.summaryCohort' >&2; exit 1
 fi
 
-# The workerd-install "Admit isolated claims" preflight must let these two toggles change on a
+# The workerd-install "Admit isolated claims" preflight must let these settings change on a
 # running worker, and still refuse any other env change.
 workflow="$(git -C "$chart" rev-parse --show-toplevel)/.github/workflows/gcp_backend.yml"
 claims_jq="$(awk '/--arg admission "\$LISTENER_ADMISSION"/{on=1; next} on && /^          '"'"' "\$RUNNER_TEMP\/live.json"/{exit} on' "$workflow")"
@@ -139,10 +186,18 @@ claims_ok() {
   jq -e --slurpfile target <(pod "$2") --arg image "gcr.io/based-hardware/workerd@sha256:0" --arg admission "" \
     --argjson identity '{"rendered_sha256":"x"}' "$claims_jq" <(pod "$1") >/dev/null 2>&1
 }
-toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"}]'
-claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the native Record toggles' >&2; exit 1; }
-claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the native Record toggles' >&2; exit 1; }
-! claims_ok '[]' '[{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"3"}]' ||
+toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
+claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
+claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
+claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight refused splitting the vendor slots' >&2; exit 1; }
+off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"}]'
+claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
+  { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+# SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
+multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
+claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
+  { echo 'claims preflight refused the multipart transcript switch' >&2; exit 1; }
+! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
   { echo 'claims preflight admitted a listed claim input change' >&2; exit 1; }

@@ -40,6 +40,7 @@ from google.api_core import retry as api_retry
 from google.api_core.exceptions import DeadlineExceeded
 from google.cloud import firestore
 
+import database._client as database_client
 import database.conversation_scan as conversation_scan
 import database.conversations as conversations_db
 import routers.users as users_router
@@ -543,7 +544,7 @@ def test_browse_and_collect_release_the_reader_when_they_stop_early():
         per_page=1,
     )
     assert len(result['items']) == 1
-    assert client.raw_reads == 50  # one 50-row pull, never page 2
+    assert client.raw_reads == 2  # one match plus the lookahead, then close the stream
     assert client.streams_abandoned == 1
 
     client2 = _StrictClient(UID, [_stored(f'c{i}', i) for i in range(10)])
@@ -996,7 +997,7 @@ def _speaker_client(monkeypatch, docs, budget=None):
     monkeypatch.setattr(
         conversations_router.conversation_scan_db,
         'speaker_browse_scan',
-        lambda uid, **kwargs: iter_conversations(
+        lambda uid, matches=None, **kwargs: iter_conversations(
             uid,
             limit=conversation_scan.SPEAKER_BROWSE_SCAN_CAP,
             batch=conversation_scan.SPEAKER_BROWSE_BATCH,
@@ -1031,3 +1032,121 @@ def test_speaker_browse_route_sets_truncated_header_on_budget_exhaustion(monkeyp
     assert resp.status_code == 200
     assert resp.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
     assert budget.exhaustion_reason == 'documents'
+
+
+def test_speaker_browse_skips_marked_cards_before_paging(monkeypatch):
+    client = _StrictClient(UID, [_stored('hidden'), _stored('kept', 1)])
+    monkeypatch.setattr(conversation_scan, 'deleted_ids', lambda uid, ids, **kwargs: {'hidden'})
+    rows = conversation_scan.speaker_browse_scan(UID, budget=_budget(), firestore_client=client)
+    results = browse_conversations_by_speaker(rows, 'p1', page=1, per_page=1)
+    assert [item['id'] for item in results['items']] == ['kept']
+
+
+def test_speaker_browse_reserves_marker_reads_for_last_page(monkeypatch):
+    budget = _budget(max_documents=2000)
+
+    def rows():
+        for i in range(1000):
+            budget.charge()
+            yield {'id': str(i)}
+
+    def markers(uid, ids, **kwargs):
+        assert kwargs['batch_get'] and len(ids) <= 100
+        budget.charge(len(ids))
+        return {'4'}
+
+    monkeypatch.setattr(conversation_scan, 'deleted_ids', markers)
+    seen = list(conversation_scan._visible_speaker_rows(UID, rows(), budget, None))
+    assert len(seen) == 999
+    assert all(item['id'] != '4' for item in seen)
+    assert budget.exhaustion_reason == 'documents'
+    assert budget.docs_scanned <= 2000
+
+
+def _timed_speaker_search(monkeypatch, docs, per_page, *, row_seconds, lookup_seconds, incomplete=False, stall=False):
+    now = [0.0]
+    batches = []
+    budget = ListReadBudget(deadline_monotonic=5.75, max_documents=2000, clock=lambda: now[0], started_monotonic=0)
+    client = _StrictClient('test-uid', docs, tick=lambda: now.__setitem__(0, now[0] + row_seconds))
+    collection = _UserDoc.collection
+
+    def marker_collection(self, name):
+        if name == 'deleted_conversations':
+            assert self._uid == 'test-uid'
+            return SimpleNamespace(document=lambda cid: SimpleNamespace(id=cid))
+        return collection(self, name)
+
+    def get_all(refs, *, field_paths, retry, timeout):
+        assert field_paths == ['id'] and 0 < timeout <= budget.remaining_seconds
+        batches.append(len(refs))
+        now[0] += 22.0 if stall and len(batches) == 2 else lookup_seconds
+        if incomplete:
+            return []
+        return [SimpleNamespace(id=ref.id, exists=ref.id == 'removed') for ref in reversed(refs)]
+
+    monkeypatch.setattr(_UserDoc, 'collection', marker_collection)
+    monkeypatch.setattr(client, 'get_all', get_all, raising=False)
+    monkeypatch.setattr(database_client, 'db', client)
+    monkeypatch.setattr(conversation_scan, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations_router, 'list_read_budget_for_request', lambda request, **kw: budget)
+    monkeypatch.setattr(conversations_router.users_db, 'get_person', lambda *a, **kw: {'id': 'p1'})
+    monkeypatch.setattr(auth_endpoints, 'check_rate_limit', lambda *a, **kw: (True, 9, 0))
+    app = FastAPI()
+    app.include_router(conversations_router.router)
+    app.dependency_overrides[auth_endpoints.get_current_user_uid] = lambda: 'test-uid'
+    with TestClient(app) as http:
+        response = http.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'p1', 'per_page': per_page})
+    assert now[0] <= 5.75 or stall
+    assert budget.docs_scanned <= 2000
+    return response, batches, client.raw_reads
+
+
+def test_deep_speaker_search_batches_only_matches_before_pagination(monkeypatch):
+    docs = [_stored('removed')] + [
+        _stored(str(i), i, transcript_segments=_segments('p1' if i % 5 == 4 else 'p2')) for i in range(1, 1000)
+    ]
+    response, batches, scanned = _timed_speaker_search(monkeypatch, docs, 200, row_seconds=0.001, lookup_seconds=0.29)
+    assert response.status_code == 200
+    assert [row['id'] for row in response.json()['items']] == [str(i) for i in range(4, 1000, 5)]
+    assert scanned == 1000 and sum(batches) == 201 and len(batches) <= 10
+    assert OMI_LIST_TRUNCATED_HEADER not in response.headers
+
+
+@pytest.mark.parametrize('per_page', [100, 200])
+def test_slow_speaker_stream_checks_prefix_before_deadline(monkeypatch, per_page):
+    docs = [_stored('removed')] + [_stored(str(i), i) for i in range(1, 1000)]
+    response, batches, scanned = _timed_speaker_search(
+        monkeypatch, docs, per_page, row_seconds=0.29, lookup_seconds=0.1
+    )
+    assert response.status_code == 200 and response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert batches == [scanned] and 1 < scanned < 20
+    assert [row['id'] for row in response.json()['items']] == [str(i) for i in range(1, scanned)]
+
+
+@pytest.mark.parametrize('incomplete', [False, True])
+def test_no_verified_speaker_page_signals_retry(monkeypatch, incomplete):
+    docs = [_stored('removed')] + [_stored(str(i), i, transcript_segments=_segments('p2')) for i in range(1, 100)]
+    response, _, _ = _timed_speaker_search(
+        monkeypatch, docs, 100, row_seconds=0 if incomplete else 0.29, lookup_seconds=0.1, incomplete=incomplete
+    )
+    assert response.status_code == 503
+    assert response.headers['Retry-After'] == '2'
+    assert 'items' not in response.json()
+
+
+def test_speaker_search_stops_after_first_verified_lookahead(monkeypatch):
+    docs = [_stored(str(i), i, transcript_segments=_segments('p1' if i < 11 else 'p2')) for i in range(1000)]
+    response, batches, scanned = _timed_speaker_search(monkeypatch, docs, 10, row_seconds=0, lookup_seconds=0.1)
+    assert response.status_code == 200 and response.json()['total_pages'] == 2
+    assert [row['id'] for row in response.json()['items']] == [str(i) for i in range(10)]
+    assert batches == [11] and scanned <= 100
+
+
+def test_speaker_marker_returning_after_total_deadline_never_ships_unverified_results(monkeypatch):
+    docs = [_stored(str(i), i) for i in range(1000)]
+    response, batches, scanned = _timed_speaker_search(
+        monkeypatch, docs, 200, row_seconds=0.01, lookup_seconds=0.1, stall=True
+    )
+    assert batches == [100, 100] and scanned == 200
+    assert response.status_code == 503 and response.headers['Retry-After'] == '2'
+    assert 'items' not in response.json()

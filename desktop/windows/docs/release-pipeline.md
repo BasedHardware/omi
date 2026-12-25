@@ -7,9 +7,23 @@ it is **manual only** (`workflow_dispatch`, no `push` trigger): Windows has no e
 CI (no Codemagic), so the same workflow also builds the installer on a `windows-latest`
 runner with electron-builder (NSIS).
 
+## Stage a Beta installer for review
+
+Run the workflow on main with `release_mode=draft_beta`. It builds the dispatch
+commit, stamps the version only on the runner and uploads the four verified
+assets to a draft prerelease. It does not push a tag, synchronize the version
+to main or publish an update. The normal release modes still publish directly.
+
+Record the source SHA, release ID, asset IDs and SHA-256 digests. Scan the
+installer with active, up-to-date Defender on an isolated Windows machine,
+then test installation and upgrade. Before approving publication, recheck
+the IDs, digests, manifest, version availability and both update feeds. If any
+asset changed, repeat qualification. Publish the approved draft itself,
+keeping the prerelease flag. Rerunning a build produces different bytes.
+
 ## What it does
 
-On a manual `workflow_dispatch`:
+For `release_now` and `force_release`:
 
 1. **plan-and-tag** (Ubuntu)
    - Finds the latest `v*-windows` tag (the version source of truth).
@@ -26,8 +40,7 @@ On a manual `workflow_dispatch`:
 2. **build-and-publish** (Windows)
    - Checks out the `v<version>-windows` tag (so `package.json` already has the
      right version).
-   - Provisions `.env` from the tracked `.env.beta.example` profile (public
-     Firebase/PostHog config plus the Beta API and desktop-backend endpoints),
+   - Provisions `.env` from the tracked `.env.example` production profile,
      then `pnpm install --frozen-lockfile` (rebuilds `better-sqlite3`, builds
      the .NET OCR/automation helpers).
    - Builds the NSIS installer. **Signed** if the Azure Trusted Signing secrets
@@ -38,13 +51,11 @@ On a manual `workflow_dispatch`:
      together before publishing a **prerelease** GitHub
      Release named `Omi for Windows <version> (beta)`, using `gh`.
 
-The release workflow is the Windows Beta path: it copies
-`desktop/windows/.env.beta.example` to `.env` before installing and building.
-That profile points memory-enabled requests at the development serving plane
-(`api.omiapi.com` and the development desktop backend), while retaining the
-same Firebase project and analytics settings as the stable app. The checked-in
-`.env.example` remains the stable production profile for local or stable builds;
-the workflow must not be changed to copy it for a Beta release.
+All Windows release modes, including `draft_beta`, use production services
+from `.env.example`. Before uploading, `scripts/verify-release-origins.mjs`
+checks the packaged renderer clients and the main process's allowed URL
+patterns in `app.asar`. A mismatch stops the release. Keep `.env.beta.example`
+for explicit local tests against the development services.
 
 ### electron-builder config (`--config electron-builder.config.mjs`)
 
@@ -102,20 +113,19 @@ tag with no `latest.yml`. Before every check, the app asks
 `/v2/desktop/update-feed/windows` for the selected Windows channel and points the
 generic provider at that immutable release directory.
 
-**Deploy before ship.** That backend route must be live on `api.omi.me` before
-any Windows build that contains the client change is published. The client fails
-closed when the route is missing (intentional — it must not fall back to the
-broken repository-wide provider). `desktop_windows_release.yml` runs
-`.github/scripts/probe_windows_update_feed.py` against production **before**
-tagging so a missing deploy cannot mint another broken cohort. The probe covers
-both channels that real clients can request (`beta` and `stable`), because the
-backend deliberately does not fall stable through to beta. If the probe
-fails with "missing /v2/desktop/update-feed/windows", deploy backend `main` via
-`gcp_backend.yml` (`environment=prod`, `deploy_targets=cloud-run-only`, and a
-release-eligible main SHA) and re-run the release.
+**Deploy before ship.** Windows Beta and stable resolve updates on
+`api.omi.me`. The local development profile uses `api.omiapi.com`.
+Before tagging and again from the release source before publication,
+`desktop_windows_release.yml` runs
+`.github/scripts/probe_windows_update_feed.py --release-profiles`. It checks
+both tracked profiles against the approved origins and probes both channels
+on each. A missing route blocks the release because the client fails closed.
+Repair the affected backend before retrying. For a missing production route,
+deploy a release-eligible main SHA via `gcp_backend.yml` with
+`environment=prod` and `deploy_targets=cloud-run-only`.
 
 **Break-glass.** If the probe itself is broken or the GitHub runner cannot reach
-`api.omi.me`, supply a `bypass_update_feed_probe_reason` that contains a
+one of the two origins, supply a `bypass_update_feed_probe_reason` with a
 tracking-issue URL or short rationale **and** the literal phrase
 `I ACKNOWLEDGE THE ROUTE IS REQUIRED` when dispatching the workflow. The
 sentinel must be present or the probe runs regardless. That skips the probe for
@@ -242,9 +252,37 @@ to the owner-tested 1.0.0 installer under `v1.0.1-windows`. The original version
 1.0.1 installer referenced by its manifest crashes on launch. Keep that alias
 intact. Clients using the repository-wide updater need a direct reinstall.
 
-Before a stable release, qualify a signed **production-profile** build on Windows
-with both a clean install and a reinstall over the pinned build. Test restart
-and update discovery. Clearing a prerelease flag does not change Beta endpoints.
+### Stable qualification
+
+For the Windows cleanup fixes in #30101 and #30108, wait until **28 December
+2026 or later** and at least 48 hours of healthy Beta operation, whichever
+comes later. Check for crashes, failed updates and lost recordings. Hold the
+release while any regression remains unresolved.
+
+Qualify a separate **production-profile** build on Windows. Clearing a
+prerelease flag does not change Beta endpoints. Until signing is provisioned,
+an unsigned installer may ship only after all checks below pass. Once signing
+is available, both the installer and the installed executable must have valid
+Authenticode signatures from the expected publisher. A failed signing attempt
+or missing credential after setup blocks release.
+
+1. Record the source commit, version, asset IDs and SHA-256 hashes. Verify the
+   manifest and both installer names against the same release.
+2. Scan the exact installer on an isolated Windows machine with active,
+   up-to-date Microsoft Defender. Require a clean result. Keep Defender and
+   SmartScreen enabled.
+3. Test a clean install and a separate upgrade over the pinned build. Restart
+   the app and check update discovery in both cases. Confirm that pending
+   recordings survive the upgrade.
+4. Recheck the hashes before publishing the tested files. Keep the pinned
+   installer and redirects untouched. Retain a private URL map backup and a
+   verified stable installer for recovery.
+
+If delivery fails, stop offering the affected update first. Restore the last
+verified stable installer for direct download and verify its hash and the
+stable feed independently. Do not restore the broken 1.0.1 manifest or
+assume the updater will downgrade an installed app.
+
 To check a downloaded release directory containing all four assets, run
 `python .github/scripts/verify_windows_release.py <directory> <version>` from
 the repository root with Python 3.11+ and PyYAML installed.

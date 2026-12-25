@@ -45,7 +45,12 @@ _CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=True
 _APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "b1334", "attributes": {"version": "1334"}})
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
+_PAYWALL_LOOKUP = train.ios_paywall_hidden
+_PAYWALL_CLEAR = patch.object(train, "ios_paywall_hidden", return_value=False)
+
+
 def setUpModule():
+    _PAYWALL_CLEAR.start()
     _RELEASE_HEALTH_GREEN.start()
     _BETA_SOAK_READY.start()
     _BETA_SOAK_STATUS.start()
@@ -55,6 +60,7 @@ def setUpModule():
 
 
 def tearDownModule():
+    _PAYWALL_CLEAR.stop()
     _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CANARY_SYNC_NOOP.stop()
@@ -519,7 +525,7 @@ class RunIOSTests(unittest.TestCase):
         self.assertIn("observation window", result)
         submit.assert_not_called()
 
-    def test_urgent_pin_bypasses_ramp_without_completing_old_phase(self):
+    def test_urgent_pin_expedites_review_but_requires_manual_release(self):
         env = {"TRAIN_IOS_URGENT": "customer-blocking", "TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
         with patch.dict(os.environ, env), patch.object(train, "ios_phased_release_action") as phase, patch.object(
             train, "check_ios_replacement"
@@ -527,11 +533,20 @@ class RunIOSTests(unittest.TestCase):
             train, "wait_for_version_state"
         ), patch.object(train, "ios_build_beta_soak_ready") as soak, redirect_stdout(io.StringIO()) as output:
             result = train.run_ios(dry_run=False, scoped_daily=True, release_date="2026-10-06", asc=FakeASC(live_responses()))
-        self.assertIn("AFTER_APPROVAL/unphased", result)
+        self.assertIn("MANUAL", result)
         self.assertIn("request expedited review at https://", output.getvalue())
         self.assertTrue(submit.call_args.kwargs["urgent"])
         phase.assert_not_called()
         soak.assert_not_called()
+
+    def test_urgent_hide_holds_before_submission(self):
+        env = {"TRAIN_IOS_URGENT": "customer-blocking", "TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
+        with patch.dict(os.environ, env), patch.object(train, "ios_paywall_hidden", side_effect=[False, True]), patch.object(
+            train, "submit_ios_candidate"
+        ) as submit:
+            result = train.run_ios(dry_run=False, scoped_daily=True, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        self.assertIn("paywall hidden for 1.0.554/1334", result)
+        submit.assert_not_called()
 
     def test_cycle_retries_beta_for_reviewed_binary_when_newer_build_exists(self):
         reviewed = version("review", "1.0.554", "IN_REVIEW")
@@ -879,6 +894,77 @@ class RunIOSTests(unittest.TestCase):
                 extra={("GET", "/v1/builds/b1334/appStoreVersion"): None},
             )
         )
+
+    def test_pending_hold_matches_only_the_approved_pair_and_keeps_android_running(self):
+        pending = train.IOSVersion("pend", "1.0.621", train.PENDING_STATE)
+        state = train.IOSState("1.0.619", (), (pending,), train.IOSCandidate("new", "1.0.622", 1936), None)
+        for hold in ("1.0.621/1926", "", "1.0.621/1928", "1.0.622/1926", "1.0.622/1936"):
+            with self.subTest(hold=hold), patch.dict(os.environ, {"IOS_PENDING_RELEASE_HOLD": hold}), patch.object(
+                train, "fetch_ios_state", return_value=state
+            ), patch.object(train, "_live_version_id", return_value="live"), patch.object(
+                train, "ios_version_build", return_value=build("approved", "1926")
+            ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
+                train, "_attach_phased_release"
+            ) as attach, patch.object(train, "_release_approved_version") as release, patch.object(
+                train, "run_android", return_value="android=ok"
+            ) as android, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(train.main(["--date", "2026-12-24"]), 0)
+                android.assert_called_once_with(dry_run=False, release_date="2026-12-24", advance_only=False, scoped_daily=False)
+                if hold == "1.0.621/1926":
+                    self.assertIn("ios=hold (operator hold on approved 1.0.621/1926)", output.getvalue())
+                    attach.assert_not_called()
+                    release.assert_not_called()
+                else:
+                    attach.assert_called_once_with("pend")
+                    release.assert_called_once_with("pend", "1.0.621")
+
+    def test_approved_visibility_before_attach_and_again_before_release(self):
+        for answers, dry in [([False, True], False), ([False, None], True), ([False, False, True], False)]:
+            with self.subTest(answers=answers), _APPROVED_BUILD, patch.object(
+                train, "ios_phased_release", return_value=None
+            ), patch.object(train, "ios_paywall_hidden", side_effect=answers) as check, patch.object(
+                train, "_attach_phased_release"
+            ) as attach, patch.object(train, "_release_approved_version") as release:
+                result = train.run_ios(dry_run=dry, release_date="2026-10-06", asc=self._pending_asc())
+                self.assertIn("ios=hold", result)
+                self.assertIn("1.0.554/1334 ASC PENDING_DEVELOPER_RELEASE pend", result)
+                check.assert_called_with("1.0.554", "1334")
+                self.assertEqual(attach.call_count, len(answers) - 2)
+                release.assert_not_called()
+
+    def test_first_live_hide_holds_jump_and_allows_android(self):
+        with patch.object(train, "fetch_ios_state", return_value=train.fetch_ios_state(FakeASC(live_responses()))), patch.object(
+            train, "_live_version_id", return_value="live"
+        ), patch.object(train, "ios_paywall_hidden", return_value=True) as check, patch.object(
+            train, "ios_phased_release_action", return_value=("complete", "green")
+        ), patch.object(train, "_complete_phased_release") as complete, patch.object(
+            train, "run_android", return_value="android=ok"
+        ) as android, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(train.main(["--advance-rollouts"]), 0)
+        check.assert_called_once_with("1.0.553", "1")
+        self.assertIn("Release:", output.getvalue())
+        self.assertIn("1.0.553/1 ASC READY_FOR_SALE live", output.getvalue())
+        complete.assert_not_called()
+        android.assert_called_once()
+
+    def test_unverified_live_does_not_prevent_health_pause(self):
+        with patch.object(train, "ios_paywall_hidden", return_value=None), patch.object(
+            train, "ios_phased_release_action", return_value=("pause", "regression")
+        ), patch.object(train, "_pause_phased_release") as pause, self.assertRaises(train.TrainError):
+            train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
+        pause.assert_called_once_with("live")
+
+    def test_visibility_requires_authenticated_boolean(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(train.urllib.request, "build_opener") as opener:
+            self.assertIsNone(_PAYWALL_LOOKUP("1.0.619", "42"))
+            opener.assert_not_called()
+            os.environ["APP_REVIEW_CONFIG_SUBMISSION_TOKEN"] = "test"
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.read.side_effect = [b'{"hidden":false}', b'{"hidden":"false"}', TimeoutError()]
+            self.assertIs(_PAYWALL_LOOKUP("1.0.619", "42"), False)
+            self.assertIsNone(_PAYWALL_LOOKUP("1.0.619", "42"))
+            self.assertIsNone(_PAYWALL_LOOKUP("1.0.619", "42"))
 
     def test_an_already_attached_phased_rollout_still_releases_the_approved_version(self):
         # The train's own submit attaches the phased rollout, so Apple rejects
@@ -2457,7 +2543,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
         _RELEASE_HEALTH_GREEN.stop()
         self.addCleanup(_RELEASE_HEALTH_GREEN.start)
-        with patch.dict(os.environ, {}, clear=True), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
+        rows = [{"build_version": "1", "total_installs": 100, "crashed_installs": 0}]
+        with patch.dict(os.environ, {"CRASHLYTICS_BQ_PROJECT": "test"}, clear=True), patch.object(
+            train.release_health, "_query_crashlytics", return_value=rows
+        ), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
             for hour in (6, 11):
                 action, _ = train.ios_phased_release_action("live", now=datetime(2026, 1, 1, hour, tzinfo=timezone.utc))
                 self.assertEqual(action, "hold")
@@ -2879,6 +2968,52 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(written["status"], "halted")
         self.assertEqual(written["versionCodes"], ["1698"])
 
+    def test_parked_train_halts_for_real_under_both_play_review_modes(self):
+        """Build 1927, 2026-12-24: the park sent the emergency halt held and Play refused it."""
+        base = {"name": "1.0.618", "versionCodes": ["1877"], "status": "completed"}
+        staged = {
+            "name": "1.0.621 (daily rollout)", "versionCodes": ["1927"], "status": "inProgress", "userFraction": 0.10,
+        }
+        tracks = {
+            "internal": {"track": "internal", "releases": []},
+            "alpha": {"track": "alpha", "releases": []},
+            "production": {"track": "production", "releases": [staged, base]},
+        }
+        verdict = train.release_health.HealthVerdict("android", "1927", "hop", "halt", "anr_installs=1/28", ())
+        refusals = {
+            False: "Changes are sent for review automatically. The query parameter changesNotSentForReview "
+            "must not be set.",
+            True: "Changes cannot be sent for review automatically. Please set the query parameter "
+            "changesNotSentForReview to true.",
+        }
+        for play_requires_held, outcome, commits in ((False, "^AUTO_HALTED:", 1), (True, "^AUTO_HALT_QUEUED:", 2)):
+
+            def commit(**kwargs):
+                request = Mock()
+                if kwargs.get("changesNotSentForReview", False) is not play_requires_held:
+                    error = RuntimeError(refusals[play_requires_held])
+                    error.resp = Mock(status=400)
+                    request.execute.side_effect = error
+                return request
+
+            client = Mock()
+            client.edits.return_value.commit.side_effect = commit
+            with self.subTest(play_requires_held=play_requires_held), patch.dict(
+                train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"}
+            ), patch.object(promote, "play_edit", return_value=(client, "edit")) as play_edit, patch.object(
+                promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+            ), patch.object(train, "evaluate_rollout_health", return_value=verdict):
+                with self.assertRaisesRegex(train.TrainError, outcome):
+                    train.run_android(dry_run=False, release_date="2026-12-24", advance_only=True)
+                play_edit.assert_called_once_with(release_lifecycle=True)
+                self.assertEqual(client.edits().commit.call_count, commits)
+                client.edits().tracks().update.assert_called_once()
+                halted, retained = client.edits().tracks().update.call_args.kwargs["body"]["releases"]
+                self.assertEqual((halted["status"], halted["versionCodes"]), ("halted", ["1927"]))
+                self.assertEqual(halted["userFraction"], 0.10)
+                self.assertEqual(retained, base)
+
+
 class AscKeyNormalizationTest(unittest.TestCase):
     """The REST signer must read the integration key in every shape CI stores it in.
 
@@ -3076,6 +3211,69 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.lifecycle(name, train.PLAY_PUBLISHED, 999)
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
+
+    def test_lifecycle_outage_alerts_and_blocks_advancement_and_observation(self):
+        for action in ("proceed", "hold"):
+            for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
+                with self.subTest(action=action, marker=marker):
+                    self.production["releases"] = self.production["releases"][:1]
+                    self.staged(STALE_RECEIPT_NAME + marker)
+                    self.production["releases"][-1]["userFraction"] = 0.10
+                    self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
+                    verdict = train.release_health.HealthVerdict("android", "1340", "hop", action, "test", ())
+                    with (
+                        patch.object(train, "evaluate_rollout_health", return_value=verdict) as gate,
+                        redirect_stdout(io.StringIO()) as output,
+                        self.assertRaisesRegex(train.TrainError, "lifecycle lookup failed"),
+                    ):
+                        self.run_train()
+                    gate.assert_called_once_with("android", build="1340", stage="hop")
+                    self.assertIn("::error::Android 1340 Play release lifecycle lookup failed", output.getvalue())
+                    self.client.edits().tracks().update.assert_not_called()
+                    self.client.edits().commit.assert_not_called()
+                    self.client.edits().delete.assert_called()
+
+    def test_lifecycle_outage_allows_only_a_guarded_halt_at_current_fraction(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        self.production["releases"][-1]["userFraction"] = 0.10
+        self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
+        verdict = train.release_health.HealthVerdict("android", "1340", "hop", "halt", "native fatal", ())
+        with patch.object(train, "evaluate_rollout_health", return_value=verdict), redirect_stdout(io.StringIO()) as out:
+            self.assertIn("dry-run:auto-halt", train.run_android(dry_run=True, release_date="2026-10-06"))
+            self.client.edits().tracks().update.assert_not_called()
+            self.client.edits().commit.assert_not_called()
+            with self.assertRaisesRegex(train.TrainError, "AUTO_HALTED"):
+                self.run_train()
+        self.assertIn("::error::Android 1340 Play release lifecycle lookup failed", out.getvalue())
+        update = self.client.edits().tracks().update
+        update.assert_called_once()
+        halted, retained = update.call_args.kwargs["body"]["releases"]
+        self.assertEqual(retained, self.production["releases"][0])
+        self.assertEqual(halted["name"], name)
+        self.assertEqual(halted["versionCodes"], ["1340"])
+        self.assertEqual((halted["status"], halted["userFraction"]), ("halted", 0.10))
+        self.client.edits().commit.assert_called_once_with(
+            packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
+        )
+
+    def test_confirmed_review_stays_parked_even_on_unhealthy_telemetry(self):
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
+        self.staged(name)
+        self.lifecycle(name, "RELEASE_LIFECYCLE_STATE_IN_REVIEW")
+        verdict = train.release_health.HealthVerdict("android", "1340", "admit", "halt", "native fatal", ())
+        with patch.object(train, "evaluate_rollout_health", return_value=verdict):
+            self.assertIn("IN_REVIEW", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+        self.client.edits().commit.assert_not_called()
+
+    def test_lifecycle_failure_after_commit_warns_without_repeating_submission(self):
+        self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertIn("automatic review commit accepted", self.run_train())
+        self.assertIn("::warning::Android publication observation deferred", output.getvalue())
+        self.client.edits().commit.assert_called_once()
+        self.client.edits().tracks().update.assert_called_once()
 
     def test_previously_capped_build_can_advance_to_fifty_and_full(self):
         for current, next_fraction in ((0.10, 0.50), (0.50, 1.0)):

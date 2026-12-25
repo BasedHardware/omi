@@ -194,6 +194,19 @@ SEARCH_BUDGET_OUTPUT: Dict[str, Any] = {
         'description': 'Ranked matches left out by the response budget; read them by id',
     },
 }
+SEARCH_CONVERSATIONS_OUTPUT: Dict[str, Any] = {
+    **SEARCH_BUDGET_OUTPUT,
+    'unmatched_query_words': {
+        'type': 'array',
+        'items': {'type': 'string'},
+        'description': 'Query words that no returned conversation contains in its title, overview or transcript. If the '
+        'question depends on one, confirm the match or search again with a different word',
+    },
+}
+KEYWORD_QUERY = (
+    'Two to six distinctive words: names, places, products, the thing itself. Skip question words and dates. '
+    'Matches words and common synonyms'
+)
 CARD_REVISION_OUTPUT: Dict[str, Any] = {
     'type': 'string',
     'description': 'Digest of the visible card content (title, overview, category, span, status). Changes when '

@@ -1,8 +1,7 @@
 """Re-home a conversation stranded on ``legacy_final_pass_v1`` to batch sync.
 
 ``record_lane_owner`` decides which pipeline serves a conversation's WAL
-uploads. ``legacy_final_pass_v1`` is claimed by the transcription-shadow final
-pass (``utils.conversations.transcription_shadow``) and by an ownerless
+uploads. ``legacy_final_pass_v1`` is claimed by an ownerless
 conversation's first WAL upload while its uid is outside the batch ramp
 (``utils.batch_pipeline.live_upload``). Nothing clears it: a completed or dead
 final pass leaves it on the conversation for good.

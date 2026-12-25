@@ -199,9 +199,6 @@ TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE=false
 TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false
 ```
 
-Shadow admission remains David-only: `TRANSCRIPTION_SHADOW_ENABLED=true`,
-`TRANSCRIPTION_SHADOW_KILL_SWITCH=false`, the same `TRANSCRIPTION_SHADOW_UID_ALLOWLIST`,
-`TRANSCRIPTION_SHADOW_PERCENT=0`, and `TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS=1`.
 Cloud Run declarations live under `prod.cloud_run.services.{backend,backend-sync}.env`
 in the generated `backend/deploy/runtime_env.yaml` (edit authoritative
 `backend/deploy/runtime_env/prod.overlay.yaml` and run the composer); pusher must match both `prod.gke.pusher.env`
@@ -212,7 +209,7 @@ deployment gated until all install/metric/routing checks above pass. Exact A–D
 stages, observation gates and independent rollback are in the cohort runbook.
 
 Rollback order: disable cohort admission/select legacy first; retain the endpoint
-until in-flight shadow work drains; roll back the batch release digest or uninstall
+until in-flight final-pass work drains; roll back the batch release digest or uninstall
 that release only. Revert just the new adapter rule/scrape while preserving other
 monitoring rules. Remove batch capacity only after verifying no users; retain the
 shared Gateway and address while any NLLB, VAD, embedding or other route uses them.

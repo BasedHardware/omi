@@ -78,13 +78,13 @@ extension AppState {
       case .keep:
         break
       case .drop:
-        log("Transcription [ECHO]: dropped Omi's own playback heard back: \(segment.text.prefix(60))")
+        log("Transcription [ECHO]: dropped Omi's own playback heard back")
         continue
       case .keepResidue(let spoken):
         // The user talked over the end of the playback. There is no pause to close the
         // window on while Omi is speaking, so both land in one segment; keeping only the
         // part Omi did not say is what lets a barge-in survive.
-        log("Transcription [ECHO]: kept the user's words from a segment Omi spoke over: \(spoken.prefix(60))")
+        log("Transcription [ECHO]: kept the user's words from a segment Omi spoke over")
         segment.text = spoken
       }
 
@@ -136,7 +136,7 @@ extension AppState {
         speakerSegments[existingIdx] = updatedSeg
         wakeWordSegment = updatedSeg
         log(
-          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]: \(segment.text.prefix(80))"
+          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]"
         )
         segmentsToPersist.append(segment)
       } else if sttSession.useLocalSTT {
@@ -286,8 +286,42 @@ extension AppState {
     captureAttempt?.noteSpeech()
     segmentsToPersist.append(segment)
     log(
-      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]: \(segment.text.prefix(80))"
+      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]"
     )
+  }
+
+  /// Apply the stopped session's playback, speaker and dedup rules without
+  /// running live commands or mutating the transcript of a new recording.
+  func localStopSegments(
+    _ segments: [TranscriptionService.BackendSegment], previous: [SpeakerSegment],
+    assignments: [Int: String], playback: [String]
+  ) -> [TranscriptionService.BackendSegment] {
+    var existing = previous
+    var accepted: [TranscriptionService.BackendSegment] = []
+    for incoming in segments {
+      let speaker = incoming.speaker_id ?? -1
+      var segment = assignments[speaker].map { segmentWithPersonId(incoming, personId: $0) } ?? incoming
+      switch VoicePlaybackEchoPolicy.classify(transcript: segment.text, spokenWords: playback) {
+      case .keep: break
+      case .drop: continue
+      case .keepResidue(let words): segment.text = words
+      }
+      var candidate = SpeakerSegment(
+        segmentId: segment.id, speaker: speaker, text: segment.text,
+        start: segment.start, end: segment.end, isUser: segment.is_user, personId: segment.person_id)
+      switch LocalTranscriptionDuplicatePolicy.decision(for: candidate, existing: existing) {
+      case .accept:
+        existing.append(candidate)
+      case .suppressIncoming:
+        continue
+      case .replaceExisting(let id):
+        candidate.segmentId = id
+        if let index = existing.firstIndex(where: { $0.segmentId == id }) { existing[index] = candidate }
+        segment = segmentWithID(segment, id: id)
+      }
+      accepted.append(segment)
+    }
+    return accepted
   }
 
   private func segmentWithPersonId(
@@ -347,13 +381,6 @@ extension AppState {
     for segment in segments {
       guard !segment.text.isEmpty else { continue }
       let speakerId = segment.speaker_id ?? 0
-      var translationsJson: String?
-      if let translations = segment.translations, !translations.isEmpty {
-        let mapped = translations.map { TranscriptTranslation(lang: $0.lang, text: $0.text) }
-        if let data = try? JSONEncoder().encode(mapped) {
-          translationsJson = String(data: data, encoding: .utf8)
-        }
-      }
       do {
         try await TranscriptionStorage.shared.upsertSegment(
           sessionId: sessionId,
@@ -365,7 +392,7 @@ extension AppState {
           isUser: segment.is_user,
           personId: segment.person_id,
           speakerLabel: segment.speaker,
-          translationsJson: translationsJson
+          translationsJson: segment.storedTranslations
         )
         await RewindDatabase.shared.reportQuerySuccess()
       } catch {

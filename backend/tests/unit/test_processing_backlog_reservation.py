@@ -2,16 +2,24 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from database.legal_holds import DestructiveOperationInProgress, LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
+from fastapi.responses import JSONResponse
 
 import pytest
 
+from config.policy import BatchUnitPolicy
 from database import processing_backlog as store
+from database.batch_engine_pin import EnginePin
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.legal_holds import DestructiveOperationInProgress, LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
+from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils import processing_backlog_worker as worker
+from utils.batch_pipeline import cap_hold_admission, intake
+from utils.sync.upload_response_attribution import attribute
 
 UID = 'synthetic-owner'
 PERIOD = '2026-10'
@@ -543,14 +551,34 @@ def test_real_claim_checkpoint_release_history_never_refunds(reservation, monkey
     assert not any('usage' in '/'.join(path) for path in h.client.rows)
 
 
-@pytest.mark.parametrize('reason', ['privacy_blocked', 'deferred'])
+@pytest.mark.parametrize(
+    'engine, privacy, target',
+    [
+        pytest.param('python', 'conversation_deleted', None, id='python-item-privacy'),
+        pytest.param('go', None, {}, id='go-missing-target'),
+        pytest.param('go', None, {'deleted': True, 'sync_merged_into': 'survivor'}, id='go-merged-target'),
+        pytest.param('python', 'account_deleted', None, id='python-owner-privacy'),
+        pytest.param('go', 'account_deleted', None, id='go-owner-privacy'),
+    ],
+)
 @pytest.mark.parametrize('remaining', [7.0, None])
-async def test_skipped_reserved_hold_refunds_choice_and_day_units_and_advances(
-    worker_reservation, monkeypatch, reason, remaining
+async def test_pl1185_held_refusal_only_blocks_its_own_scope(
+    worker_reservation, monkeypatch, tmp_path, engine, privacy, target, remaining
 ):
+    recover = worker.cap_hold_recovery.recover_selected
     h = worker_reservation('audio', remaining)
-    # Mark both holds in-scope so the reserved hold reaches recover_selected instead of _release_excluded.
-    h.source['metadata'] = 'encrypted-live'
+    recovery = worker.cap_hold_recovery
+    hold = worker.cap_hold
+    monkeypatch.setattr(recovery, 'recover_selected', recover)
+    h.source.update(metadata='encrypted-live', audio_path='synthetic-held.wav')
+    get_document = StrictFirestoreDocument.get
+
+    def get_with_reference(ref, *args, **kwargs):
+        snapshot = get_document(ref, *args, **kwargs)
+        snapshot.reference = ref
+        return snapshot
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get_with_reference)
     today = datetime.fromtimestamp(NOW, timezone.utc).strftime('%Y-%m-%d')
     h.choice.update(
         {
@@ -572,28 +600,90 @@ async def test_skipped_reserved_hold_refunds_choice_and_day_units_and_advances(
             {'release_day': today, 'release_day_units': float(job.get('release_day_units') or 0) + units},
         ),
     )
+    monkeypatch.setattr(recovery, '_new_dispatch_allowed', lambda uid, lane: True)
+    monkeypatch.setattr(recovery, '_handoff_paced', AsyncMock(return_value=True))
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', Mock())
+    erase = Mock()
+    monkeypatch.setattr(recovery, '_erase', erase)
+    monkeypatch.setattr(hold, 'get_firestore_client', lambda: h.client)
+    h.client.rows[hold.summary_ref(UID).path] = {'version': 2, 'count': 2, 'seconds': 5.0}
+    monkeypatch.setattr(
+        hold, 'external_write_fence', lambda uid: store.external_write_fence(uid, firestore_client=h.client)
+    )
+    monkeypatch.setattr(hold, 'forget_request_reads', lambda uid: None)
+    monkeypatch.setattr(hold, 'recovery_directory', lambda uid: TemporaryDirectory(dir=tmp_path))
+    monkeypatch.setattr(hold, 'read_audio', Mock())
+    monkeypatch.setattr(
+        hold,
+        'metadata',
+        lambda uid, row: dict(origin='live', source='omi', timestamp=NOW, target_conversation_id=row['name']),
+    )
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    simulator = SimStore(CustomerData())
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: simulator)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda backend: backend)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
+    go_admit = AsyncMock(side_effect=AssertionError('refused hold reached Go admission'))
+    monkeypatch.setattr(intake, 'admit_session_upload', go_admit)
+
+    def authorize(backend, seed, *, snapshots):
+        if privacy:
+            raise BatchPrivacyBlocked(privacy)
+        snapshots.update(user={'private_cloud_sync_enabled': True}, conversations={'excluded': target})
+        return SimpleNamespace(generation=0)
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    accept_upload = intake.accept_upload
     seen = []
+    refused = []
 
-    async def recover(uid, snap):
-        name = snap.to_dict()['name']
+    async def accept(**kwargs):
+        name = kwargs['conversation_id']
         seen.append(name)
-        if name == 'excluded':
-            raise worker.cap_hold_recovery.HeldAdmissionDeferred(reason)
-        h.client.rows[source_path('audio', name)]['state'] = 'batch_admitted'
-        return True
+        if name == 'live':
+            return JSONResponse(status_code=202, content={'status': 'queued'})
+        response = await accept_upload(
+            **kwargs, routing_pin=EnginePin(engine, 1), policy=BatchUnitPolicy(batch_enabled=True)
+        )
+        refused.append(attribute(response)[1:3])
+        return response
 
-    monkeypatch.setattr(worker.cap_hold_recovery, 'recover_selected', AsyncMock(side_effect=recover))
+    monkeypatch.setattr(intake, 'accept_upload', accept)
+    finish_choice = store.finish
+    interrupted_finish = Mock(side_effect=OSError('synthetic interruption before choice settlement'))
+    monkeypatch.setattr(store, 'finish', interrupted_finish)
     await worker.run(UID, continuation=True)
-    # Reserved 'excluded' (3 units) was skipped (kept 'held'), refunded (+3 to remaining, -3 from day_units),
-    # then 'live' (2 units) was admitted in the same turn (-2 from remaining, +2 to day_units).
+    expected = ('sync_batch_privacy_blocked', privacy) if privacy else ('sync_batch_unavailable', 'go_missing_target')
+    assert refused == [expected]
+    assert h.source['state'] == 'held' and h.source['audio_path'] == 'synthetic-held.wav'
+    assert h.source['lease_token'] == '' and h.source['lease_until'] == 0
+    erase.assert_not_called()
+    go_admit.assert_not_awaited()
+    if privacy == 'account_deleted':
+        assert seen == ['excluded'] and h.choice['reserved'] == h.reserved
+        assert h.choice['remaining'] == remaining and h.choice['release_day_units'] == 5.0
+        assert h.client.rows[source_path('audio', 'live')]['state'] == 'held'
+        interrupted_finish.assert_not_called()
+        return
+
+    # Refund the refused 3-unit hold, then debit the two-unit sibling in the same turn.
     assert seen == ['excluded', 'live']
-    assert h.client.rows[source_path('audio', 'excluded')]['state'] == 'held'
-    assert h.client.rows[source_path('audio', 'live')]['state'] == 'batch_admitted'
+    sibling = h.client.rows[source_path('audio', 'live')]
+    assert sibling['state'] == 'batch_admitted'
+    assert sibling['batch_job_id'] == intake.JOB_PREFIX + cap_hold_admission.held_content_id(UID, 'live')[:32]
     assert h.choice['reserved'] == {}
     assert h.choice['remaining'] == (None if remaining is None else 8.0)
     assert h.choice['release_day_units'] == pytest.approx(4.0)
-    # Re-running never retries the skipped hold or double-refunds.
+    # Resume the active choice after losing the finish call, with the decision and cursor already persisted.
+    interrupted_finish.assert_called_once()
+    assert h.choice['state'] == 'processing'
+    monkeypatch.setattr(store, 'finish', finish_choice)
+    pages_before_resume = len(h.pages)
     await worker.run(UID, continuation=True)
+    assert h.pages[pages_before_resume:] == ['audio', 'text']
+    assert h.choice['state'] == 'waiting_choice' and h.choice['reserved'] == {}
     assert seen == ['excluded', 'live']
     assert h.choice['remaining'] == (None if remaining is None else 8.0)
     assert h.choice['release_day_units'] == pytest.approx(4.0)

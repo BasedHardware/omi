@@ -22,10 +22,9 @@ The brake reads Scheduler state through the existing `google_play` Codemagic ide
 principal must already have `cloudscheduler.jobs.get` for this job. Missing credentials,
 an authorization error, or an unreadable response fails closed before any Play edit; the
 brake does not create or change credentials or IAM bindings.
-Confirm that Play Console has no unrelated changes waiting to be sent for review:
-the later Play Console → Publishing overview → Send for review press submits
-every held change together, including a brake's. `CONFIRM=brake` attests these operator
-prerequisites in addition to authorizing the selected status change.
+Confirm that Play Console has no unrelated changes waiting to be sent for review.
+`CONFIRM=brake` attests these operator prerequisites in addition to authorizing the
+selected status change.
 
 These are operator prerequisites: the tool does not hold a distributed lock against
 other Codemagic workflows, other API users, or Play Console. Concurrent edits invalidate
@@ -54,12 +53,11 @@ Halt and resume change status only. Country-targeted mutations are explicitly un
 Play allows `countryTargeting` only on `inProgress` releases, and stripping it would change
 more than status. Use an approved Play Console procedure for those releases. A brake
 commit uses `ERROR_IF_IN_REVIEW` to refuse cancellation/resubmission of existing
-reviews. When `promote.CHANGES_NOT_SENT_FOR_REVIEW` is True, halt and resume fail before
-opening a Play edit: a held status change only queues for Console review and does not
-change current rollout exposure. Halt or resume in Play Console (Test and release →
-Production/track → rollout), then verify the live track there. Stage still follows the
-shared held-changes flag, so a held stage may remain pending and fail its live readback;
-inspect Play Console and the live track before retrying.
+reviews. The brake never commits a held change, because a held change only queues for
+Console review and leaves current exposure as it is. If Play answers that it requires
+manual review submission, halt, resume and stage commit nothing and report it. Make the
+change in Play Console (Test and release → Production/track → rollout), then verify the
+live track there. `promote.CHANGES_NOT_SENT_FOR_REVIEW` does not affect the brake.
 Readback must match the complete expected production track, including its original fraction.
 Unused-edit cleanup failures emit a static warning without hiding a verified result.
 

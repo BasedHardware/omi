@@ -31,6 +31,8 @@ from models.import_job import ImportJob, ImportJobStatus, ImportSourceType
 from routers import imports as imports_mod
 from utils import cloud_tasks
 from utils.multipart import IMPORT_MAX_PART_SIZE, MULTIPART_OVERHEAD_BYTES
+from tests.unit._account_gate import answered
+from database.legal_holds import LegalHoldActive
 
 UID = "u1"
 
@@ -314,13 +316,16 @@ class TestSelectiveDeleteLimitlessConversations:
         monkeypatch.setattr(
             imports_mod,
             "destructive_operation_gate",
-            MagicMock(side_effect=imports_mod.LegalHoldActive("hold active")),
+            MagicMock(side_effect=LegalHoldActive("hold active")),
         )
 
-        with pytest.raises(HTTPException) as ei:
-            asyncio.run(imports_mod.delete_limitless_conversations(uid=UID))
-        assert ei.value.status_code == 409
-        assert ei.value.detail == "account_gate_busy"
+        error = answered(
+            "DELETE",
+            "/v1/import/limitless/conversations",
+            lambda: asyncio.run(imports_mod.delete_limitless_conversations(uid=UID)),
+        )
+        assert error.status_code == 409
+        assert error.detail == "account_gate_busy"
 
     def test_route_runs_inline_cleanup_for_small_deletes(self, monkeypatch):
         monkeypatch.setattr(imports_mod, "assert_account_deletion_permitted", MagicMock())

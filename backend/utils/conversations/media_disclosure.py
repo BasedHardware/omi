@@ -1,0 +1,376 @@
+"""Read-time privacy checks for existing media and operator or shared views."""
+
+from datetime import datetime
+from typing import Any, TypeGuard
+
+from google.api_core.exceptions import GoogleAPICallError, RetryError
+
+from database import conversation_tombstones
+from database._client import get_firestore_client
+from database.batch_account_authority_schema import recording_policy_denies
+from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from utils.conversations import pre_pairing_quarantine as pairing
+
+PAIRING_FIELDS = (
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'capture_time_trust',
+    'v3_derived',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'started_at',
+    'finished_at',
+)
+
+
+def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = None) -> bool:
+    """Old untrusted captures may predate the stored quarantine marker."""
+    if pairing.is_pre_pairing_quarantined(row):
+        return False
+    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
+        return True
+    try:
+        anchor = pairing.resolve_pairing_anchor(
+            uid, recordings=[row], device_key=row.get("client_device_id"), firestore_client=firestore_client
+        )
+        if anchor is None or not any(pairing.utc_datetime(row.get(key)) for key in ('started_at', 'finished_at')):
+            return False
+        if row.get('v3_derived'):
+            return not pairing.should_quarantine_derived(row, [row], anchor)
+        return not pairing.should_quarantine_untrusted_conversation(row, anchor)
+    except (GoogleAPICallError, RetryError, TimeoutError, ValueError, OverflowError):
+        return False
+
+
+_SOURCE_FIELDS = [
+    'id',
+    'recording',
+    'owner_uid',
+    'deleted',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_claims_transferred_to',
+    'sync_merged_into',
+    'sync_merged_from',
+    'is_locked',
+    'claims',
+    'deleted_spans',
+    *PAIRING_FIELDS,
+]
+
+
+_Window = tuple[datetime, datetime]
+_Source = tuple[dict[str, Any] | None, bool]
+
+
+def _interval(span: object) -> _Window:
+    if not isinstance(span, dict):
+        raise ValueError
+    start, end = pairing.utc_datetime(span.get('start')), pairing.utc_datetime(span.get('end'))
+    if start is None or end is None or start >= end:
+        raise ValueError
+    return start, end
+
+
+def _claim_window(claim: dict[str, Any]) -> _Window:
+    instant = pairing.utc_datetime(claim.get('start'))
+    if instant is not None and instant == pairing.utc_datetime(claim.get('end')):
+        # The planner claims a recording that added one single-instant word this way.
+        return instant, instant
+    return _interval(claim)
+
+
+def _valid_id(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value) and '/' not in value
+
+
+# Where the card is in the pipeline, never what was said: without it a client shows a recording
+# that is still going as finished, and stops asking for news.
+STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
+
+
+class IntervalView(dict[str, Any]):
+    """Output only. Never enrich this subset with stored derivatives of the entire card."""
+
+
+def _windows(
+    source: dict[str, Any],
+    cid: str,
+    others: dict[str, list[dict[str, Any]]],
+    allowed: list[_Window],
+    removed: list[_Window],
+    reach: list[_Window],
+) -> bool:
+    claims = source.get('claims', [])
+    deleted = source.get('deleted_spans', [])
+    if not isinstance(claims, list) or not isinstance(deleted, list):
+        raise ValueError
+    removed.extend(_interval(span) for span in deleted)
+    mine: list[_Window] = []
+    for claim in claims:
+        if not isinstance(claim, dict) or not _valid_id(claim.get('conversation_id')):
+            raise ValueError
+        if claim['conversation_id'] != cid:
+            others.setdefault(claim['conversation_id'], []).append(claim)
+            continue
+        mine.append(_claim_window(claim))
+    allowed.extend(mine)
+    if mine:
+        reach.append((min(start for start, _ in mine), max(end for _, end in mine)))
+    return bool(mine)
+
+
+def _touches(claim: dict[str, Any], left: datetime, right: datetime) -> bool:
+    start, end = pairing.utc_datetime(claim.get('start')), pairing.utc_datetime(claim.get('end'))
+    return start is None or end is None or (start < right and end > left)
+
+
+def _is_pause(left: datetime, right: datetime, reach: list[_Window]) -> bool:
+    """Each recording claims from its first line to its last, so the silence between two recordings has no claim.
+
+    A hole inside one recording's own claims is still a boundary.
+    """
+    return (
+        any(end <= left for _, end in reach)
+        and any(start >= right for start, _ in reach)
+        and not any(start < right and end > left for start, end in reach)
+    )
+
+
+def _claimed(segments: object, origin: datetime, windows: list[_Window]) -> bool:
+    """Every line sits inside one claimed window, allowing for float rounding of its offsets."""
+    if not isinstance(segments, list):
+        return False
+    bounds = [((a - origin).total_seconds() - 0.01, (b - origin).total_seconds() + 0.01) for a, b in windows]
+    return all(any(a <= line['start'] and line['end'] <= b for a, b in bounds) for line in segments)
+
+
+def _project(
+    row: dict[str, Any],
+    allowed: list[_Window],
+    removed: list[_Window],
+    withheld: bool,
+    reach: list[_Window],
+    elsewhere: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if not allowed:
+        return None
+    start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+    if start is None or end is None or start >= end:
+        return None
+
+    def spans(windows: list[_Window]) -> list[dict[str, Any]]:
+        return [dict(start=a, end=b) for a, b in windows]
+
+    cuts = [(a, b) for a, b in removed if a < end and b > start]
+    # Ownership is continuous across touching claims. A gap is a boundary even if no
+    # stored word happens to cross it, unless it is only the pause between two recordings.
+    intervals: list[_Window] = []
+    for left, right in sorted(allowed):
+        if left >= end or right <= start:
+            continue
+        left, right = max(left, start), min(right, end)
+        if intervals and left <= intervals[-1][1]:
+            previous, last = intervals[-1]
+            intervals[-1] = (previous, max(last, right))
+        else:
+            intervals.append((left, right))
+    if not intervals:
+        return None
+    segments = row.get('transcript_segments')
+    if (
+        intervals[0][0] == start
+        and intervals[-1][1] == end
+        and all(_is_pause(a[1], b[0], reach) for a, b in zip(intervals, intervals[1:]))
+        # Joining across a pause needs a card no other conversation claims any part of.
+        and (len(intervals) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
+        and not withheld
+        and not cuts
+        and (
+            recorded_no_speech(row)
+            or transcript_fits_card(segments, (end - start).total_seconds())
+            and _claimed(segments, start, intervals)
+        )
+    ):
+        return row
+    result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
+    if not result.row:
+        return None
+    view = IntervalView(result.row, structured={'title': '', 'overview': ''})
+    view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
+    return view
+
+
+def _load(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
+    docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
+    pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
+    refs = [ref for pair in pairs for ref in pair]
+    snapshots = {doc.reference.path: doc for doc in client.get_all(refs, field_paths=_SOURCE_FIELDS)}
+    return {
+        ref.id: (snapshots[ref.path].to_dict() if snapshots[ref.path].exists else None, snapshots[marker.path].exists)
+        for ref, marker in pairs
+    }
+
+
+def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]) -> _Source:
+    """Follow only same-owner merge donors with reciprocal live lineage."""
+    seen: set[str] = set()
+    for _ in range(16):
+        if rid in seen:
+            raise ValueError
+        if rid not in sources:
+            sources.update(_load(client, user, [rid]))
+        source, marker = sources[rid]
+        if source is None and not marker and not seen:
+            return None, False
+        if not isinstance(source, dict) or source.get('id', rid) != rid or source.get('owner_uid', uid) != uid:
+            raise ValueError
+        blocked = (
+            marker
+            or source.get('v3_audio_erased')
+            or source.get('v3_audio_purge_pending')
+            or source.get('is_locked')
+            or not pairing_allows(uid, source, firestore_client=client)
+        )
+        target = source.get('sync_merged_into')
+        if target or seen:
+            if blocked:
+                raise ValueError
+            if target:
+                if (
+                    not _valid_id(target)
+                    or not source.get('deleted')
+                    or source.get('deleted_spans')
+                    or source.get('v3_claims_transferred_to', target) != target
+                ):
+                    raise ValueError
+                seen.add(rid)
+                rid = target
+                continue
+            lineage = source.get('sync_merged_from')
+            if (
+                source.get('deleted')
+                or not isinstance(lineage, list)
+                or not all(_valid_id(x) for x in lineage)
+                or not seen.issubset(lineage)
+            ):
+                raise ValueError
+        if source.get('recording') is not True:
+            raise ValueError
+        return source, bool(blocked or source.get('deleted') or source.get('v3_claims_transferred_to'))
+    raise ValueError
+
+
+def _owner_text(row: dict[str, Any]) -> IntervalView:
+    # Keep an existing owner view on legacy records without a reciprocal index.
+    # Never turn an uncertain reference into authority to read additional media.
+    fields = (
+        'id',
+        'created_at',
+        'started_at',
+        'finished_at',
+        'status',
+        'source',
+        'visibility',
+        'discarded',
+        'structured',
+        'transcript_segments',
+        *STATE_FIELDS,
+    )
+    return IntervalView({key: row[key] for key in fields if key in row})
+
+
+def project_card(
+    uid: str,
+    cid: str,
+    row: dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    owner: bool = False,
+    resolved_merges: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """Verify live reciprocal sources with masked reads, then check each card segment."""
+    ids = row.get('v3_recording_ids')
+    if ids is None or ids == []:
+        return row
+    if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
+        return None
+    try:
+        client = firestore_client if firestore_client is not None else get_firestore_client()
+        user = client.collection('users').document(uid)
+        markers = user.collection('deleted_conversations')
+        sources = _load(client, user, ids)
+        others: dict[str, list[dict[str, Any]]] = {}
+        allowed: list[_Window] = []
+        removed: list[_Window] = []
+        reach: list[_Window] = []
+        shared: list[_Window] = []
+        elsewhere: list[dict[str, Any]] = []
+        redirects: dict[str, str] = {}
+        withheld = uncertain = False
+        for rid in dict.fromkeys(ids):
+            source, blocked = _resolve_source(uid, rid, client, user, sources)
+            if source is None:
+                uncertain = True
+            elif blocked:
+                # An unavailable source can only be isolated with authoritative bounds.
+                removed.append(_interval(dict(start=source.get('started_at'), end=source.get('finished_at'))))
+                withheld = True
+            elif not _windows(source, cid, others, allowed, removed, reach):
+                uncertain = True
+            elif _valid_id(target := source.get('id')) and target != rid:
+                redirects[rid] = target
+        if others:
+            # Intent can precede claim removal. A partial batch response is not clearance.
+            refs = [markers.document(other) for other in others]
+            intents = {doc.reference.path: doc.exists for doc in client.get_all(refs, field_paths=['id'])}
+            for ref in refs:
+                if intents[ref.path]:
+                    removed.extend(_interval(claim) for claim in others[ref.id])
+                    continue
+                for claim in others[ref.id]:
+                    # A line can straddle two live conversations. That hides nothing from the person who owns both.
+                    if owner and claim.get('start') and claim.get('end'):
+                        shared.append(_claim_window(claim))
+                    else:
+                        elsewhere.append(claim)
+        if uncertain:
+            start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+            # A deletion elsewhere in the same recording says nothing about this card.
+            clear = not removed or bool(
+                not withheld and start and end and not any(a < end and b > start for a, b in removed)
+            )
+            return _owner_text(row) if owner and clear else None
+        view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere)
+        if view is row and resolved_merges is not None:
+            resolved_merges.update(redirects)
+        return view
+    except (GoogleAPICallError, RetryError, TimeoutError, KeyError, ValueError, OverflowError):
+        return None
+
+
+def is_visible(uid: str, cid: str | None, row: dict[str, Any]) -> bool:
+    """A deletion marker revokes access even if the document still exists."""
+    if cid is None or not _valid_id(cid):
+        return False
+    if row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
+        return False
+    try:
+        return pairing_allows(uid, row) and not conversation_tombstones.is_deleted(uid, cid)
+    except (GoogleAPICallError, RetryError, TimeoutError):
+        return False
+
+
+def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool = False) -> bool:
+    if row.get('id', cid) != cid or row.get('owner_uid', uid) != uid:
+        return False
+    if row.get('record_audio_removal_pending') or row.get('v3_pending') or recording_policy_denies(row):
+        return False
+    if not is_visible(uid, cid, row):
+        return False
+    # The V3 renderer validates and subtracts spans on the audio clock. Keep
+    # the claimant checks even before deletion intent has produced a span.
+    authority = {'recording': True, 'claims': row.get('claims')} if trim_source else row
+    return disclose(uid, authority).row is authority

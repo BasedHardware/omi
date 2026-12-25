@@ -838,3 +838,27 @@ def test_reconnect_window_cache_defers_writes_until_candidate_reads(monkeypatch)
         store.rows[('users', 'u', 'conversations', 'old')]['external_data']['calendar_meeting_context']['start_time']
         == now
     )
+
+
+@pytest.mark.anyio
+async def test_a_rollover_that_adopts_another_generation_keeps_its_bound_loser(monkeypatch):
+    harness = CaptureHarness(monkeypatch)
+    controller = harness.connect()
+    await controller.prepare()
+    winner = controller.host.state.current_conversation_id
+    refused = []
+
+    def refuse(uid, cid, sid):
+        refused.append(cid)
+        return False
+
+    refuse.__name__ = 'delete_empty'
+    monkeypatch.setattr(controller_module.lifecycle_service, 'delete_empty_recording_conversation', refuse)
+    adopted = {'conversation_id': winner, 'recording_session_id': controller.host.recording_session_id}
+    # The first lookup finds nothing; the proposal then loses to the winner.
+    monkeypatch.setattr(controller, '_continuation', AsyncMock(side_effect=[None, adopted]))
+    monkeypatch.setattr(controller, '_resume_continuation', AsyncMock(return_value=True))
+    await controller.create_new_in_progress_conversation(rollover=True)
+    (loser,) = refused
+    assert loser != winner
+    assert harness.rows[loser]['status'] == 'in_progress'

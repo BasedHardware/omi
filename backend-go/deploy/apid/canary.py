@@ -93,6 +93,9 @@ def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
+    if CONTRACT.get('graduated') and to_weight < 100:
+        raise ValueError(f'{PATH} is graduated: its Python handler is deleted, so apid is its only backend and the '
+                         'route cannot go below 100% (README, Graduated routes)')
     if current_weight(snapshot) != from_weight:
         raise ValueError('the live route differs from the expected stage')
     matchers = deepcopy(snapshot['pathMatchers'])
@@ -148,9 +151,12 @@ def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, s
         # Mixed or foreign revisions cannot be attributed: refuse rather than guess.
         raise ValueError('observation must cover exactly the canary revision')
     canary, incumbent, parity = observation['canary'], observation['incumbent'], observation['parity']
-    # At 100% (or in a quiet window) the incumbent arm is empty; relative limits then use the
-    # carried baseline from the previous stage, and without one they cannot run.
-    reference = incumbent if incumbent['requests'] else observation.get('baseline')
+    # At 100% the carried baseline from the previous stage is the reference: the incumbent arm holds
+    # at most a few leftover requests. In a quiet window at a lower stage it is the fallback for an
+    # empty incumbent arm. Without either, the relative limits cannot run.
+    baseline = observation.get('baseline')
+    carried = baseline is not None and (weight == stages[-1] or not incumbent['requests'])
+    reference = baseline if carried else incumbent if incumbent['requests'] else None
     for arm in (canary, incumbent, *([reference] if reference is not incumbent and reference is not None else [])):
         _count(arm['requests'])
         if _count(arm['status_5xx']) > arm['requests']:

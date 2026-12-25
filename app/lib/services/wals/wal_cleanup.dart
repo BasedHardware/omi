@@ -1,5 +1,38 @@
 part of 'local_wal_sync.dart';
 
+// Non-worker stores verify at the last yield before their generation/lease checks.
+Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
+  final expected = wal.custodyDigest;
+  if (wal.needsAudioProofForCleanup || expected == null) return null;
+  try {
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      final stamp = await file.stat();
+      return stamp.type == type ? stamp : null;
+    }
+    if (type != FileSystemEntityType.file) return null;
+    final before = await file.stat();
+    final reader = await file.open();
+    Digest? digest;
+    try {
+      final sink = sha256.startChunkedConversion(ChunkedConversionSink<Digest>.withCallback((d) => digest = d.single));
+      while (true) {
+        final chunk = await reader.read(65536);
+        if (chunk.isEmpty) break;
+        sink.add(chunk);
+      }
+      sink.close();
+    } finally {
+      await reader.close();
+    }
+    final after = await file.stat();
+    if (expected != wal.custodyDigest || wal.needsAudioProofForCleanup || digest.toString() != expected) return null;
+    return sameWalFile(before, after) ? after : null;
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// Same switch for all SQLite mutation paths. The JSON store keeps its own
 /// deletion protocol. Never switch implementations partway through a pass.
 extension _WalCleanup on LocalWalSyncImpl {
@@ -167,7 +200,13 @@ extension _WalCleanup on LocalWalSyncImpl {
             }
             batch.add(wal);
             keys.add(walRowKey(wal));
-            rows.add([fullPath, fileKey, wal.liveFileWriteId, authorized]);
+            rows.add([
+              fullPath,
+              fileKey,
+              wal.liveFileWriteId,
+              authorized,
+              if (!purge && !wal.playbackCopy) wal.custodyDigest
+            ]);
             counts[fileKey] = refs;
           }
           // Path resolution and receipt checks can yield to a new writer or lease.

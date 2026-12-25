@@ -57,7 +57,7 @@ LOCK_CONTRACTS = {
         "deploy-cloud-run-omi-web-app-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
     "gcp_backend.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
     # Create-only schema reconciliation owns its own domain. See
     # validate_firestore_schema_lock_isolation for why it must not be in the
@@ -86,7 +86,7 @@ LOCK_CONTRACTS = {
         "deploy-frame-request-retention-${{ github.event.inputs.environment }}"
     ),
     "gcp_llm_gateway.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && github.event.inputs.skip_backend_secrets == 'true' && 'deploy-gke-llm-gateway-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
     "gcp_day3_reengagement_email_job.yml": LockContract(
         "deploy-cloud-run-day3-reengagement-email-job-${{ github.event.inputs.environment }}"
@@ -98,7 +98,6 @@ LOCK_CONTRACTS = {
         "${{ inputs.operation == 'margin_scheduler' && 'margin-scheduler-prod' || format('deploy-cloud-run-finops-unit-cost-job-{0}', github.event.inputs.environment) }}"
     ),
     "gcp_models.yml": LockContract("deploy-gke-vad-${{ github.event.inputs.environment }}"),
-    "gcp_nllb_translation.yml": LockContract("deploy-gke-nllb-translation-${{ github.event.inputs.environment }}"),
     "gcp_notifications_job.yml": LockContract(
         "deploy-cloud-run-notifications-job-${{ github.event.inputs.environment }}"
     ),
@@ -615,6 +614,7 @@ def resolve_environment(
     pusher_image_only: str = "disabled",
     mode: str = "deploy",
     event: str = "workflow_dispatch",
+    skip_backend_secrets: bool = False,
 ) -> str:
     rendered = DISPATCH_OR_DEFAULT_ENVIRONMENT.sub(environment, group)
     rendered = rendered.replace("${{ github.event.inputs.environment || 'development' }}", environment).replace(
@@ -628,6 +628,7 @@ def resolve_environment(
         "github.event.inputs.service": service,
         "github.event.inputs.pusher_canary_only": "true" if pusher_canary_only else "false",
         "github.event.inputs.pusher_image_only": pusher_image_only,
+        "github.event.inputs.skip_backend_secrets": "true" if skip_backend_secrets else "false",
         "github.event.inputs.mode": mode,
         "github.event.inputs.release_sha": "RELEASE_SHA",
         "github.event.inputs.branch": "BRANCH",
@@ -757,6 +758,9 @@ def render_expressions(text: str, context: dict[str, str]) -> str:
 # backend-secrets with both gateway paths. The ramp reader still covers every writer.
 CLOUD_RUN_LOCK = "deploy-backend-cloud-run-prod"
 GKE_BACKEND_LOCK = "deploy-gke-backend-prod"
+# A gateway run that skips the shared backend-secrets reapply writes only its own Helm release.
+GATEWAY_RELEASE_LOCK = "deploy-gke-llm-gateway-prod"
+GATEWAY_JOB_LOCK = "      group: deploy-gke-llm-gateway-release-${{ github.event.inputs.environment }}\n"
 PROD_LOCKS = {
     "config_train.yml": CLOUD_RUN_LOCK,
     "gcp_backend.yml": CLOUD_RUN_LOCK,
@@ -853,6 +857,16 @@ def validate_prod_locks(groups: dict[str, str], workflow_text: dict[str, str]) -
                 if resolve_environment(group, env, break_glass=broken, service="llm-gateway") != expected:
                     errors.append(f"{name}: llm-gateway must serialize on {expected!r}")
             errors.extend(validate_pusher_isolated_lanes(name, group))
+        if name == "gcp_llm_gateway.yml":
+            for env, broken, expected in (
+                ("prod", False, GATEWAY_RELEASE_LOCK),
+                ("prod", True, "deploy-backend-stack-prod"),
+                ("development", False, "deploy-backend-stack-development"),
+            ):
+                if resolve_environment(group, env, break_glass=broken, skip_backend_secrets=True) != expected:
+                    errors.append(f"{name}: a gateway-only release must serialize on {expected!r}")
+            if GATEWAY_JOB_LOCK not in workflow_text.get(name, ""):
+                errors.append(f"{name}: the deploy job must allow one gateway release writer")
         if name in BUILD_ONLY_LANES:
             errors.extend(validate_build_only_lane(name, group))
     for name in sorted(set(PROD_LOCKS) - set(groups)):
@@ -864,6 +878,7 @@ def validate_prod_locks(groups: dict[str, str], workflow_text: dict[str, str]) -
 # image and writes no prod surface, so it takes no deploy lock. It serializes only with
 # other builds of the same source commit. David, 2026-12-12 (ANX ev-54fa5edae12191f2857b): the
 # immutable Go image publishes (listend, workerd, apid) likewise dedupe per (artifact, source commit).
+# Each Go Helm release serializes on its own lock (SURFACE_MODE_LOCKS).
 # Every other prod mode keeps the Cloud Run lock.
 # workflow -> {image-only mode: its group}
 BUILD_ONLY_LANES = {
@@ -876,13 +891,25 @@ BUILD_ONLY_LANES = {
 }
 # Every other mode the workflow declares; each must keep the Cloud Run lock.
 BUILD_ONLY_OTHER_MODES = {
-    "gcp_backend.yml": ("deploy", "workerd-install", "workerd-rollback",
-                        "workerd-install-batchshadow", "workerd-rollback-batchshadow",
-                        "apid-install", "apid-rollback", "pushd-install", "pushd-rollback",
+    "gcp_backend.yml": ("deploy", "pushd-install", "pushd-rollback",
                         "pushd-mirror", "pushd-mirror-stop", "pushd-serve", "pushd-python",
                         "repair-traffic-only", "operator-qualify-publish",
                         "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
                         "enable-pipeline-ledger-ttl", "db-resize", "workerd-summary-cohort"),
+}
+
+
+# A Helm release of its own writes no Cloud Run service, config or queue (David, per-surface prod locks,
+# 2026-12-02). Its installs and rollbacks wait only for each other. The label in the run title is the same.
+SURFACE_MODE_LOCKS = {
+    "gcp_backend.yml": {
+        "apid-install": "deploy-gke-apid-prod",
+        "apid-rollback": "deploy-gke-apid-prod",
+        "workerd-install": "deploy-gke-workerd-prod",
+        "workerd-rollback": "deploy-gke-workerd-prod",
+        "workerd-install-batchshadow": "deploy-gke-workerd-prod",
+        "workerd-rollback-batchshadow": "deploy-gke-workerd-prod",
+    },
 }
 
 
@@ -895,6 +922,13 @@ def validate_build_only_lane(name: str, group: str) -> list[str]:
                 errors.append(f"{name}: the prod {build_mode} lane must take {expected!r}, got {resolved!r}")
         if resolve_environment(group, "development", mode=build_mode) in PROD_LOCKS.values():
             errors.append(f"{name}: the development {build_mode} lane must never take a production lock")
+    for mode, expected in SURFACE_MODE_LOCKS[name].items():
+        for broken in (False, True):
+            resolved = resolve_environment(group, "prod", break_glass=broken, mode=mode)
+            if resolved != expected:
+                errors.append(f"{name}: prod mode={mode} must take its release lock {expected!r}, got {resolved!r}")
+        if resolve_environment(group, "development", mode=mode) != "deploy-backend-stack-development":
+            errors.append(f"{name}: the development {mode} lane must keep the development stack lock")
     for mode in BUILD_ONLY_OTHER_MODES[name]:
         if resolve_environment(group, "prod", mode=mode) != PROD_LOCKS[name]:
             errors.append(f"{name}: prod mode={mode} must keep the {PROD_LOCKS[name]!r} lock")
@@ -1030,7 +1064,6 @@ def validate_shared_families(groups: dict[str, str]) -> list[str]:
         "gcp_llm_gateway.yml",
         "gcp_day3_reengagement_email_job.yml",
         "gcp_models.yml",
-        "gcp_nllb_translation.yml",
         "gcp_notifications_job.yml",
         "gcp_x_connector_sync_job.yml",
         "gcp_parakeet.yml",
@@ -1586,7 +1619,7 @@ jobs:
 
 def _self_test_prod_locks() -> None:
     groups = {name: LOCK_CONTRACTS[name].group for name in (*PROD_LOCKS, *SURFACE_WRITERS)}
-    texts = {name: "      break_glass_lock:\n" for name in PROD_LOCKS}
+    texts = {name: "      break_glass_lock:\n" + GATEWAY_JOB_LOCK for name in PROD_LOCKS}
     if validate_prod_locks(groups, texts):
         raise PolicyError("the production lock graph was rejected")
     for name, expected in PROD_LOCKS.items():
@@ -1601,6 +1634,11 @@ def _self_test_prod_locks() -> None:
         raise PolicyError("a break-glass group without a per-target lock satisfied the contract")
     if not validate_prod_locks(groups, {**texts, fixture: ""}):
         raise PolicyError("a production writer without a break_glass_lock input satisfied the contract")
+    if not validate_prod_locks(groups, {**texts, fixture: "      break_glass_lock:\n"}):
+        raise PolicyError("two gateway locks without a job lock satisfied the contract")
+    shared = groups[fixture].replace(GATEWAY_RELEASE_LOCK, GKE_BACKEND_LOCK)
+    if not validate_prod_locks({**groups, fixture: shared}, texts):
+        raise PolicyError("a gateway-only release on the shared GKE lock satisfied the contract")
     if not validate_prod_locks({**groups, "gcp_models.yml": GKE_BACKEND_LOCK}, texts):
         raise PolicyError("an unaudited workflow took a shared production lock")
     isolated = groups["gcp_backend_pusher.yml"]
@@ -1657,9 +1695,14 @@ def _self_test_prod_locks() -> None:
     one_mode = backend.replace(
         "github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && ",
         "github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'build-only' || "
-        "github.event.inputs.mode == 'workerd-rollback') && ")
+        "github.event.inputs.mode == 'pushd-rollback') && ")
     if not validate_build_only_lane("gcp_backend.yml", one_mode):
-        raise PolicyError("a group that moves workerd-rollback off the Cloud Run lock satisfied the build-only contract")
+        raise PolicyError("a group that moves pushd-rollback off the Cloud Run lock satisfied the build-only contract")
+    for before, after in (("deploy-gke-apid-prod", "deploy-gke-workerd-prod"),
+                          ("deploy-gke-workerd-prod", CLOUD_RUN_LOCK),
+                          (" || github.event.inputs.mode == 'apid-rollback')", ")")):
+        if before not in backend or not validate_build_only_lane("gcp_backend.yml", backend.replace(before, after)):
+            raise PolicyError(f"a Go release off its own lock satisfied the contract: {before}")
     unserialized_pusher = isolated.replace("'deploy-gke-pusher-prod'", "format('pusher-{0}', github.run_id)")
     if not validate_pusher_isolated_lanes("gcp_backend_pusher.yml", unserialized_pusher):
         raise PolicyError("a run-scoped pusher isolated lane satisfied the per-target contract")

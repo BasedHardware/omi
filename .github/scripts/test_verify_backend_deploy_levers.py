@@ -157,8 +157,11 @@ class DeployGuardTest(unittest.TestCase):
         self.assertEqual(
             guard_step['env']['CLOUD_RUN_SERVICE'], "${{ github.event.inputs.cloud_run_service || 'all' }}"
         )
-        readiness = jobs['firestore_readiness']
-        self.assertEqual(readiness['needs'], 'validate-production-boundary')
+        # The two read-only checks run side by side; every later job needs both.
+        self.assertNotIn('needs', jobs['firestore_readiness'])
+        for name, job in jobs.items():
+            if 'firestore_readiness' in job.get('needs', []):
+                self.assertIn('validate-production-boundary', job['needs'], name)
         deploy = jobs['deploy']
         self.assertIn('environment', deploy)
         dispatch, recheck, composite = deploy['steps'][:3]

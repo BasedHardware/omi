@@ -23,6 +23,10 @@ import '../../support/capture/virtual_capture_time.dart';
 class _MutePrefs implements SharedPreferencesUtil {
   @override
   bool get deviceMuted => true;
+  // No Finish was left waiting by an earlier run; every other read is still unexpected.
+  @override
+  String getString(String key, {String defaultValue = ''}) =>
+      key == 'pendingFinishConversationId' ? defaultValue : throw StateError('Unexpected preferences read: $key');
   @override
   dynamic noSuchMethod(Invocation i) => throw StateError('Unexpected preferences read: ${i.memberName}');
 }

@@ -13,6 +13,7 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
@@ -34,6 +35,7 @@ from utils.metrics import OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
 from utils.retrieval.turn_refs import register_record_ref
+from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
 from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
 from utils.retrieval.transcript_recall import begin_transcript_recall
 import logging
@@ -555,10 +557,11 @@ def search_conversations_tool(
     transcript_cursor and unchanged query/dates until you find evidence or reach the end. A page with no match
     is not a complete search. Never guess a detail after pushback; cite the returned verbatim source.
 
-    This tool combines exact keyword matching on conversation titles/summaries (best for proper names
-    like people or places) with AI embeddings that find semantically similar conversations even if
-    they don't contain the exact keywords. Perfect for finding when specific events happened or
-    conversations with a specific person (e.g. "When did I talk to Steph?").
+    This tool matches words in conversation titles and summaries, with common synonyms, and ranks by how
+    much of the query matches. It may not match meaning. Put the distinctive words in query (names,
+    places, products, the thing itself), in the language the user speaks in recordings, and leave out
+    words like "what did I say about". Good for finding when specific events happened or conversations
+    with a specific person (e.g. "Steph").
 
     **CRITICAL: Use this tool for EVENT/INCIDENT questions:**
     - "When did a dog bite me?" → USE THIS TOOL
@@ -570,8 +573,7 @@ def search_conversations_tool(
 
     **When to use this tool:**
     - Questions about SPECIFIC EVENTS or INCIDENTS that happened to the user
-    - Searching for concepts, themes, or topics (e.g., "discussions about personal growth", "health-related talks")
-    - Finding similar conversations even without exact keyword matches
+    - Searching for topics (e.g., "knee injury", "salary raise")
     - Broad subject searches (e.g., "what have I talked about regarding relationships?")
     - Understanding overall themes or patterns in conversations
 
@@ -579,7 +581,8 @@ def search_conversations_tool(
     - Not for recency/latest questions; use get_conversations_tool for those.
     - For user preferences/facts (use get_memories_tool for "what's my favorite X?", "do I like Y?")
 
-    **Tip:** For best results, use descriptive phrases about the event or concept you're looking for.
+    **Tip:** On an empty or off-topic result, call again with other words for the same thing before
+    telling the user nothing was found.
     A no-match result may reflect an unavailable or incomplete transcript index. Never infer
     that a precise detail was absent from all recordings, and never guess an answer without
     transcript or other cited evidence, even if the user asks you to check again.
@@ -941,6 +944,10 @@ def search_conversations_tool(
             result_header = f"Found {len(conversations)} conversations in the active chat scope '{query}':"
         elif exact_conversation_id:
             result_header = f"Found {len(conversations)} conversations matching exactly '{query}':"
+        elif vector_skipped and lexical_recall_enabled():
+            result_header = keyword_result_header(
+                query, len(conversations), conversation_missing_words(query, conversations_data)
+            )
         else:
             result_header = (
                 f"{len(conversations)} nearest conversations for '{query}' "

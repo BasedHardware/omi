@@ -27,8 +27,11 @@ const sonioxOrigin = "https://api.soniox.com/v1"
 // SonioxStaging durably holds each remote Soniox path until its DELETE is
 // confirmed, so a crash or database outage cannot strand the vendor copy.
 type SonioxStaging interface {
+	CheckSonioxPost(ctx context.Context, a queue.Admitting, key string) error
 	RecordSonioxStaging(ctx context.Context, path string) error
 	ForgetSonioxStaging(ctx context.Context, path string) error
+	// RecordVendorJob saves the paid job on its chunk, so another call can resume it.
+	RecordVendorJob(ctx context.Context, a queue.Admitting, key, token, job string) error
 	DueSonioxStaging(ctx context.Context, limit int) ([]string, error)
 }
 
@@ -86,7 +89,10 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	}
 	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	fileID, err := s.stageFile(ctx, call, in.Audio)
+	if in.Job != "" {
+		return s.resumeJob(ctx, call, in)
+	}
+	fileID, err := s.stageFile(ctx, call, a, in)
 	if err != nil {
 		return Transcript{}, err
 	}
@@ -114,7 +120,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	// No transport retry around this paid POST, even if its reply is lost.
 	var transcription sonioxState
 	// Only an explicit unbilled 429 rate-limit refusal may retry within the call budget.
-	sendErr := s.createTranscription(call, payload, &transcription)
+	sendErr := s.createTranscription(call, a, in, payload, &transcription)
 	if sendErr != nil {
 		return Transcript{}, sendErr
 	}
@@ -128,8 +134,13 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		// both copies and the caller settles a paid failure.
 		return Transcript{}, failure(CauseStoreUnavailable)
 	}
+	saved := s.staging.RecordVendorJob(call, a, in.ChunkKey, in.Reservation, path) == nil
 	out, err := s.readTranscript(call, path, transcription, in.Language)
 	if err != nil {
+		if saved && call.Err() != nil {
+			handedOff = true
+			return Transcript{}, errors.Join(ErrJobPending, err)
+		}
 		return Transcript{}, err
 	}
 	out.Release = release
@@ -137,9 +148,28 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	return out, nil
 }
 
+// resumeJob reads a job an earlier call started. The staging sweep removes the
+// job's audio file.
+func (s *ReservedSoniox) resumeJob(ctx, call context.Context, in Request) (Transcript, error) {
+	id, found := strings.CutPrefix(in.Job, "/transcriptions/")
+	if parsed, err := uuid.Parse(id); err != nil || !found || parsed.String() != id {
+		return Transcript{}, failure(CauseInput)
+	}
+	out, err := s.readTranscript(call, in.Job, sonioxState{Status: "processing"}, in.Language)
+	if err != nil {
+		if call.Err() != nil {
+			return Transcript{}, errors.Join(ErrJobPending, err)
+		}
+		s.remove(ctx, in.Job)
+		return Transcript{}, err
+	}
+	out.Release = func() { s.remove(ctx, in.Job) }
+	return out, nil
+}
+
 // stageFile uploads the audio and persists the remote path before anything can
 // lose it. Without the record it removes the upload; no paid call was made.
-func (s *ReservedSoniox) stageFile(ctx, call context.Context, audio []byte) (uuid.UUID, error) {
+func (s *ReservedSoniox) stageFile(ctx, call context.Context, a queue.Admitting, in Request) (uuid.UUID, error) {
 	var framing bytes.Buffer
 	form := multipart.NewWriter(&framing)
 	if _, err := form.CreateFormFile("file", "capture.wav"); err != nil {
@@ -149,8 +179,11 @@ func (s *ReservedSoniox) stageFile(ctx, call context.Context, audio []byte) (uui
 	if err := form.Close(); err != nil {
 		return uuid.Nil, unbilledSendError{failure(CauseInput)}
 	}
-	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(audio),
+	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(in.Audio),
 		bytes.NewReader(framing.Bytes()[prefix:]))
+	if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey); err != nil {
+		return uuid.Nil, unbilledSendError{err}
+	}
 	var file sonioxState
 	if err := s.call(call, http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
 		return uuid.Nil, unbilledSendError{err}
@@ -175,9 +208,27 @@ func isRateLimited(err error) bool {
 	return errors.As(err, &rl)
 }
 
-func (s *ReservedSoniox) createTranscription(call context.Context, payload []byte, dst *sonioxState) error {
+// ErrJobPending marks a call that ended before a saved Soniox job did. The job
+// stays at Soniox, so sending the same chunk with Request.Job costs nothing more.
+var ErrJobPending = errors.New("soniox job still pending")
+
+// lostReplyError is a 5xx or a dropped connection. A poll may ask again: the
+// job it reads is already paid for.
+type lostReplyError struct{ error }
+
+func (e lostReplyError) Unwrap() error { return e.error }
+
+func pollAgain(err error) bool {
+	var lost lostReplyError
+	return isRateLimited(err) || errors.As(err, &lost)
+}
+
+func (s *ReservedSoniox) createTranscription(call context.Context, a queue.Admitting, in Request, payload []byte, dst *sonioxState) error {
 	delay := time.Second
 	for {
+		if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey); err != nil {
+			return unbilledSendError{err}
+		}
 		err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), dst)
 		if err == nil || !isRateLimited(err) || ReservedSendMayBePaid(err) {
 			return err
@@ -204,7 +255,7 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 			delay = min(2*delay, 2*time.Second)
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
-			if isRateLimited(err) {
+			if pollAgain(err) {
 				continue
 			}
 			return Transcript{}, err
@@ -216,7 +267,7 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 		if err == nil {
 			return sonioxTranscript(result, language)
 		}
-		if !isRateLimited(err) {
+		if !pollAgain(err) {
 			return Transcript{}, err
 		}
 		select {
@@ -226,6 +277,14 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 			delay = min(2*delay, 2*time.Second)
 		}
 	}
+}
+
+// lostReply reports the caller's own deadline or cancellation as itself.
+func lostReply(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return lostReplyError{unresolvedSend(ctx)}
 }
 
 func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType string, body io.Reader, dst any) error {
@@ -239,34 +298,45 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return unresolvedSend(ctx)
+		return lostReply(ctx)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests && s.observe429 != nil {
 		s.observe429()
 	}
 	raw, oversized, readErr := readReply(resp)
-	if oversized || readErr != nil {
+	if readErr != nil {
+		return lostReply(ctx)
+	}
+	if oversized {
 		return unresolvedSend(ctx)
 	}
 	if method == http.MethodDelete && resp.StatusCode == http.StatusNotFound {
 		return nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		cause := rejection(resp.StatusCode, raw, false)
-		err := failure(cause)
-		if cause == CauseProviderRateLimit {
-			err = rateLimitedError{err}
-		}
-		if path == "/transcriptions" && method == http.MethodPost &&
-			(resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests) {
-			err = unbilledSendError{err}
-		}
-		return err
+		return refusedCall(method, path, resp.StatusCode, raw)
 	}
 	if dst != nil && json.Unmarshal(raw, dst) != nil {
 		return failure(CauseInvalidReply)
 	}
 	return nil
+}
+
+// refusedCall marks which refusals may still have an answer and which cost nothing.
+func refusedCall(method, path string, status int, raw []byte) error {
+	cause := rejection(status, raw, false)
+	err := failure(cause)
+	if cause == CauseProviderRateLimit {
+		err = rateLimitedError{err}
+	}
+	if status >= http.StatusInternalServerError {
+		err = lostReplyError{err}
+	}
+	if path == "/transcriptions" && method == http.MethodPost &&
+		(status == http.StatusPaymentRequired || status == http.StatusTooManyRequests) {
+		err = unbilledSendError{err}
+	}
+	return err
 }
 
 func (s *ReservedSoniox) remove(ctx context.Context, path string) {

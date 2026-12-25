@@ -1,0 +1,2965 @@
+{
+ "source": "BasedHardware/omi main b744e8c5a5c2",
+ "now": 1800000000,
+ "originals": {
+  "unavailable": [
+   503,
+   {
+    "Retry-After": "30"
+   },
+   {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   }
+  ],
+  "cutover": [
+   503,
+   {
+    "Retry-After": "60"
+   },
+   {
+    "code": "sync_ledger_fence_cutover",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed"
+   }
+  ],
+  "backfill_paused": [
+   503,
+   {
+    "Retry-After": "3600",
+    "X-Omi-Rate-Limit-Reason": "backfill_capacity"
+   },
+   {
+    "code": "backfill_capacity",
+    "detail": "Historical recovery is paused; local audio was not consumed"
+   }
+  ],
+  "daily_cap": [
+   503,
+   {
+    "Retry-After": "57600",
+    "X-Omi-Rate-Limit-Reason": "backfill_capacity"
+   },
+   {
+    "code": "backfill_capacity",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed"
+   }
+  ],
+  "gate": [
+   503,
+   {},
+   {
+    "detail": {
+     "code": "account_deletion_state_unavailable",
+     "retryable": true
+    }
+   }
+  ],
+  "auth": [
+   503,
+   {},
+   {
+    "detail": "Authorization temporarily unavailable"
+   }
+  ],
+  "empty": [
+   503,
+   {},
+   null
+  ],
+  "wait": [
+   503,
+   {
+    "Retry-After": "Fri, 15 Jan 2027 08:00:30 GMT"
+   },
+   {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   }
+  ],
+  "pending_conflict": [
+   409,
+   {
+    "Retry-After": "1"
+   },
+   {
+    "code": "record_capture_pending"
+   }
+  ],
+  "fair_use": [
+   429,
+   {
+    "Retry-After": "42",
+    "X-Omi-Rate-Limit-Reason": "fair_use"
+   },
+   {
+    "code": "fair_use_restricted"
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "unavailable /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "unavailable /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "unavailable /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "unavailable /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "unavailable /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "unavailable /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "unavailable /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "unavailable /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "unavailable other client",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "cutover /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "cutover /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60"
+   },
+   "body": {
+    "code": "sync_ledger_fence_cutover",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "cutover /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "cutover /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60"
+   },
+   "body": {
+    "code": "sync_ledger_fence_cutover",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "cutover /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "cutover /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60"
+   },
+   "body": {
+    "code": "sync_ledger_fence_cutover",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "cutover /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "cutover /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "60"
+   },
+   "body": {
+    "code": "sync_ledger_fence_cutover",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "cutover other client",
+   "path": "/v2/sync-local-files",
+   "original": "cutover",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "60"
+   },
+   "body": {
+    "code": "sync_ledger_fence_cutover",
+    "detail": "Sync is briefly pausing safely; local audio was not consumed"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "backfill_paused /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Historical recovery is paused; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "backfill_paused /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Historical recovery is paused; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "backfill_paused /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Historical recovery is paused; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "backfill_paused /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Historical recovery is paused; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "backfill_paused /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Historical recovery is paused; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "backfill_paused /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Historical recovery is paused; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "backfill_paused /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Historical recovery is paused; local audio was not consumed",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "backfill_paused /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Historical recovery is paused; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "backfill_paused other client",
+   "path": "/v2/sync-local-files",
+   "original": "backfill_paused",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "3600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Historical recovery is paused; local audio was not consumed"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "daily_cap /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed",
+    "retry_after_seconds": 57600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "daily_cap /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "daily_cap /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed",
+    "retry_after_seconds": 57600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "daily_cap /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "daily_cap /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed",
+    "retry_after_seconds": 57600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "daily_cap /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "daily_cap /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed",
+    "retry_after_seconds": 57600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "daily_cap /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "daily_cap other client",
+   "path": "/v2/sync-local-files",
+   "original": "daily_cap",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "57600",
+    "x-omi-rate-limit-reason": "backfill_capacity"
+   },
+   "body": {
+    "code": "backfill_capacity",
+    "detail": "Daily historical recovery limit reached; local audio was not consumed"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "gate /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "gate /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": {
+     "code": "account_deletion_state_unavailable",
+     "retryable": true
+    }
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "gate /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "gate /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": {
+     "code": "account_deletion_state_unavailable",
+     "retryable": true
+    }
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "gate /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "gate /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": {
+     "code": "account_deletion_state_unavailable",
+     "retryable": true
+    }
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "gate /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "gate /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": {
+     "code": "account_deletion_state_unavailable",
+     "retryable": true
+    }
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "gate other client",
+   "path": "/v2/sync-local-files",
+   "original": "gate",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": {
+     "code": "account_deletion_state_unavailable",
+     "retryable": true
+    }
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "auth /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Authorization temporarily unavailable",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "auth /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": "Authorization temporarily unavailable"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "auth /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Authorization temporarily unavailable",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "auth /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": "Authorization temporarily unavailable"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "auth /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Authorization temporarily unavailable",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "auth /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": "Authorization temporarily unavailable"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "auth /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Authorization temporarily unavailable",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "auth /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": "Authorization temporarily unavailable"
+   },
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "auth other client",
+   "path": "/v2/sync-local-files",
+   "original": "auth",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "detail": "Authorization temporarily unavailable"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "empty /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "empty /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": null,
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "empty /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "empty /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": null,
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "empty /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "empty /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": null,
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "empty /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "android_1901"
+  },
+  {
+   "name": "empty /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": null,
+   "outcome": "recent",
+   "client": "android_1901"
+  },
+  {
+   "name": "empty other client",
+   "path": "/v2/sync-local-files",
+   "original": "empty",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": null,
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "wait /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "ios_1898"
+  },
+  {
+   "name": "wait /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "ios_1898"
+  },
+  {
+   "name": "wait /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "android_1901"
+  },
+  {
+   "name": "wait /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "android_1901"
+  },
+  {
+   "name": "wait /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "ios_1898"
+  },
+  {
+   "name": "wait /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "ios_1898"
+  },
+  {
+   "name": "wait /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "android_1901"
+  },
+  {
+   "name": "wait /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "android_1901"
+  },
+  {
+   "name": "wait other client",
+   "path": "/v2/sync-local-files",
+   "original": "wait",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 503,
+   "headers": {
+    "retry-after": "Fri, 15 Jan 2027 08:00:30 GMT",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "retry_after_seconds": 30
+   },
+   "outcome": "marked",
+   "client": "other"
+  },
+  {
+   "name": "pending_conflict /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "pending_conflict other client",
+   "path": "/v2/sync-local-files",
+   "original": "pending_conflict",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 409,
+   "headers": {
+    "retry-after": "1"
+   },
+   "body": {
+    "code": "record_capture_pending"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/sync-local-files ios old",
+   "path": "/v2/sync-local-files",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/sync-local-files ios fresh",
+   "path": "/v2/sync-local-files",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/sync-local-files android old",
+   "path": "/v2/sync-local-files",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/sync-local-files android fresh",
+   "path": "/v2/sync-local-files",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/capture-receipts/upload ios old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/capture-receipts/upload ios fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/capture-receipts/upload android old",
+   "path": "/v2/capture-receipts/upload",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use /v2/capture-receipts/upload android fresh",
+   "path": "/v2/capture-receipts/upload",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1901"
+   },
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "fair_use other client",
+   "path": "/v2/sync-local-files",
+   "original": "fair_use",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {},
+   "status": 429,
+   "headers": {
+    "retry-after": "42",
+    "x-omi-rate-limit-reason": "fair_use"
+   },
+   "body": {
+    "code": "fair_use_restricted"
+   },
+   "outcome": "",
+   "client": ""
+  },
+  {
+   "name": "just under the limit",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1799744401.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "at the limit",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "one old file",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin",
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "all fresh",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin",
+    "audio_omi_pcm16_16000_1_fs160_1799996400.bin",
+    "audio_omi_pcm16_16000_1_fs160_1799748000.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "future",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1800003600.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "zero",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_0.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "negative",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_-1800000000.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "no time",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "untimed.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "no underscore",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "1799999940.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "no extension",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1799999940"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "milliseconds",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1799999940000.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "old milliseconds",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1799740800000.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "fraction",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1799999940.25.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "exponent",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1.79999999e9.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "overflow",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "a_1e1000005.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "large exponent",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_1e9999999999.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "past year 9999",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_253402300800000.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "not a number",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_nan.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "infinite",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_inf.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "clock run",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_clkerun1_1799999940.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "clock run elsewhere",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_clkerun1_x_1799999940.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "directory",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "a_b/1799999940.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "recent",
+   "client": "ios_1898"
+  },
+  {
+   "name": "no names",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "client platform only",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client build only",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client ios before",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1897"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client android before",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1900"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client android with the ios build",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "android",
+    "X-App-Build": "1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client macos",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "macos",
+    "X-App-Build": "1901"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client later",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1910"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1910"
+  },
+  {
+   "name": "client case and spaces",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": " iOS ",
+    "X-App-Build": " 1898 "
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "client leading zero",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "01898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_1898"
+  },
+  {
+   "name": "client version",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "1.0.619+1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client signed",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "-1898"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  },
+  {
+   "name": "client nine digits",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "999999999"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30",
+    "x-omi-record-retry": "missing-jobs-v1"
+   },
+   "body": {
+    "code": "record_capture_pending",
+    "detail": "Sync is temporarily unavailable; retain local audio",
+    "retry_after_seconds": 3600
+   },
+   "outcome": "converted",
+   "client": "ios_999999999"
+  },
+  {
+   "name": "client ten digits",
+   "path": "/v2/sync-local-files",
+   "original": "unavailable",
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "request": {
+    "X-App-Platform": "ios",
+    "X-App-Build": "9999999999"
+   },
+   "status": 503,
+   "headers": {
+    "retry-after": "30"
+   },
+   "body": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+   },
+   "outcome": "plain",
+   "client": "other"
+  }
+ ],
+ "probes": [
+  {
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "upload": true
+  },
+  {
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin"
+   ],
+   "upload": false
+  },
+  {
+   "files": [
+    "audio_omi_pcm16_16000_1_fs160_1799999640.bin",
+    "audio_omi_pcm16_16000_1_fs160_1799744400.bin"
+   ],
+   "upload": true
+  },
+  {
+   "files": [
+    "untimed.bin"
+   ],
+   "upload": true
+  },
+  {
+   "files": [],
+   "upload": false
+  }
+ ]
+}

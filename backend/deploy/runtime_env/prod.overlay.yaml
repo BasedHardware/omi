@@ -62,6 +62,9 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        LIVE_AUDIO_HOLD_ENABLED:
+          config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
+          category: ops_kill
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
         CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
         CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -140,6 +143,7 @@ overlay:
         # cannot recur). Activation gate met: every listen pod has run this code since 2026-11-22.
         # Rollback: set 'false' on backend-listen and backend-sync in one config train.
         LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
+        LISTEN_IDLE_HEARTBEAT_ENABLED: {value: 'false', category: ops_kill}
         BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
         HOME_TRANSCRIPTION_PRESENTATION_GATE: {value: 'true', category: ops_kill}
         HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
@@ -198,7 +202,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -272,12 +276,6 @@ overlay:
           category: telemetry
         MENTOR_PIPELINE:
           value: cohort
-          category: rollout
-        SPEAKER_GROUPING_SHADOW:
-          value: 'off'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_PERCENT:
-          value: '0'
           category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
@@ -449,7 +447,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -482,21 +480,6 @@ overlay:
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
           value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'true'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '1200'
           category: rollout
         TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
           value: '150'
@@ -548,15 +531,6 @@ overlay:
         MENTOR_PIPELINE:
           value: cohort
           category: rollout
-        SPEAKER_GROUPING_SHADOW:
-          value: 'off'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
@@ -575,6 +549,9 @@ overlay:
           category: rollout
     config_map:
       entries:
+        # #29949 reached Listen on 2026-12-24 at 18:23Z and was verified on every Ready pod at 19:59Z.
+        # ops_kill rollback: set this key to "false" and roll Listen.
+        LIVE_AUDIO_HOLD_ENABLED: {source: literal, value: "true"}
         # 2026-12-10 (David): batch GPU final pass off. On David's 97 labelled owner clips the production
         # first pass beat it (right speaker 65 vs 40; owner missed 9 vs 26; noise as speech 3 vs 10) and it
         # completed ~63 corrections/day. Record: omi-workspace data/run-2026-12-10-speaker-firstpass-vs-final.
@@ -702,6 +679,19 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Task export renews Google Tasks and Asana sign-ins. Every service that can export needs all four.
+          GOOGLE_TASKS_CLIENT_ID: &google_tasks_client_id
+            secret: GOOGLE_TASKS_CLIENT_ID
+            version: latest
+          GOOGLE_TASKS_CLIENT_SECRET: &google_tasks_client_secret
+            secret: GOOGLE_TASKS_CLIENT_SECRET
+            version: latest
+          ASANA_CLIENT_ID: &asana_client_id
+            secret: ASANA_CLIENT_ID
+            version: latest
+          ASANA_CLIENT_SECRET: &asana_client_secret
+            secret: ASANA_CLIENT_SECRET
+            version: latest
           # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
           # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
@@ -789,6 +779,11 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
+          # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
+          OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
+          OMI_DESKTOP_SPARKLE_BRIDGE_BUILD: {value: "12594", category: rollout}
+          OMI_DESKTOP_SPARKLE_BRIDGE_TAG: {value: "v0.12.594+12594-macos", category: rollout}
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -820,7 +815,7 @@ overlay:
           SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f,pct:5', category: rollout}
           GO_BATCH_BACKFILL_ROUTE: {value: 'off', category: rollout}
           # SCA-9435 / #29267 (David authorized live recovery 2026-12-20): enable verified external Record replay & sync WAL route (#29009).
-          # Rollback: set GO_BATCH_RECORD_WAL_ROUTE='off' first and drain Go-owned WALs before setting this 'false'; recompose runtime_env.yaml and re-render feature-flag-registry.md.
+          # Rollback: drain Go-owned WALs before setting this 'false'. Leave GO_BATCH_RECORD_WAL_ROUTE as is: the coalescing and drain pin checks no longer depend on it (SCA-10339). Recompose runtime_env.yaml and re-render feature-flag-registry.md.
           GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED: &go_batch_external_record_settlement_enabled {value: 'true', category: rollout}
           GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_RECORD_WAL_ROUTE: {value: 'on', category: rollout}
@@ -852,10 +847,6 @@ overlay:
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
-          # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
-          # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
-          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: 'shadow', category: rollout}
-          FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
@@ -929,7 +920,7 @@ overlay:
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
           # Activated by David 2026-11-22 on every role (SCA-3544); rollback is 'false'.
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
-          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
+          STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
@@ -1028,7 +1019,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1059,18 +1050,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -1151,12 +1130,6 @@ overlay:
           MENTOR_PIPELINE:
             value: cohort
             category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
           OMI_SHAPED_AGENT_MODE:
             value: 'on'
             category: rollout
@@ -1236,13 +1209,18 @@ overlay:
           # Allow cardless redemption of fully prepaid Pro codes. Redeploy with 'cohort' to restrict
           # redemption to the prepaid-code-redeem cohort or 'off' to disable it.
           PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
-          # SCA-9589 Shopify free-month grants: shadow records grants and logs email auto-matches; it grants
-          # nothing and sends no email. Next: 'pilot' (omi-q4-free-month SKUs) after the internal test order.
+          # SCA-9589 Shopify free-month grants: pilot from 2026-12-22 (David's 80/20 Commerce & Trial cut
+          # ruling: GO to exit shadow). Pilot grants 30 days of cardless Omi Pro for the three
+          # omi-q4-free-month SKUs only, by verified-email auto-claim on GET /v1/users/me/subscription or the
+          # 1-tap claim link/code. Shadow (2026-12-18..22) verified the HMAC webhooks and recorded 0 grants
+          # because no free-month order arrived; the internal test order was not placed. 'on' covers every
+          # mapped SKU; keep pilot until the win gate (>=25 delivered pilot orders + 7d: >=50% claimed, 0
+          # unintended charges and 0 double grants).
           # Budget (basic users' GET /v1/users/me/subscription only): one Redis SET NX EX 600 on
           # shopify_grant_auto_check:{uid} per request; at most one Firebase Auth lookup plus one Firestore query
           # per user per 10 min (<= ~355k/day at 355,302 GETs/24h, BQ sink 2026-12-18T03:55Z). Redis errors skip
-          # the lookup. Rollback: 'off' (no Redis, no reads, webhooks answer disabled).
-          SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
+          # the lookup. Rollback: 'shadow' (records grants only) or 'off' (no Redis, no reads, webhooks answer disabled).
+          SHOPIFY_PREPAID_GRANT_MODE: {value: pilot, category: rollout}
           OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE:
             value: 'true'
             category: rollout
@@ -1368,6 +1346,17 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
+          # #29267. One QA owner for signed retries only. Version 1 selects nobody.
+          RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
+          RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1398,6 +1387,9 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
+          # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
+          OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -1639,7 +1631,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1673,18 +1665,6 @@ overlay:
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
             category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
@@ -1725,17 +1705,19 @@ overlay:
           DREAM_AGENT_TOKENS_PER_MINUTE:
             value: '2000000'
             category: rollout
+          # SCA-3654: Dream evidence-reuse shadow on a stable percent of Dream-eligible owners (David 2026-12-20).
+          # Measurement only: live results stay authoritative and the stored state is fingerprints plus vote booleans.
+          # Rollback: MODE 'off' stops the comparison; PERCENT '0' selects no owner.
+          # Production runs about 17 qualifying scheduled passes a day (Dec 14-20 telemetry), so N starts at 100.
+          DREAM_EVIDENCE_REUSE_MODE: {value: 'shadow', category: rollout}
+          DREAM_EVIDENCE_REUSE_PERCENT:
+            value: '100'
+            category: rollout
           DREAM_AGENT_CANARY_UID:
             value: dream-canary-prod-01
             category: rollout
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED:
             value: 'true'
@@ -1948,6 +1930,10 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -2242,18 +2228,6 @@ overlay:
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
             value: 'false'
             category: rollout
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '1200'
-            category: rollout
           TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS:
             value: '150'
             category: rollout
@@ -2280,12 +2254,6 @@ overlay:
             category: rollout
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -2467,6 +2435,10 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
@@ -2518,6 +2490,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
+          # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
+          OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -2823,7 +2798,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2859,12 +2834,6 @@ overlay:
             category: rollout
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -2971,11 +2940,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 + #28809 (#28410) Stage 3 (50 -> 200/hr) after clean 24h Stage 2 soak (#28915: 1,135 unparked, 99.4% settled, 0 re-parks, $0.28 Modulate STT, 58.4k reads, 0 push/dupe spike): bounded all-owners scan on backend-integration only (300-min monthly cap and OWNERS='*' untouched); rollback: set MAX_PER_HOUR='50' or '0' / ENABLED='false'.
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
+          # Stage 3 safety reduction. See backend/docs/listen_pusher_pipeline/changes/2026-12-23-parked-empty-asr-stage3.md
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '150', category: rollout}
           # #28410 / #28412 parked language pilot: one owner (secret v1, uid never in Git). Approved by Chief of Staff
           # acting for Nik, Dec 17; owners come from the OWNERS secret above. Rollback: ENABLED='false'.
           BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}

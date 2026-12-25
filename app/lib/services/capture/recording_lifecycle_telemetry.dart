@@ -216,7 +216,7 @@ class RecordingLifecycleTelemetry {
     if (_recordingId == null) return false;
     if (!_startedEmitted) {
       // Undo before the mic reported running is the reader's choice, not a broken pipeline.
-      failStart(failureClass: reason == 'user_discarded' ? 'user_discarded' : 'pipeline_closed');
+      reason == 'user_discarded' ? _clear() : failStart(failureClass: 'pipeline_closed');
       return false;
     }
     if (_startedAt != null && _source != null) {
@@ -255,6 +255,8 @@ class RecordingLifecycleTelemetry {
       complete(reason: 'pipeline_closed');
       return;
     }
+    // A recording muted on purpose never produces audio; ending it is not a failure.
+    if (_startStep == RecordingStartStep.captureMuted) return _clear();
     _emit(startFailedEvent, {
       'recording_id': _recordingId,
       'recording_source': _source,
@@ -322,7 +324,6 @@ class RecordingLifecycleTelemetry {
         'capture_unavailable' ||
         'pipeline_unavailable' ||
         'pipeline_closed' ||
-        'user_discarded' ||
         'unknown' =>
           failureClass,
         _ => 'unknown',

@@ -175,6 +175,9 @@ def build_payload(
             "branch": branch,
             "environment": {"variables": variables},
         }
+    hold = os.environ.get("IOS_PENDING_RELEASE_HOLD", "").strip()
+    if hold and platform != "android":
+        variables["IOS_PENDING_RELEASE_HOLD"] = hold
     if platform:
         if platform not in (*PLATFORMS, "both"):
             raise DispatchError("platform must be ios, android, both, or empty")

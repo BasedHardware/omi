@@ -486,8 +486,6 @@ class ZapierTransportTests(unittest.TestCase):
         transaction.mget.side_effect = mock_redis.mget.side_effect
         transaction.mset.side_effect = lambda values: records.update({key: value.encode() for key, value in values.items()})
 
-        self.issuer_used = set()
-
         app = FastAPI()
         app.include_router(conversation_created.router)
         template_dir = _plugins_dir / 'templates'
@@ -586,11 +584,11 @@ class ZapierTransportTests(unittest.TestCase):
         return {'uid': self.uid, 'omi_token': parse_qs(urlsplit(launch).query)['omi_token'][0], 'csrf': csrf}
 
     def redeem(self, setup):
+        """Spend the grant the way the backend does: same key, in the Redis both services share."""
         claims = self.transport.decode(setup, 'setup')
-        key = nonce_key(claims)
-        if key in self.issuer_used or nonce_ttl(claims) <= 0:
+        ttl = nonce_ttl(claims)
+        if ttl <= 0 or not security.r.set(nonce_key(claims), '1', nx=True, ex=ttl):
             raise ValueError('synthetic already-used exchange')
-        self.issuer_used.add(key)
         return opaque_connection_token(claims['sub'])
 
     def connect(self):
@@ -744,6 +742,14 @@ class ZapierTransportTests(unittest.TestCase):
             self.assertEqual(self.http.post('/zapier/connect', data=second).status_code, 200)
             self.http.cookies.set(security.CSRF_COOKIE, cookie)
             self.assertEqual(self.http.post('/zapier/disconnect', data=second).status_code, 401)
+            self.assertEqual(self.http.post('/zapier/connect', data=second).status_code, 503)
+            self.http.cookies.clear()
+            third = self.setup_form()
+            cookie = self.http.cookies.get(security.CSRF_COOKIE)
+            self.assertEqual(self.http.post('/zapier/disconnect', data=third).status_code, 200)
+            self.http.cookies.set(security.CSRF_COOKIE, cookie)
+            self.assertEqual(self.http.post('/zapier/connect', data=third).status_code, 503)
+            self.assertEqual(plugin_db.get_zapier_user_status(self.uid), 'disabled')
 
     def test_disconnect_revokes_locally_even_when_backend_issuer_is_unavailable(self):
         token = self.connect()

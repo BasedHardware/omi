@@ -25,8 +25,8 @@ async def _run_blocking(executor, fn, *args, **kwargs):
 
 def test_migration_continues_past_a_bad_persona(monkeypatch):
     personas = [
-        {'id': 'bad', 'name': 'Bad', 'connected_accounts': None},
-        {'id': 'good', 'name': 'Good'},
+        {'id': 'bad', 'name': 'Bad', 'capabilities': ['persona'], 'connected_accounts': None},
+        {'id': 'good', 'name': 'Good', 'capabilities': ['persona']},
         {'id': 'done', 'name': 'Done', 'connected_accounts': ['omi']},
     ]
     written = []
@@ -40,13 +40,15 @@ def test_migration_continues_past_a_bad_persona(monkeypatch):
     monkeypatch.setattr(apps_router, 'generated_compute_configured', lambda: False)
     monkeypatch.setattr(apps_router, 'get_omi_persona_apps_by_uid_db', lambda uid: personas)
     monkeypatch.setattr(apps_router, 'generate_persona_prompt', _prompt)
-    monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name: 'desc')
-    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: written.append(dict(data)))
+    monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name, sources: 'desc')
+    monkeypatch.setattr(
+        apps_router, 'save_persona_edit', lambda pid, uid, edit, *, connect, **_: written.append((pid, connect))
+    )
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda pid: None)
 
     asyncio.run(apps_router.update_omi_persona_connected_accounts('uid-1'))
 
-    assert [(w['id'], w['connected_accounts']) for w in written] == [('good', ['omi'])]
+    assert written == [('good', 'omi')]
 
 
 # ---------- generate_persona_prompt ----------

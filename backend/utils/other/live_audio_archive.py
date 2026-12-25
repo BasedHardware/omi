@@ -3,30 +3,56 @@
 import asyncio
 import hashlib
 import logging
+import random
 import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
+from contextlib import nullcontext
 
-from config.refactor_modes import serving_for
+from config.refactor_modes import live_audio_hold_enabled, serving_for
 from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
-from database import record_projection_rebuild
+from database import conversation_merge_jobs, listen_audio_writers, record_projection_rebuild
 from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import FRAME_SCHEMA, monotonic_frame_start
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
 from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import AudioCustodyEvent
 from utils import omi_flags
-from utils.executors import db_executor, get_rollout_executor, run_blocking, storage_executor
+from utils.async_tasks import wait_for_event
+from utils.executors import (
+    ExecutorFutureTracker,
+    create_task_with_read_origin,
+    db_executor,
+    get_rollout_executor,
+    run_blocking,
+    start_background_task,
+    storage_executor,
+)
+from utils.other import live_audio_hold as hold
 from utils.other.raw_audio import CapturePack
 from utils.other.storage import archive_capture_bytes
 from utils.other.audio_outbox import commit_capture
-from utils.other.audio_outbox_metrics import BACKGROUND_STT_LAST_RISK, BACKPRESSURE, record_failure, record_would_drop
+from utils.other.audio_outbox_metrics import (
+    BACKGROUND_STT_LAST_RISK,
+    BACKPRESSURE,
+    LiveAudioWindow,
+    record_failure,
+    record_would_drop,
+)
 from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
+from utils.pusher_protocol import AudioBackpressure
+from utils.sync.cap_hold_lifecycle import SHUTDOWN_DELIVERY_SECONDS
+
+logger = logging.getLogger(__name__)
+
+# The session's own shutdown limit. It also bounds a runtime that awaits teardown without a deadline.
+LEAVE_SECONDS = SHUTDOWN_DELIVERY_SECONDS + 2.0
+MAX_COMMITS = 4  # Storage writes one session may run at once, first attempts and retries together.
 
 
 def _receipt_frame(row):
@@ -44,10 +70,35 @@ class LiveAudioArchive:
         self.packs: dict[int, CapturePack] = {}
         self.failed = False
         self.inflight: set[asyncio.Task] = set()
+        self._attempts: dict[int, asyncio.Task] = {}  # The held packs among them, by pack.
+        self._tried: set[int] = set()  # Held packs that have had at least one attempt.
+        # Packs refused in a try that began after the session. A gate also refuses those that wait.
+        self._refused: set[int] = set()
+        self._faulted: set[int] = set()  # Packs refused once for a reason other than a deletion gate.
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
+        self._writers: dict[str, tuple[str, ExecutorFutureTracker]] = {}
+        self._retiring_writers: set[str] = set()
+        # Keep refused packs and retry them, instead of ending the session (SCA-10543).
+        self.hold = self.durable and live_audio_hold_enabled()
+        self.audio = hold.SessionAudio()
+        self._settler: asyncio.Task[None] | None = None
+        self._retry_now = asyncio.Event()
+        self._ends_at: float | None = None  # Set once the receiver has left.
+        self._refusal: Exception | None = None  # A second fault on one pack, for a caller that needs proof.
+        self._moving: Exception | None = None  # The same fault. It closes the socket even if storage recovers.
+        self._lost = False
+        self._deleted: set[str] = set()
+        self._committed: set[int] = set()  # Packs with a receipt, even if a later step still fails.
+        self._charged: dict[int, int] = {}  # Active and queued packs, by pack.
+        self._encoded: dict[int, tuple[bytes, dict]] = {}
+        self._note_received_after = 0.0
+        self._note_faulted = False
+        self._leave_by: float | None = None
+        self._left = False
         self.lock = asyncio.Lock()
         self.uncommitted: dict[int, tuple[CapturePack, int]] = {}
+        self._windows: dict[int, LiveAudioWindow] = {}
         self.running: set[int] = set()
         self.frames: dict[int, list[dict]] = {}
         self.sequence: dict[int, int] = {}
@@ -68,6 +119,54 @@ class LiveAudioArchive:
         # Retired recording -> successor. A frame still addressed to a retired recording
         # (bound before the switch, appended after) joins the successor, never the sealed row.
         self.retargets: dict[str, str] = {}
+
+    def seed_writer(self, payload: dict) -> None:
+        """Include the first writer in the create itself. No separate registration RPC."""
+        token = uuid.uuid4().hex
+        self._writers[payload['id']] = (token, ExecutorFutureTracker(storage_executor))
+        payload.update(listen_audio_writers.initial(token))
+
+    async def resume_writer(self, cid: str) -> bool:
+        """A reconnect must not reuse another socket's proof, even for the same recording."""
+        existing = self._writers.get(cid)
+        token = existing[0] if existing else uuid.uuid4().hex
+        try:
+            if not await run_blocking(db_executor, listen_audio_writers.register, self.host.request.uid, cid, token):
+                return False
+        except Exception as error:
+            # A fresh generation can carry its token in the ordinary create.
+            # An ambiguous commit on the old generation must keep blocking merge.
+            logger.warning('event=listen_audio_writer outcome=registration_uncertain type=%s', type(error).__name__)
+            record_fallback(
+                component='other',
+                from_mode='listen_resume',
+                to_mode='fresh_recording',
+                reason='other',
+                outcome='degraded',
+            )
+            return False
+        if existing is None:
+            self._writers[cid] = (token, ExecutorFutureTracker(storage_executor))
+        return True
+
+    def _finish_writer(self, cid: str) -> None:
+        writer = self._writers.pop(cid, None)
+        if writer is None:
+            return
+        token, tracker = writer
+        uid = self.host.request.uid
+
+        async def finish():
+            # _expire cancels the coroutine, but a storage thread can still be writing.
+            try:
+                await tracker.wait()
+                await run_blocking(db_executor, listen_audio_writers.settle, uid, cid, token)
+            except Exception as error:
+                logger.warning('event=listen_audio_writer outcome=settlement_uncertain type=%s', type(error).__name__)
+
+        # The hold registry owns this task. Generic shutdown cancels background work
+        # even when its storage thread is still running.
+        hold.track_settlement(create_task_with_read_origin(finish(), origin='task:listen_audio_writer_settlement'))
 
     async def _negotiate_shared_receipts(self) -> bool:
         query = getattr(getattr(self.host.request, 'websocket', None), 'query_params', {})
@@ -119,6 +218,9 @@ class LiveAudioArchive:
         decoded: bytes | None = None,
         source_frame: dict | None = None,
     ) -> None:
+        if self._ends_at is not None:
+            raise RuntimeError('live audio archive already ended')
+        self.audio.received += samples
         async with self.lock:
             await self._append(raw, conversation_id, timestamp, samples, channel, decoded, source_frame)
 
@@ -131,6 +233,27 @@ class LiveAudioArchive:
             while len(self.retargets) > 64:
                 self.retargets.pop(next(iter(self.retargets)))
 
+    async def retire_writer(self, previous: str, successor: str) -> None:
+        """Fence a plain rollover without holding up the successor on a storage retry."""
+        if previous not in self._writers:
+            return
+        await self.retarget(previous, successor)
+        async with self.lock:
+            for channel, pack in list(self.packs.items()):
+                if pack.conversation_id == previous:
+                    await self.flush(channel)
+            self._retiring_writers.add(previous)
+            self._finish_if_retired(previous)
+
+    def _finish_if_retired(self, cid: str | None) -> None:
+        if (
+            cid is not None
+            and cid in self._retiring_writers
+            and not any(pack.conversation_id == cid for pack, _ in self.uncommitted.values())
+        ):
+            self._retiring_writers.remove(cid)
+            self._finish_writer(cid)
+
     async def _append(self, raw, conversation_id, timestamp, samples, channel, decoded, source_frame):
         conversation_id = self.retargets.get(conversation_id, conversation_id)
         request = self.host.request
@@ -142,10 +265,12 @@ class LiveAudioArchive:
             or not getattr(self.host, 'private_cloud_sync_enabled', False)
             or (not self.durable and not self._admitted(request.uid, 'LIVE'))
         ):
+            if not getattr(self.host, 'private_cloud_sync_enabled', False):
+                self.audio.discard(samples, 'consent_off')
             return
         if self.shared_receipts is None:
             self.shared_receipts = await self._negotiate_shared_receipts()
-        if self.durable and (self.failed or any(key not in self.running for key in self.uncommitted)):
+        if self.durable and not self.hold and (self.failed or any(key not in self.running for key in self.uncommitted)):
             await self._retry_pending()
         pack = self.packs.get(channel)
         if pack is not None and (
@@ -177,23 +302,36 @@ class LiveAudioArchive:
                     'source': source_frame,
                 }
             )
+        if self.hold:
+            self._charge(id(pack), self._size(pack))
         if (
             getattr(self.host, 'server_batch_only', False) is True
             and conversation_id
             and conversation_id not in self._server_audio_marked
+            and time.monotonic() >= self._note_received_after
         ):
             # The bytes are already retained in the active pack if this write fails;
             # teardown can still commit them. Only a proven never-received row may
             # be reclaimed by an expired recording lease.
-            if not await run_blocking(
-                db_executor,
-                note_server_batch_audio_received,
-                request.uid,
-                conversation_id,
-                **self._producer_kwargs(conversation_id),
-            ):
-                raise RuntimeError('server batch capture owner unavailable before first audio')
-            self._server_audio_marked.add(conversation_id)
+            try:
+                owned = await run_blocking(
+                    db_executor,
+                    note_server_batch_audio_received,
+                    request.uid,
+                    conversation_id,
+                    **self._producer_kwargs(conversation_id),
+                )
+            except Exception as error:
+                kind = hold.refusal_kind(error)
+                if not self.hold or kind == 'other' or (kind == 'storage' and self._note_faulted):
+                    raise
+                self._note_faulted = self._note_faulted or kind == 'storage'
+                self._note_received_after = time.monotonic() + hold.RETRY_MAX_SECONDS
+            else:
+                if not owned:
+                    raise RuntimeError('server batch capture owner unavailable before first audio')
+                self._server_audio_marked.add(conversation_id)
+                self._note_faulted = False
         # Queue bounded commits ahead of pusher's batched upload without
         # stalling capture/STT clocks.
         tracker = getattr(getattr(self.host, 'state', None), 'realtime_demand', None) if self.shared_receipts else None
@@ -206,6 +344,31 @@ class LiveAudioArchive:
             and pack.end - pack.start >= seconds - 0.0001
         ):
             await self.flush(channel)
+        # A write that hangs raises nothing, so running commits count like refused and queued ones.
+        if self.hold and (self.uncommitted or self._moving is not None):
+            self._check_hold()
+
+    def _check_hold(self) -> None:
+        """Stop intake when waiting cannot help or memory is full.
+
+        Every frame accepted so far, including the current one, is already in a pack.
+        The receive loop closes the socket and `leave` keeps retrying those packs, while
+        the client keeps the frames it has not sent and every frame without a receipt.
+        """
+        if self.failed or any(key not in self.running for key in self.uncommitted):
+            self._ensure_settler()
+        if self._moving is not None:
+            raise self._moving
+        if sum(self._charged.values()) > hold.SESSION_HELD_BYTES or hold.process_full():
+            hold.HOLD_EVENTS.labels('limit').inc()
+            raise AudioBackpressure('raw_held')
+
+    def _size(self, pack: CapturePack) -> int:
+        return len(pack.data) + hold.FRAME_OVERHEAD_BYTES * len(self.frames.get(id(pack), ()))
+
+    def _charge(self, key: int, size: int) -> None:
+        hold.charge(size - self._charged.get(key, 0))
+        self._charged[key] = size
 
     def note_background_stt_risk(self) -> None:
         # A pack can fail after foreground resume or during disconnect. Keep
@@ -235,7 +398,10 @@ class LiveAudioArchive:
         pack = self.packs.get(channel)
         if pack is None or not pack.data:
             return
-        if len(self.inflight) >= 4:
+        if self.hold:
+            self._queue(channel)
+            return
+        if len(self.inflight) >= MAX_COMMITS:
             if not self.durable:
                 self.packs.pop(channel, None)
                 self._disable('capacity_exhausted')
@@ -249,7 +415,346 @@ class LiveAudioArchive:
         self.packs.pop(channel, None)
         if self.durable:
             self.uncommitted[id(pack)] = (pack, channel)
+            self._windows[id(pack)] = LiveAudioWindow()
         self._start(pack, channel)
+
+    def _queue(self, channel: int) -> None:
+        """Retire the active pack without waiting: commit it now, or behind the packs that wait."""
+        pack = self.packs.pop(channel, None)
+        if pack is None or not pack.data:
+            return
+        key = id(pack)
+        self.uncommitted[key] = (pack, channel)
+        self._windows[key] = LiveAudioWindow()
+        # Count the encoded copy before it exists, so no check can miss it.
+        self._charge(key, self._size(pack) + len(pack.data))
+        if self.failed or len(self.inflight) >= MAX_COMMITS:
+            if not self.failed:
+                BACKPRESSURE.labels(stage='raw_capacity').inc()
+            self._ensure_settler()
+            return
+        self._launch(pack, channel)
+
+    def _launch(self, pack: CapturePack, channel: int, late: bool = False) -> asyncio.Task:
+        # Not host.spawn: the session's own drain must not cancel a commit.
+        key = id(pack)
+        self.running.add(key)
+        self._tried.add(key)
+        task = start_background_task(self._attempt(pack, channel, late), name='raw_capture_commit')
+        self.inflight.add(task)
+        self._attempts[key] = task
+
+        def finished(task):
+            self.inflight.discard(task)
+            if self._attempts.get(key) is task:
+                del self._attempts[key]
+                self.running.discard(key)
+            if task.cancelled():
+                self.failed = True
+
+        task.add_done_callback(finished)
+        return task
+
+    async def _attempt(self, pack: CapturePack, channel: int, late: bool) -> str | None:
+        """Try one pack through every storage fence. None means it is settled, not that it was stored."""
+        key, uid, conversation_id = id(pack), self.host.request.uid, pack.conversation_id
+        kind = None
+        try:
+            # Storage refuses a deleted recording, but not one that was merged away after the session.
+            # A lookup that fails is an ordinary refusal: the pack keeps waiting.
+            if (
+                late
+                and conversation_id
+                and await run_blocking(db_executor, conversation_merge_jobs.merged_away, uid, conversation_id)
+            ):
+                self._give_up({key}, 'merged_away')
+                self._deleted.add(conversation_id)
+                self.pending_acks.pop(conversation_id, None)
+            else:
+                await self._write(pack, channel)
+                self._release(key)
+        except Exception as error:
+            self._windows[key].failed(error)
+            if await hold.deleted_by_user(self.host.request.uid, pack.conversation_id, error):
+                self._drop(key, 'user_deleted')
+                hold.HOLD_EVENTS.labels('deleted').inc()
+                if pack.conversation_id:
+                    self._deleted.add(pack.conversation_id)
+                    # Coverage of a deleted recording must not be reported as saved.
+                    self.pending_acks.pop(pack.conversation_id, None)
+            else:
+                kind = hold.refusal_kind(error)
+                hold.HOLD_EVENTS.labels(f'refused_{kind}').inc()
+                if late:  # A try from before the session ended does not count as its last one.
+                    self._refused |= {key} | (self.uncommitted.keys() - self.running if kind == 'gate' else set())
+                if not self.failed:
+                    logger.warning(
+                        'event=live_audio_hold outcome=waiting reason=%s type=%s', kind, type(error).__name__
+                    )
+                    self.note_background_stt_risk()
+                self.failed = True
+                # A gate follows the account to every pod. Any other fault may be this pod's own, so
+                # its second refusal closes the socket and lets the client connect elsewhere.
+                if kind != 'gate':
+                    if key in self._faulted:
+                        self._refusal = self._moving = error
+                    self._faulted.add(key)
+        self.running.discard(key)
+        if kind is not None:
+            self._ensure_settler()
+            return kind
+        try:
+            await self._publish_ready_acks()
+        except Exception as error:
+            # The client keeps its copy without this receipt. The other packs must still be retried.
+            logger.warning('event=live_audio_hold outcome=ack_unsent type=%s', type(error).__name__)
+        return None
+
+    def _forget_pending(self, key: int) -> None:
+        pending = self.uncommitted.pop(key, None)
+        if pending:
+            self._finish_if_retired(pending[0].conversation_id)
+
+    def _release(self, key: int) -> None:
+        self._windows.pop(key, None)
+        self._forget_pending(key)
+        self.frames.pop(key, None)
+        self._encoded.pop(key, None)
+        self._committed.discard(key)
+        self._tried.discard(key)
+        self._faulted.discard(key)
+        hold.charge(-self._charged.pop(key, 0))
+
+    def _drop(self, key: int, reason: str) -> None:
+        if key not in self._committed:
+            self.audio.discard(sum(frame['samples'] for frame in self.frames.get(key, ())), reason)
+        self._release(key)
+
+    def _ensure_settler(self) -> None:
+        if self._settler is None or self._settler.done():
+            self._settler = start_background_task(self._settle(), name='live_audio_hold')
+            # Disconnect can cancel both tasks before batch close retries the pack.
+            # Only the process drain deadline makes cancellation terminal.
+            hold.track(self._settler, on_timeout=lambda: self._expire(set(self.uncommitted)))
+
+    def _time_left(self) -> float:
+        return float('inf') if self._ends_at is None else self._ends_at - time.monotonic()
+
+    async def _settle(self) -> None:
+        """The one retry loop of this session. It outlives the socket until every pack is settled."""
+        delay = hold.RETRY_FIRST_SECONDS
+        try:
+            while self.uncommitted:
+                left = self._time_left()
+                if left <= 0:
+                    self._expire(set(self.uncommitted))  # Also ends the wait on a write that still runs.
+                    break
+                if len(self.inflight) >= MAX_COMMITS or all(key in self.running for key in self.uncommitted):
+                    # Look again now and then: the session can end during this wait.
+                    timeout = min(left, hold.RETRY_MAX_SECONDS)
+                    if self.inflight:
+                        await asyncio.wait(tuple(self.inflight), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+                    else:
+                        await asyncio.sleep(0)
+                    continue
+                if self.failed and self.uncommitted.keys() <= self._tried | self.running:
+                    pause = delay * random.uniform(0.8, 1.2)
+                    if await wait_for_event(self._retry_now, min(pause, left)):
+                        self._retry_now.clear()
+                    elif pause >= left:
+                        continue  # The pause used up the time, so nothing more may start.
+                    delay = min(delay * 2, hold.RETRY_MAX_SECONDS)
+                if await self._retry_waiting() and self.failed:
+                    delay = hold.RETRY_FIRST_SECONDS
+                    self._recover()
+            if self.failed and not self._lost:
+                self._recover()  # A write that outlasted its round settled the last pack.
+        finally:
+            if self._ends_at is not None and not self.uncommitted:
+                self._report()
+
+    def _recover(self) -> None:
+        self.failed, self._refusal = False, None
+        hold.HOLD_EVENTS.labels('recovered').inc()
+        logger.info('event=live_audio_hold outcome=recovered')
+
+    async def _retry_waiting(self) -> bool:
+        """Try the waiting packs one at a time, new ones first. True when each was tried and none refused."""
+        refused = False
+        for key, (pack, channel) in sorted(self.uncommitted.items(), key=lambda item: item[0] in self._tried):
+            if key not in self.uncommitted or key in self.running:
+                continue
+            left = self._time_left()
+            if left <= 0 or len(self.inflight) >= MAX_COMMITS:
+                return False
+            task = self._launch(pack, channel, late=self._ends_at is not None)
+            done, _ = await asyncio.wait({task}, timeout=min(left, hold.RETRY_MAX_SECONDS))
+            # A gate is account-wide, so the next pack would be refused too. A storage error can
+            # belong to one object, so the others still get their try. A write that outlasts this
+            # wait keeps its place among the running commits.
+            if not done or task.cancelled() or task.result() == 'gate':
+                return False
+            refused = refused or task.result() is not None
+        return not refused
+
+    def _expire(self, keys: set[int]) -> None:
+        """Give up on these packs. No receipt was sent for them, so none may be sent now.
+
+        A storage thread cannot be stopped, but cancelling its attempt means that nothing
+        after the write runs: no receipt, no count and no metadata.
+        """
+        for key in keys:
+            if task := self._attempts.pop(key, None):
+                task.cancel()
+            self.running.discard(key)
+        # A disconnect alone leaves the held packs retryable. Expiry ends custody.
+        if not self._lost:
+            self._report_unreceipted()
+        self._lost = True
+        self.pending_acks.clear()
+        self._give_up(keys)
+
+    def _give_up(self, keys: set[int], reason: str | None = None) -> None:
+        """Count these packs as lost and free them."""
+        query = getattr(self.host.request.websocket, 'query_params', {})
+        kept = query.get('audio_custody') == '1' or query.get('capture_receipts') == '1'
+        reason = reason or ('hold_expired_client_copy' if kept else 'hold_expired')
+        # A pack with a receipt is stored; only a later metadata step kept failing.
+        lost = keys - self._committed
+        logger.error(
+            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d uid=%s',
+            reason,
+            len(lost),
+            len(keys) - len(lost),
+            self.host.request.uid,
+        )
+        hold.HOLD_EVENTS.labels('merged' if reason == 'merged_away' else 'expired').inc(len(lost))
+        for key in keys:
+            record_failure('raw_commit')
+            self._drop(key, reason)
+        self.note_background_stt_risk()
+
+    def finish_idle_writers(self) -> None:
+        """Called only after intake has stopped or startup failed before receive."""
+        if not self.packs and not self.uncommitted:
+            for cid in list(self._writers):
+                self._finish_writer(cid)
+
+    def _report(self) -> None:
+        self.finish_idle_writers()
+        self.audio.settle(
+            self.host.request.sample_rate,
+            getattr(getattr(self.host, 'client_device_context', None), 'platform', None),
+        )
+
+    def hand_over(self) -> None:
+        """No more frames: give what is not stored yet to the retry loop.
+
+        It never awaits, so cancelling the session cannot lose a pack.
+        """
+        if not self.hold:
+            return
+        for channel in list(self.packs):
+            self._queue(channel)
+        if self._ends_at is None:
+            # A full process keeps nothing beyond the short wait that teardown always had.
+            full = bool(self.uncommitted) and hold.process_full()
+            if full:
+                hold.HOLD_EVENTS.labels('limit').inc()
+            self._ends_at = time.monotonic() + (hold.SETTLE_WAIT_SECONDS if full else hold.HOLD_SECONDS)
+        if not self.uncommitted:
+            self._report()
+            return
+        # One pack that keeps failing must not use up the time of a pack that was never tried.
+        for key, (pack, channel) in list(self.uncommitted.items()):
+            if key not in self._tried and len(self.inflight) < MAX_COMMITS and self._time_left() > 0:
+                self._launch(pack, channel)
+        self._ensure_settler()
+
+    async def leave(self, within: float | None = None) -> None:
+        """The receiver is gone. Hand over, then give waiting audio one more try before returning.
+
+        The conversation can complete once this returns, and a merge can then delete it, so a write
+        that would succeed has to land first. The wait ends once each pack is stored or refused in a new try;
+        the retry loop goes on.
+        A write that hangs is bounded by the session's shutdown limit, which ends this wait but not
+        the write. The runtime calls this again before it completes the conversation, because an error
+        close cancels the receiver: that call resumes the same wait, for what is left of the session's limit. Callers that need proof of storage
+        use `close`.
+        """
+        if not self.hold:
+            try:
+                await self.close()
+            finally:
+                if self.durable:
+                    self._report_refused()
+            return
+        if self._left:
+            return
+        self.hand_over()
+        if self._leave_by is None:
+            self._leave_by = time.monotonic() + LEAVE_SECONDS
+        if within is not None:
+            self._leave_by = min(self._leave_by, time.monotonic() + within)
+        # Audio that was never refused keeps its shorter wait.
+        ends, hurried = min(self._leave_by, time.monotonic() + hold.SETTLE_WAIT_SECONDS), set[int]()
+        while outstanding := self.uncommitted.keys() - self._refused:
+            waiting = outstanding - self.running
+            if waiting - hurried:  # Skip each pack's pause once; its later retries back off as usual.
+                self._retry_now.set()
+                hurried |= waiting
+            if waiting or self.failed:
+                ends = self._leave_by
+            if time.monotonic() >= ends:
+                break
+            # A first write can also be refused during this wait, so look again after it.
+            if self.inflight:
+                await asyncio.wait(tuple(self.inflight), timeout=0.05)
+            else:
+                await asyncio.sleep(0.05)
+        self._left = True
+
+    def _report_unreceipted(self) -> None:
+        for window in self._windows.values():
+            if not window.stored:
+                window.record_unreceipted()
+                return
+        if not self.hold and any(pack.data for pack in self.packs.values()):
+            # A failed flush can leave the active pack waiting for a commit slot.
+            LiveAudioWindow().record_unreceipted()
+
+    def _report_refused(self) -> None:
+        if not self.audio.settled:
+            self._report_unreceipted()
+        packs = [*self.packs.values(), *(pack for pack, _ in self.uncommitted.values())]
+        for pack in packs:
+            if id(pack) not in self._committed:
+                self.audio.discard(sum(frame['samples'] for frame in self.frames.get(id(pack), ())), 'storage_refused')
+        self._report()
+
+    async def _wait_settled(self, conversation_id: str | None = None) -> None:
+        """Return only once the audio is stored (or deleted by its owner); otherwise raise."""
+        ends = time.monotonic() + hold.SETTLE_WAIT_SECONDS
+        # Judge a fresh attempt, never an old refusal.
+        self._refusal = None
+        self._retry_now.set()
+
+        def pending() -> bool:
+            return any(
+                conversation_id is None or pack.conversation_id == conversation_id
+                for pack, _ in self.uncommitted.values()
+            )
+
+        while pending() and time.monotonic() < ends:
+            if not self.inflight:
+                self._ensure_settler()
+            # The retry loop may settle this recording long before it settles the last one.
+            await asyncio.sleep(0.05)
+            if self._refusal is not None:
+                raise self._refusal
+        if self._lost or pending():
+            self.note_background_stt_risk()
+            raise TimeoutError('audio custody not committed; producer remains unacknowledged')
 
     def _start(self, pack, channel):
         self.running.add(id(pack))
@@ -288,9 +793,13 @@ class LiveAudioArchive:
     async def _commit(self, pack: CapturePack, channel: int):
         try:
             await self._write(pack, channel)
-            self.uncommitted.pop(id(pack), None)
+            self._windows.pop(id(pack), None)
+            self._forget_pending(id(pack))
             self.frames.pop(id(pack), None)
-        except Exception:
+            self._committed.discard(id(pack))  # A later pack can reuse this id.
+        except Exception as error:
+            if id(pack) in self._windows:
+                self._windows[id(pack)].failed(error)
             self._disable('upload_failed')
             if self.durable:
                 raise
@@ -312,6 +821,8 @@ class LiveAudioArchive:
         withholds the optional ACK (the client's WAL remains authoritative),
         never a captured frame.
         """
+        if self._lost or key in self._deleted:
+            raise RuntimeError('audio was not stored; producer remains unacknowledged')
         if not getattr(self.host, 'private_cloud_sync_enabled', False) or not self.sequence:
             # No archive obligation is created without storage consent. An
             # empty checkpoint is not a receipt and must not release WAL via
@@ -361,7 +872,18 @@ class LiveAudioArchive:
             if frames:
                 yield window.model_copy(update={'frames': frames}).to_json()
 
-    async def _write(self, pack: CapturePack, channel: int):
+    async def _payload(self, pack: CapturePack, channel: int) -> tuple[bytes, dict]:
+        # Encoding can choose another container under load. A held pack must keep its first
+        # bytes and manifest, or a retry would store the same audio under a second name.
+        cached = self._encoded.get(id(pack))
+        if cached is None:
+            cached = await self._encode(pack, channel)
+            if self.hold and id(pack) in self.uncommitted:
+                self._encoded[id(pack)] = cached
+                self._charge(id(pack), self._size(pack) + len(cached[0]))
+        return cached
+
+    async def _encode(self, pack: CapturePack, channel: int) -> tuple[bytes, dict]:
         request = self.host.request
         context = request.client_device_context
         raw, metadata = await run_blocking(
@@ -396,6 +918,13 @@ class LiveAudioArchive:
             gap_domain='server_projected_sample_clock',
             source_layout='multi-channel' if getattr(self.host, 'is_multi_channel', False) else 'mono',
         )
+        return raw, metadata
+
+    async def _write(self, pack: CapturePack, channel: int):
+        request = self.host.request
+        raw, metadata = await self._payload(pack, channel)
+        if self.hold and id(pack) not in self.uncommitted:
+            return  # Given up while encoding: its frames are accounted as discarded.
         # Unknown linkage is explicit rather than inventing a conversation.
         # These packs remain training captures, but cannot qualify playback.
         owner = pack.conversation_id or 'unlinked'
@@ -405,7 +934,9 @@ class LiveAudioArchive:
         if self.durable:
             frames = self.frames.get(id(pack), [])
             first = frames[0]['sequence'] if frames else 0
-            with self._privacy_lease(request.uid).operation('listen_archive_pack'):
+            writer = self._writers.get(owner)
+            tracking = writer[1].scope() if writer else nullcontext()
+            with tracking, self._privacy_lease(request.uid).operation('listen_archive_pack'):
                 receipt = await run_blocking(
                     storage_executor,
                     commit_capture,
@@ -414,14 +945,20 @@ class LiveAudioArchive:
                     f'{owner}/{hour}/{channel}/{self.capture_session_id}/{first}',
                     metadata,
                     frames,
+                    observation=self._windows[id(pack)],
                 )
+                self._windows[id(pack)].stored = True
+            if id(pack) not in self._committed:
+                samples = sum(frame['samples'] for frame in frames)
+                self._committed.add(id(pack))
+                self.audio.committed += samples
+                SAMPLES.labels(stage='committed').inc(samples)
             if pack.conversation_id and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled():
                 # A successful relay send is not proof that pusher consumed it.
                 # Persist socket-independent, coalesced recovery work before
                 # releasing this pack or publishing any phone custody receipt.
                 # Failure keeps the exact pack/identity in uncommitted for retry.
                 await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, pack.conversation_id)
-            SAMPLES.labels(stage='committed').inc(sum(frame['samples'] for frame in frames))
             if getattr(self.host, 'server_batch_only', False) is True and pack.conversation_id:
                 # Zero-sample originals are retained above, but their arrival
                 # clocks cannot expand or shrink the decoded-audio obligation.
@@ -493,6 +1030,9 @@ class LiveAudioArchive:
         Relay sends can retire their PCM copy because the original remains in
         the archive. Only a complete window receipt releases client custody.
         """
+        if self.hold:
+            await self._wait_settled()
+            return
         async with self.lock:
             if self.durable and (self.failed or any(key not in self.running for key in self.uncommitted)):
                 await self._retry_pending()
@@ -513,7 +1053,7 @@ class LiveAudioArchive:
                 raise RuntimeError('audio custody still pending; producer remains unacknowledged')
 
     async def close(self):
-        # A real disconnect boundary commits the silence/partial-window tail.
+        # A batch producer can also call close as a retryable flush barrier.
         async with self.lock:
             for channel in list(self.packs):
                 await self.flush(channel)
@@ -526,6 +1066,14 @@ class LiveAudioArchive:
         binding. Timeout/cancellation retains every pack and its tracked commit;
         neither is evidence that custody finished.
         """
+        if self.hold:
+            async with self.lock:
+                for channel, pack in list(self.packs.items()):
+                    if pack.conversation_id == conversation_id:
+                        self._queue(channel)
+            await self._wait_settled(conversation_id)
+            self._finish_writer(conversation_id)
+            return
         async with self.lock:
             for channel, pack in list(self.packs.items()):
                 if pack.conversation_id == conversation_id:
@@ -541,3 +1089,4 @@ class LiveAudioArchive:
         if any(pack.conversation_id == conversation_id for pack, _ in self.uncommitted.values()):
             self.note_background_stt_risk()
             raise TimeoutError('retired recording custody remains pending')
+        self._finish_writer(conversation_id)

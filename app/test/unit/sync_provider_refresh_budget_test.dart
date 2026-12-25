@@ -79,6 +79,10 @@ class _User extends ChangeNotifier implements UserProvider {
   @override
   bool get privateCloudSyncEnabled => false;
   @override
+  bool get privateCloudSyncKnown => true;
+  @override
+  bool get privateCloudSyncSaving => false;
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -125,6 +129,51 @@ Map<String, String> _phoneStates<T>(CaptureStallSnapshotBuilder<T> builder, [Lis
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Settings and the Offline Sync pending chip count the same pending audio once', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final waiting = _Row(0)..seconds = 16 * 60;
+    final processing = _Row(1)
+      ..status = WalStatus.uploaded
+      ..uploadedAt = now
+      ..seconds = 25 * 60;
+    final service = _Service()..rows.addAll([waiting, processing]);
+    final monitor = _Monitor();
+    final provider = _Uploading(service, monitor);
+    addTearDown(monitor.dispose);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+
+    Future<void> check(int minutes) async {
+      await provider.refreshWals();
+      final pending = pendingWorkRows(service.rows).where((w) => !walIsConversationCopy(w));
+      expect(walSeconds(pending), minutes * 60);
+      expect(provider.missingWalsInSeconds, minutes * 60);
+    }
+
+    await check(41);
+    service.rows.addAll([
+      _Row(1)..storage = WalStorage.sdcard,
+      _Row(2)..conversationId = 'saved',
+      _Row(3)..noteRecordWait(nowSeconds: now, longestServerHint: false),
+      _Row(4)..status = WalStatus.synced,
+      _Row(5)..onDeviceOnly = true,
+    ]);
+    await check(41);
+    processing.serverHeld = true;
+    await check(16);
+    processing.serverHeld = false;
+    processing.uploadedAt = now - 90000;
+    await check(catchUpStaleHandleOff ? 41 : 16);
+    processing.jobPendingConfirmedAt = now;
+    await check(41);
+    processing.status = WalStatus.synced;
+    await check(16);
+    waiting.status = WalStatus.synced;
+    await check(0);
+  });
+
   for (final size in [20, 6800]) {
     testWidgets('$size WALs: Settings skips sorting and upload progress reuses the SyncPage snapshot', (tester) async {
       SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': true});
@@ -286,8 +335,8 @@ void main() {
       views.sync(rows);
       final fold =
           rows.fold(0, (sum, w) => w.status != WalStatus.miss || walIsConversationCopy(w) ? sum : sum + w.seconds);
-      expect(views.missingNonConversationSeconds, fold);
-      expect(views.missingNonConversationSeconds,
+      expect(views.pendingNonConversationSeconds, fold);
+      expect(views.pendingNonConversationSeconds,
           views.missingMembers.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds));
     }
 

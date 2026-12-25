@@ -11,13 +11,16 @@ The check is deterministic: it counts unreferenced notes against a fixed cap and
 never compares a note's date with the calendar, so it cannot start failing on its
 own. It is diff-scoped: only a change that adds an unreferenced note while the
 count exceeds the cap fails, so a change that adds no note never fails because
-its base is over the cap. A failure prints the exact `git rm` command for the
+its base is over the cap. In a merge group or on main it only warns: main can reach
+the cap after a pull request passed, and one such entry fails every group behind it.
+A failure prints the exact `git rm` command for the
 oldest unreferenced notes, enough to bring the count down to PRUNE_TO.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -129,6 +132,9 @@ def main(argv: list[str] | None = None) -> int:
         file=sys.stderr,
     )
     print(prune_command(to_prune), file=sys.stderr)
+    if os.environ.get("GITHUB_EVENT_NAME") in ("merge_group", "push"):
+        print("::warning title=Pipeline change notes over the cap::Prune the oldest notes in the next pull request.")
+        return 0
     return 1
 
 

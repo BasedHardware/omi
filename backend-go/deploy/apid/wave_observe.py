@@ -174,8 +174,12 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     judged = {}
     for key, _, _ in routes:
         r = per[key]
-        incumbent_classes = r['classes']['incumbent'] or set(carried.get(key, {}).get('incumbent_classes', []))
-        paired = [u for u in r['urls'].values() if u['canary'] and u['incumbent']]
+        # A union: at 100% a few leftover Python answers must not hide the classes the baseline saw.
+        carried_classes = set(carried.get(key, {}).get('incumbent_classes', []))
+        incumbent_classes = r['classes']['incumbent'] | carried_classes
+        # At 100% the incumbent answers only leftovers, so a URL both arms served is no sample.
+        leftovers = weight == 100 and carried_classes
+        paired = [] if leftovers else [u for u in r['urls'].values() if u['canary'] and u['incumbent']]
         if not r['canary']:
             level, samples, mismatches = 'unobserved', 0, 0
         elif paired:
@@ -197,7 +201,9 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     if other_backends:
         out['other_backends'] = dict(other_backends)
     if baseline is not None:
-        prior = baseline['incumbent'] if baseline['incumbent']['requests'] else baseline.get('baseline')
+        prior = baseline['incumbent'] if baseline['incumbent']['requests'] else None
+        if baseline['weight'] == 100 or not prior:
+            prior = baseline.get('baseline') or prior
         if prior:
             out['baseline'] = {k: prior[k] for k in ('requests', 'status_5xx', 'p99_ms')}
     return out

@@ -22,6 +22,8 @@ type UploadStatus struct {
 	PollAfter     int           `json:"poll_after_ms"`
 	Reason        string        `json:"reason_code,omitempty"`
 	Result        *UploadResult `json:"result,omitempty"`
+	// aside counts the chunks a release set aside as already recorded.
+	aside int
 }
 
 // UploadResult lists the conversations and failure counts for a finished upload.
@@ -39,16 +41,27 @@ type UploadResult struct {
 // every chunk of the owner by uid. queue_tenants.uid has the database
 // collation while session_chunks.uid has "C": compare it with the parameter
 // so queue_tenants_pkey stays usable.
-const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,result,metadata,
-			upload_details,ready_at,allowance_deadline,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
-		SELECT c.state,
+const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,result,metadata,result_revision,
+			upload_details,ready_at,allowance_deadline,settled_at,authorized_at,object_uri,
+			staging_purge_at,staging_purge_if_refused_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
+		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
+		 THEN 'failed' ELSE c.state END,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
-		` + heldChunk + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `
+		` + heldChunk + `, ` + setAside + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
+		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false)
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
+
+func count(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 // Status reads the state of all chunks associated with an admitted upload.
 func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (UploadStatus, error) {
@@ -62,26 +75,25 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	}
 	defer rows.Close()
 	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
-	parked := 0
+	parked, expired := 0, 0
 	speechSeconds := 0.0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held, byok bool
+		var deleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed bool
 		var cid string
 		var chunkSpeech float64
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &chunkSpeech, &byok); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed); err != nil {
 			return UploadStatus{}, err
 		}
 		if noText && !deleted && state == session.Complete {
 			result.SpeechDetectedNoText = true
 		}
-		if held && !deleted {
-			parked++
-		}
+		parked += count(held && !deleted)
+		expired += count(lapsed && !deleted)
 		if !deleted && !byok && state == session.Complete && (!hasResult || !dirty && cid != "") && chunkSpeech > 0 {
 			speechSeconds += chunkSpeech
 		}
-		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates)
+		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates, aside)
 	}
 	if err := rows.Err(); err != nil {
 		return UploadStatus{}, err
@@ -89,7 +101,11 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	if status.Total == 0 {
 		return UploadStatus{}, session.ErrAbsent
 	}
-	status.finalize(result, speechSeconds, parked)
+	status.finalize(result, speechSeconds, parked+status.waiting())
+	// Only an upload whose every chunk lapsed unfunded may be sent again as new.
+	if status.Status == "failed" && expired == status.Total {
+		status.Reason = "allowance_expired"
+	}
 	return status, nil
 }
 
@@ -122,9 +138,24 @@ func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64
 	}
 }
 
-func (status *UploadStatus) addChunk(result *UploadResult, state session.State, deleted, dirty, hasResult bool, cid string, creates bool) {
+// waiting is how many set-aside chunks keep the upload waiting, so that the phone keeps
+// their only other copy. Next to a chunk that failed they fail too: the phone sends an
+// upload again only once it is over, and the failed chunk may need that.
+func (status *UploadStatus) waiting() int {
+	if status.Failed == 0 {
+		return status.aside
+	}
+	status.Failed += status.aside
+	status.Processed += status.aside
+	status.aside = 0
+	return 0
+}
+
+func (status *UploadStatus) addChunk(result *UploadResult, state session.State, deleted, dirty, hasResult bool, cid string, creates, aside bool) {
 	status.Total++
 	switch {
+	case aside && !deleted:
+		status.aside++
 	case deleted || state == session.Failed:
 		status.Failed++
 		status.Processed++
@@ -145,9 +176,9 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // duplicates included; as in statusSQL, each distinct handle is looked up once
 // and the owner filter and queue_tenants key apply outside the lookup.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
-		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.result FROM (SELECT DISTINCT handle FROM w) h
+		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.allowance_deadline,c.authorized_at,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
 			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
-		SELECT w.uid, w.handle, c.state,
+		SELECT w.uid, w.handle, c.state, ` + setAside + `,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
@@ -178,9 +209,9 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 	for rows.Next() {
 		var u Upload
 		var state session.State
-		var deleted, dirty, hasResult, creates bool
+		var aside, deleted, dirty, hasResult, creates bool
 		var cid string
-		if err := rows.Scan(&u.UID, &u.Handle, &state, &deleted, &dirty, &hasResult, &cid, &creates); err != nil {
+		if err := rows.Scan(&u.UID, &u.Handle, &state, &aside, &deleted, &dirty, &hasResult, &cid, &creates); err != nil {
 			return nil, err
 		}
 		status := statuses[u]
@@ -188,14 +219,14 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 			status = &UploadStatus{}
 			statuses[u] = status
 		}
-		status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, creates)
+		status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, creates, aside)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	var finished []Upload
 	for _, u := range uploads {
-		if status := statuses[u]; status != nil && status.Total > 0 && status.Processed == status.Total {
+		if status := statuses[u]; status != nil && status.Total > 0 && status.waiting() == 0 && status.Processed == status.Total {
 			finished = append(finished, u)
 			delete(statuses, u)
 		}

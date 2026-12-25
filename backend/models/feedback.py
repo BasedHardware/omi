@@ -136,13 +136,17 @@ MAX_COMMENT_LENGTH = 1000
 class FeedbackEvent(BaseModel):
     """One rating action, as stored. Append-only: a user who flips thumbs-down
     to thumbs-up produces a second event rather than erasing the first, because
-    the moment the answer disappointed them is the thing worth reviewing."""
+    the moment the answer disappointed them is the thing worth reviewing.
 
-    id: str
-    uid: str
+    Account deletion keeps a rating but drops everything that points back to the
+    person, so `id`, `uid` and `target_id` are absent on those rows. They still
+    count; anything that opens the message, conversation or user skips them."""
+
+    id: Optional[str] = None
+    uid: Optional[str] = None
     surface: FeedbackSurface
     target_kind: FeedbackTargetKind
-    target_id: str
+    target_id: Optional[str] = None
     value: int = Field(description='1 = thumbs up, -1 = thumbs down, 0 = rating cleared')
     created_at: datetime
 

@@ -214,6 +214,35 @@ void main() {
     expect(reported, [(uuid, null)]);
   });
 
+  testWidgets(
+    'iOS keeps the embedded Superwall view onstage while checkout covers it, including on retry',
+    (tester) async {
+      final usage = _usage();
+      await _pumpSuperwallPage(tester, usage);
+      final paywall = find.text('superwall paywall');
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final purchase = SuperwallPurchases.purchase(SuperwallPurchases.monthlyProduct);
+        await _settle(tester);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
+        final checkout = find.byType(PaymentWebViewPage);
+        final route = ModalRoute.of(tester.element(checkout))!;
+        expect(route.animation!.isCompleted, isTrue);
+        expect(route.opaque, isFalse);
+        // Flutter detaches a platform view on an offstage route. Superwall then loads a new paywall.
+        expect(paywall, findsOneWidget);
+        expect(paywall.hitTestable(), findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(await purchase, isA<sw.PurchaseResultCancelled>());
+        expect(paywall, findsOneWidget);
+      }
+      expect(usage.markers, [true, true]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('an Android custom buy action starts a checkout marked true', (tester) async {
     final usage = _usage();
     await _pumpSuperwallPage(tester, usage);

@@ -81,9 +81,28 @@ export async function PATCH(request: NextRequest) {
     const firestore = getDb();
     const appRef = firestore.collection("plugins_data").doc(appId);
 
+    // The backend manages persona descriptions. Omit even unchanged values here because
+    // the owner's source choice can change between the read and the write.
+    let isPersona = false;
+    if (description !== undefined) {
+      const app = (await appRef.get()).data();
+      isPersona = !!(
+        app?.capabilities?.includes("persona") ||
+        app?.persona_prompt ||
+        app?.private_sources
+      );
+      if (isPersona && description !== app?.description) {
+        return authResult.json(
+          { error: "A persona's description can't be edited here" },
+          { status: 409 }
+        );
+      }
+    }
+
     const updateData: any = {};
     if (name !== undefined) updateData.name = name;
-    if (description !== undefined) updateData.description = description;
+    if (description !== undefined && !isPersona)
+      updateData.description = description;
     if (memory_prompt !== undefined) updateData.memory_prompt = memory_prompt;
 
     await appRef.update(updateData);

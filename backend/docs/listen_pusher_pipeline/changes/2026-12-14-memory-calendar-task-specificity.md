@@ -12,11 +12,11 @@ from one owner's week of feedback (2026-12-07..14).
   - `quality_levers.MemoryGate` drops three kinds of candidate:
     - A candidate that names no person and prescribes ("The game should…"), as reason `spec`.
     - A residence, origin, tenure, employer, age or marital fact about the owner whose only evidence is one transcript
-      segment shorter than 3 s ("lives in the Netherlands" from a 2.0 s garbled segment), as reason
+      segment shorter than 3 s (invented example: "lives in Portugal" from a 2.0 s garbled segment), as reason
       `uncorroborated_identity`.
     - An unstructured candidate whose first clause restates, or changes only the number in, a claim of the same subject
-      already in the owner's recent memories, as reason `claim_duplicate` or `claim_conflict`. This catches Instagram
-      stored twice and a tenure of five vs six months.
+      already in the owner's recent memories, as reason `claim_duplicate` or `claim_conflict`. Invented examples:
+      Pinterest stored twice, or a tenure of four vs seven months.
 - **Calendar links** (`CALENDAR_LINK_SPECIFICITY_ENABLED`): only on the automatic link path (`_enrich_meeting_context`
   through `select_overlapping_calendar_event` and `select_overlapping_meeting`):
   - Overlapping events rank by window overlap over union.

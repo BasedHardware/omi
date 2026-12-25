@@ -39,7 +39,7 @@ from database.batch_pipeline_store import FirestoreStore
 from database.batch_custody_lane import observe_stock_pass
 from database.batch_pipeline_scan_parking import count as count_parking, unpark
 from database.batch_pipeline_shadow_hook import shadow_from_env
-from database.batch_pipeline_staging import reap
+from utils.batch_pipeline.record_wal_cleanup import reap
 from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
@@ -60,7 +60,8 @@ from utils.batch_pipeline.held_dead_letter import HeldDeadLetter, ProjectionHeld
 from utils.batch_pipeline.ready_discovery import ReadyDiscovery
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES, QueueMetrics
-from utils.batch_pipeline.scheduler import Scheduler, idle_deep_enabled
+from utils.batch_pipeline.scheduler import Scheduler, idle_deep_enabled, owner_key
+from database.batch_pipeline_projection_claim import projection_claim_held
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
 from utils.batch_pipeline.allowance_grace import AutoGrace
@@ -209,7 +210,9 @@ class Serving:
         return committed
 
     @with_batch_privacy_attempt
-    async def drain_settled_async(self, owner_id: str, *, origin: str = 'provider', started=None) -> Walk:
+    async def drain_settled_async(
+        self, owner_id: str, *, origin: str = 'provider', started=None, claim_first: bool = False
+    ) -> Walk:
         """A provider unit of ``owner_id`` settled: commit the owner's ready rows and walk its chain.
 
         The owner-only half of a recovery wake without a recovered unit, so no row skips the head
@@ -217,8 +220,14 @@ class Serving:
 
         A commit wake uses the same walk with ``origin='wake'``. ``started`` is called on the worker
         thread as the walk begins. The walk is returned so the caller can see a busy owner claim.
+
+        ``claim_first`` (a commit wake's retry after a busy claim) peeks the owner claim before the merge
+        drain and, while it is held, returns ``claim_busy`` without draining.
         """
-        walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started)
+        if claim_first:
+            walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started, True)
+        else:
+            walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started)
         if self.projector:
             if walk.followups:
                 await self.projector.start_followups(walk.followups, discover=False)
@@ -396,11 +405,26 @@ class Serving:
             self.projector.followups = ProjectionFollowups(self.projector)
         await self.projector.followups.offer_recent(True)
 
-    def _walk_settled(self, owner_id: str, origin: str, started) -> Walk:
-        """``_reconcile_owner`` without a recovered unit, keeping the walk's stop reason."""
+    def _walk_settled(self, owner_id: str, origin: str, started, claim_first: bool = False) -> Walk:
+        """``_reconcile_owner`` without a recovered unit, keeping the walk's stop reason.
+
+        With ``claim_first`` a held owner claim ends the try before the merge drain. The peek is a hint
+        (it fails open to "free"), and what it skips is only work the commit wake was not owed: the
+        woken unit was committed by its worker, and rows other units make ready are merged by their own
+        completion, the ready-row sweep and the held re-offer. The caller retries or leaves the owner to
+        the sweep exactly as for any busy walk.
+        """
         try:
             if started is not None:
                 started()
+            if (
+                claim_first
+                and self.projector
+                and owner_chain_projection_enabled()
+                and owner_drain_enabled()
+                and projection_claim_held(self.projector.store.store.namespace, owner_key(owner_id))
+            ):
+                return Walk([], [], stop='claim_busy')
             self.drain_owner(owner_id)
             if self.projector and owner_chain_projection_enabled():
                 return self.projector.walk_owner(owner_id, origin=origin)

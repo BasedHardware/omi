@@ -77,6 +77,26 @@ type Route struct {
 	// when Policy.Auth contains AuthSignedToken. It receives all headers and the bounded
 	// request body.
 	Verify SignedVerifier
+	// Refused, when set on an upload route, gives a 503 its final headers and body. It sees
+	// every 503 the handler or the shell answers and a failed UploadProxy hop, never an
+	// incumbent's own response. A nil body keeps the original one.
+	Refused func(Refusal) (header map[string]string, body any)
+}
+
+// Refusal is one upload 503 before it is written.
+type Refusal struct {
+	// Body is the encoded original body, nil when it has none.
+	Body []byte
+	// Header is a copy of the headers the reply adds.
+	Header map[string]string
+	// Request returns a request header the route's Policy lists.
+	Request func(name string) string
+	// Files are the names the handler reported through Input.Uploaded.
+	Files []string
+	Named bool
+	// Upload is the whole request body when no name was reported and no byte was consumed.
+	// Nil means the names cannot be known.
+	Upload io.Reader
 }
 
 // HandlerFunc is produced by Typed; a unit never writes one by hand.
@@ -126,6 +146,9 @@ type Input struct {
 	// Upload is borrowed for the call only. Length is -1 for chunked transfers.
 	Upload io.Reader
 	Length int64
+	// Uploaded reports every file name of a parsed upload, for Route.Refused. Nil outside
+	// the shell.
+	Uploaded func(names []string)
 	// Method, URLPath, RemoteAddr and ClientIP describe the request for authenticators and
 	// fences only, so an authenticator can attribute what it accepts. URLPath never carries
 	// the query string. RemoteAddr is the socket peer; ClientIP is the address the rate

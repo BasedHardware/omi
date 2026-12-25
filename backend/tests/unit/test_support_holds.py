@@ -159,7 +159,7 @@ class _Storage:
         self.blobs[(bucket_name, name)] = blob
         return blob
 
-    def list_blobs(self, bucket, prefix, max_results=None, page_size=None):
+    def list_blobs(self, bucket, prefix, max_results=None, page_size=None, versions=False):
         self.listed.append((bucket, prefix, page_size if page_size is not None else max_results))
         rows = [
             blob for (b_name, name), blob in sorted(self.blobs.items()) if b_name == bucket and name.startswith(prefix)

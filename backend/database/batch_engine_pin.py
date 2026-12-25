@@ -8,7 +8,6 @@ from typing import Literal
 from config.go_batch import (
     byok_sync_route_contains,
     external_batch_rollback_active,
-    record_wal_route_enabled,
     session_cohort_contains,
     session_log_configured,
     step0_session_cohort_contains,
@@ -46,6 +45,18 @@ class EnginePin:
     def merges_python(self) -> bool:
         # to_go drains Python. Go drains during to_python until the reverse seal.
         return self.engine in ('python', 'to_go')
+
+    def follows_receipt(self, row: Mapping) -> bool:
+        """``row`` is an ordinary file Go took before this epoch, as a handback left it in the content ledger."""
+        taken = row.get('engine_epoch')
+        return (
+            row.get('engine') == 'go'
+            and row.get('status') == 'go_session_receipt'
+            and 'kind' not in row
+            and 'record_content_id' not in row
+            and type(taken) is int
+            and 0 < taken < self.epoch
+        )
 
 
 class InvalidEnginePin(ValueError):
@@ -141,11 +152,37 @@ def owner_reference(store, uid: str):
     return store.client.collection(f'{store.namespace}_owners').document(privacy_owner_key(uid))
 
 
-def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> EnginePin:
+def _require_no_held_group(store, tx, uid):
+    # Unconditional, independent of the Record WAL route flag:
+    # A sealed group still needs its original Python intake and fanout. Serialize
+    # with enqueue's quota write and owner read before advancing the epoch.
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    quota = store.client.collection(f'{store.namespace}_coalesce_quota').document('global')
+    held = quota.get(transaction=tx).to_dict() or {}
+    if held.get('owners', {}).get(privacy_owner_key(uid)):
+        raise GoCohortRefused('coalescing receipts still draining', cause=RefusalCause.COALESCING_RECEIPT)
+
+
+def _allowed_user(client, tx, uid, *, live=False) -> dict:
+    """The account settings, once the privacy authority allows batch writes."""
+    from database.batch_pipeline_privacy import assert_batch_write_allowed
+
+    snapshots: dict = {}
+    assert_batch_write_allowed(client, tx, uid, snapshots=snapshots, live=live)
+    user = snapshots.get('user')
+    if user is None:  # A cached privacy decision cannot supply BYOK settings.
+        user = client.collection('users').document(uid).get(transaction=tx).to_dict() or {}
+    return user
+
+
+def begin_go_handoff(
+    store, uid: str, *, content_id: str | None = None, mobile_wal_ids: tuple[str, ...] = ()
+) -> EnginePin:
     """Start the first leg of the seal after checking current owner eligibility."""
     from google.cloud import firestore
 
-    from database.batch_pipeline_privacy import assert_batch_write_allowed, privacy_owner_key
+    from database.batch_pipeline_privacy import privacy_owner_key
     from database.sync_content_documents import sync_content_document
     from utils.batch_pipeline.go_session import require_ready_transport
 
@@ -153,7 +190,6 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
     require_ready_transport(uid)
     client = store.client
     owner_ref = owner_reference(store, uid)
-    user_ref = client.collection('users').document(uid)
 
     @firestore.transactional
     def begin(tx):
@@ -164,25 +200,19 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
         owner = owner_ref.get(transaction=tx).to_dict() or {}
         pin = read_pin(owner)
         if content_id is not None:
+            if mobile_wal_ids:
+                from database.batch_pipeline_store import FirestoreTransaction
+                from database.mobile_late_identity import require_unclaimed
+
+                require_unclaimed(FirestoreTransaction(client, store.namespace, tx), uid, content_id, mobile_wal_ids)
             if sync_content_document(client, uid, content_id).get(transaction=tx).exists:
                 raise GoCohortRefused('upload already has durable custody', cause=RefusalCause.PRIOR_CUSTODY)
             if pin.admits_go:
                 return pin
         if pin.engine != 'python' or pin.epoch >= 2**63 - 1:
             raise GoCohortRefused('owner cannot start Go handoff from this pin', cause=RefusalCause.PIN_STATE)
-        if record_wal_route_enabled():
-            # A sealed group still needs its original Python intake and fanout. Serialize
-            # with enqueue's quota write and owner read before advancing the epoch.
-            quota = client.collection(f'{store.namespace}_coalesce_quota').document('global')
-            held = quota.get(transaction=tx).to_dict() or {}
-            if held.get('owners', {}).get(privacy_owner_key(uid)):
-                raise GoCohortRefused('coalescing receipts still draining', cause=RefusalCause.COALESCING_RECEIPT)
-        snapshots: dict = {}
-        assert_batch_write_allowed(client, tx, uid, snapshots=snapshots)
-        user = snapshots.get('user')
-        if user is None:  # A cached privacy decision cannot supply BYOK settings.
-            user = user_ref.get(transaction=tx).to_dict() or {}
-        require_go_cohort(uid, user)
+        _require_no_held_group(store, tx, uid)
+        require_go_cohort(uid, _allowed_user(client, tx, uid))
         external = not step0_session_cohort_contains(uid)
         if external:
             # Account-policy updates keep sending notices during a rollback,
@@ -208,32 +238,120 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
     return begin(client.transaction())
 
 
-def park_external_go_owner(store, uid: str) -> EnginePin:
+def park_external_go_owner(store, uid: str, *, operator_check=None) -> EnginePin:
     """Fence Python admission before workerd seals the former Go epoch."""
-    if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
+    # Only an operator check (a signed, locked request) may park, at any percent; serving never does.
+    if step0_session_cohort_contains(uid) or (operator_check is None and not external_batch_rollback_active()):
         raise GoCohortRefused('external Go Batch rollback was not observed')
-    return _transition_handback(store, uid, sealed_epoch=None)
+    return _transition_handback(store, uid, sealed_epoch=None, operator_check=operator_check)
 
 
-def finish_external_go_handback(store, uid: str, sealed_epoch: int) -> EnginePin:
+def finish_external_go_handback(
+    store, uid: str, sealed_epoch: int, *, operator_check=None, before_release=None
+) -> EnginePin:
     """Restore original upload handles before an owner can admit Python work."""
     from utils.batch_pipeline.go_session import sealed_receipts
 
     owner = owner_reference(store, uid).get(timeout=2, retry=None).to_dict() or {}
     pin = read_pin(owner)
-    if pin == EnginePin('python', sealed_epoch + 1):
+    if operator_check is None and before_release is None and pin == EnginePin('python', sealed_epoch + 1):
         return pin
     if pin != EnginePin('to_python', sealed_epoch) or owner.get(EXTERNAL_PIN) is not True:
         raise GoCustodyConflict('Go Batch handback epoch changed')
     after = owner.get('go_batch_handback_cursor', '')
     receipts = sealed_receipts(uid, sealed_epoch, after)
     if receipts:
+        _project_external_receipts(store, uid, pin, after, receipts, operator_check=operator_check)
+        return pin  # bound work on the upload retry path
+    if before_release is not None:
+        # Obtain external evidence only once, outside the retryable transaction.
+        before_release(after)
+    return _transition_handback(store, uid, sealed_epoch=sealed_epoch, operator_check=operator_check)
+
+
+def _early_destination(store, tx, uid) -> Engine | None:
+    """Where a parked owner goes without waiting for its Go epoch to drain, or None to keep waiting.
+
+    Go, when it would take the owner as a first move now: work left in the old epoch finishes there.
+    Python, when the account turned cloud sync off: Go refuses that owner and publishes nothing for them,
+    so its epoch never drains. Every other privacy refusal keeps today's path.
+    """
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    try:
+        user = _allowed_user(store.client, tx, uid, live=True)  # The move never rests on a remembered decision.
+        if account_recording_policy_denies(user):
+            return 'python'
+        _require_no_held_group(store, tx, uid)
+        require_go_cohort(uid, user)
+    except (BatchPrivacyBlocked, GoCohortRefused):
+        return None
+    return 'to_go'
+
+
+def _settled_pins(epoch: int) -> tuple[EnginePin, EnginePin]:
+    return EnginePin('to_go', epoch + 1), EnginePin('python', epoch + 1)
+
+
+def settle_parked_go_owner(store, uid: str, epoch: int) -> EnginePin:
+    """Move a parked owner on with its receipts while Go intake is open, one page per call.
+
+    An owner with no early destination takes the ordinary handback, which waits for the drain.
+    """
+    from utils.batch_pipeline.go_session import sealed_receipts
+
+    owner = owner_reference(store, uid).get(timeout=2, retry=None).to_dict() or {}
+    pin = read_pin(owner)
+    if pin in _settled_pins(epoch):
+        return pin
+    if _early_destination(store, None, uid) is None:
+        return finish_external_go_handback(store, uid, epoch)
+    if pin != EnginePin('to_python', epoch) or owner.get(EXTERNAL_PIN) is not True:
+        raise GoCustodyConflict('Go Batch handback epoch changed')
+    after = owner.get('go_batch_handback_cursor', '')
+    receipts = sealed_receipts(uid, epoch, after, early=True)
+    if receipts:
         _project_external_receipts(store, uid, pin, after, receipts)
         return pin  # bound work on the upload retry path
-    return _transition_handback(store, uid, sealed_epoch=sealed_epoch)
+    return _settle_early(store, uid, epoch)
 
 
-def _project_external_receipts(store, uid, expected, after, receipts):
+def _settle_early(store, uid: str, epoch: int) -> EnginePin:
+    """The empty page proved every receipt is in the ledger. Pick the engine and move in one transaction."""
+    from google.cloud import firestore
+
+    ref = owner_reference(store, uid)
+
+    @firestore.transactional
+    def settle(tx):
+        owner = ref.get(transaction=tx).to_dict() or {}
+        pin = read_pin(owner)
+        if pin in _settled_pins(epoch):
+            return pin
+        if pin != EnginePin('to_python', epoch) or owner.get(EXTERNAL_PIN) is not True:
+            raise GoCustodyConflict('Go Batch handback epoch changed')
+        engine = _early_destination(store, tx, uid)
+        if engine is None:
+            raise GoCohortRefused('owner settings changed during the handback')
+        tx.update(
+            ref,
+            {
+                'batch_engine': engine,
+                'batch_engine_epoch': epoch + 1,
+                'go_batch_handback_cursor': firestore.DELETE_FIELD,
+                **(
+                    {EXTERNAL_PIN: firestore.DELETE_FIELD}
+                    if engine == 'python'
+                    else {'handoff_started_at': datetime.now(timezone.utc)}
+                ),
+            },
+        )
+        return EnginePin(engine, epoch + 1)
+
+    return settle(store.client.transaction())
+
+
+def _project_external_receipts(store, uid, expected, after, receipts, *, operator_check=None):
     from google.cloud import firestore
 
     from database.batch_pipeline_privacy import assert_batch_write_allowed
@@ -246,7 +364,12 @@ def _project_external_receipts(store, uid, expected, after, receipts):
     @firestore.transactional
     def project(tx):
         owner = ref.get(transaction=tx).to_dict() or {}
-        if read_pin(owner) != expected:
+        if operator_check is not None:
+            operator_check(tx, owner, receipts)
+        pin = read_pin(owner)
+        if operator_check is None and pin in _settled_pins(expected.epoch):
+            return  # another retry already committed every page
+        if pin != expected:
             raise GoCustodyConflict('Go Batch handback epoch changed')
         if owner.get('go_batch_handback_cursor', '') != after:
             return  # another retry already committed this page
@@ -255,12 +378,17 @@ def _project_external_receipts(store, uid, expected, after, receipts):
         for content_id, handle, cancelled in receipts:
             target = sync_content_document(client, uid, content_id)
             current = target.get(transaction=tx)
+            row = current.to_dict() or {}
             if not current.exists:
-                writes.append((target, handle, cancelled))
-            elif (current.to_dict().get('engine'), current.to_dict().get('job_id')) != ('go', handle):
+                writes.append((tx.create, target, handle, cancelled))
+            elif expected.follows_receipt(row):
+                # Go took this failed file again. The later receipt answers for it: its handle can differ if the
+                # file decoded differently, and its recording can have been deleted since.
+                writes.append((tx.set, target, handle, cancelled))
+            elif (row.get('engine'), row.get('job_id')) != ('go', handle):
                 raise GoCustodyConflict('upload already has conflicting durable custody')
-        for target, handle, cancelled in writes:
-            tx.create(
+        for write, target, handle, cancelled in writes:
+            write(
                 target,
                 {
                     'engine': 'go',
@@ -275,7 +403,7 @@ def _project_external_receipts(store, uid, expected, after, receipts):
     project(client.transaction())
 
 
-def _transition_handback(store, uid: str, *, sealed_epoch: int | None) -> EnginePin:
+def _transition_handback(store, uid: str, *, sealed_epoch: int | None, operator_check=None) -> EnginePin:
     from google.cloud import firestore
 
     ref = owner_reference(store, uid)
@@ -284,6 +412,10 @@ def _transition_handback(store, uid: str, *, sealed_epoch: int | None) -> Engine
     def transition(tx):
         owner = ref.get(transaction=tx).to_dict() or {}
         pin = read_pin(owner)
+        if operator_check is not None:
+            # The canary must observe the exact approved state in the write
+            # transaction. None means park, an empty page means release.
+            operator_check(tx, owner, None if sealed_epoch is None else [])
         if sealed_epoch is not None and pin == EnginePin('python', sealed_epoch + 1):
             return pin
         if owner.get(EXTERNAL_PIN) is not True:

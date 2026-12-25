@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -263,3 +264,22 @@ def test_every_run_saves_a_step_before_honouring_its_budget(owner, tombstone_db,
         deletion_batch_purge.reconcile_conversation_batch_purges()
     assert outcomes[-1] == 'purged' and outcomes.count('checkpointed') >= 3
     assert plane.doc('results', 'r1') == {'owner_key': privacy_owner_key(UID), 'projection_state': 'erased'}
+
+
+def test_delayed_pass_is_due_between_ten_minutes_and_a_day_after_the_delete():
+    """SCA-6348: the owner's daily slot alone let a delete just before it wait 24 h 10 min."""
+    uid = 'example-owner'  # daily slot 04:49:28 UTC
+    reported = datetime(2026, 12, 22, 4, 39, 28, tzinfo=timezone.utc)
+    low, high = purge_jobs.POST_WINDOW_DELAY, timedelta(hours=24)
+    assert low <= purge_jobs._post_window_slot(uid, reported) - reported <= high
+
+    # Every delete second of a day, on both sides of the slot and just after a whole second.
+    for fraction in (timedelta(0), timedelta(microseconds=1)):
+        due_times = set()
+        for second in range(86400):
+            deleted = reported + timedelta(seconds=second) + fraction
+            due = purge_jobs._post_window_slot(uid, deleted)
+            assert low <= due - deleted <= high, deleted
+            due_times.add(due)
+        # Still shared: the daily slot, plus one instant for deletes too close before it.
+        assert len(due_times) <= 4

@@ -22,6 +22,7 @@ from tests.support.dream_firestore import DreamFirestore
 from utils import dream_review_policy, entity_pages, review
 from utils.agent_capabilities import reads, staging, tools
 from utils.task_intelligence import chat_first_eligibility
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = 'synthetic-stale-owner'
 NOW = datetime.now(timezone.utc)
@@ -73,12 +74,12 @@ def harness(monkeypatch):
     monkeypatch.setattr(
         entity_pages.knowledge_graph,
         'get_knowledge_node',
-        lambda uid, key: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
     )
     monkeypatch.setattr(
         entity_pages.users,
         'get_person',
-        lambda uid, key: store.user(uid).collection('people').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('people').document(key).get().to_dict(),
     )
     for key in ('a', 'b'):
         store.user(UID).collection('people').document(key).set({'name': key})
@@ -86,6 +87,7 @@ def harness(monkeypatch):
             {'id': 'person:' + key, 'label': key, 'node_type': 'person', 'aliases': []}
         )
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(router.router)
     app.dependency_overrides[router.auth.get_current_user_uid] = lambda: UID
     with TestClient(app) as client:
@@ -118,7 +120,7 @@ def test_entity_question_admission_preserves_offer_source(harness, monkeypatch, 
     store.enqueue_review_proposal(UID, item, evidence_version='v1', source=source)
     proposal(item.item_id).set({'dream_origin': dream_origin}, merge=True)
     monkeypatch.setattr(review, 'dream_visible', lambda uid: dream_allowed)
-    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid: [])
+    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid, **kwargs: [])
     monkeypatch.setattr(entity_pages, '_facts', lambda *args: ([], [], set()))
     monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: {})
     if exhausted:

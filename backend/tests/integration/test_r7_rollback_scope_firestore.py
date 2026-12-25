@@ -24,7 +24,6 @@ def test_rollback_scope_coverage_matches_and_account_erasure_removes_index(monke
     monkeypatch.setattr(conversations, 'db', client)
     monkeypatch.setattr(recording_speakers, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: client)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(user_data_deletion, 'generation_ref', lambda _ref: SimpleNamespace(delete=lambda: None))
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)

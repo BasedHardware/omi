@@ -15,6 +15,8 @@ RELEASE_WORKFLOW_NAME = "Release Eligibility"
 RELEASE_WORKFLOW_PATH = ".github/workflows/release-eligibility.yml"
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 ZERO_SHA = "0" * 40
+# The merge queue proves the exact commit that main then fast-forwards to, minutes before the push run ends.
+MERGE_QUEUE_BRANCH_RE = re.compile(r"gh-readonly-queue/main/pr-[1-9][0-9]*-[0-9a-f]{40}\Z")
 
 
 class ReleaseAdmissionError(ValueError):
@@ -43,16 +45,22 @@ def is_admitted_run(
 
     if not isinstance(run, dict):
         return False
+    head_branch = run.get("head_branch")
+    if branch != MAIN_BRANCH:
+        source = run.get("event") == "workflow_dispatch" and head_branch == branch
+    elif run.get("event") == "merge_group":
+        source = isinstance(head_branch, str) and MERGE_QUEUE_BRANCH_RE.fullmatch(head_branch) is not None
+    else:
+        source = run.get("event") == "push" and head_branch == MAIN_BRANCH
     return (
-        run.get("name") == RELEASE_WORKFLOW_NAME
-        and run.get("path") in (RELEASE_WORKFLOW_PATH, f"{RELEASE_WORKFLOW_PATH}@{branch}")
-        and run.get("event") == ("push" if branch == MAIN_BRANCH else "workflow_dispatch")
+        source
+        and run.get("name") == RELEASE_WORKFLOW_NAME
+        and run.get("path") in (RELEASE_WORKFLOW_PATH, f"{RELEASE_WORKFLOW_PATH}@{head_branch}")
         and run.get("status") == "completed"
         and run.get("conclusion") == "success"
-        and (not require_first_attempt or run.get("run_attempt") == 1)
-        and run.get("head_branch") == branch
         and run.get("head_sha") == sha
         and _head_repository_name(run) == repository
+        and (not require_first_attempt or run.get("run_attempt") == 1)
     )
 
 
@@ -77,8 +85,12 @@ def validate_admission(
     runs = payload.get("workflow_runs")
     if not isinstance(runs, list):
         raise ReleaseAdmissionError("workflow-run response is missing workflow_runs")
+    # A push run that failed after the merge queue passed the same commit does not reject it here: a serving commit
+    # must stay installable as the rollback target. The deployer does not start a forward roll to such a commit.
     if not any(
-        is_admitted_run(run, sha=sha, repository=repository, branch=branch, require_first_attempt=require_first_attempt)
+        is_admitted_run(
+            run, sha=sha, repository=repository, branch=branch, require_first_attempt=require_first_attempt
+        )
         for run in runs
     ):
         raise ReleaseAdmissionError(

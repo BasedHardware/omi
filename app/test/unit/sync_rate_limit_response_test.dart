@@ -29,6 +29,14 @@ void main() {
       }
     });
 
+    test('a plan refusal is its own kind, whatever its Retry-After, and only as a 429', () {
+      const body = '{"code":"cloud_admission_refused","detail":"x"}';
+      expect(syncRateLimitKindForResponse(http.Response(body, 429, headers: {'retry-after': '86400'})),
+          SyncRateLimitKind.planRefused);
+      expect(syncRateLimitKindForResponse(http.Response(body, 503)), SyncRateLimitKind.edgeThrottle);
+      expect(syncRateLimitKindForResponse(http.Response('<html>', 429)), SyncRateLimitKind.edgeThrottle);
+    });
+
     test('dispatch holds use the transient account cooldown', () {
       final response = http.Response(
         '{"code":"dispatch_hold"}',

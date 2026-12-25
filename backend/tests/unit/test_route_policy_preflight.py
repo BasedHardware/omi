@@ -224,3 +224,33 @@ def test_openapi_runner_creates_pinned_venv_via_uv(tmp_path, override, created_m
         assert 'uses Python 3.14; expected 3.11' in result.stderr
         assert len(calls) == 1
         assert not marker.exists()
+
+
+def test_baseline_is_compared_with_the_commit_the_change_started_from(tmp_path, monkeypatch):
+    def git(*args):
+        identity = ('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false')
+        subprocess.run(['git', *identity, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    def commit(routes):
+        path = tmp_path / route_policy.BASELINE_PATH
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(routes, encoding='utf-8')
+        git('add', '-A')
+        git('commit', '--allow-empty', '-m', 'x')
+
+    monkeypatch.setattr(route_policy, 'ROOT', tmp_path)
+    for name in [name for name in os.environ if name.startswith('GIT_')]:
+        monkeypatch.delenv(name)
+    git('init', '-b', 'main')
+    commit('old-route\nkept-route\n')
+    git('switch', '-c', 'change')
+    commit('old-route\nkept-route\n')
+    git('switch', 'main')
+    commit('kept-route\n')  # main drops an entry while the change is in CI
+    git('switch', 'change')
+
+    baseline = route_policy.base_baseline('main', tmp_path / 'base.txt')
+
+    assert baseline.read_text(encoding='utf-8') == 'old-route\nkept-route\n'
+    with pytest.raises(RuntimeError, match='no-such-ref'):
+        route_policy.base_baseline('no-such-ref', tmp_path / 'base.txt')

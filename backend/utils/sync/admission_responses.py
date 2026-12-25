@@ -44,9 +44,14 @@ def _privacy_branch(error: BatchPrivacyBlocked) -> str:
     return reason.value
 
 
+def sync_disabled_headers(error: BatchPrivacyBlocked | None) -> dict[str, str]:
+    return {'X-Omi-Sync-Disabled': 'account'} if error and error.account_sync_disabled is True else {}
+
+
 def privacy_blocked_response(error: BatchPrivacyBlocked | None = None) -> JSONResponse:
     response = JSONResponse(
         status_code=409,
+        headers=sync_disabled_headers(error),
         content={
             'code': 'sync_batch_privacy_blocked',
             'detail': 'Capture is unavailable for server processing',

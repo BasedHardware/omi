@@ -159,6 +159,8 @@ RECOVERY_WALK_CURSOR = 'quarantine_recovery_walk'
 RECOVERY_PARK_CURSOR = 'quarantine_recovery_park'
 RECOVERY_PARKED_EMPTY_ASR_CURSOR = 'quarantine_recovery_parked_empty_asr'
 RECOVERY_PARKED_LANGUAGE_CURSOR = 'quarantine_recovery_parked_language'
+# Most parked rows are never retried, so re-reading a finished walk at once would only buy reads.
+PARKED_EMPTY_ASR_WALK_INTERVAL_SECONDS = 86400
 
 
 def recovery_walk_cursor(store, key=RECOVERY_WALK_CURSOR):
@@ -186,14 +188,37 @@ def empty_asr_hour_count(cursor, hour_bucket: int) -> int | None:
     return count if type(count) is int and count >= 0 else None
 
 
-def checkpoint_empty_asr_parked_walk(store, previous, *, after, scope):
+def empty_asr_walk_start(cursor, scope: str | None, now: float) -> float | None:
+    """Start time of the walk to carry on or begin; None while a finished one is under a day old.
+
+    Anything missing or unreadable begins a walk now, so it is recorded and cannot repeat at once.
+    """
+    started = cursor.get('walk_started_at')
+    usable = (
+        type(started) in (int, float)
+        and math.isfinite(started)
+        and started - now < PARKED_EMPTY_ASR_WALK_INTERVAL_SECONDS
+        and cursor.get('scope') == scope
+    )
+    if cursor.get('walk_complete') is not True:
+        return started if usable else now
+    return None if usable and now - started < PARKED_EMPTY_ASR_WALK_INTERVAL_SECONDS else now
+
+
+def checkpoint_empty_asr_parked_walk(store, previous, *, after, scope, walk_started_at, walk_complete):
     """Only the walk advances revision. Preserve charges committed since this page was read."""
 
     def commit(tx):
         current = tx.get('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)
         revision = current.get('revision', 0)
         if revision == previous.get('revision', 0):
-            current.update(after=after, scope=scope, revision=revision + 1)
+            current.update(
+                after=after,
+                scope=scope,
+                walk_started_at=walk_started_at,
+                walk_complete=walk_complete,
+                revision=revision + 1,
+            )
             tx.put('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR, current)
 
     store.run(commit)

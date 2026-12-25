@@ -597,10 +597,7 @@ def test_static_manual_deploy_requires_an_admitted_main_source() -> None:
     assert 'github.event.inputs.branch' not in text
     assert 'Checkout current main for source admission' in readiness
     assert 'git merge-base --is-ancestor "$DEPLOY_SHA" "$main_sha"' in readiness
-    assert (
-        'actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}'
-        in readiness
-    )
+    assert 'actions/workflows/release-eligibility.yml/runs?status=completed&head_sha=${DEPLOY_SHA}' in readiness
     assert '.github/scripts/verify_backend_release_admission.py' in readiness
     assert "printf 'admitted_sha=%s\\n' \"$DEPLOY_SHA\" >> \"$GITHUB_OUTPUT\"" in readiness
     assert 'admitted_sha: ${{ needs.firestore_readiness.outputs.admitted_sha }}' in deploy
@@ -1884,7 +1881,6 @@ def test_production_cloud_run_only_boundary_smokes_serving_after_promotion():
 
     assert 'transactional GKE/config rollback parity does not exist' not in boundary
     assert workflow.index('validate-production-boundary') < workflow.index('  firestore_readiness:')
-    assert 'needs: validate-production-boundary' in workflow
     assert 'needs: [validate-production-boundary, firestore_readiness, record_break_glass]' in workflow
     assert boundary.count('actions/checkout') == 1
     assert 'ref: ${{ github.workflow_sha }}' in boundary
