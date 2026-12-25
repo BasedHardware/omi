@@ -2656,13 +2656,6 @@ const INTEGRATION_DEFINITIONS: Array<{
     logo: '/integrations/github-logo.png',
   },
   {
-    id: 'twitter',
-    appKey: 'twitter',
-    name: 'X (Twitter)',
-    description: 'Share to Twitter',
-    logo: '/integrations/x-logo.avif',
-  },
-  {
     id: 'gmail',
     appKey: 'gmail',
     name: 'Gmail',
