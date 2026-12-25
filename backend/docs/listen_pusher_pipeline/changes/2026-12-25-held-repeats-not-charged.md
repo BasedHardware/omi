@@ -8,3 +8,6 @@ It now makes the same check as a paid release (`recorded.go`): a repeat is set a
 nothing, and the minutes go to the next held file. The check reads Firestore, so the release runs after the upload has
 committed, within three seconds. When it fails, the audio stays held, nothing is charged, and the next upload or
 settlement tries again.
+
+A repeat is set aside whatever its length, and neither it nor a hold that ran out keeps other audio waiting. The month
+is the one that the upload or the settled file was charged to, which just after midnight can be the last.
