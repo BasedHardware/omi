@@ -39,6 +39,16 @@ enum McpServerProbe {
       }
     }
 
+    /// Nil while the first check is still running.
+    var connection: ConnectionStatus? {
+      switch self {
+      case .checking: return nil
+      case .running, .configured: return .connected
+      case .needsAuth: return .needsAttention(action: "Sign In")
+      case .unreachable: return .needsAttention(action: "Manage")
+      }
+    }
+
     var detail: String? {
       if case .unreachable(let reason) = self { return reason }
       return nil

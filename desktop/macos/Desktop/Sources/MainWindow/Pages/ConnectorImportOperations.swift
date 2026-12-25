@@ -339,6 +339,13 @@ enum ConnectorImportOperations {
     }
   }
 
+  /// Sign in again when the server's grant is dead. A plain import could succeed through browser
+  /// cookies and leave that grant, which the phone and chat also use, broken.
+  @MainActor
+  static func reconnectCalendar(progress: ConnectorImportRunner.ProgressSink) async -> Outcome {
+    await connectCalendarViaOAuth(progress: progress, cookieFailure: .savedSelectionNeedsGrant)
+  }
+
   /// Backend-mediated Google OAuth, same shape as `connectX`: open the consent
   /// URL, poll until the grant lands, then read through it.
   @MainActor

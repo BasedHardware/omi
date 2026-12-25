@@ -156,7 +156,8 @@ final class DesktopReviewImportAndChatRegressionTests: XCTestCase {
 
     let snapshot = store.snapshot(for: connector)
     XCTAssertFalse(snapshot.isConnected)
-    XCTAssertEqual(snapshot.actionTitle, "Connect")
+    XCTAssertEqual(snapshot.status, .needsAttention(action: "Reconnect"))
+    XCTAssertEqual(snapshot.actionTitle, "Reconnect")
     XCTAssertEqual(snapshot.primaryText, "Reconnect to verify access")
     XCTAssertTrue(snapshot.secondaryText?.hasPrefix("Last imported ") == true)
   }

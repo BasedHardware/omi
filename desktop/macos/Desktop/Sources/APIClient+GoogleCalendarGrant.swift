@@ -46,7 +46,15 @@ extension APIClient {
   func googleCalendarGrantConnected(
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> Bool {
-    try await googleCalendarGrantStatus(authorizationSnapshot: authorizationSnapshot).connected
+    let signIn = try await googleCalendarSignIn(authorizationSnapshot: authorizationSnapshot)
+    return signIn.connected && !signIn.needsReconnect
+  }
+
+  /// Tells a grant that stopped working from one that was never made.
+  func googleCalendarSignIn(
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws -> GoogleCalendarSignIn {
+    try await get("v1/calendar/onboarding/status", authorizationSnapshot: authorizationSnapshot)
   }
 
   func googleCalendarGrantStatus(
@@ -121,6 +129,16 @@ struct ReadableGoogleCalendar: Decodable, Identifiable {
   let name: String
   let primary: Bool
   let available: Bool
+}
+
+struct GoogleCalendarSignIn: Decodable {
+  let connected: Bool
+  let needsReconnect: Bool
+
+  enum CodingKeys: String, CodingKey {
+    case connected
+    case needsReconnect = "needs_reconnect"
+  }
 }
 
 struct IntegrationConnectionResponse: Decodable {

@@ -271,6 +271,7 @@ struct AppsPage: View {
       await connectorStatusStore.refresh()
       exportStatuses = await MemoryExportService.shared.allStatuses()
     }
+    .task { await connectorStatusStore.refreshServerStatuses() }
     .onChange(of: selectedExportDestination) { _, newValue in
       guard newValue == nil else { return }
       Task {
@@ -973,7 +974,6 @@ struct ImportConnector: Identifiable {
   let subtitle: String
   let description: String
   let brand: ConnectorBrand
-  let statusText: String
   let metricText: String?
   let actionTitle: String
   let isConnected: Bool
@@ -985,7 +985,6 @@ struct ImportConnector: Identifiable {
       subtitle: "Google Calendar",
       description: "Import events and recurring routines.",
       brand: .calendar,
-      statusText: "Not connected",
       metricText: nil,
       actionTitle: "Connect",
       isConnected: false
@@ -996,7 +995,6 @@ struct ImportConnector: Identifiable {
       subtitle: "Gmail",
       description: "Import email history and follow-ups.",
       brand: .gmail,
-      statusText: "Not connected",
       metricText: nil,
       actionTitle: "Connect",
       isConnected: false
@@ -1007,7 +1005,6 @@ struct ImportConnector: Identifiable {
       subtitle: "This Mac",
       description: "Index documents, code, and working folders.",
       brand: .localFiles,
-      statusText: "Not connected",
       metricText: nil,
       actionTitle: "Connect",
       isConnected: false
@@ -1018,7 +1015,6 @@ struct ImportConnector: Identifiable {
       subtitle: "Private notes",
       description: "Import your notes.",
       brand: .appleNotes,
-      statusText: "Not connected",
       metricText: nil,
       actionTitle: "Connect",
       isConnected: false
@@ -1029,7 +1025,6 @@ struct ImportConnector: Identifiable {
       subtitle: "Your posts & bookmarks",
       description: "Connect your X account so Omi learns from your tweets and bookmarks.",
       brand: .x,
-      statusText: "Not connected",
       metricText: nil,
       actionTitle: "Connect",
       isConnected: false
@@ -1040,7 +1035,6 @@ struct ImportConnector: Identifiable {
       subtitle: "Memory import",
       description: "Paste a memory export into Omi.",
       brand: .chatgpt,
-      statusText: "Optional",
       metricText: nil,
       actionTitle: "Connect",
       isConnected: false
@@ -1051,7 +1045,6 @@ struct ImportConnector: Identifiable {
       subtitle: "Memory import",
       description: "Paste a memory export into Omi.",
       brand: .claude,
-      statusText: "Optional",
       metricText: nil,
       actionTitle: "Connect",
       isConnected: false
@@ -1071,13 +1064,21 @@ final class ImportConnectorStatusStore: ObservableObject {
   }
 
   struct Snapshot {
-    let isConnected: Bool
+    let status: ConnectionStatus
     let actionTitle: String
     let primaryText: String
     let secondaryText: String?
+
+    var isConnected: Bool { status == .connected }
   }
 
+  /// What the server knows that this Mac cannot: nil leaves the local status alone.
+  typealias ServerStatusReader = @MainActor (_ connectorID: String) async throws -> ConnectionStatus?
+
   @Published private var metricsByID: [String: ConnectorMetrics] = [:]
+  @Published private var serverStatusByID: [String: ConnectionStatus] = [:]
+  private var serverStatusGeneration = 0
+  private let readServerStatus: ServerStatusReader
   let connectorDidSync = PassthroughSubject<String, Never>()
 
   private let defaults: UserDefaults
@@ -1092,8 +1093,13 @@ final class ImportConnectorStatusStore: ObservableObject {
   private let onboardingClaudeImportedMemoriesKey = "onboardingClaudeImportedMemoriesCount"
   private var sessionUserID: String?
 
-  init(defaults: UserDefaults = .standard, sessionUserID: String? = nil) {
+  init(
+    defaults: UserDefaults = .standard,
+    sessionUserID: String? = nil,
+    readServerStatus: ServerStatusReader? = nil
+  ) {
     self.defaults = defaults
+    self.readServerStatus = readServerStatus ?? { try await Self.liveServerStatus(connectorID: $0) }
     self.sessionUserID = Self.normalizedUserID(
       sessionUserID ?? defaults.string(forKey: .authUserId)
     )
@@ -1109,20 +1115,48 @@ final class ImportConnectorStatusStore: ObservableObject {
 
   func snapshot(for connector: ImportConnector) -> Snapshot {
     let metrics = metricsByID[connector.id] ?? ConnectorMetrics()
-    let isConnected = isConnected(connector: connector, metrics: metrics)
-    let actionTitle: String
-    if manualConnectorIDs.contains(connector.id) {
-      actionTitle = isConnected ? "Update" : "Connect"
-    } else {
-      actionTitle = isConnected ? "Sync now" : "Connect"
-    }
+    let status = status(for: connector, metrics: metrics)
+    let connectedAction = manualConnectorIDs.contains(connector.id) ? "Update" : "Sync now"
 
     return Snapshot(
-      isConnected: isConnected,
-      actionTitle: actionTitle,
-      primaryText: primaryText(for: connector, metrics: metrics, isConnected: isConnected),
-      secondaryText: secondaryText(for: connector, metrics: metrics, isConnected: isConnected)
+      status: status,
+      actionTitle: status.action ?? (status == .connected ? connectedAction : "Connect"),
+      primaryText: primaryText(for: connector, metrics: metrics, status: status),
+      secondaryText: secondaryText(for: connector, metrics: metrics, status: status)
     )
+  }
+
+  /// A past import proves history, not that the sign-in behind it still works.
+  func refreshServerStatuses() async {
+    for connectorID in ["calendar", "x"] {
+      let generation = serverStatusGeneration
+      do {
+        let status = try await readServerStatus(connectorID)
+        // A sync, disconnect or account switch during the read makes this answer stale.
+        guard generation == serverStatusGeneration else { return }
+        serverStatusByID[connectorID] = status
+      } catch {
+        log("ImportConnectorStatusStore: Failed to read \(connectorID) status: \(error)")
+      }
+    }
+  }
+
+  private static func liveServerStatus(connectorID: String) async throws -> ConnectionStatus? {
+    guard let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return nil }
+    switch connectorID {
+    case "calendar":
+      let grant = try await APIClient.shared.googleCalendarSignIn(authorizationSnapshot: owner)
+      return grant.needsReconnect ? .needsAttention(action: "Reconnect") : nil
+    case "x":
+      return try await APIClient.shared.xConnectionStatus().connected ? nil : .notConnected
+    default:
+      return nil
+    }
+  }
+
+  private func clearServerStatus(for connectorID: String) {
+    serverStatusGeneration += 1
+    serverStatusByID[connectorID] = nil
   }
 
   func markSynced(
@@ -1144,6 +1178,7 @@ final class ImportConnectorStatusStore: ObservableObject {
     }
     metrics.lastSyncedAt = syncedAt
     metrics.requiresVerification = false
+    clearServerStatus(for: connectorID)
     defaults.set(
       syncedAt.timeIntervalSince1970,
       forKey: storageKey(prefix: lastSyncedAtKeyPrefix, connectorID: connectorID)
@@ -1187,6 +1222,7 @@ final class ImportConnectorStatusStore: ObservableObject {
     defaults.removeObject(forKey: storageKey(prefix: hasLastDeltaKeyPrefix, connectorID: connectorID))
     defaults.removeObject(forKey: storageKey(prefix: availabilityTextKeyPrefix, connectorID: connectorID))
     metricsByID[connectorID] = ConnectorMetrics()
+    clearServerStatus(for: connectorID)
   }
 
   func refresh() async {
@@ -1201,6 +1237,8 @@ final class ImportConnectorStatusStore: ObservableObject {
 
   private func load() {
     metricsByID = [:]
+    serverStatusGeneration += 1
+    serverStatusByID = [:]
     guard sessionUserID != nil else { return }
     for connector in ImportConnector.all {
       migrateLegacyMetricsIfNeeded(connectorID: connector.id)
@@ -1405,21 +1443,24 @@ final class ImportConnectorStatusStore: ObservableObject {
     return defaults.object(forKey: memoryCountKey) != nil && defaults.integer(forKey: memoryCountKey) > 0
   }
 
-  private func isConnected(connector: ImportConnector, metrics: ConnectorMetrics) -> Bool {
+  private func status(for connector: ImportConnector, metrics: ConnectorMetrics) -> ConnectionStatus {
+    if let serverStatus = serverStatusByID[connector.id] {
+      return serverStatus
+    }
     if metrics.requiresVerification {
-      return false
+      return .needsAttention(action: "Reconnect")
     }
     if metrics.lastSyncedAt != nil {
-      return true
+      return .connected
     }
 
-    return manualConnectorIDs.contains(connector.id) && (metrics.memoryCount ?? 0) > 0
+    return manualConnectorIDs.contains(connector.id) && (metrics.memoryCount ?? 0) > 0 ? .connected : .notConnected
   }
 
   private func primaryText(
     for connector: ImportConnector,
     metrics: ConnectorMetrics,
-    isConnected: Bool
+    status: ConnectionStatus
   ) -> String {
     if connector.id == "apple-notes", metrics.requiresVerification {
       return "Reconnect to verify access"
@@ -1430,7 +1471,7 @@ final class ImportConnectorStatusStore: ObservableObject {
         return
           "\(sourceCount.formatted()) \(sourceLabel(for: connector, count: sourceCount)) • \(memoryCount.formatted()) memories"
       }
-      if isConnected || sourceCount > 0 {
+      if status == .connected || sourceCount > 0 {
         return "\(sourceCount.formatted()) \(sourceLabel(for: connector, count: sourceCount))"
       }
     }
@@ -1439,17 +1480,17 @@ final class ImportConnectorStatusStore: ObservableObject {
       return "\(memoryCount.formatted()) memories imported"
     }
 
-    if isConnected, let availabilityText = metrics.availabilityText {
+    if status == .connected, let availabilityText = metrics.availabilityText {
       return availabilityText
     }
 
-    return connector.statusText
+    return status.label
   }
 
   private func secondaryText(
     for connector: ImportConnector,
     metrics: ConnectorMetrics,
-    isConnected: Bool
+    status: ConnectionStatus
   ) -> String? {
     if connector.id == "apple-notes", metrics.requiresVerification,
       let lastSyncedAt = metrics.lastSyncedAt
@@ -1466,7 +1507,7 @@ final class ImportConnectorStatusStore: ObservableObject {
     }
 
     if let availabilityText = metrics.availabilityText,
-      availabilityText != primaryText(for: connector, metrics: metrics, isConnected: isConnected)
+      availabilityText != primaryText(for: connector, metrics: metrics, status: status)
     {
       return availabilityText
     }
@@ -1475,7 +1516,7 @@ final class ImportConnectorStatusStore: ObservableObject {
       return metricText
     }
 
-    return manualConnectorIDs.contains(connector.id) && isConnected ? "Imported earlier" : nil
+    return manualConnectorIDs.contains(connector.id) && status == .connected ? "Imported earlier" : nil
   }
 
   private func sourceLabel(for connector: ImportConnector, count: Int) -> String {
@@ -1549,45 +1590,6 @@ struct ImportsSection: View {
   }
 }
 
-struct ImportConnectorRow: View {
-  let connector: ImportConnector
-  let snapshot: ImportConnectorStatusStore.Snapshot
-  let action: () -> Void
-
-  @State private var isHovering = false
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: OmiSpacing.md) {
-        ConnectorBrandIcon(brand: connector.brand, size: 34, cornerRadius: 9)
-
-        VStack(alignment: .leading, spacing: OmiSpacing.hairline) {
-          Text(connector.title)
-            .scaledFont(size: OmiType.body, weight: .medium)
-            .foregroundColor(Ink.primary)
-            .lineLimit(1)
-
-          Text(connector.description)
-            .scaledFont(size: OmiType.caption)
-            .foregroundColor(Ink.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-
-        Spacer(minLength: 12)
-
-        ImportConnectorActionButton(title: snapshot.actionTitle, isConnected: snapshot.isConnected)
-      }
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.md)
-      .background(isHovering ? Ink.wash : Color.clear)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .onHover { isHovering = $0 }
-  }
-}
-
 struct ImportConnectorCard: View {
   let connector: ImportConnector
   let snapshot: ImportConnectorStatusStore.Snapshot
@@ -1624,9 +1626,14 @@ struct ImportConnectorCard: View {
 
         HStack {
           VStack(alignment: .leading, spacing: OmiSpacing.hairline) {
-            Text(snapshot.primaryText)
-              .scaledFont(size: OmiType.caption, weight: .medium)
-              .foregroundColor(snapshot.isConnected ? Ink.primary : Ink.secondary)  // green: ≈1.6:1 here
+            SettingsStatusChip(snapshot.status)
+
+            if snapshot.primaryText != snapshot.status.label {
+              Text(snapshot.primaryText)
+                .scaledFont(size: OmiType.caption, weight: .medium)
+                .foregroundColor(snapshot.isConnected ? Ink.primary : Ink.secondary)
+                .lineLimit(1)
+            }
 
             if let secondaryText = snapshot.secondaryText {
               Text(secondaryText)
@@ -1817,13 +1824,14 @@ struct ImportConnectorSheet: View {
       } label: {
         ConnectionModalActionButton(
           title: primaryActionTitle,
-          isConnected: connector.id == "calendar" ? calendarHasRevocableGrant : snapshot.isConnected
+          isConnected: snapshot.status.action == nil && (snapshot.isConnected || calendarGrantConnected)
         )
       }
       .buttonStyle(.plain)
       .disabled(isRunning || isDisconnecting)
 
-      if connector.id == "calendar" {
+      // The editor offers its own sign-in; while the grant is dead, Reconnect above is the one action.
+      if connector.id == "calendar", snapshot.status.action == nil {
         GoogleCalendarSelectionEditor()
       }
       if connector.id == "calendar", calendarHasRevocableGrant {
@@ -1917,6 +1925,7 @@ struct ImportConnectorSheet: View {
   }
 
   private var primaryActionTitle: String {
+    if !isRunning, let action = snapshot.status.action { return action }
     switch connector.id {
     case "calendar":
       return isRunning ? "Importing…" : (calendarHasRevocableGrant ? "Sync now" : "Connect Calendar")
@@ -1938,11 +1947,15 @@ struct ImportConnectorSheet: View {
     disconnectErrorMessage = nil
     switch connector.id {
     case "calendar":
+      let needsReconnect = snapshot.status.action != nil
       startRun(
         title: "Connecting to Calendar",
         detail: "Reading your past and upcoming events."
       ) { progress in
-        await ConnectorImportOperations.importCalendar(progress: progress)
+        if needsReconnect {
+          return await ConnectorImportOperations.reconnectCalendar(progress: progress)
+        }
+        return await ConnectorImportOperations.importCalendar(progress: progress)
       }
     case "email":
       startRun(
@@ -2041,7 +2054,7 @@ struct ImportConnectorSheet: View {
 
   private var calendarHasRevocableGrant: Bool {
     Self.shouldShowCalendarDisconnect(
-      localSyncConnected: snapshot.isConnected,
+      localSyncConnected: snapshot.status != .notConnected,
       backendGrantConnected: calendarGrantConnected)
   }
 
@@ -2065,6 +2078,7 @@ struct ImportConnectorSheet: View {
     guard connector.id == "calendar",
       let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     else { return }
+    await statusStore.refreshServerStatuses()
     calendarGrantProbeGeneration &+= 1
     let generation = calendarGrantProbeGeneration
     do {
@@ -2123,7 +2137,7 @@ struct ImportConnectorSheet: View {
     let statusStore = statusStore
     // Capture first-sync state before markSynced flips the persisted latch, so
     // the terminal telemetry can separate first-ever connects from re-syncs.
-    let wasFirstSync = !statusStore.snapshot(for: connector).isConnected
+    let wasFirstSync = !statusStore.hasEverSynced(connectorID: connectorID)
     ConnectorImportRunner.shared.start(
       connectorID: connectorID,
       progressTitle: title,

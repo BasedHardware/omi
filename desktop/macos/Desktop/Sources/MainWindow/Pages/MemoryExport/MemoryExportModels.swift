@@ -9,6 +9,11 @@ struct MemoryExportStatus: Sendable {
   /// Owned config block points at the legacy /v1/mcp/sse alias with the current
   /// key — a migration target that an Update action rewrites to /v1/mcp.
   let needsUpdate: Bool
+
+  var connection: ConnectionStatus {
+    if needsUpdate { return .needsAttention(action: "Update") }
+    return hasConnection ? .connected : .notConnected
+  }
 }
 
 struct MCPSetupCompletionSummary: Equatable, Sendable {
