@@ -4009,9 +4009,13 @@ async def conversation_summary_stream(
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
     if gated and promote_llm:
         # Claim the foreground writer first. The queued task reuses its notes and handles memories.
-        if not await run_blocking(db_executor, v3_unopened.promote, uid, conversation):
-            if token:
+        promoted = False
+        try:
+            promoted = await run_blocking(db_executor, v3_unopened.promote, uid, conversation)
+        finally:
+            if token and not promoted:
                 await run_blocking(db_executor, v3_summary.leases.release, uid, 'summary-' + conversation['id'], token)
+        if not promoted:
             raise HTTPException(409, 'summary_promotion_failed')
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),

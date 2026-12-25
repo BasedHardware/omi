@@ -342,7 +342,10 @@ def test_a_dead_redis_connection_does_not_fail_a_stored_voice_question(chat_envi
         frames = _collect_voice_frames(chat_utils)
 
         assert redis.xadd.await_count == 2
-        assert [frame.split(':')[0] for frame in frames if frame.startswith(('message:', 'done:'))] == ['message', 'done']
+        assert [frame.split(':')[0] for frame in frames if frame.startswith(('message:', 'done:'))] == [
+            'message',
+            'done',
+        ]
     finally:
         _cleanup(saved)
 
