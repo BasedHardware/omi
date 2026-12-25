@@ -648,7 +648,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                             isDense: true,
                           ),
                           minLines: 1,
-                          // Eight lines of large text are taller than a small phone.
                           maxLines: isLargeText(context) ? 3 : 8,
                           keyboardType: TextInputType.multiline,
                           textCapitalization: TextCapitalization.sentences,

@@ -323,13 +323,7 @@ class _OmiButtonState extends State<OmiButton> {
         // minimum height, so single-line buttons are unchanged.
         padding: WidgetStatePropertyAll(EdgeInsets.symmetric(
           horizontal: horizontalPadding,
-          vertical: wraps
-              ? (!compact
-                  ? OmiSpacing.sm
-                  : isLargeText(context)
-                      ? OmiSpacing.xxs
-                      : OmiSpacing.xs)
-              : 0,
+          vertical: wraps ? (compact ? OmiSpacing.xs : OmiSpacing.sm) : 0,
         )),
         minimumSize: WidgetStatePropertyAll(Size(widget.width ?? visualHeight, visualHeight)),
         fixedSize: widget.width != null ? WidgetStatePropertyAll(Size(widget.width!, visualHeight)) : null,

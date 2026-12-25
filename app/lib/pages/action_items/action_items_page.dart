@@ -769,10 +769,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
 
   /// Over the centred empty state the actions float; with suggestions to review they sit in the
   /// list above them, where they cannot cover one.
-  bool _emptyActionsFloat(ActionItemsProvider provider) =>
-      !isLargeText(context) &&
-      provider.suggestions?.loadProblem == null &&
-      (provider.suggestions?.items.isEmpty ?? true);
+  bool _emptyActionsFloat(ActionItemsProvider p) =>
+      !isLargeText(context) && p.suggestions?.loadProblem == null && (p.suggestions?.items.isEmpty ?? true);
 
   Widget _buildEmptyTasksList(ActionItemsProvider provider) {
     return CustomScrollView(

@@ -365,7 +365,10 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                   onChanged: (value) => setState(() => _searchQuery = value),
                 ),
               ),
-              OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.8,
+                child: OmiButton.tertiary(label: l10n.cancel, size: OmiButtonSize.compact, onPressed: _stopSearch),
+              ),
             ],
           ),
         ),
