@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import {
   getDeveloperWebhook,
@@ -34,6 +34,8 @@ export function useDeveloperSettings() {
   const [apiKeysError, setApiKeysError] = useState(false);
   const [mcpKeysError, setMcpKeysError] = useState(false);
   const [webhooks, setWebhooks] = useState<DeveloperWebhooks>({});
+  // The last save of each webhook, which the next one waits for
+  const webhookSaves = useRef<Record<string, Promise<void>>>({});
 
   const loadApiKeys = async () => {
     try {
@@ -203,7 +205,7 @@ export function useDeveloperSettings() {
     }
   };
 
-  const handleWebhookChange = async (
+  const saveWebhook = async (
     type: string,
     enabled: boolean,
     url?: string,
@@ -228,18 +230,30 @@ export function useDeveloperSettings() {
       } else {
         await disableDeveloperWebhook(webhookType);
       }
-      setWebhooks({
-        ...webhooks,
+      // From the latest state: another webhook may have changed during the awaits.
+      setWebhooks((current) => ({
+        ...current,
         [type]: {
           enabled,
           // Mirror what was sent: audio_bytes keeps its interval in the URL, and
           // storing the bare URL here made the interval field fall back to 5.
-          url: webhookUrl || webhooks[type as keyof DeveloperWebhooks]?.url || '',
+          url: webhookUrl || current[type as keyof DeveloperWebhooks]?.url || '',
         },
-      });
+      }));
     } catch (error) {
       console.error('Failed to update webhook:', error);
     }
+  };
+
+  // In the order they were made: saving an address also turns the webhook on, so
+  // one that reached the server after "off" would undo it.
+  const handleWebhookChange = (...change: Parameters<typeof saveWebhook>) => {
+    const [type] = change;
+    const save = (webhookSaves.current[type] ?? Promise.resolve()).then(() =>
+      saveWebhook(...change),
+    );
+    webhookSaves.current[type] = save;
+    return save;
   };
 
   return {
