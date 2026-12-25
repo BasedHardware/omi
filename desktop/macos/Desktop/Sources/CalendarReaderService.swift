@@ -12,8 +12,8 @@ struct CalendarEvent: Identifiable {
   let description: String
   let isAllDay: Bool
   /// The start as the calendar holds it, with its own UTC offset. Nil for all-day events and
-  /// from a server that sends UTC only. Saved memories keep using `startTime`: the server
-  /// recognises an event it already imported by that text.
+  /// from a server that sends UTC only. The memory saved for each event keeps using
+  /// `startTime`: the server recognises an event it already imported by that text.
   var localStartTime: String? = nil
 
   /// Nil for an all-day event, whose midnight is not an instant.
