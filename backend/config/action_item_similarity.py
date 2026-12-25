@@ -12,7 +12,7 @@ _ELABORATION = {'final', 'latest', 'updated', 'revised'}
 
 
 def tokens(description: object) -> frozenset[str]:
-    words = re.findall(r"[\w]+(?:[-'.][\w]+)*", identity_key(description))
+    words = re.findall(r"(?:(?<!\w)-(?=\d))?[\w]+(?:[-'.][\w]+)*", identity_key(description))
     if words:
         words[0] = _VERBS.get(words[0], words[0])
     return frozenset(word for word in words if word not in _FILLER)

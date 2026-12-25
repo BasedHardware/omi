@@ -1,8 +1,8 @@
 """Reprocessing a conversation replaces its tasks; the replaced rows' reminders must go.
 
-`_write_action_items` deletes every task the conversation wrote before, creates the
-new extraction (under fresh ids, scheduling a reminder for each dated one), but never
-cancelled the replaced rows. The mobile client only cancels a scheduled reminder on
+`_write_action_items` replaced the tasks the conversation wrote before with the new
+extraction (scheduling a reminder for each dated one), but never cancelled the
+replaced rows. The mobile client only cancels a scheduled reminder on
 the backend's deletion data message, so after a reprocess the user kept the old
 reminders: duplicates for the tasks that survived re-extraction, and stale reminders
 for tasks the new extraction dropped.
@@ -14,7 +14,7 @@ Same class as #15041 (conversation delete), #15043 (developer API delete), #1498
 import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -23,6 +23,7 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
+from tests.unit.fixtures.task_rewrite import stub_rewrite
 from utils.conversations import process_conversation
 
 DUE = datetime(2026, 9, 21, 9, tzinfo=timezone.utc)
@@ -59,12 +60,6 @@ def writer(monkeypatch):
     monkeypatch.setattr(process_conversation, "sync_action_item_reminder", MagicMock(), raising=False)
     monkeypatch.setattr(
         process_conversation.action_items_db,
-        "create_action_items_batch",
-        lambda uid, data, document_ids=None: [(document_ids or [None])[0] or "new-task"][: len(data)],
-    )
-    monkeypatch.setattr(process_conversation.action_items_db, "delete_action_items_for_conversation", MagicMock())
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
         "get_action_items_by_ids",
         lambda uid, ids: [
             {'id': item_id, 'description': 'Send the budget', 'completed': False, 'status': 'active', 'due_at': DUE}
@@ -74,56 +69,22 @@ def writer(monkeypatch):
     return process_conversation
 
 
-def _write(monkeypatch, writer, old_items):
-    monkeypatch.setattr(
-        writer.action_items_db, "get_action_items_by_conversation", lambda uid, cid, **kw: list(old_items)
-    )
+def _write(monkeypatch, writer, removed):
+    stub_rewrite(monkeypatch, writer, lambda uid, rows: ["new-task"], removed=removed)
     writer._write_action_items("uid-1", _conversation())
 
 
 def test_replacing_a_conversation_task_cancels_the_replaced_reminder(monkeypatch, writer):
-    # A materially different extraction recreates every row and cancels the replaced reminder.
-    conversation = _conversation()
-    conversation.structured.action_items = [_extracted_item("File the signed receipt")]
-    old_items = [
-        {"id": "old-open", "description": "Send the budget", "due_at": DUE, "completed": False},
-        {"id": "old-done", "description": "Already handled", "due_at": DUE, "completed": True},
+    removed = [
+        {"id": "old-open", "description": "Send the draft", "due_at": DUE, "completed": False},
         {"id": "old-undated", "description": "No deadline", "due_at": None, "completed": False},
     ]
-    monkeypatch.setattr(
-        writer.action_items_db, "get_action_items_by_conversation", lambda uid, cid, **kw: list(old_items)
-    )
-    writer._write_action_items("uid-1", conversation)
+    _write(monkeypatch, writer, removed)
 
     writer.sync_action_item_reminder.assert_called_once_with(
         user_id="uid-1", action_item_id="old-open", description="", completed=True, due_at=None
     )
-
-
-def test_a_kept_task_is_rescheduled_once_and_only_dropped_rows_are_cancelled(monkeypatch, writer):
-    """Identity kept: no separate cancel for the kept id, which FCM could deliver after the reschedule."""
-    _write(
-        monkeypatch,
-        writer,
-        [
-            {"id": "old-open", "conversation_id": "conv-1", "description": "Send the budget", "due_at": DUE},
-            {"id": "old-dropped", "conversation_id": "conv-1", "description": "Dropped", "due_at": DUE},
-        ],
-    )
-
-    assert writer.sync_action_item_reminder.call_args_list == [
-        call(user_id="uid-1", action_item_id="old-dropped", description="", completed=True, due_at=None),
-        call(
-            user_id="uid-1",
-            action_item_id="old-open",
-            description="Send the budget",
-            completed=False,
-            due_at=DUE,
-            status='active',
-            deleted=False,
-        ),
-    ]
-    writer.send_action_item_data_message.assert_not_called()
+    writer.delete_action_item_vectors_batch.assert_called_once_with("uid-1", ["old-open", "old-undated"])
 
 
 def test_a_first_processing_with_no_previous_tasks_cancels_nothing(monkeypatch, writer):
@@ -132,11 +93,8 @@ def test_a_first_processing_with_no_previous_tasks_cancels_nothing(monkeypatch, 
     writer.sync_action_item_reminder.assert_not_called()
 
 
-def test_a_failing_reminder_cancel_does_not_skip_the_new_tasks(monkeypatch, writer):
-    """The old rows are already deleted at this point; the new extraction must still be written."""
+def test_a_failing_reminder_cancel_does_not_skip_the_delivery_of_new_tasks(monkeypatch, writer):
     writer.sync_action_item_reminder.side_effect = RuntimeError("fcm unavailable")
-    create = MagicMock(return_value=["new-task"])
-    monkeypatch.setattr(writer.action_items_db, "create_action_items_batch", create)
 
     _write(
         monkeypatch,
@@ -144,7 +102,8 @@ def test_a_failing_reminder_cancel_does_not_skip_the_new_tasks(monkeypatch, writ
         [{"id": "old-open", "description": "Send the budget", "due_at": DUE, "completed": False}],
     )
 
-    create.assert_called_once()
+    writer.send_action_item_data_message.assert_called_once()
+    writer.submit_with_context.assert_called_once()
 
 
 @pytest.mark.parametrize(

@@ -519,8 +519,8 @@ and earlier additions in the same refresh. Token-set Jaccard similarity must be 
 map; substitutions are refused and extra content is limited to final/latest/updated/revised modifiers. Numbers, codes, negation and
 directional/time qualifiers stay distinct. No model or embedding call is added, and matching is scoped to one conversation. A bounded
 conversation receipt (`action_item_refresh`, generation + hashed keys and task ids) retains aliases after edits and suppresses recreation
-after hard deletion; soft-deleted rows also suppress it. **Hard deletions and original titles edited before the first receipt are
-unknowable.**
+after hard deletion; soft-deleted rows also suppress it. **The commit that creates tasks writes the first receipt; for older
+tasks, hard deletions and original titles edited before it are unknowable.**
 
 Before smart-merge or sync-bridge donor cleanup, an atomic transaction transfers donor task ids to the survivor without delivery. Exact
 matches are annotated with `refresh_duplicate_of`; ordinary unedited generated duplicates are soft-hidden, keeping the survivor ID.
@@ -530,14 +530,14 @@ rows. Pending donor delivery markers retire on transfer, so survivor refresh can
 transfer too. Existing duplicate external objects are not deleted or reconciled. Transactions read current rows before writes, check the
 conversation sync revision and account generation, and never fall back to replace on error. Bounds are 200 task documents, 200 identity
 hashes and 400 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected;
-rollback restores the destructive legacy behavior and must not be treated as a lossless capacity recovery.
+rollback sends refreshes through the rewrite below.
 
 New tasks persist atomically with the receipt, then receive vectors, then a durable one-time delivery claim. Exported, completed, deleted,
 Apple-linked or pending Apple tasks are not delivered; the worker rereads current rows first. Retries before a claim recover pending tasks;
 **a crash after a claim or ambiguous provider failure can leave an unexported task**. This is at-most-once submission, not provider
 exactly-once delivery.
 
-`ACTION_ITEM_REFRESH_PRESERVE_ENABLED` is default on (blank/unset/on/true/yes/1/enabled); false or any unknown value restores legacy
+`ACTION_ITEM_REFRESH_PRESERVE_ENABLED` is default on (blank/unset/on/true/yes/1/enabled); false or any unknown value restores
 replacement and donor cleanup for future work, without undoing prior transfers. Declare it on backend, backend-sync, backend-sync-backfill,
 backend-integration, pusher and backend-listen. The content-free `event=action_item_identity mode=preserve` log and
 `omi_action_item_refresh_total` count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
@@ -553,25 +553,26 @@ Skips log `event=task_auto_export outcome=skipped_old` and count
 Reconciling N existing rows and A additions reads two control/conversation documents, N projected results, N full rows and A collision
 reads, and writes A tasks and one receipt. Pending P rows add P vector-payload reads, P+2 claim reads and up to P claim writes and P worker
 reads. Donor transfer adds one conversation read, a second query/full-read pair, one patch per donor and the survivor receipt. Retries
-multiply these counts. Unscoped triggers and flag-off add no Firestore reads.
+multiply these counts. 
+Every other task write (first capture, a second finish, `USER_REPROCESS`, `SERVER_RECOVERY`, merge, first open, or
+preservation disabled) is one transaction in `action_item_refresh.stage_rewrite`. It reads the conversation and all of its
+task rows, and commits the new tasks, the removals, the receipt and the notes' own task list together, so a stopped worker
+leaves either the old tasks or the new ones, and of two workers the second sees what the first wrote.
 
-Legacy processing (`USER_REPROCESS`, `SERVER_RECOVERY`, first processing without
-prior rows/receipt, or preservation disabled) replaces the conversation's tasks. A new item whose description has the
-same exact canonical form (width/typography normalized, ordinary text case-folded,
-sentence punctuation and whitespace collapsed; internal punctuation, numeric signs,
-numeric compatibility symbols and Unicode joiners retained; code-bearing descriptions
-retain case) as a prior
-row of the same conversation keeps that row's id and export
-marker (`utils/conversations/action_item_identity.py`), so its cloud task-app
-copy (Todoist, Asana, ClickUp, Google Tasks) is not created again; reworded or
-new items are delivered as before. Apple Reminders keeps the previous behavior:
-an Apple-linked or pending row (`apple_reminder_id` set, `export_platform` =
-`apple_reminders`, or `sync_requested` set) never lends its id, so a reprocess
-pushes a second reminder. Pending pushes use fresh ids too, so a delayed client
-callback cannot attach an old Apple copy to the replacement row. The old Omi local notification is cancelled; the old Apple Reminders copy
-is left alone, because Reminders sync is last-writer-wins on Omi `updated_at` vs `lastModifiedDate` and a kept link would let the extraction
-overwrite a title or due date the user edited there. With prior rows, delivery is queued only after the task vectors are written. Planner
-errors fall back to fresh ids. `event=action_item_identity` logs the per-replace counts and the processing `trigger`.
+- **Only a task nobody touched is replaced:** extracted from the conversation, open, of the current account generation, and
+  with Firestore's `update_time` still equal to its `create_time`. Any later write counts as touched: a completion, a
+  cancellation, an edit, a soft delete, an export marker, an Apple link or a pending push. Unsure means the task stays.
+- **No new item repeats a task that stays or that the receipt knows is gone or reworded**, by exact identity or the
+  conservative near-duplicate rule. An untouched task with the same identity and due time is not written at all.
+- **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
+- **The receipt is joined, never replaced.** When it would pass 200 identities or 400 ids, or a conversation with tasks passes
+  200 rows, it is marked `full`: later notes, refreshes included, then leave that conversation's tasks alone.
+- **The notes' `structured.action_items` follow the person:** done and reworded tasks show so, deleted ones are left out.
+
+With prior rows, delivery is queued only after the task vectors are written; a retry delivers again what is still untouched.
+With N rows, S of them staying and A new, a rewrite reads the conversation, the control document (twice when A > 0), N rows and
+S+A rows for reminders, and writes A tasks, the removed rows and the conversation. `event=action_item_identity` and
+`omi_action_item_identity_total` count reused_identity, new, kept and replaced.
 
 Notes, memory, and app prompts share
 a normalized meeting roster in the CONVERSATION METADATA prefix: participant

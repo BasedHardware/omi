@@ -62,6 +62,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     # --- database package + submodules -------------------------------------
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.follow_notes = lambda *a: None
     add('utils.conversations.action_item_refresh', refresh)
 
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))
@@ -953,11 +954,15 @@ def test_conversation_action_items_never_fall_back_to_a_task_writer(monkeypatch)
     monkeypatch.setattr(
         process_conversation.conversation_capture, 'process_conversation_before_legacy', lambda *args: False
     )
-    for writer in ('create_action_item', 'create_action_items_batch'):
+    for store, writer in (
+        (process_conversation.action_items_db, 'create_action_item'),
+        (process_conversation.action_items_db, 'create_action_items_batch'),
+        (process_conversation.action_item_refresh_db, 'replace'),
+    ):
         # Bind `writer` per iteration; a late-bound closure would name the wrong
         # function in the failure message for the test that pins the invariant.
         monkeypatch.setattr(
-            process_conversation.action_items_db,
+            store,
             writer,
             lambda *args, _writer=writer, **kwargs: pytest.fail(f'{_writer} must never be called by extraction'),
         )

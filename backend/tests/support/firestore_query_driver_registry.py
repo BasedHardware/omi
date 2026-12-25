@@ -448,6 +448,7 @@ def _add(entry: DriverEntry | CoveredByEntry | SkipEntry) -> None:
     if isinstance(entry, DriverEntry) and entry.function in set(_PORT_MOVED) | {
         'database.action_items.unlock_all_action_items',
         'database.action_item_refresh.reconcile',
+        'database.action_item_refresh.replace',
     }:
         entry = replace(entry, patchers=entry.patchers + (_task_ticket_redis,))
     old_key = entry.function
@@ -4334,6 +4335,15 @@ _add(
         domains={'donor_id': [None, 'donor-1']},
         setup=_refresh_seed,
         patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
+    )
+)
+
+_add(
+    DriverEntry(
+        'database.action_item_refresh.replace',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': [{'description': 'Buy paint', 'completed': False}]},
+        setup=_refresh_seed,
+        patchers=(_redis_noop('database.action_items.bump_action_items_list_version'),),
     )
 )
 
