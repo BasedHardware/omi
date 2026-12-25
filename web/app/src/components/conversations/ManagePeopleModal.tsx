@@ -4,19 +4,20 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Loader2, Pencil, Trash2, Plus, Check, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { usePeople } from '@/hooks/usePeople';
+import type { UsePeopleReturn } from '@/hooks/usePeople';
 import type { Person } from '@/types/user';
 
 interface ManagePeopleModalProps {
   isOpen: boolean;
   onClose: () => void;
+  peopleState: UsePeopleReturn;
 }
 
 /**
  * Modal for managing people (CRUD operations)
  */
-export function ManagePeopleModal({ isOpen, onClose }: ManagePeopleModalProps) {
-  const { people, loading, addPerson, updatePerson, removePerson } = usePeople();
+export function ManagePeopleModal({ isOpen, onClose, peopleState }: ManagePeopleModalProps) {
+  const { people, loading, addPerson, updatePerson, removePerson } = peopleState;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { TranscriptSegment } from '@/types/conversation';
+import { usePeople } from '@/hooks/usePeople';
 import { SpeakerTagSheet } from '../SpeakerTagSheet';
 
 const assign = vi.hoisted(() => vi.fn(async () => undefined));
@@ -18,18 +19,21 @@ const segments: TranscriptSegment[] = ['one', 'two', 'later', 'latest'].map(
 
 beforeEach(() => vi.clearAllMocks());
 
-function open() {
-  render(
+function Sheet() {
+  return (
     <SpeakerTagSheet
       isOpen
+      peopleState={usePeople()}
       onClose={vi.fn()}
       conversationId="conversation-1"
       segment={segments[0]}
       blockSegmentIds={['one', 'two']}
       allSegments={segments}
-    />,
+    />
   );
 }
+
+const open = () => render(<Sheet />);
 
 it('tags the whole clicked block', async () => {
   open();

@@ -449,7 +449,9 @@ export function ConversationDetailPanel({
     savingId: string | null;
     failed: number;
   }>({ total: 0, done: 0, savingId: null, failed: 0 });
-  const { people } = usePeople();
+  // One list for the transcript, the tag sheet and Manage People, so a change shows in all.
+  const peopleState = usePeople();
+  const { people } = peopleState;
 
   // Meeting-note screenshots: banner + carousel + lightbox state.
   const screenFrames = useScreenFrames(conversationId);
@@ -1198,6 +1200,7 @@ export function ConversationDetailPanel({
             setSelectedSegment(null);
           }}
           conversationId={conversationId}
+          peopleState={peopleState}
           segment={selectedSegment}
           blockSegmentIds={selectedBlockIds}
           allSegments={transcript_segments || []}
@@ -1211,6 +1214,7 @@ export function ConversationDetailPanel({
 
       {/* Manage People Modal */}
       <ManagePeopleModal
+        peopleState={peopleState}
         isOpen={showManagePeople}
         onClose={() => {
           setShowManagePeople(false);

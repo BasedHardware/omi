@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Loader2, ChevronDown, ChevronUp, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PersonChip, YouChip, AddPersonChip } from './PersonChip';
-import { usePeople } from '@/hooks/usePeople';
+import type { UsePeopleReturn } from '@/hooks/usePeople';
 import { assignBulkTranscriptSegments } from '@/lib/api';
 import type { TranscriptSegment } from '@/types/conversation';
 import type { Person } from '@/types/user';
@@ -14,6 +14,7 @@ interface SpeakerTagSheetProps {
   isOpen: boolean;
   onClose: () => void;
   conversationId: string;
+  peopleState: UsePeopleReturn;
   segment: TranscriptSegment;
   /** Every segment of the clicked block; the block shows one name, so they are tagged together. */
   blockSegmentIds: string[];
@@ -48,13 +49,14 @@ export function SpeakerTagSheet({
   isOpen,
   onClose,
   conversationId,
+  peopleState,
   segment,
   blockSegmentIds,
   allSegments,
   onAssignComplete,
   onManagePeople,
 }: SpeakerTagSheetProps) {
-  const { people, loading: loadingPeople, addPerson } = usePeople();
+  const { people, loading: loadingPeople, addPerson } = peopleState;
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [isYouSelected, setIsYouSelected] = useState(false);
   const [saving, setSaving] = useState(false);

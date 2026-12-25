@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { getPeople, createPerson, updatePersonName, deletePerson } from '@/lib/api';
 import type { Person } from '@/types/user';
 
-interface UsePeopleReturn {
+export interface UsePeopleReturn {
   people: Person[];
   loading: boolean;
   error: string | null;
