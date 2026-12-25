@@ -14,8 +14,10 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import _helpers, types
 
 from database import batch_pipeline_reads, batch_pipeline_store, record_wal_handoff
+from utils import executors
 from utils.batch_pipeline import artifact_reads
 from utils.batch_pipeline.artifact_reads import status_read_budget
+from utils.other import request_deadline, timeout
 from utils.other.request_deadline import request_deadline_absolute
 from utils.other.timeout import TimeoutMiddleware
 from routers import sync
@@ -82,6 +84,25 @@ def auth_client(poll_client):
     del app.dependency_overrides[sync.auth.get_current_user_uid]
     with TestClient(TimeoutMiddleware(app, methods_timeout={'GET': 30})) as client:
         yield client
+
+
+def test_auth_wait_honors_200ms_deadline(auth_client, monkeypatch):
+    monkeypatch.setenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '0.2')
+    clock = Mock(wraps=time)
+    clock.monotonic.return_value = 100.0
+    for module in (timeout, sync, request_deadline):
+        monkeypatch.setattr(module, 'time', clock)
+
+    # Simulate a pending auth call without racing the scheduler.
+    future = Mock()
+    future.done.return_value = False
+    future.result.side_effect = TimeoutError
+    monkeypatch.setattr(executors.auth_deadline_executor, 'submit', Mock(return_value=future))
+
+    response = auth_client.get(URL + JOB)
+    future.result.assert_called_once_with(timeout=pytest.approx(0.2))
+    assert response.status_code == 503
+    assert response.json()['detail']['code'] == 'auth_deadline_exceeded'
 
 
 def test_stalled_auth_returns_retry_before_handler(auth_client, transport, monkeypatch):
