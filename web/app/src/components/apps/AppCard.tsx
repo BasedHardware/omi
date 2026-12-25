@@ -5,7 +5,8 @@ import Image from '@tschk/moonshine-next/image';
 import Link from '@tschk/moonshine-next/link';
 import { Star, Download, Loader2, Check, Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { enableApp, disableApp } from '@/lib/api';
+import { errorDetail, enableApp, disableApp } from '@/lib/api';
+import { useToast } from '@/components/ui/Toast';
 import type { App } from '@/types/apps';
 
 interface AppCardProps {
@@ -14,6 +15,7 @@ interface AppCardProps {
 }
 
 export function AppCard({ app, onUpdate }: AppCardProps) {
+  const { showToast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
   const [isEnabled, setIsEnabled] = useState(app.enabled);
 
@@ -33,6 +35,15 @@ export function AppCard({ app, onUpdate }: AppCardProps) {
       onUpdate?.();
     } catch (err) {
       console.error('Failed to toggle app:', err);
+      showToast(
+        errorDetail(
+          err,
+          isEnabled
+            ? 'Could not remove this app. Try again.'
+            : 'Could not install this app. Try again.',
+        ),
+        'error',
+      );
     } finally {
       setIsLoading(false);
     }

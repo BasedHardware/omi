@@ -32,10 +32,17 @@ const api = vi.hoisted(() => ({
   disableApp: vi.fn(async () => ({ status: 'ok' })),
   reEnableApp: vi.fn(),
 }));
-vi.mock('@/lib/api', () => api);
+vi.mock('@/lib/api', async (importOriginal) => {
+  const { ApiHttpError, errorDetail } = await importOriginal<
+    typeof import('@/lib/api')
+  >();
+  return { ...api, ApiHttpError, errorDetail };
+});
 
+import { AppCard } from '../AppCard';
 import { AppDetail } from '../AppDetail';
 import { AppsExplorer } from '../AppsExplorer';
+import { ApiHttpError } from '@/lib/api';
 
 const app = (id: string, name: string, extra: Partial<App> = {}): App => ({
   id,
@@ -70,5 +77,33 @@ describe('AppsExplorer', () => {
     render(<AppsExplorer />);
     fireEvent.click(screen.getByRole('button', { name: 'Installed' }));
     await waitFor(() => expect(screen.getByText('Tea Timer')).toBeInTheDocument());
+  });
+
+  const refusal = 'This app requires a paid subscription.';
+
+  it('says why an install was refused and links to the purchase', async () => {
+    api.enableApp.mockRejectedValueOnce(
+      new ApiHttpError(403, 'API error: 403', undefined, refusal),
+    );
+    const payment_link = 'https://pay.test/app';
+    api.getApp.mockResolvedValue(
+      app('paid', 'Paid App', { is_paid: true, payment_link }),
+    );
+    render(<AppDetail appId="paid" />);
+    expect(await screen.findByRole('link', { name: 'Purchase' })).toHaveAttribute(
+      'href',
+      payment_link,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+  });
+
+  it('says why an install from a card was refused', async () => {
+    api.enableApp.mockRejectedValueOnce(
+      new ApiHttpError(403, 'API error: 403', undefined, refusal),
+    );
+    render(<AppCard app={app('paid', 'Paid App')} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(refusal, 'error'));
   });
 });
