@@ -36,6 +36,7 @@ WHERE s.uid=$1 AND s.session_id=$2 AND (s.summary_at IS NOT NULL OR s.summary_di
 
 const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.summary_at IS NULL
  AND (s.summary_retry_at IS NULL OR s.summary_retry_at <= $2)
+ AND (s.kind<>'native_record' OR EXISTS (SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + `))
  AND s.revision=s.flushed AND s.revision>0 AND (s.last_chunk_at<=$1 OR s.finished_at IS NOT NULL)
  AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
    AND c.state IN ('pending','reserved'))`
