@@ -194,7 +194,15 @@ class OmiClient:
                 if not 200 <= response.status_code < 300:
                     response.read()
                     raise self._error_from_response(response)
-                yield from response.iter_lines()
+                # Not iter_lines(): it also splits on characters such as U+2028,
+                # which can be part of the answer.
+                pending = ""
+                for text in response.iter_text():
+                    *lines, pending = (pending + text).split("\n")
+                    for line in lines:
+                        yield line.rstrip("\r")
+                if pending:
+                    yield pending
         except (httpx.TransportError, httpx.DecodingError) as exc:
             raise TransportError(
                 message="Chat connection interrupted",
