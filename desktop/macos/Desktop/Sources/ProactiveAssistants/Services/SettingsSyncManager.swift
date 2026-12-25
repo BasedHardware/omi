@@ -233,7 +233,7 @@ class SettingsSyncManager {
       if let v = memory.extractionInterval { MemoryAssistantSettings.shared.extractionInterval = v }
       if let v = memory.minConfidence { MemoryAssistantSettings.shared.minConfidence = v }
       if let v = memory.notificationsEnabled { MemoryAssistantSettings.shared.notificationsEnabled = v }
-      if let v = memory.excludedApps { MemoryAssistantSettings.shared.excludedApps = Set(v) }
+      if let v = memory.excludedApps { MemoryAssistantSettings.shared.excludedApps.formUnion(v) }
     }
 
     // Push-to-talk voice replies are no longer configurable. Ignore the legacy

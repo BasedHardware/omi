@@ -1105,7 +1105,7 @@ actor ActionItemStorage {
 
   /// Get action items that haven't been synced to backend yet
   /// - Parameter includeRecent: When true, skips the 30-second age filter (used when syncing
-  ///   items created via raw SQL where no API call is in-flight).
+  ///   items created via raw SQL where no API call is in-flight). A next repeat is never in flight.
   func getUnsyncedActionItems(includeRecent: Bool = false) async throws -> [ActionItemRecord] {
     let db = try await ensureInitialized()
     let ageThreshold = Date().addingTimeInterval(-30)
@@ -1117,7 +1117,7 @@ actor ActionItemStorage {
         .filter(Column("backendId") == nil || Column("backendId") == "")
         .filter(Column("deleted") == false)
       if !includeRecent {
-        request = request.filter(Column("createdAt") < ageThreshold)
+        request = request.filter(Column("createdAt") < ageThreshold || Column("repeatKey") != nil)
       }
       return
         try request

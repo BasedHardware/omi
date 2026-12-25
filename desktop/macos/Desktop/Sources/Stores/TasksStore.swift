@@ -265,7 +265,7 @@ class TasksStore: ObservableObject {
     startupMaintenanceTasks.removeAll()
     activeRetryLease = nil
     editSends = [:]
-    repeatsInFlight = []
+    uploadsAgain = false
     incompleteTasks = []
     completedTasks = []
     deletedTasks = []
@@ -391,9 +391,11 @@ class TasksStore: ObservableObject {
   private var startupMaintenanceTasks: [Task<Void, Never>] = []
   /// The last send of each stored task, so changes to one task leave one at a time.
   private var editSends: [Int64: Task<EditSendOutcome, Never>] = [:]
-  private var repeatsInFlight: Set<Int64> = []
+  /// A finish settled during an upload pass, so another one must send its next repeat.
+  private var uploadsAgain = false
   /// Where task changes are sent; tests put a server of their own here.
   var api: APIClient = .shared
+  var uploads = UnsyncedTaskSyncOperations()
   private var activeRetryLease: OwnerOperationLease?
 
   /// Timestamp of last full reconciliation (paginated API check for absent tasks)
@@ -2430,8 +2432,9 @@ class TasksStore: ObservableObject {
     includeRecent: Bool = false,
     expectedOwnerID: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
-    operations: UnsyncedTaskSyncOperations = UnsyncedTaskSyncOperations()
+    operations: UnsyncedTaskSyncOperations? = nil
   ) async {
+    let operations = operations ?? uploads
     guard
       let lease = captureOwnerLease(
         expectedOwnerID: expectedOwnerID,
@@ -2468,11 +2471,7 @@ class TasksStore: ObservableObject {
     }
     guard isCurrent(lease) else { return }
 
-    if items.isEmpty {
-      await flushDeletions()
-      return
-    }
-    log("TasksStore: Retrying sync for \(items.count) unsynced items")
+    if !items.isEmpty { log("TasksStore: Retrying sync for \(items.count) unsynced items") }
 
     var synced = 0
     for item in items {
@@ -2493,6 +2492,10 @@ class TasksStore: ObservableObject {
           !current.backendSynced,
           (current.backendId ?? "").isEmpty
         else { continue }
+        let shown = current.toTaskActionItem()
+        if current.repeatKey != nil, !current.completed, !incompleteTasks.contains(where: { $0.id == shown.id }) {
+          incompleteTasks.insert(shown, at: 0)
+        }
         let projection = try UnsyncedTaskCreateProjection(record: current)
         let response = try await operations.createRemote(projection, lease.authorizationSnapshot)
         guard isCurrent(lease) else { return }
@@ -2504,7 +2507,8 @@ class TasksStore: ObservableObject {
         guard isCurrent(lease) else { return }
         var uploaded = current
         uploaded.backendId = response.id
-        replaceLocalEntry(current.toTaskActionItem().id, with: uploaded.toTaskActionItem())
+        replaceLocalEntry(shown.id, with: uploaded.toTaskActionItem())
+        if current.pendingEdits.contains(.completed) { await uploadNextRepeat(of: current, lease: lease) }
         synced += 1
       } catch {
         guard isCurrent(lease) else { return }
@@ -2515,11 +2519,16 @@ class TasksStore: ObservableObject {
       }
     }
 
-    if isCurrent(lease) {
+    if isCurrent(lease), !items.isEmpty {
       log("TasksStore: Retry sync completed — \(synced)/\(items.count) items synced")
     }
     guard isCurrent(lease) else { return }
     await flushDeletions()
+    guard isCurrent(lease), uploadsAgain else { return }
+    uploadsAgain = false
+    activeRetryLease = nil
+    await retryUnsyncedItems(
+      includeRecent: includeRecent, authorizationSnapshot: lease.authorizationSnapshot, operations: operations)
   }
 
   /// Swap the entry shown under a local id for the task the server now knows.
@@ -2550,7 +2559,7 @@ class TasksStore: ObservableObject {
     if !bound.pendingEdits.isEmpty, case .refused = await sendPendingEdits(rowID: localID, lease: lease) {
       noticeChangeNotSaved()
     }
-    await sendWaitingRepeats(lease: lease)
+    await uploadNextRepeat(of: bound, lease: lease)
     guard isCurrent(lease) else { return nil }
     return try await ActionItemStorage.shared.getActionItem(id: localID)?.toTaskActionItem()
   }
@@ -2589,7 +2598,7 @@ class TasksStore: ObservableObject {
     editSends[rowID] = send
     let outcome = await send.value
     if editSends[rowID] == send { editSends[rowID] = nil }
-    if case .settled = outcome { await sendWaitingRepeats(lease: lease) }
+    if case .settled(let row) = outcome { await uploadNextRepeat(of: row, lease: lease) }
     return isCurrent(lease) ? outcome : .ownerChanged
   }
 
@@ -2638,8 +2647,14 @@ class TasksStore: ObservableObject {
       } catch  where Self.isPermanentRejection(error) {
         guard isCurrent(lease) else { return .ownerChanged }
         logError("TasksStore: Server refused a task change", error: error)
-        try await storage.dropPendingEdits(row, fields: row.pendingEdits, authorization: authorization)
-        return .refused(error)
+        // A text the server will never take must not take a valid finish with it.
+        let others = row.pendingEdits.subtracting([.completed])
+        let finishStands = row.pendingEdits.contains(.completed) && !others.isEmpty
+        try await storage.dropPendingEdits(
+          row, fields: finishStands ? others : row.pendingEdits, authorization: authorization)
+        guard finishStands else { return .refused(error) }
+        noticeChangeNotSaved()
+        return await sendStoredEdits(rowID: rowID, completionIsNew: completionIsNew, lease: lease)
       }
     } catch {
       guard isCurrent(lease) else { return .ownerChanged }
@@ -2648,7 +2663,7 @@ class TasksStore: ObservableObject {
     }
   }
 
-  /// Send every change that is still waiting, and the next repeats the settled finishes left.
+  /// Send every change that is still waiting.
   func flushPendingEdits(authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot) async {
     guard let lease = captureOwnerLease(authorizationSnapshot: authorizationSnapshot) else { return }
     await flushPendingEdits(lease: lease)
@@ -2671,30 +2686,16 @@ class TasksStore: ObservableObject {
     }
     guard isCurrent(lease) else { return }
     if refused { noticeChangeNotSaved() }
-    await sendWaitingRepeats(lease: lease)
   }
 
-  /// Show and create the next occurrences that settled finishes left in the local store.
-  private func sendWaitingRepeats(lease: OwnerOperationLease) async {
-    guard isCurrent(lease),
-      let unsent = try? await ActionItemStorage.shared.getUnsyncedActionItems(includeRecent: true)
-    else { return }
-    for row in unsent where row.repeatKey != nil {
-      guard isCurrent(lease) else { return }
-      guard let id = row.id, repeatsInFlight.insert(id).inserted else { continue }
-      defer { repeatsInFlight.remove(id) }
-      let shown = row.toTaskActionItem()
-      if !incompleteTasks.contains(where: { $0.id == shown.id }) { incompleteTasks.insert(shown, at: 0) }
-      do {
-        let created = try await UnsyncedTaskCreateProjection(record: row).create(
-          using: api, authorizationSnapshot: lease.authorizationSnapshot)
-        guard isCurrent(lease) else { return }
-        _ = try await finishCreate(localID: id, localTaskID: shown.id, created: created, lease: lease)
-      } catch {
-        guard isCurrent(lease) else { return }
-        logError("TasksStore: Next recurring task is kept here until it can be sent", error: error)
-      }
+  /// The server took the finish of `row`. Its next repeat was stored with it; the upload queue sends it.
+  private func uploadNextRepeat(of row: ActionItemRecord, lease: OwnerOperationLease) async {
+    guard isCurrent(lease), row.completed, !(row.recurrenceRule ?? "").isEmpty else { return }
+    guard activeRetryLease == nil else {
+      uploadsAgain = true
+      return
     }
+    await retryUnsyncedItems(authorizationSnapshot: lease.authorizationSnapshot)
   }
 
   /// Finish a task from outside the task list: Siri, a reminder or chat. The finish is stored before

@@ -13,6 +13,7 @@ private final class FakeTaskServer: @unchecked Sendable {
   private var _requests: [(method: String, id: String, body: [String: Any])] = []
   private var _offline = false
   private var _refusedStatus: Int?
+  private var _refusesTexts = false
   private var _losesAnswers = false
   private var _beforeAnswer: (@Sendable (_ method: String) async -> Void)?
 
@@ -24,6 +25,11 @@ private final class FakeTaskServer: @unchecked Sendable {
   var refusedStatus: Int? {
     get { lock.withLock { _refusedStatus } }
     set { lock.withLock { _refusedStatus = newValue } }
+  }
+  /// A change that carries a text is refused whole, as a title over the length limit is.
+  var refusesTexts: Bool {
+    get { lock.withLock { _refusesTexts } }
+    set { lock.withLock { _refusesTexts = newValue } }
   }
   /// Writes are applied, but the Mac never hears back.
   var losesAnswers: Bool {
@@ -37,6 +43,11 @@ private final class FakeTaskServer: @unchecked Sendable {
 
   func writes(to id: String) -> [[String: Any]] {
     lock.withLock { _requests.filter { $0.method == "PATCH" && $0.id == id }.map(\.body) }
+  }
+  var createdTitles: [String] {
+    lock.withLock {
+      _requests.filter { $0.method == "POST" && $0.id.isEmpty }.compactMap { $0.body["description"] as? String }
+    }
   }
   func field<T>(_ name: String, of id: String) -> T? { lock.withLock { tasks[id]?[name] as? T } }
   func ids(where matches: ([String: Any]) -> Bool) -> [String] {
@@ -67,6 +78,7 @@ private final class FakeTaskServer: @unchecked Sendable {
       if _offline { return nil }
       _requests.append((method, id ?? "", body))
       if method != "GET", let status = _refusedStatus { return (status, Data(#"{"detail":"no"}"#.utf8)) }
+      if _refusesTexts, method == "PATCH", body["description"] != nil { return (422, Data(#"{"detail":"no"}"#.utf8)) }
       var target = id
       switch (method, id) {
       case ("GET", _?): break
@@ -198,10 +210,13 @@ final class TaskChangeDeliveryTests: XCTestCase {
     let client = APIClient(session: URLSession(configuration: configuration))
     await client.setTaskServerAuthorization()
     store.api = client
+    store.uploads = UnsyncedTaskSyncOperations(
+      allowsUpload: { true }, createRemote: { try await $0.create(using: client, authorizationSnapshot: $1) })
   }
 
   override func tearDown() async throws {
     store.api = .shared
+    store.uploads = UnsyncedTaskSyncOperations()
     store.resetSessionState()
     FakeTaskServerProtocol.server = nil
     unsetenv("OMI_PYTHON_API_URL")
@@ -337,7 +352,76 @@ final class TaskChangeDeliveryTests: XCTestCase {
     XCTAssertEqual(server.ids { _ in true }.count, 1, "the finished task itself is gone")
   }
 
+  func testTwoMacsMakeOneNextTaskWhenOneMovedTheDate() async throws {
+    let task = try await known("plants", repeating: true)
+    server.offline = true
+    await store.updateTask(task, dueAt: due.addingTimeInterval(86_400))
+    let moved = try await row("plants").toTaskActionItem()
+    _ = await store.toggleTask(moved)
+    server.offline = false
+    // The other Mac finished the task on its old date and made the next one.
+    var other = ActionItemRecord.from(task)
+    other.completed = true
+    let next = try XCTUnwrap(other.nextOccurrence())
+    server.phone("plants", ["completed": true])
+    _ = server.answer(
+      method: "POST", id: nil, key: next.creationKey,
+      body: ["description": "plants", "source": "recurring", "recurrence_rule": "daily"])
+
+    await relaunch()
+
+    XCTAssertEqual(server.openRepeats.count, 1)
+  }
+
+  func testAWaitingRepeatDeletedWhileAnotherIsSentIsNotCreated() async throws {
+    // Left by a quit in an earlier session.
+    var earlier = ActionItemRecord(description: "earlier", source: "recurring", dueAt: due, recurrenceRule: "daily")
+    earlier.createdAt = Date(timeIntervalSinceNow: -60)
+    earlier.repeatKey = "mac-repeat-earlier"
+    _ = try await storage.insertLocalActionItem(earlier, authorization: .unrestricted)
+    let task = try await known("plants", repeating: true)
+    let (arrived, signalArrived) = AsyncStream<Void>.makeStream()
+    let (allowed, allow) = AsyncStream<Void>.makeStream()
+    server.beforeAnswer = { method in
+      guard method == "POST" else { return }
+      signalArrived.yield(())
+      for await _ in allowed { break }
+    }
+    let store = store
+    let finish = Task { await store.toggleTask(task) }
+    for await _ in arrived { break }
+    server.beforeAnswer = nil
+    let open = try await openTasks()
+    let waiting = try XCTUnwrap(open.first { $0.description == "plants" })
+    await store.deleteTask(waiting)
+    allow.yield(())
+    _ = await finish.value
+
+    XCTAssertEqual(server.createdTitles, ["earlier"])
+  }
+
   // MARK: - A saved answer settles only what it carried
+
+  func testATextTheServerRefusesDoesNotTakeTheFinishWithIt() async throws {
+    let task = try await known("plants", repeating: true)
+    server.offline = true
+    await store.updateTask(task, description: String(repeating: "x", count: 5000))
+    let edited = try await row("plants").toTaskActionItem()
+    _ = await store.toggleTask(edited)
+    server.offline = false
+    server.refusesTexts = true
+    OmiToastCenter.shared.confirm("nothing yet")
+
+    await relaunch()
+
+    XCTAssertEqual(server.field("completed", of: "plants"), true)
+    XCTAssertEqual(OmiToastCenter.shared.current?.message, "Couldn't save the task change. Try again.")
+    let stored = try await row("plants")
+    XCTAssertTrue(stored.completed)
+    XCTAssertEqual(stored.description, "plants")
+    XCTAssertTrue(stored.pendingEdits.isEmpty)
+    XCTAssertEqual(server.openRepeats.count, 1)
+  }
 
   func testATitleChangedOfflineSurvivesALaterFinish() async throws {
     let task = try await known("note")
@@ -545,11 +629,7 @@ final class TaskChangeDeliveryTests: XCTestCase {
   /// Omi starts again and is online.
   private func relaunch() async {
     store.resetSessionState()
-    let api = store.api
-    await store.retryUnsyncedItems(
-      includeRecent: true,
-      operations: UnsyncedTaskSyncOperations(
-        allowsUpload: { true }, createRemote: { try await $0.create(using: api, authorizationSnapshot: $1) }))
+    await store.retryUnsyncedItems(includeRecent: true)
   }
 
   private func sql(_ statement: String) async throws {

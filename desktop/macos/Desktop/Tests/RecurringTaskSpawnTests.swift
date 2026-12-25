@@ -101,7 +101,7 @@ final class RecurringTaskSpawnTests: XCTestCase {
     let waiting = try await storage.getUnsyncedActionItems(includeRecent: true)
     XCTAssertEqual(waiting.count, 1)
     let next = try XCTUnwrap(waiting.first)
-    XCTAssertEqual(next.creationKey, "mac-repeat-plants-1800000000000")
+    XCTAssertEqual(next.creationKey, "mac-repeat-plants")
     XCTAssertEqual(next.recurrenceParentId, "plants")
     XCTAssertEqual(
       next.dueAt, TaskRecurrenceDatePolicy.nextDueDate(from: due, rule: "weekly", now: Date(), calendar: .current))

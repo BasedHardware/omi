@@ -4,7 +4,10 @@ import Foundation
 ///
 /// The account stores each list whole, and several Macs can edit it. So a Mac never sends the list
 /// it happens to hold: it remembers which entries were changed here, applies those to the account's
-/// current list, and sends the result. When it can't tell who is right, an exclusion stays.
+/// current list, and sends the result.
+///
+/// Exclusions are simpler: what applies here is the exclusions kept on this Mac plus the account's.
+/// Reading the account never takes one away. Only removing it here does, here and in the account.
 enum AppRuleList: String, CaseIterable {
   case taskApps, browserKeywords, memoryExclusions
 
@@ -63,16 +66,16 @@ struct AppRuleEdits: Codable, Equatable {
   var confirmed: [String]?
   /// Entries changed here that the account has not taken yet, and whether they are now listed.
   var changes: [String: Bool] = [:]
-  /// Exclusions the account took but has not been seen to keep. Another Mac writing its own list at
-  /// the same moment can drop them.
-  var unseen: Set<String> = []
+  /// The exclusions that apply on this Mac for this account, also while another account is signed in.
+  var kept: [String]?
 
   mutating func change(_ entry: String, listed: Bool) {
     changes[entry] = listed
-    unseen.remove(entry)
+    kept?.removeAll { $0 == entry }
+    if listed { kept?.append(entry) }
   }
 
-  /// Compare with the account's current list and return the list both sides should have. An account
+  /// Compare with the account's current list and return the list the account should have. An account
   /// that has none yet starts from `starting`.
   mutating func merge(account: [String]?, starting: [String], in list: AppRuleList) -> [String] {
     // Let in here and shut out again before anything was sent: nothing changed, the account leads.
@@ -81,10 +84,6 @@ struct AppRuleEdits: Codable, Equatable {
       listed == list.listsExclusions || confirmed?.contains(entry) != listed
     }
     var merged = account ?? starting
-    for entry in unseen where changes[entry] == nil && merged.contains(entry) != list.listsExclusions {
-      changes[entry] = list.listsExclusions
-    }
-    unseen = []
     confirmed = account
     for (entry, listed) in changes.sorted(by: { $0.key < $1.key }) {
       if !listed {
@@ -98,12 +97,9 @@ struct AppRuleEdits: Codable, Equatable {
   }
 
   /// The account now holds `written`. An entry changed again meanwhile stays to be sent.
-  mutating func accepted(_ sent: [String: Bool], written: [String], in list: AppRuleList) {
+  mutating func accepted(_ sent: [String: Bool], written: [String]) {
     confirmed = written
-    for (entry, listed) in sent where changes[entry] == listed {
-      changes[entry] = nil
-      if listed == list.listsExclusions { unseen.insert(entry) }
-    }
+    for (entry, listed) in sent where changes[entry] == listed { changes[entry] = nil }
   }
 
   /// The account will never take what was sent. An app let in goes back to the account's choice; an
@@ -190,8 +186,12 @@ extension SettingsSyncManager {
     for list in AppRuleList.allCases {
       var edits = store[list]
       let account = list.value(in: remote)
+      let kept = !list.listsExclusions ? [] : ownsLocal ? list.local : edits.kept ?? []
       // Nothing chosen on either side.
-      if account == nil, edits.changes.isEmpty { continue }
+      if account == nil, edits.changes.isEmpty, kept.isEmpty {
+        if !ownsLocal { list.local = list.shipped }
+        continue
+      }
       if edits.confirmed == nil, ownsLocal, let account {
         // First meeting with this account's list. An app this Mac keeps out may be a choice that
         // was never sent, so it stays out.
@@ -202,8 +202,13 @@ extension SettingsSyncManager {
           : list.shipped.filter { account.contains($0) && !local.contains($0) }
         for entry in keptOut where edits.changes[entry] == nil { edits.changes[entry] = list.listsExclusions }
       }
-      let merged = edits.merge(account: account, starting: ownsLocal ? list.local : list.shipped, in: list)
+      let starting = list.listsExclusions ? kept : ownsLocal ? list.local : list.shipped
+      var merged = edits.merge(account: account, starting: starting, in: list)
       if merged != account { unsent[list] = merged }
+      if list.listsExclusions {
+        merged += kept.filter { !merged.contains($0) }
+        edits.kept = merged
+      }
       store[list] = edits
       list.local = merged
     }
@@ -227,7 +232,7 @@ extension SettingsSyncManager {
       let sent = unsent.keys.reduce(into: [AppRuleList: [String: Bool]]()) { $0[$1] = store[$1].changes }
       do {
         _ = try await writeSettings(update, authorization)
-        for (list, value) in unsent { store[list].accepted(sent[list] ?? [:], written: value, in: list) }
+        for (list, value) in unsent { store[list].accepted(sent[list] ?? [:], written: value) }
       } catch  where TasksStore.isPermanentRejection(error) {
         for list in unsent.keys { store[list].refused(sent[list] ?? [:], in: list) }
         throw error

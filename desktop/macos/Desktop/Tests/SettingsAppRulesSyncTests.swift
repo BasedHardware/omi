@@ -154,23 +154,33 @@ final class SettingsAppRulesSyncTests: XCTestCase {
     XCTAssertEqual(memory.excludedApps, ["Bank"])
   }
 
-  func testAnExclusionAnotherMacOverwroteIsPutBack() async {
+  func testOnlyRemovingAnExclusionHereTakesItAwayHere() async {
     let account = Account()
     let sync = mac(account)
     await sync.setMemoryExtractionExcluded(true, app: "Bank")?.value
-    // The other Mac had read the list before this write and sent its own version after it.
+    await sync.syncFromServer()
+
+    // Another Mac's late write, or a removal there: the account no longer lists Bank.
     account.excluded = ["Notes"]
-
     await sync.syncFromServer()
     await sync.syncFromServer()
+    XCTAssertEqual(memory.excludedApps, ["Bank", "Notes"])
+    XCTAssertEqual(account.excluded, ["Notes"], "a removal on the other Mac is not undone in the account")
 
-    XCTAssertEqual(Set(account.excluded ?? []), ["Bank", "Notes"])
+    // Someone else signs in here for a while.
+    let alice = ownerID
+    signIn("app-rules-bob-\(UUID().uuidString)")
+    await mac(Account()).syncFromServer()
+    XCTAssertEqual(memory.excludedApps, [])
+    signIn(alice)
+    await mac(account).syncFromServer()
     XCTAssertEqual(memory.excludedApps, ["Bank", "Notes"])
 
-    // Seen in the account since, so a removal on the other Mac is a choice again.
-    account.excluded = ["Notes"]
-    await sync.syncFromServer()
-    XCTAssertEqual(memory.excludedApps, ["Notes"])
+    await mac(account).setMemoryExtractionExcluded(false, app: "Bank")?.value
+    await mac(account).setMemoryExtractionExcluded(false, app: "Notes")?.value
+    await mac(account).syncFromServer()
+    XCTAssertEqual(memory.excludedApps, [])
+    XCTAssertEqual(account.excluded, [])
   }
 
   func testExcludingAndUndoingItOfflineDoesNotUndoAnotherMacsExclusion() async {

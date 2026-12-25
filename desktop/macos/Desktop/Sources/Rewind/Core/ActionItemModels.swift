@@ -345,8 +345,9 @@ struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiab
     return marked.contains(.completed) && completed && created.completed
   }
 
-  /// The next occurrence of this finished repeating task. Its key comes from this task and its due
-  /// date, so every path that settles the finish means the same next task.
+  /// The next occurrence of this finished repeating task. Its key comes from this task alone, so every
+  /// path and every Mac that settles the finish means the same next task, also when one moved the date.
+  /// Each occurrence is a task of its own; only finishing one again after reopening it meets its key twice.
   func nextOccurrence(now: Date = Date(), calendar: Calendar = .current) -> ActionItemRecord? {
     let backendId = self.backendId.flatMap { $0.isEmpty ? nil : $0 }
     guard completed, !deleted, let parent = backendId ?? creationKey, let rule = recurrenceRule, !rule.isEmpty,
@@ -361,7 +362,7 @@ struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiab
       recurrenceRule: rule,
       recurrenceParentId: recurrenceParentId ?? backendId
     )
-    next.repeatKey = "mac-repeat-\(parent)-\(dueAt.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } ?? 0)"
+    next.repeatKey = "mac-repeat-\(parent)"
     return next
   }
 
