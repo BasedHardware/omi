@@ -187,7 +187,7 @@ def _reserve_record(monkeypatch, store, uid, during_stage=None):
         return uri
 
     def retained(*args, **kwargs):
-        yield 100, 2, [{'bucket': 'fixture', 'path': 'fixture', 'generation': 1, 'frames': 2 * RATE}]
+        yield 100, 2, [{'bucket': 'fixture', 'path': 'fixture', 'generation': 1, 'start_frame': 0, 'frames': 2 * RATE}]
 
     monkeypatch.setattr(live, 'create_storage_client', object)
     monkeypatch.setattr(

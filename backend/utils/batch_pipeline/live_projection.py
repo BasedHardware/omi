@@ -9,6 +9,7 @@ from config.record_audio import restore_pending
 from config.server_batch import manual_end_marker_enabled
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 from utils.batch_pipeline import empty_transcription
+from utils.batch_pipeline.upload_words import has_upload, replaced
 from utils.conversations.final_pass_remap import remap_final_record
 from utils.conversations.fragment_visibility import is_automatic_discard
 from utils.conversations.summary_delivery import stamp_projection_debt
@@ -47,7 +48,6 @@ def replace_record(
     old = current.get('transcript_segments') or []
     # Every partial pass fills empty spans, including the initial generation.
     covered = [] if span.get('preserve_existing') else [s for s in old if start <= (s['start'] + s['end']) / 2 < end]
-    retained = [s for s in old if s not in covered]
     new = deepcopy(incoming['transcript_segments'])
     shift = incoming['started_at'].timestamp() - origin
     allocator = ConversationSpeakerIdAllocator()
@@ -85,6 +85,11 @@ def replace_record(
         or _has_refs(current.get('structured'))
         or any(s.get('translations') or s.get('speaker_label_source') in {'manual', 'carried'} for s in covered)
     )
+    if has_upload(current) and not protected:
+        deleted = [
+            (s['start'].timestamp() - origin, s['end'].timestamp() - origin) for s in current.get('deleted_spans') or ()
+        ]
+        covered = replaced(covered, new, [edge - origin for edge in span.get('sound_gaps') or ()], deleted)
     if protected and covered:
         try:
             patch = remap_final_record(
@@ -130,7 +135,7 @@ def replace_record(
             updated = deepcopy(receipt)
             updated.setdefault('segments', {}).update(patch['manual_speaker_assignments'].get('segments') or {})
             receipt = updated
-    segments = retained + new
+    segments = [s for s in old if s not in covered] + new
     segments.sort(key=lambda s: (s['start'], s['end'], s['id']))
     result.update(
         transcript_segments=apply_manual_assignments(segments, receipt),

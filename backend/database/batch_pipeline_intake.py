@@ -88,6 +88,7 @@ def admit(
     tail_capture_received_at: float | None = None,
     wal_overlap_commit: Callable | None = None,
     mobile_wal_ids: tuple[str, ...] = (),
+    sound_gaps: list[list[float]] | None = None,
 ) -> dict:
     """Admit one content upload atomically.
 
@@ -447,6 +448,8 @@ def admit(
                 job['record_lane_owner'] = record_lane_owner
             if created and packing_observations and item.segment_id in packing_observations:
                 job['packing_observation'] = packing_observations[item.segment_id]
+            if created and sound_gaps is not None:
+                job['record_sound_gaps'] = sound_gaps[binding.segment_ids.index(item.segment_id)]
             if created and record_handback is not None:
                 job['record_go_handback'] = True
             if created and binding.native_record:

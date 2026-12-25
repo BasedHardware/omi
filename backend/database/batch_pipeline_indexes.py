@@ -511,6 +511,7 @@ BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS: tuple[tuple[str, str], ...] = (
             # Kept child: projection_binding.target_conversation_id (BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS).
             'projection_binding',
             'receipt_clock_group',
+            'record_sound_gaps',
             'repair_lineage',
             'result',
             'silence_disposition',

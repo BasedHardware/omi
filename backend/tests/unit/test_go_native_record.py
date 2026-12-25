@@ -1436,6 +1436,33 @@ def test_external_record_caller_awaits_fresh_grant_after_audio(
     assert store.rows[FENCE]['submit_state'] == 'submitted'
 
 
+@pytest.mark.parametrize('python_admission', [True, False])
+def test_a_recording_with_phone_upload_words_lands_through_python(
+    external_record, record_ramp, monkeypatch, python_admission
+):
+    row = external_record.rows[TARGET]
+    row['sync_recorded_end_at'] = SEALED
+    live, store, pending = _serving_off_admission(monkeypatch, row, external_record)
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **kw: reader()(ref))
+    store.namespace = 'batch_pipeline_prod'
+    posts, admitted = [], []
+
+    def admit(*args, **kwargs):
+        admitted.append(kwargs['sound_gaps'])
+        return {'outcome': 'busy'}
+
+    monkeypatch.setattr(live, 'admit_record_units', admit)
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    outcome = asyncio.run(
+        live.admit_recording(store, pending, now=SEALED.timestamp() + 1, python_admission=python_admission)
+    )
+    # With Python serving off, Go is the only way to a transcript.
+    assert outcome['outcome'] == ('busy' if python_admission else 'go')
+    assert len(posts) == int(not python_admission)
+    assert [len(gaps) for gaps in admitted] == [len(units())] * int(python_admission)
+
+
 @pytest.mark.parametrize('case', ['off', 'step0', 'route_off', 'timeout', 'error', 'rollback'])
 def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
     from config.record_drain import PYTHON_SERVING_OFF
