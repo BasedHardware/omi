@@ -163,15 +163,15 @@ def test_automatic_processing_creates_no_tasks_for_conversations_that_ended_over
     monkeypatch.delenv(CREATION_AGE_GUARD_ENV, raising=False)
     monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', lambda *a, **k: False)
     deleted = process_conversation.action_items_db.delete_action_items_batch
+    # A merge writes tasks only when its originals had none.
+    existing = [] if trigger == ProcessingTrigger.MERGE else [{'id': 'old', 'description': 'Something else'}]
     monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'get_action_items_by_conversation',
-        lambda uid, cid, **kw: [{'id': 'old', 'description': 'Something else'}],
+        process_conversation.action_items_db, 'get_action_items_by_conversation', lambda uid, cid, **kw: existing
     )
     before = created_skips(trigger)
     process_conversation._write_action_items('uid-1', conversation(**times), trigger)
     assert writer.created == ([1] if created else [])
-    assert deleted.called is created  # a skipped conversation's existing tasks are never replaced
+    assert deleted.called is (created and bool(existing))  # a skipped conversation's existing tasks are never replaced
     assert created_skips(trigger) == before + (0 if created else 1)
 
 
