@@ -1014,3 +1014,51 @@ def test_a_quiet_repair_makes_no_tasks_and_leaves_the_existing_ones(world, trigg
     assert not world.external and not world.reminders and not world.apple_pushes
     # The notes still list what was said, dates included. The phone sets reminders from saved tasks only.
     assert [item.due_at for item in card.structured.action_items] == [due + timedelta(days=1), due]
+
+
+# --------------------------------------------------------------------------- merged conversations
+
+
+def _merged(items):
+    conversation = _conversation('merged', items)
+    conversation.external_data = {'merge_metadata': {'source_conversation_ids': ['conv-1', 'conv-2']}}
+    process_conversation._save_action_items(UID, conversation, [], ProcessingTrigger.MERGE)
+
+
+@pytest.mark.parametrize('moved_first', [False, True])
+def test_a_merge_keeps_the_source_tasks_and_no_reworded_copies(world, moved_first):
+    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE)])
+    world.process('conv-2', [_item(NOTES)])
+    done, edited = world.ids('conv-1')[BUDGET], world.ids('conv-2')[NOTES]
+    action_items_db.mark_action_item_completed(UID, done, True)
+    action_items_db.update_action_item(UID, edited, {'description': 'Share my own wording'})
+    by_hand = action_items_db.create_action_item(UID, {'description': 'Buy stamps', 'conversation_id': 'conv-2'})
+    before = {task_id: dict(row, conversation_id='merged') for task_id, row in world.store.tasks().items()}
+    world.external.clear()
+
+    def move():
+        for source in ('conv-1', 'conv-2'):
+            action_items_db.move_action_items_to_conversation(UID, source, 'merged')
+
+    if moved_first:
+        move()
+    _merged([_item(BUDGET), _item('Reserve a place for the Friday event')])
+    if not moved_first:
+        move()
+
+    assert world.store.tasks() == before
+    assert before[done]['completed'] is True and by_hand in before
+    assert world.external == []
+
+
+def test_a_merge_of_conversations_without_tasks_extracts_them(world):
+    _merged([_item(VENUE)])
+    assert list(world.ids('merged')) == [VENUE]
+
+
+def test_moving_tasks_twice_changes_nothing(world):
+    world.process('conv-1', [_item(BUDGET, DUE)])
+    assert action_items_db.move_action_items_to_conversation(UID, 'conv-1', 'merged') == 1
+    moved = deepcopy(world.store.tasks())
+    assert action_items_db.move_action_items_to_conversation(UID, 'conv-1', 'merged') == 0
+    assert world.store.tasks() == moved
