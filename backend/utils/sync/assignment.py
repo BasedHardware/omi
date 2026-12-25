@@ -22,6 +22,7 @@ from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import transcript_pointer
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
 from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
@@ -1108,8 +1109,10 @@ def assign_in_transaction(
             # verdict, and a promotion deliberately clears the receipt.
             stamp_terminal_decision(result, path='sync_intake')
         result['is_locked'] = bool(incoming.get('is_locked'))
-        result['private_cloud_sync_enabled'] = any(
-            row.get('private_cloud_sync_enabled') for row in [incoming, *records]
+        # Audio recorded with sync off keeps a conversation Go made off too.
+        go_made = any(row.get(GO_SESSION_BINDING) for row in records)
+        result['private_cloud_sync_enabled'] = bool(incoming.get('private_cloud_sync_enabled')) or (
+            not go_made and any(row.get('private_cloud_sync_enabled') for row in records)
         )
         # A codec must never be downgraded when bridge donors have mixed protection.
         result['data_protection_level'] = (

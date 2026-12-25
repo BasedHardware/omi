@@ -51,18 +51,31 @@ def _count(outcome):
         ([GO, {}], True),
         ([GO, GO | OFF], False),
         ([GO, OFF], False),
-        ([GO, OFF, ON], True),
+        ([GO | ON, GO], True),
+        ([GO | ON, OFF], False),
+        ([OFF, GO | ON], False),
+        ([GO | ON, GO | OFF], False),
+        ([GO | OFF, ON], False),
+        ([GO, OFF, ON], False),
         ([ON, OFF], True),
         ([OFF, {}], False),
         ([{}, {}], False),
     ],
 )
-def test_a_go_upload_without_the_flag_counts_as_on_unless_a_source_says_off(monkeypatch, sources, expected):
+def test_a_go_upload_counts_as_on_unless_a_source_says_off(monkeypatch, sources, expected):
     assert _merged_flag(monkeypatch, *sources) is expected
 
 
 @pytest.mark.parametrize(
-    'survivor, donor, expected', [(GO, GO, True), (GO, OFF, False), (OFF, ON, True), ({}, {}, False)]
+    'survivor, donor, expected',
+    [
+        (GO, GO, True),
+        (GO, OFF, False),
+        (GO | ON, OFF, False),
+        (OFF, GO | ON, False),
+        (OFF, ON, True),
+        ({}, {}, False),
+    ],
 )
 def test_an_automatic_merge_uses_the_same_rule(survivor, donor, expected):
     rows = [_source('a', 9, **survivor), _source('b', 5, **donor)]

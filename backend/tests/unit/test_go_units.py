@@ -30,6 +30,7 @@ from database.batch_pipeline_store import FirestoreStore
 from models.conversation import Conversation
 from models.structured import Structured
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_go_session_audio_survivors import GO, OFF, ON, _merged_flag
 from utils import omi_flags
 from utils.batch_pipeline import go_session, go_unit_slots, go_units
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding
@@ -240,6 +241,14 @@ def test_a_change_while_the_model_runs_publishes_no_name(world, change):
     assert world.resolve() == []
     assert world.embedded
     assert not world.saved
+
+
+@pytest.mark.parametrize('go_first', [True, False])
+def test_a_merge_with_a_recording_made_with_sync_off_is_never_heard(world, monkeypatch, go_first):
+    sources = [GO | ON, OFF] if go_first else [OFF, GO | ON]
+    world.conversation.private_cloud_sync_enabled = _merged_flag(monkeypatch, *sources)
+    assert world.resolve() == []
+    assert world.embedded == 0 and not world.saved and not world.calls
 
 
 def _checks(world, during):
