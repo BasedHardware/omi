@@ -3349,10 +3349,12 @@ export interface GoogleCalendarEvent {
   attendees?: Array<string>;
   description?: string;
   end_time: string;
+  end_time_local?: string | null;
   event_id: string;
   html_link?: string | null;
   location?: string;
   start_time: string;
+  start_time_local?: string | null;
   title: string;
 }
 
