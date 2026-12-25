@@ -111,3 +111,39 @@ def test_projected_and_cached_evidence(setup, monkeypatch, case):
         assert blob.metadata[links.UNCERTAIN] == ('true' if partial else links.INCOMPLETE)
         assert any(r.get('state') == 'missed' for r in client.rows.values()) is not partial
         assert links.final_ids(blob.metadata) == ({'destination'} if case.endswith('visible') or partial else set())
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('case', ['erased', 'privacy', 'output'])
+def test_partial_result_unchanged_across_versions(setup, monkeypatch, case, enabled):
+    from copy import deepcopy
+
+    client, store, binding, *_ = setup
+    monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', str(enabled).lower())
+    ref = links.pending(client, binding.owner_id, binding.content_id)
+    client.rows[ref.path] = {'state': 'waiting', 'since': 1, 'waiting_since': 1}
+    row(client)['recovery_state'] = 'failed_held'
+    good = row(client, 'results', 'good')
+    if case == 'erased':
+        good['projection_state'] = 'erased'
+    elif case == 'privacy':
+        good['projection']['privacy_reason'] = 'conversation_deleted'
+    else:
+        good['projection']['disposition'] = 'output_deleted'
+    projection = ProjectionStore(store)
+    accounting = {**PARTIAL_ACCOUNTING, 'seconds': 0 if case == 'erased' else 3}
+    expected = {
+        'new_memories': [],
+        'updated_memories': [],
+        'failed_segments': 1,
+        'held_segments': 1,
+        'total_segments': 2,
+        'errors': [],
+        'outcome': 'partial',
+    }
+    result, steps = projection.complete_partial(binding, 101, accounting)
+    ledger = deepcopy(ledger_row(client, binding))
+    assert result == ledger['result'] == expected
+    assert client.rows[ref.path].get('suppressed', False) is enabled
+    assert projection.complete_partial(binding, 105, accounting) == (result, steps)
+    assert ledger_row(client, binding) == ledger

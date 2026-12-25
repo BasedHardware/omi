@@ -1771,24 +1771,24 @@ class ProjectionStore:
                 'errors': [],
                 'outcome': 'partial',
             }
-            deleted_outputs = sum(r.get('disposition') == 'output_deleted' for r in receipts)
-            if deleted_outputs:
-                result['deleted_output_segments'] = deleted_outputs
             if missing_count:
                 # This publishes siblings while keeping the upload unacknowledged.
                 result['reason_code'] = ARTIFACT_MISSING_REASON
             if source_deleted:
                 result['reason_code'] = 'source_deleted'
-            if erased_count:
-                result['erased_segments'] = erased_count
-            privacy_deleted = sum(r.get('privacy_reason') == 'conversation_deleted' for r in receipts)
-            if privacy_deleted:
-                result['privacy_deleted_segments'] = privacy_deleted
             if terminal_empty_count:
                 result['no_recoverable_speech_segments'] = terminal_empty_count
             superseded_count = sum(receipt.get('disposition') == 'superseded' for receipt in receipts)
             if superseded_count:
                 result['superseded_segments'] = superseded_count
+            # Keep the public partial byte-compatible across workers. The
+            # waiting row alone needs evidence of suppressed destinations.
+            archive_result = {
+                **result,
+                'erased_segments': erased_count,
+                'privacy_deleted_segments': sum(r.get('privacy_reason') == 'conversation_deleted' for r in receipts),
+                'deleted_output_segments': sum(r.get('disposition') == 'output_deleted' for r in receipts),
+            }
             if ledger.get('status') == BATCH_PARTIAL_STATUS and ledger.get('result') == result:
                 return (result, ([0.0], []) if source_deleted else charge_chain(ledger)), False, settled_ids
             if seconds != accounting['seconds']:
@@ -1815,7 +1815,7 @@ class ProjectionStore:
             chain = charge_chain(ledger) if ledger.get('status') == BATCH_PARTIAL_STATUS else ([0.0], [])
             if not source_deleted:
                 self._commit_usage(transaction, ledger_ref, ledger, binding, accounting, seconds, now)
-            archive_links.publish(transaction, archive_rows, result, ledger.get('result'), partial=True)
+            archive_links.publish(transaction, archive_rows, archive_result, ledger.get('result'), partial=True)
             complete_batch_partial_in_transaction(
                 transaction,
                 ledger_ref,
