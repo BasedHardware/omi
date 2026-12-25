@@ -67,7 +67,7 @@ def writer(monkeypatch):
     monkeypatch.setattr(w, 'sync_action_item_reminder', MagicMock(), raising=False)
     created = []
 
-    def create(uid, data, document_ids=None):
+    def create(uid, data, document_ids=None, source_conversation_id=None):
         created.append(len(data))
         return ['t1']
 

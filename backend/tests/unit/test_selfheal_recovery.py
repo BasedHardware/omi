@@ -530,6 +530,7 @@ def test_recovery_minimum_structure_raises_before_persist_or_fanout(capsys, monk
         try:
             with (
                 patch.object(pc, 'is_release_probe_uid', MagicMock(return_value=False)),
+                patch.object(pc, 'deleted_ids', MagicMock(return_value=set())),
                 patch.object(pc, 'should_skip_omi_paid_postprocessing', MagicMock(return_value=False)),
                 patch.object(pc, '_enrich_meeting_context', MagicMock()),
                 patch.object(pc, 'resolve_speakers_for_processing', return_value=False),

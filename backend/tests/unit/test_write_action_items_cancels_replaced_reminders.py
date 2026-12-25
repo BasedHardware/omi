@@ -60,7 +60,7 @@ def writer(monkeypatch):
     monkeypatch.setattr(
         process_conversation.action_items_db,
         "create_action_items_batch",
-        lambda uid, data, document_ids=None: [(document_ids or [None])[0] or "new-task"][: len(data)],
+        lambda uid, data, document_ids=None, **kw: [(document_ids or [None])[0] or "new-task"][: len(data)],
     )
     monkeypatch.setattr(process_conversation.action_items_db, "delete_action_items_for_conversation", MagicMock())
     monkeypatch.setattr(

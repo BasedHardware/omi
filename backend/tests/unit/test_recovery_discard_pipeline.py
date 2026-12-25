@@ -695,7 +695,7 @@ def test_recovery_does_not_regenerate_admitted_audio(pipeline, monkeypatch, trig
 
     monkeypatch.setattr(pc, '_get_structured', keep)
     monkeypatch.setattr(pc, 'trigger_conversation_apps', lambda *args, **kwargs: None)
-    monkeypatch.setattr(pc, '_extract_memories', lambda *args: None)
+    monkeypatch.setattr(pc, '_extract_memories', lambda *args, **kwargs: None)
     monkeypatch.setattr(pc, 'submit_with_context', lambda *args, **kwargs: None)
     monkeypatch.setattr(pc.conversations_db, 'update_conversation', lambda *args: None)
     factory = MagicMock(return_value=[])

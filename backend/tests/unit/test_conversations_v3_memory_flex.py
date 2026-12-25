@@ -143,6 +143,7 @@ def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypa
     seen = []
     monkeypatch.setattr(lazy_enrichment, 'read_product_conversation', lambda *a: row)
     monkeypatch.setattr(lazy_enrichment, 'python_owns_finalization', lambda row: True)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(lazy_enrichment, 'is_silent_redrive', lambda row: False)
     monkeypatch.setattr(lazy_enrichment.historical_tier, 'is_historical', lambda row: False)
     monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(finished_at=finished))

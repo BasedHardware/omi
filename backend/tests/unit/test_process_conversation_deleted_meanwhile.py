@@ -20,9 +20,12 @@ from tests.unit.test_process_conversation_free_tier_branch import (  # noqa: F40
     _stub_completed_for_normal_path,
     pc,
 )
+from utils.conversations import export_marker
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.observability.fallback import ALLOWED_REASONS
 
 CID = 'synthetic-conversation'
+DOWN = ConversationMarkersUnavailable('down')
 EFFECTS = ('persist', 'apps', 'memories', 'tasks', 'goals')
 
 
@@ -150,15 +153,14 @@ class TestTaskDelivery:
 
     @pytest.fixture
     def delivery(self, monkeypatch, pc):  # noqa: F811
-        self.exported, self.reminded, self.queued, self.slept = [], [], [], []
+        self.exported, self.reminded, queued = [], [], []
         row = {'id': 'task', 'description': 'Synthetic task', 'due_at': _existing_desktop(CID).finished_at}
         monkeypatch.setattr(pc, 'emit_product_event', MagicMock())
         monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_ids', lambda uid, ids: [row])
         monkeypatch.setattr(pc, 'send_action_item_data_message', lambda **k: self.reminded.append(k))
         monkeypatch.setattr(pc, 'upsert_action_item_vectors_batch', MagicMock())
         monkeypatch.setattr(pc, 'skip_old_export', lambda *a: False)
-        monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, run: self.queued.append(run))
-        monkeypatch.setattr(pc.time, 'sleep', self.slept.append)
+        monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, run: queued.append(run))
 
         async def export(_uid, items):
             self.exported.extend(items)
@@ -171,40 +173,56 @@ class TestTaskDelivery:
             reconcile_kept_reminder=lambda *a: False,
         )
 
-        def deliver(before, export_reads):
-            reads = iter([before])
-            monkeypatch.setattr(pc, 'deleted_ids', lambda uid, ids: self.answer(next(reads)))
+        def deliver(*, before, at_export):
+            monkeypatch.setattr(pc, 'deleted_ids', before)
+            monkeypatch.setattr(pc, 'may_export', lambda uid, cid: at_export)
             pc._deliver_written_action_items('uid', _existing_desktop(CID), identity, ['task'])
-            reads = iter(export_reads)
-            for run in self.queued:
+            for run in queued:
                 run()
 
         return deliver
 
-    @staticmethod
-    def answer(value):
-        if isinstance(value, Exception):
-            raise value
-        return value
-
     def test_a_live_conversation_reminds_and_exports(self, delivery):
-        delivery(set(), [set()])
+        delivery(before=lambda uid, ids: set(), at_export=True)
         assert len(self.reminded) == 1 and len(self.exported) == 1
 
     def test_deleted_before_delivery(self, delivery):
-        delivery({CID}, [])
+        delivery(before=lambda uid, ids: set(ids), at_export=True)
         assert not self.reminded and not self.exported
 
     def test_deleted_while_the_export_waits_its_turn(self, delivery):
-        delivery(set(), [{CID}])
+        delivery(before=lambda uid, ids: set(), at_export=False)
         assert not self.exported
 
-    def test_the_export_waits_for_a_readable_marker(self, delivery):
-        down = ConversationMarkersUnavailable('down')
-        delivery(down, [down, down, set()])
-        assert not self.reminded and len(self.exported) == 1 and self.slept == [1, 5]
+    def test_an_unreadable_marker_sends_no_reminder(self, delivery):
+        delivery(before=MagicMock(side_effect=ConversationMarkersUnavailable('down')), at_export=True)
+        assert not self.reminded
 
-    def test_the_export_is_not_sent_when_the_marker_stays_unreadable(self, delivery):
-        with pytest.raises(ConversationMarkersUnavailable):
-            delivery(set(), [ConversationMarkersUnavailable('down')] * 4)
-        assert not self.exported and self.slept == [1, 5, 15]
+
+class TestMayExport:
+    @pytest.fixture
+    def check(self, monkeypatch):
+        self.slept, self.counted = [], []
+        monkeypatch.setattr(export_marker.time, 'sleep', self.slept.append)
+        monkeypatch.setattr(export_marker, 'record_fallback', lambda **k: self.counted.append(k))
+
+        def run(*reads):
+            monkeypatch.setattr(export_marker, 'deleted_ids', MagicMock(side_effect=reads))
+            return export_marker.may_export('uid', CID)
+
+        return run
+
+    def test_the_marker_decides(self, check):
+        assert check(set()) is True and check({CID}) is False
+        assert not self.slept and not self.counted
+
+    def test_it_waits_for_a_readable_marker(self, check):
+        assert check(DOWN, DOWN, set()) is True
+        assert self.slept == [1, 5] and not self.counted
+
+    def test_an_export_given_up_is_counted_without_ids(self, check):
+        assert check(DOWN, DOWN, DOWN, DOWN) is False
+        assert self.slept == [1, 5, 15]
+        ((counted),) = self.counted
+        assert counted['to_mode'] == 'task_kept_in_omi' and counted['reason'] in ALLOWED_REASONS
+        assert CID not in str(counted) and 'uid' not in counted

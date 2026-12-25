@@ -50,7 +50,7 @@ from database.conversation_effect_fence import (
     UndeletedConversation,
     require_active_account,
 )
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import PersistenceDecline, record_persistence_outcome
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
@@ -276,6 +276,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
+from utils.conversations.export_marker import may_export
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
@@ -2277,17 +2278,8 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
     }
 
 
-# Nothing re-runs a task export, so it waits out a short database outage before giving up.
-EXPORT_MARKER_RETRY_SECONDS = (1, 5, 15)
-
-
-def _deleted(uid: str, conversation: Conversation, *, retry_after: Sequence[float] = ()) -> bool:
+def _deleted(uid: str, conversation: Conversation) -> bool:
     """Read the deletion marker now. An unreadable marker raises, so nothing is written or sent on a guess."""
-    for delay in retry_after:
-        try:
-            return bool(deleted_ids(uid, [conversation.id]))
-        except ConversationMarkersUnavailable:
-            time.sleep(delay)
     return bool(deleted_ids(uid, [conversation.id]))
 
 
@@ -2413,7 +2405,7 @@ def _deliver_written_action_items(
         items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
         if skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
             return
-        if not _deleted(uid, conversation, retry_after=EXPORT_MARKER_RETRY_SECONDS):
+        if may_export(uid, conversation.id):
             asyncio.run(auto_sync_action_items_batch(uid, items))
 
     if not identity.deliver_after_persist:

@@ -199,7 +199,7 @@ def test_quiet_eager_and_lazy_enrichment_never_trigger_apps_or_memory(monkeypatc
         monkeypatch.setattr(pc, name, MagicMock())
     monkeypatch.setattr(pc, '_conversation_people', lambda *a: [])
     monkeypatch.setattr(pc.ai_profile_refresh, 'refresh_for_finalization', MagicMock())
-    card = SimpleNamespace(v3_quiet_repair=True, language='en')
+    card = SimpleNamespace(id='c', v3_quiet_repair=True, language='en')
     pc.apply_settled_enrichment('u', card, include_vector=False)
     pc.apply_eager_sync_enrichment('u', card, effect_source=None)
     for fn in (pc.trigger_conversation_apps, pc.extract_memories, pc._save_action_items, pc.update_goal_progress):

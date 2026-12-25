@@ -2048,6 +2048,7 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     row = {'id': 'c', 'status': 'completed'}
     monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda _: completed)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *a: row)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     memory, tasks, vectors, notes = MagicMock(), MagicMock(), MagicMock(return_value=True), MagicMock()
     monkeypatch.setattr(process_conversation, 'extract_memories', memory)
     monkeypatch.setattr(process_conversation, '_save_action_items', tasks)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
 from utils.conversations.relevance_rules import RULES_VERSION
@@ -221,6 +221,12 @@ def test_stale_processor_result_cannot_rehide_restored_review(monkeypatch):
     transaction = _Transaction()
     db = MagicMock()
     db.collection.return_value.document.return_value.collection.return_value.document.return_value = ref
+    # The conversation was not deleted: persisting reads an absent deletion marker.
+    absent = MagicMock()
+    absent.document.return_value.get.return_value.exists = False
+    db.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+        absent if name == 'deleted_conversations' else DEFAULT
+    )
     db.transaction.return_value = transaction
     monkeypatch.setattr(conversations, 'db', db)
     monkeypatch.setattr(conversations.firestore, 'transactional', lambda fn: fn)
