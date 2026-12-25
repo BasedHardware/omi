@@ -3261,7 +3261,9 @@ def release_claims(uid, row, *, firestore_client=None):
             spans = list(recording.get('deleted_spans') or [])
             if not any(s.get('conversation_id') == row['id'] for s in spans):
                 protected = [(claim.get('start'), claim.get('end')) for claim in claims]
-                intervals = _surviving(removed[rid] or [(row['started_at'], row['finished_at'])], protected)
+                own = removed[rid] or [(row['started_at'], row['finished_at'])]
+                # Beside a living conversation only a time that lasts is marked: any other mark would hide all of it.
+                intervals = _surviving(_lasting(own) if claims else own, protected)
                 # A conversation shows nothing across a deletion on a recording it names, so lent sound goes only
                 # outside the whole time of the others here.
                 others = [windows[cid] for cid in sharers.get(rid, ()) if cid in windows]

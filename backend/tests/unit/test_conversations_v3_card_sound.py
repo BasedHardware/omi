@@ -500,6 +500,33 @@ async def test_deleting_a_card_with_lent_sound_leaves_its_living_neighbour_whole
     assert view is cards['kept']
 
 
+@pytest.mark.parametrize('claim', [(10, 10), (None, 10), (10, None)])
+async def test_a_claim_that_names_no_lasting_time_hides_no_neighbour(monkeypatch, claim):
+    """One instant word on a recording that a living conversation shares: a mark there would hide all of that one."""
+    when = lambda second: None if second is None else at(second)
+    held = lambda cid, a, b: {'conversation_id': cid, 'start': when(a), 'end': when(b)}
+    cards = {
+        cid: card(cid, ['phone'], {'phone': []}, started_at=at(a), finished_at=at(b), v3_derived=True)
+        | {'structured': {'title': 'A title', 'overview': 'An overview'}}
+        for cid, a, b in (('gone', 10, 10), ('kept', 40, 50))
+    }
+    shared = {**phone(), 'recording': True, 'v3_pending': False}
+    path = lambda *steps: ('users', 'u', *steps)
+    client = StrictFirestore()
+    client.rows[path('conversations', 'phone')] = {**shared, 'claims': [held('gone', *claim), held('kept', 40, 50)]}
+    client.rows.update({path('conversations', cid): row for cid, row in cards.items()})
+    client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
+    monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
+    store.release_claims('u', cards['gone'], firestore_client=client)
+
+    after = client.rows[path('conversations', 'phone')]
+    assert [c['conversation_id'] for c in after['claims']] == ['kept'] and not after['deleted_spans']
+    view = media_disclosure.project_card(
+        'u', 'kept', cards['kept'], firestore_client=Store({'phone': after}), owner=True
+    )
+    assert view is cards['kept']
+
+
 async def test_nothing_is_lent_while_a_named_recording_is_not_loaded():
     row = card(rids=['phone', 'live', 'unread'])
     [settled] = settle([row], phone(), live())

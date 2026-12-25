@@ -35,7 +35,8 @@ replaced since, or that names no time, that is the time the conversation claims 
 conversation claims stays, as before. A conversation shows no title and no line across a deletion on a recording it
 names, so lent sound is not marked inside the whole time of another living conversation that claims part of the same
 recording. The recording still holds that sound, and the neighbour can play it if it later gets live words around it,
-as before. A mark needs a start before its end: a claim on a single instant or without a time marks no sound.
+as before. On a recording that another living conversation claims, a mark needs a start before its end: one on a single
+instant or without a time would hide all of that conversation, so such a claim marks nothing there.
 The deletion now reads those neighbours in its transaction, so it retries when a builder writes one at the same moment.
 
 **Not covered.** Sound under a recording the conversation does not name; sound that was never saved; the clock of a
