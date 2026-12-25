@@ -424,6 +424,22 @@ def test_discard_race_is_rechecked_in_assignment_transaction(recording, monkeypa
     assert all(decode(recording, cid)['transcript_segments'][0]['person_id'] == 'old' for cid in ['c0', 'c1', 'c2'])
 
 
+def test_a_lost_race_asks_for_a_retry_and_not_for_a_new_selection(recording, monkeypatch):
+    errors = {
+        'c0': ValueError('Failed to commit transaction in 5 attempts.'),
+        'c1': ValueError('Selected speaker changed'),
+        'c2': ValueError('Failed to commit transaction in 5 attempts.'),
+    }
+
+    def refused(uid, cid, **kwargs):
+        raise errors[cid]
+
+    monkeypatch.setattr(service, 'commit_manual_assignment', refused)
+    result = edit('u', 'c1', request(), None)
+    outcomes = {row['conversation_id']: row['error'] for row in result['conversations']}
+    assert outcomes == {'c0': 'save_failed', 'c1': 'stale_speaker', 'c2': 'save_failed'}
+
+
 def test_later_stale_member_returns_outcomes_for_already_committed_members(recording, monkeypatch):
     original = service.commit_manual_assignment
 
