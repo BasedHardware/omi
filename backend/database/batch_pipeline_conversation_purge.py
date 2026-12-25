@@ -408,8 +408,8 @@ def purge_conversations(
                                     result = result_ref.get().to_dict() or {}
                                 projection = result.get('projection') or data.get('projection')
                                 for cid in members:
-                                    if _belongs({**data, 'projection': projection}, cid) and not shared.keep(
-                                        [cid], data, snapshot.id
+                                    if _belongs({**data, 'projection': projection}, cid) and not shared.keep_unit(
+                                        cid, data, snapshot.id
                                     ):
                                         found[cid].append(snapshot.id)
                             if len(members) == 1 and next(iter(members.values())) is progress:
@@ -437,8 +437,10 @@ def purge_conversations(
                                 matches.append((snapshot, data))
                         originals: dict[str, list[str]] = {}
                         for snapshot, data in matches if table == 'intakes' else ():
-                            if not outlives(shared, data, segments):
-                                _ensure_budget(progress)
+                            _ensure_budget(progress)
+                            if outlives(shared, data, segments):
+                                unlabelled.staying_with(data)
+                            else:
                                 originals[snapshot.id] = unlabelled.going_with(data)
                         erase = erase_dependent(namespace, table, shared, segments, originals)
                         erased += count_firestore(_in_units(progress, matches, erase, clock, settle))

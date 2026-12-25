@@ -7,7 +7,11 @@ retained custody, and the purge of the deleted card looks for the card's id whil
 - `utils/conversations/v3/recording_text.py` now runs inside the gate that erases the sound. It empties the row, its
   children (transcript parts, photos) and its transcript corrections, and owes the ordinary first and delayed batch
   purge for the recording. Rows merged into the recording hold a copy of the words, so they go the same way.
-- `v3_audio_purge_pending` clears last, once the first batch purge is done. The sweep looks again every five minutes.
+- `v3_text_erasure` on the row says how far it is: `owed`, then `erased` once nothing is left
+  anywhere. A batch unit or an original upload that stays because another conversation needs it makes it `files_kept`:
+  `v3_audio_purge_kept` then holds a link to the file with the reason and the time, never words. Such a row is not
+  finished, and the sweep does not read it again. `v3_audio_purge_pending` clears last, once the first
+  batch purge is done. The sweep looks again every five minutes.
 - Only an owner's deletion counts. The delete routes write `deleted_by_owner` on the tombstone. Without it, or when
   words lie outside what the owner deleted or landed later, the words and the batch files stay and are counted.
   The sound goes in every case, as before.

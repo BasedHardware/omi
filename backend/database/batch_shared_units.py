@@ -7,19 +7,18 @@ stays owed. A conversation that is no raw recording is purged as before: this ne
 
 from typing import Any, Iterable, Mapping
 
-from google.cloud import firestore
-
+from database import batch_pipeline_privacy_queries as queries
+from database.batch_kept_files import STATE_FIELD, change_links, link
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.conversation_tombstones import OWNER_DELETED_FIELD
+from utils.observability.recording_text_reasons import OriginalOutcome as Outcome
 
 MAX_REDIRECTS = 16
-# On an emptied recording: original uploads that could not be proven to be its own, as path, upload and reason.
-KEPT_ORIGINALS_FIELD = 'kept_original_uploads'
 
 
 class SharedUnits:
     def __init__(self, client: Any, uid: str, namespace: str, members: Iterable[str]):
-        self._client, self._namespace = client, namespace
+        self._client, self._uid, self._namespace = client, uid, namespace
         self._user = client.collection('users').document(uid)
         self._members = frozenset(members)
         self._rows: dict[str, Mapping[str, Any]] = {}
@@ -46,7 +45,7 @@ class SharedUnits:
             if not row or not row.get('deleted'):
                 return bool(row)  # No row: whatever it held went with it, or moved on.
             tombstone = self._user.collection(TOMBSTONES).document(cid).get().to_dict() or {}
-            return not (row.get('v3_text_erasure') or tombstone.get(OWNER_DELETED_FIELD))
+            return not (row.get(STATE_FIELD) or tombstone.get(OWNER_DELETED_FIELD))
         return False
 
     def _outputs(self, *rows: Mapping[str, Any]) -> frozenset[str]:
@@ -63,10 +62,21 @@ class SharedUnits:
 
     def _unit(self, segment: str) -> frozenset[str]:
         if segment not in self._units:
-            tables = ('jobs', 'results')
-            refs = [self._client.collection(f'{self._namespace}_{table}').document(segment) for table in tables]
-            self._units[segment] = self._outputs(*(ref.get().to_dict() or {} for ref in refs))
+            self._units[segment] = self._outputs(*self._unit_rows(segment))
         return self._units[segment]
+
+    def _unit_rows(self, segment: str) -> list[Mapping[str, Any]]:
+        """The job and the result of a unit."""
+        tables = ('jobs', 'results')
+        refs = [self._client.collection(f'{self._namespace}_{table}').document(segment) for table in tables]
+        return [ref.get().to_dict() or {} for ref in refs]
+
+    def unit_gone(self, segment: str) -> bool:
+        """Whether nothing of a unit is stored but the mark of its erasure."""
+        job, result = self._unit_rows(segment)
+        if job or (result and result.get('projection_state') != 'erased'):
+            return False
+        return not queries.segment_artifacts(self._client, self._namespace, segment, None)
 
     def fed_by(self, intake: Mapping[str, Any]) -> frozenset[str]:
         """The conversations an upload fed, as far as its rows still tell."""
@@ -74,16 +84,12 @@ class SharedUnits:
 
     def erased(self, cid: str) -> bool:
         """Whether the owner's deletion erased the words of this very recording, not of one it was merged into."""
-        return bool(self._row(cid).get('v3_text_erasure'))
+        return bool(self._row(cid).get(STATE_FIELD))
 
-    def owner_erased_member(self) -> bool:
-        return any(map(self.erased, self._members))
-
-    def note_kept_originals(self, originals: list[dict[str, Any]]) -> None:
-        """Leave the way to originals that stay on the emptied recording. Ids and paths, no words."""
-        for cid in filter(self.erased, self._members):
-            row = self._user.collection('conversations').document(cid)
-            row.update({KEPT_ORIGINALS_FIELD: firestore.ArrayUnion(originals)})
+    def emptied(self, intake: Mapping[str, Any]) -> list[str]:
+        """The members of this purge whose words are erased and which the upload fed; all of them if none is named."""
+        emptied = set(filter(self.erased, self._members))
+        return sorted(emptied & self.fed_by(intake) or emptied) if emptied else []
 
     def keep(self, owners: Iterable[str], data: Mapping[str, Any], *segments: str | None) -> bool:
         """Whether a row that matched ``owners`` (members of this purge), or a unit it names, has to stay."""
@@ -94,3 +100,11 @@ class SharedUnits:
             if cid not in self._needed:
                 self._needed[cid] = self._living(cid)
         return any(self._needed[cid] for cid in outputs)
+
+    def keep_unit(self, owner: str, data: Mapping[str, Any], segment: str) -> bool:
+        """``keep`` for a job or a result. The emptied recording gets a link to a unit that stays."""
+        stays = self.keep([owner], data, segment)
+        if stays and self.erased(owner):
+            entry = link(Outcome.KEPT_OTHER_CONVERSATION, unit=segment, namespace=self._namespace)
+            change_links(self._client, self._uid, owner, add=[entry])
+        return stays

@@ -3001,12 +3001,6 @@ def _delete_archive_generation(blob) -> bool:
     return True
 
 
-def original_generations(path: str) -> list:
-    """Every stored generation of one archived original, from any version of the bucket."""
-    blobs = get_private_cloud_sync_bucket().list_blobs(prefix=path, versions=True, timeout=10, retry=None)
-    return [blob for blob in blobs if blob.name == path]
-
-
 def delete_rejected_upload_archives(uid: str, sync_job_id: str, archive_paths: list[str]) -> None:
     """Remove this request's writes when admission discovers a cancellation fence."""
     owner_prefixes = (f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')

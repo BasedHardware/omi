@@ -11,9 +11,17 @@
     "policy": "both",
     "reason": "Reads only the fence fields (claims, deleted spans, deleted, locked) of a v3 row's source recordings, by id and owner-scoped, before speaker inference."
   },
+  "backend/database/batch_kept_files.py:collection": {
+    "policy": "both",
+    "reason": "After an owner's delete: writes and clears the link to a file that stays, on an emptied recording. By id and scoped to the owner."
+  },
   "backend/database/batch_pipeline_privacy.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/database/batch_pipeline_privacy_queries.py:collection": {
+    "policy": "both",
+    "reason": "After an owner's delete: this person's emptied recordings that link to a file that stayed. Owner scoped, one field, bounded."
   },
   "backend/database/batch_pipeline_projection.py:collection": {
     "policy": "storage",

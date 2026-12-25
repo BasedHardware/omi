@@ -14,6 +14,7 @@ from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones, conversations, legal_holds, transcript_multipart
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_text_erasure as text_erasure
+from database.batch_kept_files import KEPT_FIELD, STATE_FIELD
 from tests.integration.test_conversation_batch_purge_emulator import _quick, _reconcile, plane, route  # noqa: F401
 from tests.integration.test_session_audio_purge_emulator import _purge_world, _row, _store, bucket  # noqa: F401
 from utils import cloud_tasks
@@ -501,9 +502,15 @@ def test_a_unit_that_also_holds_a_living_recordings_speech_stays_until_that_one_
     purge(RID)
     assert SECRET not in _said(world) and SECRET in _said(world, OTHER)
     assert _batch_left(world, world.files, 'unit') == ALL('unit')
+    # Its words are also in the unit that stays, so the deletion is not finished until that one goes.
+    row = _row(world, RID).get().to_dict()
+    assert row[STATE_FIELD] == 'files_kept' and [kept['unit'] for kept in row[KEPT_FIELD]] == ['unit']
     delete('living')
     purge(OTHER)
     assert _batch_left(world, world.files, 'unit') == set()
+    for rid in (RID, OTHER):
+        row = _row(world, rid).get().to_dict()
+        assert row[STATE_FIELD] == 'erased' and KEPT_FIELD not in row
 
 
 def test_a_link_that_cannot_be_read_keeps_the_files_and_the_deletion_open(world, delete, monkeypatch):

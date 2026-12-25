@@ -442,7 +442,6 @@ test_tts_ratelimit_async.py
 test_universal_memory_route_surfaces.py
 test_universal_memory_task_authority.py
 test_utils_import_boundary.py
-test_v3_audio_purge_metric_is_scraped.py
 test_v3_f5_real_service_evidence_readiness.py
 test_v3_f6_pre_gcp_aggregate.py
 test_v3_f6_readonly_contracts.py

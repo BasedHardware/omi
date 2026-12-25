@@ -1105,6 +1105,19 @@
       "source": "Point reads only: the job and the result of each unit the recording's rows name, each once per pass (memoised), to see whether another recording still needs the unit. Forty reads cover 20 units. The runbook's figure is about 1,400 deletions a day; three passes each (first, delayed, one merged source) x 40 = 168,000. No query and no scan. Remeasure if deletions or units per recording grow.",
       "retention": "Read-only here: existing job and result rows, no new documents.",
       "reviewed": "2026-12-25"
+    },
+    {
+      "site": "backend/database/batch_pipeline_privacy_queries.py",
+      "expression": "f'{namespace}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "Goal: Pipeline (deleted recording files)",
+      "unit": "one batch purge pass of a recording whose last conversation its owner deleted",
+      "reads_per_unit_budget": 40,
+      "reads_per_day_budget": 168000,
+      "basis": "planning-bound",
+      "source": "One bounded array_contains query (limit 21) for each original upload that an intake about to go names, to see which other uploads name it. The path holds the file's digest, so it is nearly always the one intake; forty reads cover 40 originals. The runbook's figure is about 1,400 deletions a day; three passes each (first, delayed, one merged source) x 40 = 168,000. Remeasure if deletions or originals per upload grow.",
+      "retention": "Read-only here: existing intake rows, no new documents.",
+      "reviewed": "2026-12-25"
     }
   ],
   "exempt": [

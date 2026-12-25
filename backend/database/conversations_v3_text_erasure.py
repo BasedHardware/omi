@@ -22,7 +22,7 @@ from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.record_wal_duplicate import AUDIO_PURGE_CUSTODY_FIELDS, MERGE_TARGET_FIELD
 from database import conversations, legal_holds, transcript_multipart
 from database._client import delete_collection_recursive
-from database.batch_shared_units import KEPT_ORIGINALS_FIELD
+from database.batch_kept_files import ERASED, FILES_KEPT, KEPT_FIELD, OWED, STATE_FIELD, file_of
 from database import conversations_v3 as store
 from database.conversations_v3 import _merged_ids  # pyright: ignore[reportPrivateUsage]
 from database.conversation_batch_purge_jobs import arm_fields, job_ref, post_window_job
@@ -32,8 +32,6 @@ from database.go_conversation_purge import merge_end
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from utils.observability.recording_text_reasons import RecordingTextOutcome as Outcome
 
-# 'owed' commits with the batch purge it owes. 'erased' is written with the end of the whole purge.
-STATE_FIELD = 'v3_text_erasure'
 # Claims are built from the times of the lines they show. This only absorbs how those times are rounded.
 EDGE = timedelta(seconds=1)
 # Rows one transaction marks. Each takes at most four writes and two transforms.
@@ -45,7 +43,7 @@ KEPT_FIELDS = frozenset(
     {
         *AUDIO_PURGE_CUSTODY_FIELDS,
         STATE_FIELD,
-        KEPT_ORIGINALS_FIELD,
+        KEPT_FIELD,
         store.AUDIO_PURGE_INTAKES_FIELD,
         'id',
         'uid',
@@ -175,7 +173,7 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
     """Decide whose words go, and record it with the batch purge each of those rows owes.
 
     The purge is the same first and delayed pass that a deleted conversation owes. The recording is marked last,
-    so a recording marked 'owed' proves that its sources are marked too. Where purges are not ``dispatched`` the
+    so a recording marked OWED proves that its sources are marked too. Where purges are not ``dispatched`` the
     caller runs them itself.
     """
     client = firestore_client or store.get_firestore_client()
@@ -187,8 +185,10 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
         return rows.document(cid).get()
 
     row = read(rid).to_dict() or {}
-    if row.get(STATE_FIELD) == 'owed':
-        sources = [cid for cid in _merged_ids(row, rid) if (read(cid).to_dict() or {}).get(STATE_FIELD) == 'owed']
+    if row.get(STATE_FIELD) in (ERASED, FILES_KEPT):
+        return Plan()  # Settled before; only the pending bit was left.
+    if row.get(STATE_FIELD) == OWED:
+        sources = [cid for cid in _merged_ids(row, rid) if (read(cid).to_dict() or {}).get(STATE_FIELD) == OWED]
         return Plan(owners=(*sources, rid))
     if row.get('sync_merged_into'):
         return Plan(kept=(Outcome.KEPT_MERGED,))  # They go with the recording this one leads to.
@@ -224,7 +224,7 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
                     post_window_job(client, uid, cid),
                 ):
                     tx.set(ref, fields, merge=True)
-            tx.update(rows.document(cid), {STATE_FIELD: 'owed'})
+            tx.update(rows.document(cid), {STATE_FIELD: OWED})
 
     _assert_gate(uid)
     for start in range(0, len(owners), MARK_BATCH):
@@ -259,7 +259,7 @@ def without_words(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def erase_words(uid, cid, *, firestore_client=None) -> None:
-    """Empty one row marked 'owed', then its children and its corrections. Safe to repeat."""
+    """Empty one row marked OWED, then its children and its corrections. Safe to repeat."""
     client = firestore_client or store.get_firestore_client()
     user = client.collection('users').document(uid)
     ref = user.collection('conversations').document(cid)
@@ -267,7 +267,7 @@ def erase_words(uid, cid, *, firestore_client=None) -> None:
     @firestore.transactional
     def empty(tx):
         row = ref.get(transaction=tx).to_dict() or {}
-        if row.get(STATE_FIELD) != 'owed' or not row.get('deleted') or row.get('claims'):
+        if row.get(STATE_FIELD) != OWED or not row.get('deleted') or row.get('claims'):
             raise store.Conflict('recording_changed')
         patch = without_words(row)
         if patch:
@@ -288,7 +288,24 @@ def files_owed(uid, owners, *, firestore_client=None) -> bool:
     return any(snapshot.exists for snapshot in client.get_all([job_ref(client, uid, cid) for cid in owners]))
 
 
-def settle_sources(uid, sources, *, firestore_client=None) -> None:
-    rows = store.user_conversations(firestore_client or store.get_firestore_client(), uid)
-    for cid in sources:
-        rows.document(cid).update({STATE_FIELD: 'erased'})
+def settle(uid, owners, *, firestore_client=None) -> list[str]:
+    """Write the last state of every emptied row, the recording last, and return the states.
+
+    ERASED says that nothing is left anywhere. A recording never says so while a file of its own, or of a row merged
+    into it, is still kept.
+    """
+    client = firestore_client or store.get_firestore_client()
+    rows = store.user_conversations(client, uid)
+
+    @firestore.transactional
+    def write(tx):
+        kept = {cid: (rows.document(cid).get(transaction=tx).to_dict() or {}).get(KEPT_FIELD) or [] for cid in owners}
+        own = {file_of(link) for link in kept[owners[-1]]}
+        merged = {file_of(link): link for cid in owners for link in kept[cid] if file_of(link) not in own}
+        kept[owners[-1]] = [*kept[owners[-1]], *merged.values()]
+        for cid, links in kept.items():
+            state = {STATE_FIELD: FILES_KEPT, KEPT_FIELD: links} if links else {STATE_FIELD: ERASED}
+            tx.update(rows.document(cid), state)
+        return [FILES_KEPT if links else ERASED for links in kept.values()]
+
+    return write(client.transaction())

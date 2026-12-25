@@ -41,6 +41,10 @@ def entries():
             domains={'namespace': namespaces},
         ),
         DriverEntry(
+            'database.batch_pipeline_privacy_queries.recordings_with_kept_files',
+            base={'uid': 'synthetic-owner'},
+        ),
+        DriverEntry(
             'database.batch_pipeline_privacy_queries.segment_artifacts',
             base={'segment_id': 'synthetic-segment'},
             domains={'namespace': namespaces},

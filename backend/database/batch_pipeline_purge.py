@@ -428,13 +428,16 @@ def purge_batch_owner(
                     )
                     scope = intake_purge_scope(data, segments) if table == 'intakes' else None
                     if matched and conversation_id is not None and data.get('kind') not in INTAKE_RECORD_WAL_KINDS:
-                        units = {data.get('segment_id')}
+                        # What another conversation needs stays.
                         if table in {'jobs', 'results'}:
-                            units = {snapshot.id}
+                            matched = not shared.keep_unit(conversation_id, data, snapshot.id)
                         elif table == 'intakes':
-                            units = set(data.get('segment_ids') or []) - segments
-                        if units and shared.keep([conversation_id], data, *units):
-                            matched = False  # Another conversation needs it.
+                            others = set(data.get('segment_ids') or []) - segments
+                            if others and shared.keep([conversation_id], data, *others):
+                                unlabelled.staying_with(data)
+                                matched = False
+                        else:
+                            matched = not shared.keep([conversation_id], data, data.get('segment_id'))
                     if not matched and not (
                         (table in {'artifacts', 'projections'} and data.get('segment_id') in segments) or scope
                     ):
@@ -443,6 +446,7 @@ def purge_batch_owner(
                         # A conversation purge reached a shared intake through some of its units:
                         # erase those units from it; the other conversations' units keep it.
                         # (An owner purge matches every row, so it never takes this branch.)
+                        unlabelled.staying_with(data)
                         erase_intake_segments(client, namespace, snapshot.reference, segments)
                         deleted += 1
                         continue

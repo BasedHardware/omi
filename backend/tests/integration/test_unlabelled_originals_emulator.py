@@ -3,15 +3,19 @@
 The real delete request, purge and batch purge runner decide from the intake, the ledger and the recordings.
 """
 
+import asyncio
+from datetime import datetime, timezone
 import json
 import time
 
 import pytest
 
-from database import batch_unlabelled_originals as originals
-from database.batch_shared_units import KEPT_ORIGINALS_FIELD
+from database import batch_unlabelled_originals as originals, conversations
+from database.batch_kept_files import KEPT_FIELD, STATE_FIELD
 from tests.integration.test_conversation_batch_purge_emulator import plane, route  # noqa: F401
 from tests.integration.test_deleted_recording_text_emulator import (  # noqa: F401
+    AT,
+    MINUTE,
     OTHER,
     RID,
     SECRET,
@@ -28,7 +32,9 @@ from tests.integration.test_deleted_recording_text_emulator import (  # noqa: F4
     world,
 )
 from tests.integration.test_session_audio_purge_emulator import bucket  # noqa: F401
+from utils.conversations.v3 import service
 from utils.other import local_storage, storage
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
 
 pytestmark = pytest.mark.integration
 
@@ -71,8 +77,15 @@ def _spoken(plane, rid, cid, segment):
 
 
 def _noted(plane, rid=RID):
-    kept = _row(plane, rid).get().to_dict().get(KEPT_ORIGINALS_FIELD) or []
+    kept = _row(plane, rid).get().to_dict().get(KEPT_FIELD) or []
     return [(entry['path'], entry['content_id'], entry['reason']) for entry in kept]
+
+
+def _settled(plane, rid=RID):
+    """The last state of the recording. In every last state the sweep, which reads only pending rows, leaves it."""
+    row = _row(plane, rid).get().to_dict()
+    assert row['deleted'] is True and row['v3_audio_erased'] is True and row['v3_audio_purge_pending'] is False
+    return row[STATE_FIELD]
 
 
 def _counted(outcome):
@@ -93,7 +106,7 @@ def test_the_original_goes_with_the_only_recording_it_fed(
     delete('card')
     _finish(world, monkeypatch)
     assert not blob.exists() and unrelated.exists() and _counted('erased') == before + 1
-    assert _noted(world) == [] and SECRET not in _said(world)
+    assert _noted(world) == [] and _settled(world) == 'erased' and SECRET not in _said(world)
 
 
 def test_the_original_of_two_recordings_waits_for_the_second(world, archive, delete, monkeypatch):  # noqa: F811
@@ -108,12 +121,15 @@ def test_the_original_of_two_recordings_waits_for_the_second(world, archive, del
     delete('card')
     _finish(world, monkeypatch)
     assert blob.exists() and intakes.document('bp_unit').get().to_dict()['raw_capture_paths'] == [blob.name]
+    assert _noted(world) == [(blob.name, 'content-unit', 'kept_other_conversation')]
+    assert _settled(world) == 'files_kept'
     delete('living')
     _finish(world, monkeypatch, OTHER)
-    assert not blob.exists()
+    assert not blob.exists() and _noted(world) == [] == _noted(world, OTHER)
+    assert _settled(world) == _settled(world, OTHER) == 'erased'
 
 
-def test_an_original_that_another_upload_names_stays_for_its_living_recording(
+def test_an_original_that_another_upload_names_waits_for_its_living_recording(
     world, archive, delete, monkeypatch  # noqa: F811
 ):
     _spoken(world, RID, 'card', 'unit')
@@ -126,6 +142,11 @@ def test_an_original_that_another_upload_names_stays_for_its_living_recording(
     _finish(world, monkeypatch)
     assert blob.exists() and _counted('kept_other_conversation') == before + 1
     assert _noted(world) == [(blob.name, 'content-unit', 'kept_other_conversation')]
+    assert _settled(world) == 'files_kept'
+    delete('living')
+    _finish(world, monkeypatch, OTHER)
+    assert not blob.exists() and _noted(world) == [] == _noted(world, OTHER)
+    assert _settled(world) == _settled(world, OTHER) == 'erased'
 
 
 @pytest.mark.parametrize(
@@ -149,10 +170,49 @@ def test_without_proof_the_original_stays_and_is_counted(
     delete('card')
     _finish(world, monkeypatch)
     assert blob.exists() and _counted('kept_unproven') == before + 1
-    # The intake is gone and the deletion is finished. The recording still says where the file is, and why.
-    assert _noted(world) == [(blob.name, 'content-unit', 'kept_unproven')]
+    # The intake is gone, and the recording says where the file is, and why. So it never counts as finished.
+    assert _noted(world) == [(blob.name, 'content-unit', 'kept_unproven')] and _settled(world) == 'files_kept'
     assert not world.client.collection('batch_pipeline_prod_intakes').document('bp_unit').get().exists
     assert SECRET not in _said(world)
+
+
+def test_a_kept_original_goes_with_a_later_deletion_once_it_is_proven(
+    world, archive, delete, monkeypatch  # noqa: F811
+):
+    _spoken(world, RID, 'card', 'unit')
+    _spoken(world, OTHER, 'unrelated', 'other-unit')
+    blob = _original(world, archive)
+    _upload(world, blob, [RID], failed_segments=1)
+    delete('card')
+    _finish(world, monkeypatch)
+    assert blob.exists() and _settled(world) == 'files_kept'
+    ledger = world.client.document(f'users/{world.uid}/sync_content_ledger/content-unit')
+    ledger.update({'result.failed_segments': 0})
+    delete('unrelated')
+    _finish(world, monkeypatch, OTHER)
+    assert not blob.exists() and _noted(world) == []
+    assert _settled(world) == _settled(world, OTHER) == 'erased'
+
+
+def test_a_recording_whose_original_stayed_is_left_by_the_sweep_and_refuses_late_uploads(
+    world, archive, delete, monkeypatch  # noqa: F811
+):
+    _spoken(world, RID, 'card', 'unit')
+    _upload(world, _original(world, archive), [RID], failed_segments=1)
+    delete('card')
+    _finish(world, monkeypatch)
+    row, purged = _row(world, RID).get().to_dict(), []
+    monkeypatch.setattr(service, 'purge_audio', lambda uid, rid: purged.append((uid, rid)))
+    asyncio.run(service._sweep_audio_purges(world.client, datetime.now(timezone.utc)))
+    assert (world.uid, RID) not in purged and _settled(world) == 'files_kept'
+    late = {'recording': True, 'source': 'omi', 'status': 'completed', 'data_protection_level': 'enhanced'}
+    late |= {'started_at': AT, 'finished_at': AT + 5 * MINUTE, 'transcript_segments': [_line('late', 0)]}
+    for incoming, target in ((RID, None), ('late', RID)):
+        with pytest.raises(SyncAssignmentSuperseded):
+            conversations.assign_sync_conversation(
+                world.uid, {**late, 'id': incoming}, target_id=target, firestore_client=world.client
+            )
+    assert _row(world, RID).get().to_dict() == row
 
 
 def test_a_deletion_that_is_not_the_owners_keeps_the_original(world, archive, monkeypatch):  # noqa: F811

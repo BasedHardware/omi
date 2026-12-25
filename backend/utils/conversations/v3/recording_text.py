@@ -6,7 +6,7 @@ from prometheus_client import Counter
 
 from config.refactor_modes import default_on
 from database import batch_pipeline_purge, conversation_batch_purge_jobs, conversations, frame_requests, legal_holds
-from database import conversations_v3_text_erasure as text_erasure
+from database import batch_unlabelled_originals, conversations_v3_text_erasure as text_erasure
 from utils import cloud_tasks
 from utils.observability.recording_text_reasons import RecordingTextOutcome as Outcome
 from utils.screen_frames.store import delete_conversation_screen_frames
@@ -58,13 +58,13 @@ def erase(uid, rid) -> tuple[str, ...]:
     return plan.owners
 
 
-def finish_files(uid, owners) -> dict[str, str]:
-    """Raise until the batch rows and files of every emptied row are gone; then return the recording's last state.
+def finish_files(uid, owners) -> None:
+    """Raise until the batch rows and files of every emptied row are gone; then settle the state of those rows.
 
     Runs after the audio-deletion gate is released, because the batch purge takes the account gate of another kind.
     """
     if not owners:
-        return {}
+        return
     if cloud_tasks.is_conversation_batch_purge_dispatch_configured():
         if text_erasure.files_owed(uid, owners):
             OUTCOMES.labels(Outcome.WAITING_FILES).inc()
@@ -73,6 +73,7 @@ def finish_files(uid, owners) -> dict[str, str]:
         with _counted(), legal_holds.destructive_operation_gate(uid, kind=conversation_batch_purge_jobs.GATE_KIND):
             for owner in owners:
                 batch_pipeline_purge.purge_batch_owner(uid, conversation_id=owner)
-    text_erasure.settle_sources(uid, owners[:-1])
-    OUTCOMES.labels(Outcome.ERASED).inc(len(owners))
-    return {text_erasure.STATE_FIELD: 'erased'}
+    with _counted():
+        batch_unlabelled_originals.retry_kept(uid)
+    for state in text_erasure.settle(uid, owners):
+        OUTCOMES.labels(Outcome(state)).inc()

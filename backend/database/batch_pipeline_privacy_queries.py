@@ -4,7 +4,10 @@ from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1.base_query import Or
 
+from database.batch_kept_files import FILES_KEPT, KEPT_FIELD, OWED, STATE_FIELD
+
 INTAKES_PER_ORIGINAL_MAX = 20
+KEPT_FILES_MAX = 300
 
 
 def owner_documents(client: Any, namespace: str, table: str, key: str, *, after: Any = None) -> list:
@@ -62,6 +65,19 @@ def intakes_by_original(client: Any, namespace: str, path: str) -> list:
         client.collection(f'{namespace}_intakes')
         .where(filter=FieldFilter('raw_capture_paths', 'array_contains', path))
         .limit(INTAKES_PER_ORIGINAL_MAX + 1)
+        .stream()
+    )
+
+
+def recordings_with_kept_files(client: Any, uid: str) -> list:
+    """One person's emptied recordings whose purge still runs or that link to a file that stayed."""
+    return list(
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .where(filter=FieldFilter(STATE_FIELD, 'in', [OWED, FILES_KEPT]))
+        .select([KEPT_FIELD])
+        .limit(KEPT_FILES_MAX + 1)
         .stream()
     )
 

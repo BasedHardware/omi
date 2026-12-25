@@ -3368,7 +3368,8 @@ def purge_audio(uid, rid):
     except legal_holds.LegalHoldActive:
         _count_held()
         raise
-    done = {'v3_audio_purge_pending': False, 'audio_files': [], **recording_text.finish_files(uid, emptied)}
+    recording_text.finish_files(uid, emptied)
+    done = {'v3_audio_purge_pending': False, 'audio_files': []}
     if claim.donor_ids:
         # The donor list is the last identifier the erase needed; it goes with the pending bit.
         done[store.AUDIO_PURGE_DONORS_FIELD] = []

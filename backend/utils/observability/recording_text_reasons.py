@@ -5,6 +5,8 @@ from enum import StrEnum
 
 class RecordingTextOutcome(StrEnum):
     ERASED = 'erased'
+    # All is gone but a file that holds other speech too, or may. Such a recording is not finished.
+    FILES_KEPT = 'files_kept'
     # The row is empty; its batch rows and files are still being erased, so the deletion is not finished.
     WAITING_FILES = 'waiting_files'
     HELD = 'held'
