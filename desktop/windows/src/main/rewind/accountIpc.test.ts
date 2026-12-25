@@ -17,7 +17,7 @@ vi.mock('./accountData', () => ({
   isAccountChange: (uid: unknown) => uid !== 'refused'
 }))
 vi.mock('./eraseHistory', () => ({ finishErase: h.finishErase }))
-vi.mock('./heldFile', () => ({ reason: () => 'busy' }))
+vi.mock('./heldFile', () => ({ reason: (e: { code?: string }) => e.code ?? 'Error' }))
 
 import { registerRewindAccountHandlers } from './accountIpc'
 import { getRewindAccount, setRewindAccount } from './rewindAccount'
@@ -94,6 +94,12 @@ describe('leaving an account', () => {
     })
     await wipe(null)
     expect(h.clearAccountData).toHaveBeenCalledWith('a', 'sign-out')
+  })
+
+  it('reports a failure without the path in it', async () => {
+    const error = Object.assign(new Error("EPERM: '/Users/somebody/rewind'"), { code: 'EPERM' })
+    h.clearAccountData.mockRejectedValueOnce(error)
+    await expect(wipe('a')).rejects.toThrow(/^EPERM$/)
   })
 
   it('refuses another window and a request that does not fit', async () => {

@@ -174,7 +174,10 @@ let retry: NodeJS.Timeout | undefined
 
 function retryLater(): void {
   const again = (): void =>
-    void finishErase(null).catch((e) => console.warn('[rewind] erase step failed:', reason(e)))
+    void finishErase(null).catch((e) => {
+      console.warn('[rewind] erase step failed:', reason(e))
+      retryLater()
+    })
   clearTimeout(retry)
   retry = setTimeout(again, RETRY_LATER_MS).unref()
 }

@@ -497,15 +497,23 @@ describe('another account signs in after a session ended', () => {
   })
 
   it("never puts the owner's old setting over a newer one", async () => {
+    const setDays = (retentionDays: number): unknown =>
+      (h.settings = { ...h.settings, retentionDays })
     h.imagePaths = [await frame('a')]
     await clearAccountData('a', 'switch')
-    h.settings = { ...h.settings, retentionDays: 90 }
+    setDays(1) // the next account's choice
     h.onFile = (op) => op === 'note' && fail('EBUSY')
     await expect(restoreAccountData('a')).rejects.toThrow()
+    expect(h.settings.retentionDays).toBe(14) // back at once, before anything is pruned
+    setDays(90) // the owner's own choice
+    await expect(restoreAccountData('a')).rejects.toThrow()
     expect(h.settings.retentionDays).toBe(90)
+
+    await clearAccountData('a', 'switch')
+    setDays(1)
     h.onFile = () => undefined
     await restoreAccountData('a')
-    expect(h.settings.retentionDays).toBe(14)
+    expect(h.settings.retentionDays).toBe(90)
   })
 
   it("notes the owner's setting again only after they had it back", async () => {

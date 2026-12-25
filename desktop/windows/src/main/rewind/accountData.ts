@@ -63,14 +63,18 @@ function hold(uid: string): void {
   if (!hasRows && !existsSync(dir)) return
   mkdirSync(dir, { recursive: true })
   // A setting that was not given back yet is still theirs: the current one is not.
-  if (heldRetentionDays(dir) === null) {
+  if (heldRetentionDays(dir) === null || givenBack.has(dir)) {
     const { retentionDays } = getRewindSettings()
     writeFileSync(join(dir, HELD_RETENTION), JSON.stringify({ retentionDays }), 'utf-8')
+    givenBack.delete(dir)
   }
   if (!hasRows) return
   usableHeldFile(dir)
   holdRewindRows(join(dir, HELD_DB), dir + sep, rewindAccountsPrefix())
 }
+
+/** Dirs whose setting is back with its owner while the note about it could not be deleted. */
+const givenBack = new Set<string>()
 
 /** Bring back the history that was kept for `uid`, if any. Stops when the account changes:
  *  the file stays until every row is back, and the next sign-in goes on. */
@@ -78,10 +82,13 @@ export async function restoreAccountData(uid: string): Promise<void> {
   const dir = rewindAccountDir(uid)
   const days = heldRetentionDays(dir)
   if (days !== null) {
-    // Removed first, so it is given back once and never over a later choice of the owner.
+    if (!givenBack.has(dir)) {
+      updateRewindSettings({ ...getRewindSettings(), retentionDays: days })
+      announceRewindSettings()
+      givenBack.add(dir)
+    }
     rmSync(join(dir, HELD_RETENTION), { force: true, ...RETRY })
-    updateRewindSettings({ ...getRewindSettings(), retentionDays: days })
-    announceRewindSettings()
+    givenBack.delete(dir)
   }
   const file = usableHeldFile(dir)
   if (!file) return

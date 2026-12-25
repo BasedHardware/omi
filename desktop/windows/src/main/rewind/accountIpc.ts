@@ -49,7 +49,9 @@ export function registerRewindAccountHandlers(mainContents: () => WebContents | 
     }
     const leaving = uid ?? getRewindAccount()
     setRewindAccount(null)
-    await withKgGraphCleared(() => clearAccountData(leaving, change))
+    await withKgGraphCleared(() => clearAccountData(leaving, change)).catch((err) => {
+      throw new Error(reason(err)) // the message of a file error names a path
+    })
   })
   // The signed-in account, sent by the main window once its local data is ready.
   ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
