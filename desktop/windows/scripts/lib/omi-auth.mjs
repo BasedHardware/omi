@@ -1,4 +1,4 @@
-// Shared auth bootstrap for node-side harnesses (the diag probe and the PTT live
+// Shared auth bootstrap for node-side harnesses (the voice gauntlets and the PTT live
 // E2E suite): .env parsing, Firebase refresh-token → ID-token exchange, and JWT
 // payload decoding. One copy so env-var names and the exchange contract can't
 // fork between scripts.

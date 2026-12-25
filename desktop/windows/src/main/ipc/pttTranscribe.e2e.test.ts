@@ -17,8 +17,8 @@
  *   #   await auth.currentUser.getIdToken()
  *   $env:OMI_E2E_TOKEN="<id-token>"
  *   # Option B (unattended, recommended): put OMI_E2E_REFRESH_TOKEN=<refresh token>
- *   #   in desktop/windows/.env — grab it via the IndexedDB snippet documented in
- *   #   scripts/diag-listen-probe.mjs. The suite exchanges it for a fresh ID token
+ *   #   in desktop/windows/.env — in the running app's devtools it is
+ *   #   auth.currentUser.refreshToken. The suite exchanges it for a fresh ID token
  *   #   per run via securetoken.googleapis.com (needs VITE_FIREBASE_API_KEY, already
  *   #   in .env).
  *   pnpm test:e2e:ptt            # generates fixtures if missing, runs this file
@@ -37,7 +37,7 @@ import { buildListenEndpoint } from './omiListen'
 // The production batch contract — imported so this harness can never green-test
 // a stale request shape.
 import { BATCH_TRANSCRIBE_PATH, batchTranscribeParams } from '../../renderer/src/lib/ptt/constants'
-// Shared auth bootstrap (also used by scripts/diag-listen-probe.mjs).
+// Shared auth bootstrap.
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore -- plain .mjs helper without type declarations
 import { readDotEnv, decodeJwt, exchangeRefreshToken } from '../../../scripts/lib/omi-auth.mjs'
@@ -56,7 +56,7 @@ const OPTED_IN = process.env.OMI_E2E === '1' || Boolean(DIRECT_TOKEN)
 const REFRESH_TOKEN =
   process.env.OMI_E2E_REFRESH_TOKEN ??
   dotEnv.OMI_E2E_REFRESH_TOKEN ??
-  // The diag probe historically stored it under this name — accept both.
+  // Older .env files stored it under this name — accept both.
   process.env.OMI_REFRESH_TOKEN ??
   dotEnv.OMI_REFRESH_TOKEN ??
   ''

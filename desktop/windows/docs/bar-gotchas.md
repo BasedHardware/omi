@@ -38,7 +38,7 @@ content. Encoded in `BarChatSurface.test.tsx` ("no enter-animation class",
 "overflow:clip") — if those tests fight you, you're re-adding the plummet.
 
 Repro needs a TALL thread — fake-auth threads are short, so the box delta is tiny and
-the bug hides. `scripts/repro-listconvo.mjs` injects a tall thread via `chat:state`.
+the bug hides. Inject a tall thread via `chat:state` from the main process.
 
 ### 3. Mounting or resizing an `<Orb>` blinks the logo (fix: one hoisted orb)
 
@@ -71,11 +71,8 @@ trustworthy click test is a physical one (or the GetAsyncKeyState path itself).
   prime/park/unpark, reveal/hide, watch state. Read it before theorizing.
 - Drive the bar without touching the user's cursor: keyboard-only synthetic input
   (Shift+Space tap = summon) + DOM `.click()` via CDP covers the whole flow.
-- Committed harnesses: `scripts/realflow-bar.mjs` (live CDP flow driver + per-frame
-  rect/opacity sampling), `scripts/capture-bar-expand.mjs` (filmstrips),
-  `scripts/repro-listconvo.mjs` (tall-thread plummet repro). Renderer-space probes
-  can never see window-surface effects (trap 1) — for those, capture real frames of
-  the desktop (GDI window capture) with DOM opacity pinned to 1.
+- Renderer-space probes can never see window-surface effects (trap 1) — for those,
+  capture real frames of the desktop (GDI window capture) with DOM opacity pinned to 1.
 - Regression suites that pin the mechanisms: `src/main/bar/watchdog.test.ts`,
   `bar.orb.test.ts`, `BarChatSurface.test.tsx`, `barDisplay.test.ts`, `e2e/bar.spec.mjs`.
 
