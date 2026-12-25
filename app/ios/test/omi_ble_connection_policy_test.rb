@@ -29,7 +29,8 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       'private func submitConnect(', 'private func setupRetryRemaining(',
       'private func canConnect(', 'private func issueConnect(', 'private func reconcileSavedReconnect(',
       'private func cancelConnectionWithoutCapture(', 'func centralManagerDidUpdateState(',
-      'private func holdUntilDartAdopts(', 'private func armHeadlessWake(', 'private func endAdoptionHold(',
+      'private func holdUntilDartAdopts(', 'private func startAdoptionHold(',
+      '@objc private func watchForDartInBackground(', 'private func armHeadlessWake(', 'private func endAdoptionHold(',
       'func centralManager(_ central: CBCentralManager, willRestoreState ',
       'private func runSavedScanWindow(', 'private func endSavedScan(',
       'private func updateReconnectScan(', 'private func reportDiscoveryFailure(',
@@ -47,7 +48,7 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       manager[start...finish]
     end.join("\n")
     # Replace only radio/scheduler boundaries, preserving production control flow.
-    methods = methods.gsub('private func', 'func')
+    methods = methods.gsub(/(@objc )?private func/, 'func')
       .gsub(/\bCBCentralManager\b/, 'TestCentral').gsub(/\bCBPeripheral\b/, 'TestPeripheral')
       .gsub(/\bPigeonError\b/, 'TestDeliveryError')
       .gsub('UIApplication.shared', 'TestApplication.shared')
@@ -73,6 +74,8 @@ class OmiBleConnectionPolicyTest < Minitest::Test
     # Dart managing the pendant is what ends the headless-relaunch hold.
     assert_match(/func connectPeripheral\(uuid: String\) \{\s+dartConnectionTargets\.insert\(uuid\)\s+endAdoptionHold\(adopted: uuid\)/, manager)
     assert_match(/didConnect peripheral: CBPeripheral\).*?guard canConnect\(uuid\), !headlessRetiringLinks\.contains\(uuid\) else \{\s+cancelConnectionWithoutCapture.*?discoverServices\(/m, manager)
+    # Leaving the app is when a pendant Dart has not taken needs its hold or its wake.
+    assert_match(/selector: #selector\(watchForDartInBackground\), name: UIApplication\.didEnterBackgroundNotification/, manager)
     # A connection ends the request the connect pacing tracks.
     assert_match(/didConnect peripheral: CBPeripheral\).*?connectPacing\.settled\(uuid\).*?guard canConnect\(uuid\)/m, manager)
     # A wake's connection gives Dart another hold.

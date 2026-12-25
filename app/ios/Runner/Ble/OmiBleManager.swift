@@ -565,6 +565,7 @@ final class OmiBleManager: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(powerModeChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(permissionStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(flushAudioBeforePause), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(watchForDartInBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         permissionStateChanged()
         NSLog("[OmiBle] Initializing OmiBleManager with restore ID: \(OmiBleManager.restoreIdentifier)")
         // iOS 18+ AccessorySetupKit: the accessory session activates, and saved devices migrate,
@@ -2182,6 +2183,10 @@ extension OmiBleManager: CBCentralManagerDelegate {
     private func holdUntilDartAdopts(_ uuid: String) {
         guard adoptionHold.wait(uuid) else { return }
         logBle(uuid: uuid, event: "headless_hold", detail: "started")
+        startAdoptionHold()
+    }
+
+    private func startAdoptionHold() {
         adoptionHoldTask = UIApplication.shared.beginBackgroundTask(withName: "omi.ble.adopt") { [weak self] in
             self?.endAdoptionHold(adopted: nil)
         }
@@ -2191,10 +2196,20 @@ extension OmiBleManager: CBCentralManagerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + OmiHeadlessAdoptionHold.limit, execute: timeout)
     }
 
+    /// The user left the app before Dart took a pendant: from here iOS may suspend it, so Dart gets a full
+    /// hold, and a wake that became due on screen is armed.
+    @objc private func watchForDartInBackground() {
+        if !adoptionHold.waiting.isEmpty, adoptionHoldTimeout == nil { startAdoptionHold() }
+        for uuid in savedReconnect { armHeadlessWake(uuid) }
+    }
+
     /// Leaves a connect request with the OS for a pendant Dart missed. Its completion resumes or
     /// relaunches the app, and `didConnect` gives Dart another hold. The link itself is dropped
     /// unread, so the pendant keeps recording to its storage meanwhile.
     private func armHeadlessWake(_ uuid: String) {
+        // iOS restores Bluetooth on a launch by the user too. On screen the app is not suspended and Dart is
+        // still starting, however slowly: there is nothing to wake, and Dart connects by itself.
+        guard UIApplication.shared.applicationState == .background else { return }
         let now = reconnectClock()
         guard centralManager?.state == .poweredOn, !canConnect(uuid), !headlessRetiringLinks.contains(uuid),
               savedReconnect.contains(uuid), shouldAutoReconnect(uuid: uuid, pairingLost: false),
@@ -2215,10 +2230,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
                 logBle(uuid: uuid, event: "headless_wake", detail: "armed:undelayed")
                 submitConnect(peripheral, uuid: uuid, startDelay: 0)
             case .wait(let floor): connectAfterAppWait(peripheral, uuid: uuid, delay: floor)
-            case .spent:
-                // The app can only keep the time itself, and it stands still while the app is suspended.
-                logBle(uuid: uuid, event: "headless_wake", detail: "app_wait:delay_s=\(Int(startDelay))")
-                connectAfterAppWait(peripheral, uuid: uuid, delay: startDelay)
+            case .spent: logBle(uuid: uuid, event: "headless_wake", detail: "ended:until_adopted")
             }
             return
         }
@@ -2233,14 +2245,12 @@ extension OmiBleManager: CBCentralManagerDelegate {
             logBle(uuid: uuid, event: "headless_wake", detail: "retired")
             centralManager?.cancelPeripheralConnection(peripheral)
         }
-        // Nor the wait the app holds for a wake, which can be far longer than Dart's own.
-        if let uuid, adoptionHold.owesWake(uuid), connectPacing.refusesDelay.contains(uuid) {
-            savedRetryTasks.removeValue(forKey: uuid)?.cancel()
-        }
         if let uuid { connectPacing.adopted(uuid) }
+        let onScreen = UIApplication.shared.applicationState != .background
         let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] }
-            ?? adoptionHold.expire(now: reconnectClock())
-        guard !ended.isEmpty else { return }
+            ?? (onScreen ? [] : adoptionHold.expire(now: reconnectClock()))
+        // On screen a pendant keeps waiting for Dart; only the runtime taken for it is given back.
+        guard !ended.isEmpty || (uuid == nil && onScreen) else { return }
         for pendant in ended {
             logBle(uuid: pendant, event: "headless_hold", detail: uuid == nil ? "expired" : "adopted")
             armHeadlessWake(pendant) // Before the task ends: iOS may suspend the app right after.

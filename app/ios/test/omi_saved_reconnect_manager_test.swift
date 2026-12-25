@@ -117,7 +117,8 @@ struct TestApplication {
     static var began = 0
     static var ended = 0
     static var expirationHandler: (() -> Void)?
-    let applicationState = State.background
+    static var state = State.background
+    var applicationState: State { Self.state }
     func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> Task {
         Self.began += 1
         Self.expirationHandler = expirationHandler
@@ -653,6 +654,12 @@ final class ManagerHarness {
             let gaps = zip(normal.dropFirst(), normal).map { $0.at - $1.at }
             precondition(gaps.min()! >= OmiConnectPacing.floor, "connects repeated within a second")
             precondition(gaps.max()! < OmiConnectPacing.appHeldLimit + 0.1, "the app held a wait past its background runtime")
+            // A connection in between starts the pauses over, and they grow: 1, 2, 4, then 8 seconds.
+            manager.savedRetryAttempts.removeAll()
+            let again = manager.queue.now
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+            let tries = run(manager, peripheral, answered: manager.testCentral.connects, seconds: 35, refusal: refusal, plain: lost)
+            precondition(tries.map { ($0.at - again).rounded() } == [1, 3, 7, 15, 23, 31], "the pause did not grow")
         }
         // Dart, the foreground and scans asking all the time neither skip the wait nor postpone it.
         do {
@@ -725,8 +732,8 @@ final class ManagerHarness {
             manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
             precondition(manager.testCentral.startDelays == [60, 0, 0], "Dart could not connect")
         }
-        // The pendant is near and Dart never comes: three more holds, a hold's length apart, then only the
-        // app's own long wait. Dart returning later is not held up by that wait.
+        // The pendant is near and Dart never comes: three more holds, a hold's length apart, then nothing
+        // more until Dart returns, which connects within a second.
         do {
             let (manager, peripheral, uuid) = missedByDart()
             manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.invalidParameters))
@@ -738,26 +745,24 @@ final class ManagerHarness {
             }
             let spent = manager.testCentral.connects
             precondition(spent == 1 + OmiConnectPacing.undelayedWakeLimit, "undelayed wakes never stopped")
-            manager.queue.advance(400)
-            precondition(manager.testCentral.connects == spent, "the long wait was cut short")
+            manager.queue.advance(3600)
+            precondition(manager.testCentral.connects == spent, "wakes went on without Dart")
             manager.savedConnectRetryAfter[uuid] = manager.queue.now + manager.queue.slept + 0.5
             manager.dartConnectionTargets.insert(uuid)
             manager.endAdoptionHold(adopted: uuid)
             manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
             manager.queue.advance(0.6)
             precondition(manager.testCentral.connects == spent + 1 && manager.testCentral.startDelays.last == 0,
-                         "Dart inherited the wake's wait")
+                         "Dart could not connect after the last wake")
         }
-        // Every wake fails, delayed or not: few requests, at least a second apart, and the owed wake still
-        // goes out when its time comes.
+        // Every wake fails, delayed or not: few requests, at least a second apart, then an end.
         do {
             let (manager, peripheral, _) = missedByDart()
             let sent = run(manager, peripheral, answered: 0, seconds: 59, plain: lost)
             precondition(sent.map(\.delay) == [60, 0, 0, 0], "a refused wake was asked again and again")
             precondition(zip(sent.dropFirst(2), sent.dropFirst()).allSatisfy { $0.at - $1.at >= OmiConnectPacing.floor },
                          "wakes repeated within a second")
-            manager.queue.advance(2)
-            precondition(manager.testCentral.connects > 4, "the owed wake was lost")
+            precondition(run(manager, peripheral, answered: 4, seconds: 3600, plain: lost).isEmpty, "refused wakes never ended")
         }
         // An unsaved pendant keeps the floor too, in the app, and still gets its connect.
         do {
@@ -769,6 +774,80 @@ final class ManagerHarness {
             precondition(manager.testCentral.connects == 1, "an unsaved pendant skipped the floor")
             manager.queue.advance(1.1)
             precondition(manager.testCentral.startDelays == [0, 0], "an unsaved pendant was stranded")
+        }
+    }
+
+    /// iOS restores Bluetooth on a launch by the user too, and Dart can need longer than a hold to start, for
+    /// example on a network that answers nothing. On screen that is not a missed background relaunch.
+    static func testSlowStartOnScreen() {
+        defer { TestApplication.state = .background }
+        func opened() -> (ManagerHarness, TestPeripheral, String) {
+            let (manager, peripheral, uuid) = fixture()
+            manager.dartConnectionTargets.removeAll()
+            TestApplication.state = .active
+            TestApplication.began = 0
+            TestApplication.ended = 0
+            peripheral.state = .connected
+            manager.centralManager(manager.testCentral, willRestoreState: [CBCentralManagerRestoredStatePeripheralsKey: [peripheral]])
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            return (manager, peripheral, uuid)
+        }
+        func dartArrives(_ manager: ManagerHarness, _ peripheral: TestPeripheral, _ uuid: String) {
+            manager.dartConnectionTargets.insert(uuid)
+            manager.endAdoptionHold(adopted: uuid)
+            manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+        }
+        // Ten minutes without Dart: native code asks for nothing. Then Dart's connect goes out at once.
+        do {
+            let (manager, peripheral, uuid) = opened()
+            manager.queue.advance(600)
+            manager.centralManagerDidUpdateState(manager.testCentral)
+            precondition(manager.testCentral.connects == 0, "a slow start on screen was treated as a background relaunch")
+            precondition(TestApplication.began == 1 && TestApplication.ended == 1, "the hold's runtime was not given back")
+            dartArrives(manager, peripheral, uuid)
+            precondition(manager.testCentral.startDelays == [0], "Dart did not connect at once")
+        }
+        // The user leaves before Dart is ready: Dart gets a full hold, then one wake is left with the OS.
+        do {
+            let (manager, _, _) = opened()
+            manager.queue.advance(600)
+            TestApplication.state = .background
+            manager.watchForDartInBackground()
+            precondition(TestApplication.began == 2 && manager.testCentral.connects == 0, "Dart got no hold after the user left")
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            precondition(manager.testCentral.startDelays == [60] && TestApplication.ended == 2, "no wake was left with the OS")
+        }
+        // The user leaves while the first hold still runs: that one goes on, and is not taken twice.
+        do {
+            let (manager, _, _) = opened()
+            manager.queue.advance(10)
+            TestApplication.state = .background
+            manager.watchForDartInBackground()
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit - 10)
+            precondition(TestApplication.began == 1 && TestApplication.ended == 1 && manager.testCentral.startDelays == [60])
+        }
+        // A wake was armed in the background and the user opens the app. Refusals end there and then, leaving
+        // the app arms it again, and Dart connects within seconds.
+        for leaves in [false, true] {
+            let (manager, peripheral, uuid) = opened()
+            TestApplication.state = .background
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            precondition(manager.testCentral.startDelays == [60])
+            TestApplication.state = .active
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.invalidParameters))
+            manager.queue.advance(10)
+            manager.centralManagerDidUpdateState(manager.testCentral)
+            precondition(manager.testCentral.connects == 1, "a wake was armed on screen")
+            if leaves {
+                TestApplication.state = .background
+                manager.watchForDartInBackground()
+                precondition(manager.testCentral.startDelays == [60, 0], "leaving the app did not arm the wake")
+            } else {
+                dartArrives(manager, peripheral, uuid)
+                manager.queue.advance(2)
+                precondition(manager.testCentral.startDelays == [60, 0], "Dart did not connect within seconds")
+            }
         }
     }
 
@@ -807,6 +886,7 @@ final class ManagerHarness {
     static func main() {
         testRefusedStartDelays()
         testAcceptedStartDelays()
+        testSlowStartOnScreen()
         testColdRelaunchCustody()
         testHeadlessRelaunchHoldsRuntimeUntilDartAdopts()
         testMissedAdoptionLeavesAWakeWithTheOS()
