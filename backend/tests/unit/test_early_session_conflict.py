@@ -452,8 +452,8 @@ def send(client, monkeypatch, clock):
                 patch.setattr(kind, method, counted)
             conflict = live_upload._custody_conflict
 
-            def observed(branch):
-                answers.append(conflict(branch))
+            def observed(*args):
+                answers.append(conflict(*args))
                 return answers[-1]
 
             patch.setattr(live_upload, '_custody_conflict', observed)
