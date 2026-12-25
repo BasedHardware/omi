@@ -496,6 +496,27 @@ final class OnboardingPermissionResult extends RegisteredEvent {
   Map<String, Object> get properties => {"permission": permission.wireName, "granted": granted, "permanently_denied": permanentlyDenied, "services_disabled": servicesDisabled};
 }
 
+enum OnboardingWaitingRoomAction {
+  shown("shown"),
+  getOmi("get_omi"),
+  ordered("ordered"),
+  notOrdered("not_ordered"),
+  trackOrder("track_order"),
+  haveOmi("have_omi"),
+  connected("connected");
+  const OnboardingWaitingRoomAction(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingWaitingRoom extends RegisteredEvent {
+  const OnboardingWaitingRoom({required this.action});
+  final OnboardingWaitingRoomAction action;
+  @override
+  String get wireName => "Onboarding Waiting Room";
+  @override
+  Map<String, Object> get properties => {"action": action.wireName};
+}
+
 enum DevicePairingBlockedReason {
   bluetoothPermissionDenied("bluetooth_permission_denied"),
   locationPermissionMissing("location_permission_missing"),
@@ -579,7 +600,8 @@ final class DeviceConnectFailureShown extends RegisteredEvent {
 
 enum DevicePairingSettingsOpenedFailureReason {
   bluetoothPermissionDenied("bluetooth_permission_denied"),
-  nearbyDevicesDenied("nearby_devices_denied");
+  nearbyDevicesDenied("nearby_devices_denied"),
+  locationPermissionMissing("location_permission_missing");
   const DevicePairingSettingsOpenedFailureReason(this.wireName);
   final String wireName;
 }
@@ -4602,6 +4624,24 @@ final class AppForegroundEnded extends RegisteredEvent {
   Map<String, Object> get properties => {"foreground_seconds": foregroundSeconds, "capturing_seconds": capturingSeconds};
 }
 
+enum AccountCheckErrorShownReason {
+  network("network"),
+  session("session"),
+  server("server"),
+  other("other");
+  const AccountCheckErrorShownReason(this.wireName);
+  final String wireName;
+}
+
+final class AccountCheckErrorShown extends RegisteredEvent {
+  const AccountCheckErrorShown({required this.reason});
+  final AccountCheckErrorShownReason reason;
+  @override
+  String get wireName => "Account Check Error Shown";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
 enum BatteryReadingHiddenReason {
   chargingLow("charging_low"),
   firstPairing("first_pairing"),
@@ -5067,6 +5107,47 @@ final class OnboardingAiToolsAnswered extends RegisteredEvent {
   String get wireName => "Onboarding AI Tools Answered";
   @override
   Map<String, Object> get properties => {"chatgpt": chatgpt, "claude": claude, "coding_agents": codingAgents, "personal_agents": personalAgents, "other": other, "none": none};
+}
+
+enum OnboardingAboutYouAnsweredWork {
+  founder("founder"),
+  sales("sales"),
+  manager("manager"),
+  engineer("engineer"),
+  student("student"),
+  other("other"),
+  unanswered("unanswered");
+  const OnboardingAboutYouAnsweredWork(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingAboutYouAnswered extends RegisteredEvent {
+  const OnboardingAboutYouAnswered({required this.work, required this.meetings, required this.memory, required this.tasks, required this.studying});
+  final OnboardingAboutYouAnsweredWork work;
+  final bool meetings;
+  final bool memory;
+  final bool tasks;
+  final bool studying;
+  @override
+  String get wireName => "Onboarding About You Answered";
+  @override
+  Map<String, Object> get properties => {"work": work.wireName, "meetings": meetings, "memory": memory, "tasks": tasks, "studying": studying};
+}
+
+enum OnboardingOrderShownOrder {
+  connectFirst("connect_first"),
+  previous("previous");
+  const OnboardingOrderShownOrder(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingOrderShown extends RegisteredEvent {
+  const OnboardingOrderShown({required this.order});
+  final OnboardingOrderShownOrder order;
+  @override
+  String get wireName => "Onboarding Order Shown";
+  @override
+  Map<String, Object> get properties => {"order": order.wireName};
 }
 
 final class HomeAgentCardShown extends RegisteredEvent {
