@@ -3208,6 +3208,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get public => 'सार्वजनिक';
 
   @override
+  String get summaryEditChanged =>
+      'सारांश बदल गया है, इसलिए आपका संपादन सहेजा नहीं गया। अपना टेक्स्ट देखने के लिए सारांश पर दो बार टैप करें।';
+
+  @override
   String get failedToSaveCheckConnection => 'सहेजने में विफल। कृपया अपना कनेक्शन जांचें।';
 
   @override

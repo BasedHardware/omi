@@ -3245,6 +3245,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get public => 'ಸಾರ್ವಜನಿಕ';
 
   @override
+  String get summaryEditChanged =>
+      'ಸಾರಾಂಶ ಬದಲಾಗಿದೆ, ಆದ್ದರಿಂದ ನಿಮ್ಮ ತಿದ್ದುಪಡಿ ಉಳಿದಿಲ್ಲ. ನಿಮ್ಮ ಪಠ್ಯವನ್ನು ನೋಡಲು ಸಾರಾಂಶದ ಮೇಲೆ ಎರಡು ಬಾರಿ ಟ್ಯಾಪ್ ಮಾಡಿ.';
+
+  @override
   String get failedToSaveCheckConnection => 'ಉಳಿಸಲು ವಿಫಲವಾಯಿತು. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ.';
 
   @override

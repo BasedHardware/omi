@@ -3241,6 +3241,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get public => 'Публичная';
 
   @override
+  String get summaryEditChanged =>
+      'Резюме изменилось, поэтому ваша правка не сохранена. Дважды коснитесь резюме, чтобы увидеть свой текст.';
+
+  @override
   String get failedToSaveCheckConnection => 'Не удалось сохранить. Проверьте подключение.';
 
   @override

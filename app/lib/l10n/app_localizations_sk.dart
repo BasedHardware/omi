@@ -3237,6 +3237,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get public => 'Verejná';
 
   @override
+  String get summaryEditChanged =>
+      'Zhrnutie sa zmenilo, preto sa vaša úprava neuložila. Dvojitým ťuknutím na zhrnutie zobrazíte svoj text.';
+
+  @override
   String get failedToSaveCheckConnection => 'Uloženie zlyhalo. Skontrolujte pripojenie.';
 
   @override

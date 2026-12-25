@@ -3258,6 +3258,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get summaryEditChanged =>
+      'Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.';
+
+  @override
   String get failedToSaveCheckConnection => 'Nabigong mag-save. Pakisuri ang iyong koneksyon.';
 
   @override

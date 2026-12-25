@@ -3240,6 +3240,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get public => 'Публичен';
 
   @override
+  String get summaryEditChanged =>
+      'Резюмето е променено, затова редакцията ви не е запазена. Докоснете два пъти резюмето, за да видите текста си.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно запазване. Проверете връзката си.';
 
   @override

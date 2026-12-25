@@ -3240,6 +3240,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get public => 'सार्वजनिक';
 
   @override
+  String get summaryEditChanged =>
+      'सारांश बदलला आहे, त्यामुळे तुमचे संपादन जतन झाले नाही. तुमचा मजकूर पाहण्यासाठी सारांशावर दोनदा टॅप करा.';
+
+  @override
   String get failedToSaveCheckConnection => 'जतन करण्यात अयशस्वी. कृपया आपल्या कनेक्शन तपासा।';
 
   @override

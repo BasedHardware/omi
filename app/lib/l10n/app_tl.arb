@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "summaryEditChanged": "Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.",
     "failedToSaveCheckConnection": "Nabigong mag-save. Pakisuri ang iyong koneksyon.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

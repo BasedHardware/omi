@@ -3219,6 +3219,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get public => 'Público';
 
   @override
+  String get summaryEditChanged =>
+      'O resumo mudou, então sua edição não foi salva. Toque duas vezes no resumo para ver seu texto.';
+
+  @override
   String get failedToSaveCheckConnection => 'Falha ao salvar. Verifique sua conexão.';
 
   @override

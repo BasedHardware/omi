@@ -3238,6 +3238,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get public => 'Јавно';
 
   @override
+  String get summaryEditChanged =>
+      'Резиме је промењен, па ваша измена није сачувана. Двапут додирните резиме да бисте видели свој текст.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно чување. Молимо проверите вашу везу.';
 
   @override

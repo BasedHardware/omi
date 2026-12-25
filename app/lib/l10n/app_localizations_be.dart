@@ -3242,6 +3242,10 @@ class AppLocalizationsBe extends AppLocalizations {
   String get public => 'Публічна';
 
   @override
+  String get summaryEditChanged =>
+      'Зводка змянілася, таму вашу праўку не захавана. Двойчы націсніце на зводку, каб убачыць свой тэкст.';
+
+  @override
   String get failedToSaveCheckConnection => 'Не ўдалося захаваць. Будь ласка, праверыце сувязь.';
 
   @override

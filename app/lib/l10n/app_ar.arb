@@ -998,6 +998,7 @@
     "whatWouldYouLikeToRemember": "ما الذي تريد تذكره؟",
     "category": "الفئة",
     "public": "عام",
+    "summaryEditChanged": "تغيّر الملخص، لذلك لم يُحفظ تعديلك. انقر نقرًا مزدوجًا على الملخص لرؤية نصك.",
     "failedToSaveCheckConnection": "فشل الحفظ. يرجى التحقق من الاتصال.",
     "createMemory": "إنشاء ذاكرة",
     "deleteMemoryConfirmation": "حذف هذه الذكرى؟ لا يمكن التراجع عن هذا الإجراء.",

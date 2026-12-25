@@ -3238,6 +3238,10 @@ class AppLocalizationsPl extends AppLocalizations {
   String get public => 'Publiczne';
 
   @override
+  String get summaryEditChanged =>
+      'Podsumowanie się zmieniło, więc Twoja edycja nie została zapisana. Stuknij dwukrotnie podsumowanie, aby zobaczyć swój tekst.';
+
+  @override
   String get failedToSaveCheckConnection => 'Nie udało się zapisać. Sprawdź połączenie.';
 
   @override

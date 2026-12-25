@@ -3214,6 +3214,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get public => 'สาธารณะ';
 
   @override
+  String get summaryEditChanged =>
+      'สรุปมีการเปลี่ยนแปลง การแก้ไขของคุณจึงไม่ได้บันทึก แตะสองครั้งที่สรุปเพื่อดูข้อความของคุณ';
+
+  @override
   String get failedToSaveCheckConnection => 'บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อของคุณ';
 
   @override

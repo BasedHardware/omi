@@ -3236,6 +3236,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get public => 'عمومی';
 
   @override
+  String get summaryEditChanged =>
+      'خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.';
+
+  @override
   String get failedToSaveCheckConnection => 'ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.';
 
   @override

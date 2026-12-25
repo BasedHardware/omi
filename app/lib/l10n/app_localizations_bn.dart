@@ -3235,6 +3235,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get public => 'জনসাধারণ';
 
   @override
+  String get summaryEditChanged =>
+      'সারসংক্ষেপটি বদলে গেছে, তাই আপনার সম্পাদনা সংরক্ষণ হয়নি। আপনার লেখা দেখতে সারসংক্ষেপে দুবার ট্যাপ করুন।';
+
+  @override
   String get failedToSaveCheckConnection => 'সংরক্ষণ করতে ব্যর্থ। আপনার সংযোগ পরীক্ষা করুন।';
 
   @override

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Що ви хочете запам'ятати?",
     "category": "Категорія",
     "public": "Публічна",
+    "summaryEditChanged": "Резюме змінилося, тому вашу правку не збережено. Двічі торкніться резюме, щоб побачити свій текст.",
     "failedToSaveCheckConnection": "Не вдалося зберегти. Перевірте підключення.",
     "createMemory": "Створити пам'ять",
     "deleteMemoryConfirmation": "Видалити цей спогад? Цю дію неможливо скасувати.",

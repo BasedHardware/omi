@@ -3237,6 +3237,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get summaryEditChanged =>
+      'Sammanfattningen har ändrats, så din redigering sparades inte. Dubbeltryck på sammanfattningen för att se din text.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kunde inte spara. Kontrollera din anslutning.';
 
   @override

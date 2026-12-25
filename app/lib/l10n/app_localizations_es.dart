@@ -3225,6 +3225,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get public => 'Público';
 
   @override
+  String get summaryEditChanged =>
+      'El resumen cambió, así que tu edición no se guardó. Toca dos veces el resumen para ver tu texto.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error al guardar. Por favor, verifica tu conexión.';
 
   @override

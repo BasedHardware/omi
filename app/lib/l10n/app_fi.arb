@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Mitä haluaisit muistaa?",
     "category": "Kategoria",
     "public": "Julkinen",
+    "summaryEditChanged": "Yhteenveto muuttui, joten muokkaustasi ei tallennettu. Näet tekstisi kaksoisnapauttamalla yhteenvetoa.",
     "failedToSaveCheckConnection": "Tallennus epäonnistui. Tarkista yhteytesi.",
     "createMemory": "Luo muisti",
     "deleteMemoryConfirmation": "Poistetaanko tämä muisto? Tätä ei voi perua.",

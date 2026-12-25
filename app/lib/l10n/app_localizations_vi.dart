@@ -3242,6 +3242,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get public => 'Công khai';
 
   @override
+  String get summaryEditChanged =>
+      'Bản tóm tắt đã thay đổi nên chỉnh sửa của bạn chưa được lưu. Nhấn đúp vào bản tóm tắt để xem văn bản của bạn.';
+
+  @override
   String get failedToSaveCheckConnection => 'Lưu thất bại. Vui lòng kiểm tra kết nối của bạn.';
 
   @override

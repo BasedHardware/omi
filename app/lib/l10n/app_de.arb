@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Woran möchten Sie sich erinnern?",
     "category": "Kategorie",
     "public": "Öffentlich",
+    "summaryEditChanged": "Die Zusammenfassung hat sich geändert, daher wurde deine Bearbeitung nicht gespeichert. Tippe doppelt auf die Zusammenfassung, um deinen Text zu sehen.",
     "failedToSaveCheckConnection": "Speichern fehlgeschlagen. Bitte Verbindung überprüfen.",
     "createMemory": "Erinnerung erstellen",
     "deleteMemoryConfirmation": "Diese Erinnerung löschen? Dies kann nicht rückgängig gemacht werden.",

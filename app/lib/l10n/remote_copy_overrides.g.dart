@@ -3843,6 +3843,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'summaryCheckAgain',
     'summaryCopiedToClipboard',
     'summaryCreateYourOwn',
+    'summaryEditChanged',
     'summaryEmptyStateBody',
     'summaryFailedBody',
     'summaryFailedTitle',
@@ -21213,6 +21214,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get summaryCreateYourOwn =>
       RemoteCopy.active?.text('summaryCreateYourOwn', localeName) ?? super.summaryCreateYourOwn;
+
+  @override
+  String get summaryEditChanged =>
+      RemoteCopy.active?.text('summaryEditChanged', localeName) ?? super.summaryEditChanged;
 
   @override
   String get summaryEmptyStateBody =>

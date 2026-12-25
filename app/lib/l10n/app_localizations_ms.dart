@@ -3240,6 +3240,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get public => 'Awam';
 
   @override
+  String get summaryEditChanged =>
+      'Ringkasan telah berubah, jadi suntingan anda tidak disimpan. Ketik dua kali ringkasan untuk melihat teks anda.';
+
+  @override
   String get failedToSaveCheckConnection => 'Gagal menyimpan. Sila periksa sambungan anda.';
 
   @override

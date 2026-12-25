@@ -979,6 +979,7 @@
     "whatWouldYouLikeToRemember": "您想记住什么？",
     "category": "类别",
     "public": "公开",
+    "summaryEditChanged": "摘要已更改，因此您的编辑未保存。双击摘要即可查看您的文本。",
     "failedToSaveCheckConnection": "保存失败。请检查您的连接。",
     "createMemory": "创建记忆",
     "deleteMemoryConfirmation": "删除此记忆？此操作无法撤销。",

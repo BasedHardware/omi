@@ -3258,6 +3258,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get public => 'Öffentlich';
 
   @override
+  String get summaryEditChanged =>
+      'Die Zusammenfassung hat sich geändert, daher wurde deine Bearbeitung nicht gespeichert. Tippe doppelt auf die Zusammenfassung, um deinen Text zu sehen.';
+
+  @override
   String get failedToSaveCheckConnection => 'Speichern fehlgeschlagen. Bitte Verbindung überprüfen.';
 
   @override

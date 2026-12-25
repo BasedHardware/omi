@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Apa yang anda ingin ingat?",
     "category": "Kategori",
     "public": "Awam",
+    "summaryEditChanged": "Ringkasan telah berubah, jadi suntingan anda tidak disimpan. Ketik dua kali ringkasan untuk melihat teks anda.",
     "failedToSaveCheckConnection": "Gagal menyimpan. Sila periksa sambungan anda.",
     "createMemory": "Cipta Memori",
     "deleteMemoryConfirmation": "Padam kenangan ini? Tindakan ini tidak boleh dibatalkan.",

@@ -990,6 +990,7 @@
     "whatWouldYouLikeToRemember": "Què vols recordar?",
     "category": "Categoria",
     "public": "Públic",
+    "summaryEditChanged": "El resum ha canviat i la teva edició no s'ha desat. Toca dues vegades el resum per veure el teu text.",
     "failedToSaveCheckConnection": "Error en desar. Comprova la connexió.",
     "createMemory": "Crear memòria",
     "deleteMemoryConfirmation": "Vols eliminar aquest record? Això no es pot desfer.",

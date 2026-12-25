@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "¿Qué te gustaría recordar?",
     "category": "Categoría",
     "public": "Público",
+    "summaryEditChanged": "El resumen cambió, así que tu edición no se guardó. Toca dos veces el resumen para ver tu texto.",
     "failedToSaveCheckConnection": "Error al guardar. Por favor, verifica tu conexión.",
     "createMemory": "Crear memoria",
     "deleteMemoryConfirmation": "¿Borrar este recuerdo? Esta acción no se puede deshacer.",

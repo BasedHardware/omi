@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Cosa vorresti ricordare?",
     "category": "Categoria",
     "public": "Pubblico",
+    "summaryEditChanged": "Il riepilogo è cambiato, quindi la tua modifica non è stata salvata. Tocca due volte il riepilogo per vedere il tuo testo.",
     "failedToSaveCheckConnection": "Salvataggio fallito. Controlla la tua connessione.",
     "createMemory": "Crea memoria",
     "deleteMemoryConfirmation": "Eliminare questo ricordo? Questa azione non può essere annullata.",

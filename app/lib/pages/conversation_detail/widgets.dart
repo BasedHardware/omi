@@ -550,29 +550,30 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     controller?.dispose();
     focusNode?.dispose();
     if (cancelled) {
-      _letGoOfRestoredEdit(restored, selection);
+      _letGoOfRestoredEdit(restored);
       widget.onEditCancelled?.call(selection);
     }
   }
 
-  /// Drops the kept text this editor showed, once the reader gave it up. Text that failed to save
+  /// Drops the kept text this editor showed, once the reader has decided. Text that failed to save
   /// for another summary, or while this editor was open, was never shown here and stays kept.
-  void _letGoOfRestoredEdit(String? restored, ConversationSummarySelection selection) {
+  void _letGoOfRestoredEdit(String? restored) {
     if (restored == null) return;
-    context
-        .read<ConversationDetailProvider?>()
-        ?.discardUnsavedSummaryEdit(widget.conversation.id, selection.appId, restored);
+    context.read<ConversationDetailProvider?>()?.discardUnsavedSummaryEdit(widget.conversation.id, restored);
   }
 
   void _save() {
     final newContent = _controller?.text.trim() ?? '';
     final selection = _editingSelection ?? widget.summarySelection;
     final original = _editingOriginalContent ?? selection.content;
-    if (newContent.isNotEmpty && newContent != original.trim()) {
-      widget.onSaveSummarySelection?.call(selection, newContent);
-    } else if (newContent.isNotEmpty) {
-      // The original text again: the reader chose it over the kept text.
-      _letGoOfRestoredEdit(_restoredEdit, selection);
+    if (newContent.isNotEmpty) {
+      _letGoOfRestoredEdit(_restoredEdit);
+      // Unchanged text still needs saving when its own save failed while the editor was open.
+      final failed =
+          context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(widget.conversation.id, selection.appId);
+      if (newContent != original.trim() || newContent == failed) {
+        widget.onSaveSummarySelection?.call(selection, newContent);
+      }
     }
     _exitEditing();
   }

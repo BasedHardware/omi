@@ -42,6 +42,14 @@ ServerConversation _row({required List<TranscriptSegment> lines}) => ServerConve
       appResults: [AppResponse('summary', appId: 'app-1')],
     );
 
+/// No summary edit can be saved.
+class _OfflineSaves extends ConversationDetailProvider {
+  _OfflineSaves({super.fetchConversation});
+
+  @override
+  Future<bool> persistSummaryEdit(String conversationId, String? appId, String content) async => false;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -61,7 +69,7 @@ void main() {
       ..groupedConversations = {
         conversationLocalDayKey(row.createdAt): [row],
       };
-    final detail = ConversationDetailProvider(fetchConversation: (_) async {
+    final detail = _OfflineSaves(fetchConversation: (_) async {
       reads++;
       return _row(lines: [_line('fresh')]);
     });
@@ -118,30 +126,40 @@ void main() {
     expect(reads, 1);
   });
 
-  for (final own in [true, false]) {
-    testWidgets('opening ${own ? 'the' : 'another'} conversation ${own ? 'says' : 'does not say'} an edit is unsaved',
-        (tester) async {
+  const changed = "The summary changed, so your edit wasn't saved. Double-tap the summary to see your text.";
+  for (final (name, id, over, message) in [
+    ('a failed save offers Try Again', 'conversation-1', 'summary', 'Failed to save. Please check your connection.'),
+    ('a changed summary points at the editor', 'conversation-1', 'before', changed),
+    ('another conversation says nothing here', 'conversation-2', 'summary', null),
+  ]) {
+    testWidgets('an unsaved rewrite when its conversation of another day is opened: $name', (tester) async {
       await open(tester, _row(lines: [_line('current')]), before: (detail) async {
-        final edited = own
-            ? _row(lines: const [])
-            : ServerConversation(
-                id: 'conversation-2',
-                createdAt: DateTime.utc(2026, 10, 25, 9),
-                structured: Structured('Other', 'Overview'),
-                appResults: [AppResponse('summary', appId: 'app-1')],
-              );
+        final edited = ServerConversation(
+          id: id,
+          createdAt: DateTime.utc(2026, 10, 25, 9),
+          structured: Structured('Ski trip', 'A useful summary.'),
+          appResults: [AppResponse('summary', appId: 'app-1')],
+        );
         detail.selectedDate = conversationLocalDayKey(edited.createdAt);
         detail.setCachedConversation(edited);
-        // The summary changed under the editor, so the text is kept without a request.
         await detail.saveEditingSummarySelection(
-          const ConversationSummarySelection(
-              content: 'before', kind: ConversationSummaryKind.app, appId: 'app-1', resultIndex: 0),
+          ConversationSummarySelection(
+              content: over, kind: ConversationSummaryKind.app, appId: 'app-1', resultIndex: 0),
           'My rewrite',
         );
-        expect(detail.hasUnsavedSummaryEdit(edited.id), isTrue);
+        expect(detail.hasUnsavedSummaryEdit(id), isTrue);
+        // The reader was last on a conversation of another day.
+        final other = ServerConversation(
+            id: 'other', createdAt: DateTime.utc(2026, 10, 12, 9), structured: Structured('Other', 'Other'));
+        detail.selectedDate = conversationLocalDayKey(other.createdAt);
+        detail.setCachedConversation(other);
+        detail.clearError();
       });
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Try Again'), own ? findsOneWidget : findsNothing);
+      final failed = message != null && message != changed;
+      if (message != null) expect(find.text(message), findsOneWidget);
+      expect(find.text(changed), message == changed ? findsOneWidget : findsNothing);
+      expect(find.text('Try Again'), failed ? findsOneWidget : findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 10));
     });

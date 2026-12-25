@@ -3209,6 +3209,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get public => 'عام';
 
   @override
+  String get summaryEditChanged => 'تغيّر الملخص، لذلك لم يُحفظ تعديلك. انقر نقرًا مزدوجًا على الملخص لرؤية نصك.';
+
+  @override
   String get failedToSaveCheckConnection => 'فشل الحفظ. يرجى التحقق من الاتصال.';
 
   @override
