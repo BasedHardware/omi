@@ -54,8 +54,9 @@ stops the erasure, not the account files.
 
 An account can have hundreds of thousands of batch rows. The check reads only the jobs, results, artifacts and intakes
 that name the conversation or one of its recordings, those of speech up to six hours before or after it, and the rest
-of their units and uploads. A row that names it only in a field without an index (``NOT_INDEXED``) and is further away
-in time is not seen.
+of their units and uploads. A row that names it only in a field without an index (``NOT_INDEXED``) is found through its
+job. It is not seen if that job is further away in time, is missing or has no time. The time of an upload whose clock
+was repaired is when it arrived, so such an upload more than six hours late is not seen either.
 
 ``accepted`` means that the runner still owes it. ``accepted_not_finished`` means that the row is gone, but a purge of
 its batch rows (the last one runs up to a day later) or of a recording that it gave up is still owed. ``erased`` means
@@ -99,7 +100,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -610,10 +611,11 @@ def _large_batch_tables(
 
     key, rows = privacy_owner_key(uid), {}
 
-    def keep(table: str, found) -> None:
+    def keep(table: str, found, by_id: bool = False) -> None:
         for snapshot in found:
             row = snapshot.to_dict() or {}
-            if row.get('owner_key') == key or table == 'artifacts' and row.get('owner_id') == uid:
+            # The purge takes the job and the result of a unit by their id. It does not ask whose they are.
+            if row and by_id or row.get('owner_key') == key or table == 'artifacts' and row.get('owner_id') == uid:
                 rows[(table, snapshot.id)] = row
 
     def groups(values) -> list[list]:
@@ -624,13 +626,18 @@ def _large_batch_tables(
         for some in groups(values):
             keep(table, client.collection(f'{namespace}_{table}').where(filter=FieldFilter(field, op, some)).stream())
 
-    def uploads() -> list[dict]:
-        return [row for (table, _), row in rows.items() if table == 'intakes']
+    def in_uploads(read: Callable[[dict], list[str]]) -> set[str]:
+        return {one for (table, _), row in rows.items() if table == 'intakes' for one in read(row)}
+
+    def units(names: set[str] | None = None) -> set[str]:
+        found = {_segment(table, name, row) for (table, name), row in rows.items() if not names or _named(row) & names}
+        return found - {None}
 
     def whole(segments: set[str]) -> None:
         for table in ('jobs', 'results'):
             for some in groups(segments):
-                keep(table, client.get_all([client.collection(f'{namespace}_{table}').document(one) for one in some]))
+                documents = [client.collection(f'{namespace}_{table}').document(one) for one in some]
+                keep(table, client.get_all(documents), by_id=True)
         find('artifacts', 'segment_id', 'in', segments)
 
     if reach.spoken:
@@ -645,17 +652,30 @@ def _large_batch_tables(
             for field in fields:
                 if (table, field) not in NOT_INDEXED:
                     find(table, field, op, reach.names)
-    units = known | {_segment(table, name, row) for (table, name), row in rows.items()} - {None}
-    whole(units)
-    find('intakes', 'segment_ids', 'array_contains_any', units)
     find('intakes', 'raw_capture_paths', 'array_contains_any', files)
-    find('intakes', 'raw_capture_paths', 'array_contains_any', {path for row in uploads() for path in _files(row)})
-    whole({segment for row in uploads() for segment in row.get('segment_ids') or []} - units)
+    followed, read, opened = set(), set(), set(files)
+    follow = known | units()
+    while True:  # an upload can lead to one more unit of the conversation, and that one to its other uploads
+        whole(follow - read)
+        find('intakes', 'segment_ids', 'array_contains_any', follow)
+        find('intakes', 'raw_capture_paths', 'array_contains_any', in_uploads(_files) - opened)
+        opened |= in_uploads(_files)
+        beside = in_uploads(_parts) - read - follow
+        whole(beside)
+        read |= follow | beside
+        followed |= follow
+        follow = units(reach.names) - followed
+        if not follow:
+            break
     return [(namespace, table, name, row) for (table, name), row in rows.items()]
 
 
 def _files(upload: dict) -> list[str]:
     return upload.get('raw_capture_paths') or []
+
+
+def _parts(upload: dict) -> list[str]:
+    return upload.get('segment_ids') or []
 
 
 def batch_rows(account: Account, reach: Reach, files: set[str]) -> Batch:
@@ -677,7 +697,7 @@ def batch_rows(account: Account, reach: Reach, files: set[str]) -> Batch:
     for namespace, table, _, row in rows:
         if table != 'intakes':
             continue
-        parts = [(namespace, segment) for segment in row.get('segment_ids') or []]
+        parts = [(namespace, segment) for segment in _parts(row)]
         upload = Upload(Unit(set(), []), parts, row.get('kind') in INTAKE_RECORD_WAL_KINDS)
         upload.row.add(row)
         uploads.append(upload)

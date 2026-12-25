@@ -1211,6 +1211,31 @@ def test_the_time_of_the_speech_says_where_to_look(world, capsys, times, hours, 
     assert ('shares_batch_rows' in states(capsys)) is found
 
 
+@pytest.mark.parametrize('far, expected', [([CID], 'shares_batch_rows'), (['third'], 'ready')])
+def test_another_upload_of_a_unit_that_only_an_upload_leads_to_is_read(world, capsys, far, expected):
+    """The purge deletes a registered recording whole, with the units of others in it."""
+    world.batch['batch_pipeline_prod', 'jobs'] = {
+        's1': CLAIM,
+        's2': {**spoken_at(days=9), 'source_conversation_ids': far},
+        's3': {**spoken_at(days=9), **FOREIGN},
+    }
+    world.batch['batch_pipeline_prod', 'intakes'] = {
+        'a': {**CLAIM, 'segment_ids': ['s1', 's2']} if far == [CID] else {'segment_ids': ['s1', 's2']},
+        'b': {'kind': 'record_wal_file', 'segment_ids': ['s2', 's3']},
+    }
+    world.run()
+    assert states(capsys) == {expected: 1} and ('s3' in world.seen) is (far == [CID])
+
+
+@pytest.mark.parametrize('table, other', [('jobs', 'results'), ('results', 'jobs')])
+def test_a_row_of_the_unit_counts_even_if_it_does_not_say_whose_it_is(world, capsys, table, other):
+    """The purge takes the job and the result of a unit by their id."""
+    world.batch['batch_pipeline_prod', table] = {'s1': CLAIM}
+    world.batch['batch_pipeline_prod', other] = {'s1': {**spoken_at(days=9), 'owner_key': 'damaged', **FOREIGN}}
+    world.run()
+    assert states(capsys) == {'shares_batch_rows': 1}
+
+
 def test_every_unit_of_a_large_upload_is_read(world, capsys):
     parts = [f's{number:02}' for number in range(70)]
     world.batch['batch_pipeline_prod', 'jobs'] = {'s00': CLAIM, **{part: spoken_at(days=9) for part in parts[1:]}}
