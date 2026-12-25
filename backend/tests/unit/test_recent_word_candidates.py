@@ -148,3 +148,17 @@ def test_a_failed_index_is_never_an_absence(monkeypatch):
     assert memory_text.search_memories_text(UID, 'locker code').startswith("Couldn't look at everything")
     found = memory_text.search_memories_text(UID, 'oolong tea')
     assert 'Likes oolong tea' in found and coverage_mod.INCOMPLETE_RESULTS_NOTE in found
+
+
+def test_the_assistant_tool_says_when_the_rows_it_returns_are_not_the_whole_search(monkeypatch):
+    from utils.mcp_server.handlers import memories as handler
+
+    monkeypatch.setattr(handler, 'db', _Store(['The locker is blue', *_filler(1500), 'The locker code is 4471']))
+
+    cut_short = handler.search_memories_core(UID, 'locker code', limit=5)
+    monkeypatch.setattr(handler, 'db', _Store(['The locker code is 4471']))
+    complete = handler.search_memories_core(UID, 'locker code', limit=5)
+
+    assert len(cut_short['memories']) == len(complete['memories']) == 1
+    assert "Couldn't look at everything" in cut_short['message']
+    assert 'message' not in complete
