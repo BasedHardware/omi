@@ -2,6 +2,7 @@
 
 from uuid import NAMESPACE_URL, uuid5
 
+from database.conversation_disclosure import NO_SPEECH_TITLE
 from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.v3 import policy
 from utils.conversations.v3.live import FINISH_WINDOW_FIELD
@@ -64,7 +65,7 @@ def rows_for_sources(uid, recordings, existing, planned):
                 'home_hidden': False,
                 'home_hidden_reason': 'manual_end',
                 'kind': 'conversation',
-                'structured': {'title': 'No speech detected'},
+                'structured': {'title': NO_SPEECH_TITLE},
                 'transcript_segments': [],
                 'recording_pieces': [],
                 'v3_recording_ids': [rid],
