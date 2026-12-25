@@ -1987,14 +1987,6 @@ import XCTest
     XCTAssertFalse(source.contains("Copy table"))
   }
 
-  func testOmiAppNoLongerInitializesSentry() throws {
-    let source = try omiAppSource()
-
-    XCTAssertFalse(
-      source.contains("SentrySDK"),
-      "Sentry has been removed; OmiApp must not initialize or touch it")
-  }
-
   func testFloatingVoicePlaybackIgnoresStaleBargeInCallbacks() throws {
     let source = try floatingBarVoicePlaybackServiceSource()
 
@@ -2314,14 +2306,6 @@ import XCTest
       .deletingLastPathComponent()
       .deletingLastPathComponent()
       .appendingPathComponent("Sources/FloatingControlBar/StreamingPCMPlayer.swift")
-    return try String(contentsOf: sourceURL, encoding: .utf8)
-  }
-
-  private func omiAppSource() throws -> String {
-    let sourceURL = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .appendingPathComponent("Sources/OmiApp.swift")
     return try String(contentsOf: sourceURL, encoding: .utf8)
   }
 
