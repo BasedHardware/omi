@@ -179,6 +179,8 @@ class ListReadBudget:
         self._scan_reserve = 0
         self._scan_cap_reached = False
         self._scan_truncated = False
+        # The request budget this one is a part of; its document count includes ours.
+        self._whole: Optional["ListReadBudget"] = None
         # First exhaustion reason wins; a read that already reported truncation
         # stays truncated.
         self._exhaustion: Optional[BudgetExhaustionReason] = None
@@ -228,6 +230,19 @@ class ListReadBudget:
             started_monotonic=float(started),
             strict_documents=strict_documents,
         )
+
+    def part(self, share: float) -> "ListReadBudget":
+        """One step's allowance: ``share`` of the time left, so a slow step leaves time for the next."""
+        now = self._clock()
+        step = ListReadBudget(
+            deadline_monotonic=now + max(0.0, self._deadline - now) * share,
+            max_documents=self.remaining_documents,
+            clock=self._clock,
+            started_monotonic=now,
+            strict_documents=self.strict_documents,
+        )
+        step._whole = self
+        return step
 
     # -- inspection ---------------------------------------------------------
 
@@ -325,6 +340,9 @@ class ListReadBudget:
             return
         self.docs_scanned += int(documents)
         self._remaining_documents -= int(documents)
+        if self._whole is not None:
+            self._whole.docs_scanned += int(documents)
+            self._whole._remaining_documents -= int(documents)
         if self._scan_cap is not None:
             self._scan_rows += int(documents)
             if self._scan_rows >= self._scan_cap:

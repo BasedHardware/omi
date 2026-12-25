@@ -134,6 +134,9 @@ sys.modules['utils.other.endpoints'].check_rate_limit_inline = MagicMock()
 sys.modules['utils.apps'].update_personas_async = MagicMock()
 sys.modules['utils.executors'].db_executor = MagicMock()
 sys.modules['utils.executors'].postprocess_executor = MagicMock()
+sys.modules['utils.executors'].submit_with_context = lambda _executor, fn, *args, **kwargs: MagicMock(
+    result=lambda timeout=None: fn(*args, **kwargs)
+)
 sys.modules['utils.llm.memories'].identify_category_for_memory = MagicMock(return_value='other')
 # redact_conversations_for_list mutates in place and returns None — keep it a harmless no-op.
 sys.modules['utils.conversations.render'].redact_conversations_for_list = MagicMock(return_value=None)

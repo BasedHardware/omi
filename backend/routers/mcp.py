@@ -920,7 +920,10 @@ def search_conversations(
     end_date: Optional[str] = None,
     timezone: Optional[str] = None,
     uid: str = Depends(get_uid_with_mcp_conversations_read),
+    request: Request = None,
+    response: Response = None,
 ):
+    budget = list_read_budget_for_request(request, route='mcp_conversation_search', owner_uid=uid)
     logger.info(f"search_conversations {uid} query={sanitize_pii(query)} limit={limit}")
 
     try:
@@ -938,9 +941,13 @@ def search_conversations(
             start_dt=start_dt,
             end_dt=end_dt,
             extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
+            budget=budget,
         )
     except ToolExecutionError as e:
+        budget.mark_partial()
         raise _http_error_from_tool_error(e)
+    finally:
+        finish_list_budget(response, budget)
     if not conversations:
         return []
 

@@ -831,6 +831,9 @@ def install_mcp_search_memories_stubs(backend_dir: str) -> list[str]:
     sys.modules["utils.apps"].update_personas_async = MagicMock()
     sys.modules["utils.executors"].db_executor = MagicMock()
     sys.modules["utils.executors"].postprocess_executor = MagicMock()
+    sys.modules["utils.executors"].submit_with_context = lambda _executor, fn, *args, **kwargs: MagicMock(
+        result=lambda timeout=None: fn(*args, **kwargs)
+    )
     sys.modules["utils.llm.memories"].identify_category_for_memory = MagicMock(return_value="other")
     sys.modules["firebase_admin.auth"].InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
     sys.modules["firebase_admin.auth"].ExpiredIdTokenError = type("ExpiredIdTokenError", (Exception,), {})

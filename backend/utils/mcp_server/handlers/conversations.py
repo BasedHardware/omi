@@ -10,7 +10,7 @@ from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBu
 from typing import Any, Callable, Dict, List, Optional, cast
 
 from fastapi import HTTPException
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition, ServiceUnavailable
 
 from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
@@ -27,6 +27,7 @@ from utils.conversations.search import keyword_search_conversation_ids, conversa
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
 from utils.conversations import transcribing_hold
+from utils.executors import llm_executor, submit_with_context
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone
@@ -1038,6 +1039,7 @@ def search_conversations_core(
     end_dt: Optional[Any],
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
+    budget: Optional[ListReadBudget] = None,
 ) -> List[Dict[str, Any]]:
     """Shared hybrid search + batch-read for MCP ``search_conversations`` and REST search.
 
@@ -1052,6 +1054,7 @@ def search_conversations_core(
         end_dt=end_dt,
         extra_field_paths=extra_field_paths,
         include_transcript=include_transcript,
+        budget=budget,
     ).conversations
 
 
@@ -1062,6 +1065,7 @@ class ConversationSearchHits:
     keyword_ids: List[str]
     vectors_ok: bool
     keyword_ok: bool
+    transcripts_ok: bool = True
 
 
 class _VectorIndexUnconfigured(RuntimeError):
@@ -1076,6 +1080,24 @@ def _query_configured_vectors(*args: Any, **kwargs: Any) -> List[str]:
     return vector_db.query_vectors(*args, **kwargs)
 
 
+# A slow step leaves the rest of the request's time to the steps after it.
+_VECTOR_STEP_SHARE = 1 / 3
+_TRANSCRIPT_STEP_SHARE = 3 / 4
+_SLOW_STORAGE = (ListReadBudgetExhausted, DeadlineExceeded, ServiceUnavailable)
+
+
+def _vector_ids_within(budget: Optional[ListReadBudget], uid: str, query: Any, **options: Any) -> List[str]:
+    """The embedding and vector clients take no deadline here, so stop waiting for them instead."""
+    if budget is None:
+        return resolve_mcp_conversation_search_ids(uid, query, **options)
+    timeout = budget.part(_VECTOR_STEP_SHARE).rpc_timeout()
+    future = submit_with_context(llm_executor, resolve_mcp_conversation_search_ids, uid, query, **options)
+    try:
+        return future.result(timeout=timeout)
+    finally:
+        future.cancel()
+
+
 def search_conversation_hits(
     uid: str,
     query: Any,
@@ -1085,8 +1107,12 @@ def search_conversation_hits(
     end_dt: Optional[Any],
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
+    budget: Optional[ListReadBudget] = None,
 ) -> ConversationSearchHits:
     """Ask summary vectors and the keyword index, merge, and hydrate once.
+
+    With a budget, a source that is slow or down is left out: ``budget`` is marked partial and
+    transcripts give way to plain cards. Time running out before any hit was read is a 503.
 
     Keyword hits are no longer only a zero-result fallback: one semantic hit
     used to hide every exact title or overview match.
@@ -1103,7 +1129,8 @@ def search_conversation_hits(
         vector_ids, vectors_ok = [], False
     else:
         try:
-            vector_ids = resolve_mcp_conversation_search_ids(
+            vector_ids = _vector_ids_within(
+                budget,
                 uid,
                 query,
                 limit=limit,
@@ -1127,6 +1154,7 @@ def search_conversation_hits(
             start_date=starts_at,
             end_date=ends_at,
             raise_on_error=True,
+            **({'read_budget': budget} if budget is not None else {}),
         )
     except Exception:
         logger.warning("MCP keyword conversation search unavailable")
@@ -1136,12 +1164,29 @@ def search_conversation_hits(
 
     # Date filters must be checked against hydrated storage as well as indexes:
     # stale index metadata must never widen the authorized result window.
+    transcripts_ok = True
+
+    def read_rows(ids: List[str]) -> List[Dict[str, Any]]:
+        nonlocal transcripts_ok
+        options: Dict[str, Any] = {'extra_field_paths': extra_field_paths}
+        if budget is None:
+            return _read_conversations_by_id(uid, ids, include_transcript=include_transcript, **options)
+        if include_transcript and transcripts_ok:
+            try:
+                rows = _read_conversations_by_id(
+                    uid, ids, include_transcript=True, budget=budget.part(_TRANSCRIPT_STEP_SHARE), **options
+                )
+                transcripts_ok = not any(row.get('_mcp_transcript_unavailable') for row in rows)
+                return rows
+            except (*_SLOW_STORAGE, ToolExecutionError) as exc:
+                logger.warning("MCP search transcripts unavailable error_type=%s", type(exc).__name__)
+                transcripts_ok = False
+        return _read_conversations_by_id(uid, ids, include_transcript=False, budget=budget, **options)
+
     def hydrate(ids: List[str]) -> List[Dict[str, Any]]:
         if not ids:
             return []
-        rows = _read_conversations_by_id(
-            uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths
-        )
+        rows = read_rows(ids)
         return [
             c
             for c in rows
@@ -1151,11 +1196,23 @@ def search_conversation_hits(
         ]
 
     ranked = search_views.merge_search_ids(vector_ids, keyword_ids, len(vector_ids) + len(keyword_ids))
-    conversations = hydrate(ranked[:limit])
-    if len(conversations) < limit and len(ranked) > limit:
-        # Stale index ids (deleted or moved records) leave room for the next hits.
-        # ranked holds at most 2*limit ids, so this second read stays bounded.
-        conversations += hydrate(ranked[limit:])
+    conversations: List[Dict[str, Any]] = []
+    try:
+        conversations = hydrate(ranked[:limit])
+        if len(conversations) < limit and len(ranked) > limit:
+            # Stale index ids (deleted or moved records) leave room for the next hits.
+            # ranked holds at most 2*limit ids, so this second read stays bounded.
+            conversations += hydrate(ranked[limit:])
+    except _SLOW_STORAGE as exc:
+        if budget is None:
+            raise
+        if not conversations:
+            raise ToolExecutionError(
+                'Conversation search ran out of time. Try again shortly.', code=-32009, http_status=503
+            ) from exc
+        budget.mark_partial()
+    if budget is not None and not (keyword_ok and transcripts_ok and (vectors_ok or not semantic_on)):
+        budget.mark_partial()
     # Degraded when either index could not be asked, or no semantic hit survived hydration.
     if not keyword_ok or (
         semantic_on and (not vectors_ok or not any(str(c.get('id')) in set(vector_ids) for c in conversations))
@@ -1172,7 +1229,9 @@ def search_conversation_hits(
             code=-32009,
             http_status=503,
         )
-    return ConversationSearchHits(conversations[:limit], vector_ids, keyword_ids, vectors_ok, keyword_ok)
+    return ConversationSearchHits(
+        conversations[:limit], vector_ids, keyword_ids, vectors_ok, keyword_ok, transcripts_ok
+    )
 
 
 def search_conversations(
@@ -1195,8 +1254,12 @@ def search_conversations(
         uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
     )
 
-    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt)
+    budget = ListReadBudget.for_request(None, route='', seconds=LIST_READ_DEFAULT_BUDGET_SECONDS)
+    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, budget=budget)
     coverage, unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
+    if not hits.transcripts_ok:
+        # The cards are complete, but no snippet or transcript match could be looked up for some.
+        unavailable = [*unavailable, 'transcripts']
     envelope: Dict[str, Any] = {"search_coverage": coverage, "unavailable_indexes": unavailable}
     if not hits.conversations:
         return {

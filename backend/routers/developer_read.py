@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from dependencies import (
     ApiKeyAuth,
@@ -17,6 +17,7 @@ from dependencies import (
 from utils.external_read_contract import reject_unknown_query, utc_window
 from utils.scopes import has_scope
 from utils.memory.product_authorization import ProductAuthorizationContext
+from utils.other.list_budget import finish_list_budget, list_read_budget_for_request
 
 router = APIRouter()
 
@@ -82,6 +83,7 @@ def _tool_call(handler, uid: str, arguments: dict, auth_context=None):
 )
 def search_conversations(
     request: Request,
+    response: Response,
     query: str = Query(..., min_length=1, max_length=2000),
     limit: int = Query(10, ge=1, le=100),
     start_date: Optional[datetime] = None,
@@ -97,6 +99,7 @@ def search_conversations(
     start_date, end_date = utc_window(start_date, end_date)
     if not query.strip():
         raise HTTPException(status_code=400, detail='query must not be blank')
+    budget = list_read_budget_for_request(request, route='developer_conversation_search', owner_uid=auth.uid)
     try:
         hits = search_conversation_hits(
             auth.uid,
@@ -105,9 +108,15 @@ def search_conversations(
             start_dt=start_date,
             end_dt=end_date,
             include_transcript=False,
+            budget=budget,
         )
     except ToolExecutionError as exc:
-        raise HTTPException(status_code=exc.http_status or 503, detail=exc.message) from exc
+        budget.mark_partial()
+        raise HTTPException(
+            status_code=exc.http_status or 503, detail=exc.message, headers={'Retry-After': '2'}
+        ) from exc
+    finally:
+        finish_list_budget(response, budget)
     coverage, _unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
     return {
         'conversations': [conversation_card(row, include_display=False) for row in hits.conversations],
