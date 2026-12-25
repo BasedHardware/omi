@@ -41,6 +41,8 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database.action_items_cache import bump_action_items_list_version
+from database.conversation_effect_fence import TOMBSTONES
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.conversations_v3_undo_removals import removal_ref
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.action_item_codec import (
@@ -339,7 +341,7 @@ def create_action_items_batch(
         document_ids: Optional per-item ids; a None entry gets a fresh Firestore id
 
     Returns:
-        List of created action item IDs
+        List of created action item IDs, empty when they were extracted from a conversation deleted since
     """
     return FirestoreActionItems(uid, firestore_client=db).create_documents(
         action_items_data, document_ids=document_ids, check_undo_removals=check_undo_removals
@@ -1590,6 +1592,10 @@ class FirestoreActionItems:
                     )
             if check_undo_removals:
                 _check_undo_removals(user_ref, prepared_items, write_transaction)
+            # Extraction can end after the owner deleted the conversation and its tasks.
+            for cid in {item.get('conversation_id') for item in prepared_items if item.get('source') == 'conversation'}:
+                if cid and user_ref.collection(TOMBSTONES).document(cid).get(transaction=write_transaction).exists:
+                    return []
             for doc_ref, item in zip(document_refs, prepared_items):
                 self._transaction_write(
                     write_transaction, 'set', doc_ref, {**item, 'account_generation': account_generation}

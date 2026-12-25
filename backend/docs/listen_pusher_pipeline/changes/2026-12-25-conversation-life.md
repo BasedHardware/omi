@@ -23,3 +23,6 @@ Found by checking every order of events in a conversation's life. See the
   lost. New tasks that say the same as a kept one are dropped, and a finished task stays ticked in the rewritten notes.
   An edited task whose words changed much can still get its original beside it; a deleted task can still come back,
   because nothing records it.
+- Deleting a conversation while its notes are being rewritten no longer leaves tasks or memories behind. A reprocess, a
+  first open and a merge wrote them without looking, seconds or minutes after the delete had removed the earlier ones. The
+  writes now read the deletion mark in their own transaction. Tasks the person typed are not affected.

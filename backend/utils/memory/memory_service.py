@@ -54,6 +54,7 @@ from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
     require_active_account,
+    UndeletedConversation,
 )
 from database.memory_collections import MemoryCollections
 from database.released_memory_projection import projected_stream_list
@@ -5002,7 +5003,7 @@ class MemoryService:
             items,
             db_client=self.db_client,
             empty_set_intent="extraction",
-            effect_source=effect_source,
+            effect_source=effect_source or UndeletedConversation(conversation_id),
         )
         retracted = list(result.get("retracted_memory_ids") or [])
         if retracted:

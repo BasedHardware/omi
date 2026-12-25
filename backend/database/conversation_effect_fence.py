@@ -109,6 +109,16 @@ def _read_current_conversation(transaction, client, uid: str, conversation_id: s
     return snapshot
 
 
+class UndeletedConversation(ConversationEffectSource):
+    """For a run without a revision to hold: its owner may only not have deleted the conversation meanwhile."""
+
+    def __init__(self, conversation_id: str) -> None:
+        super().__init__(conversation_id, None, None)
+
+    def validate(self, transaction, client, uid: str) -> None:
+        require_conversation_not_tombstoned(transaction, client, uid, self.conversation_id)
+
+
 def require_active_account(transaction, client, uid: str) -> None:
     snapshot = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)
     if account_deletion_marker_blocks_access(

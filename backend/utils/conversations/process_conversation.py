@@ -2350,6 +2350,8 @@ def _write_action_items(
     if not identity.items:
         return
     action_item_ids = action_items_db.create_action_items_batch(uid, identity.items, **identity.create_kwargs())
+    if not action_item_ids:
+        return  # The conversation was deleted while this ran.
     _deliver_written_action_items(uid, conversation, identity, action_item_ids)
 
 
@@ -3646,6 +3648,8 @@ def _process_conversation_steps(
                     with memory_flex() if memory_flex is not None else nullcontext():
                         _extract_memories(uid, conversation, **effect_kwargs)
                 except ConversationEffectFenced as error:
+                    if not effect_kwargs:
+                        return  # Deleted while this ran: nothing may be derived from it any more.
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
             if lazy_effects:
