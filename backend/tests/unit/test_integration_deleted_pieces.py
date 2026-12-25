@@ -8,9 +8,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
+from firebase_admin.auth import UserNotFoundError
+from firebase_admin.exceptions import UnavailableError
 from google.api_core.exceptions import ServiceUnavailable
 
-from database import conversation_tombstones
+from database import conversation_tombstones, sync_capture_clock
 from routers import conversations as routes, integration
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store  # noqa: F401
 from utils.conversations import media_disclosure
@@ -91,6 +93,7 @@ def app(store, monkeypatch):
         return dict(items=items, current_page=1, total_pages=2, per_page=10)
 
     monkeypatch.setattr(integration, 'search_conversations', index)
+    monkeypatch.setattr(store, 'collection', _with_queries(store))
     api = FastAPI()
     api.include_router(integration.router)
     client = TestClient(api, headers={'Authorization': 'Bearer synthetic'})
@@ -110,6 +113,11 @@ both = pytest.mark.parametrize('endpoint', ['list', 'search'])
 def _by_id(result):
     assert result.status_code == 200, result.text
     return {row['id']: row for row in result.json()['conversations']}
+
+
+def _whole(row):
+    texts = [line['text'] for line in row['transcript_segments']]
+    return texts == [line['text'] for line in SPEECH] and row['structured']['title'] == 'card'
 
 
 @both
@@ -156,7 +164,7 @@ def test_deleted_conversation_is_absent_while_its_row_is_stored(store, app, endp
 @both
 def test_card_still_recording_keeps_its_place_and_state(store, app, endpoint):
     """A live card can start a moment before its first claim. Nothing was deleted, so an app must still see it."""
-    _add(store, 'card', minutes=1, speech=SPEECH[2:], sources=['source'], tile_state='live')
+    _add(store, 'card', minutes=1, sources=['source'], tile_state='live')
     _source(store, 'source', [_claim('card', 0.5)])
     store._rows['card']['status'] = 'in_progress'
     rows = _by_id(app(endpoint))
@@ -168,7 +176,7 @@ def test_card_still_recording_keeps_its_place_and_state(store, app, endpoint):
         'finished_at': '2026-01-01T00:00:10Z',
         'source': 'omi',
     }
-    assert [line['text'] for line in rows['card']['transcript_segments']] == ['retained']
+    assert _whole(rows['card'])
 
 
 @both
@@ -189,7 +197,7 @@ def test_card_with_erased_audio_is_absent(store, app, endpoint, flag):
 @both
 def test_both_reads_load_every_field_the_rule_needs(store, app, monkeypatch, endpoint):
     """Without ``v3_recording_ids`` in the read, the rule takes the row for an old one and cuts nothing."""
-    row = _cut(store)
+    row = _cut(store, external_data=_merge('first'), sync_merged_from=['bridge'])
     masked = {key: value for key, value in row.items() if key != 'v3_recording_ids'}
     assert project_card(UID, 'card', masked) is masked
     seen, rule = {}, media_disclosure.visible_cards
@@ -201,6 +209,7 @@ def test_both_reads_load_every_field_the_rule_needs(store, app, monkeypatch, end
     monkeypatch.setattr(media_disclosure, 'visible_cards', spy)
     app(endpoint)
     assert seen['card']['v3_recording_ids'] == ['card-source']
+    assert seen['card']['external_data'] == _merge('first') and seen['card']['sync_merged_from'] == ['bridge']
     assert [seen['card'][key] for key in ('started_at', 'finished_at')] == [AT, _at(10)]
     assert [line['text'] for line in seen['card']['transcript_segments']] == ['withdrawn', 'straddling', 'retained']
 
@@ -223,38 +232,64 @@ def test_marker_of_a_neighbor_card_cuts_before_the_span_is_written(store, app, e
 
 
 UNREADABLE = ['row_marker', 'source', 'neighbor_marker', 'partial_response', 'row_pairing', 'source_pairing']
+UNREADABLE += ['account', 'merged_source', 'merged_marker', 'donor_marker']
 
 
 @both
 @pytest.mark.parametrize('case', UNREADABLE)
-def test_unread_deletion_state_is_a_retry_not_a_shorter_list(store, app, monkeypatch, case, endpoint):
-    card = _add(store, 'card', sources=['source'])
-    source = _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])
-    assert 'card' in _by_id(app(endpoint))
-    target = dict(row_marker='card', source='source', partial_response='source', neighbor_marker='neighbor').get(case)
-    if case == 'row_pairing':
+def test_unread_deletion_state_is_a_retry_and_then_the_card_is_back(store, app, monkeypatch, case, endpoint):
+    card = _add(store, 'card', sources=['source'], external_data=_merge('first'))
+    source = _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)], sync_merged_from=['donor'])
+    assert _whole(_by_id(app(endpoint))['card'])
+    target = dict(row_marker='card', partial_response='source', merged_source='first', merged_marker='first')
+    target = target.get(case, case.removesuffix('_marker'))
+    if case in ('row_pairing', 'account'):
         card['capture_time_trust'] = 'untrusted'
     elif case == 'source_pairing':
         source['capture_time_trust'] = 'untrusted'
     read = store.get_all
 
     def get_all(refs, field_paths=None, **kwargs):
-        if any(ref.id == target and (case != 'row_marker' or 'deleted_conversations' in ref.path) for ref in refs):
+        if any(ref.id == target and case.endswith('_marker') <= ('deleted_conversations' in ref.path) for ref in refs):
             if case == 'partial_response':
                 return read([ref for ref in refs if ref.id != target], field_paths, **kwargs)
             raise ServiceUnavailable('synthetic')
         return read(refs, field_paths, **kwargs)
 
-    def user(**kwargs):
-        raise TimeoutError
+    def fails(*args, **kwargs):
+        raise UnavailableError('synthetic') if case == 'account' else TimeoutError
 
-    monkeypatch.setattr(store, 'get_all', get_all)
-    if 'pairing' in case:
-        monkeypatch.setattr(store, 'get', user)
-    result = app(endpoint)
+    with monkeypatch.context() as outage:
+        outage.setattr(store, 'get_all', get_all)
+        if 'pairing' in case:
+            outage.setattr(store, 'get', fails)
+        outage.setattr(sync_capture_clock, 'account_created_at', fails)
+        result = app(endpoint)
     assert result.status_code == 503
     assert int(result.headers['Retry-After']) > 0
     assert result.json() == {'detail': 'Conversations temporarily unavailable'}
+    monkeypatch.setattr(sync_capture_clock, 'account_created_at', lambda uid: AT.timestamp() - 86400)
+    assert _whole(_by_id(app(endpoint))['card'])
+
+
+@both
+@pytest.mark.parametrize('answer', [UserNotFoundError('synthetic'), ValueError('synthetic')])
+def test_account_without_a_creation_time_hides_only_its_untrusted_card(store, app, monkeypatch, answer, endpoint):
+    _add(store, 'card', capture_time_trust='untrusted')
+
+    def lookup(uid):
+        raise answer
+
+    monkeypatch.setattr(sync_capture_clock, 'account_created_at', lookup)
+    assert list(_by_id(app(endpoint))) == ['visible']
+
+
+def test_reads_of_a_page_have_a_time_limit_and_a_second_attempt(store):
+    row = _stored(store, claims=[('next', 0, 1), ('card', 1, 10)])
+    batches = _watched(store, fail_first=True)
+    assert visible_cards(UID, [row]) == [row]
+    # The recordings twice, then the markers of the card and its neighbor.
+    assert [size for size, _ in batches] == [2, 2, 2] and all(0 < limits['timeout'] <= 2 for _, limits in batches)
 
 
 @pytest.mark.parametrize('case', ['marker', 'source', 'neighbor', 'pairing'])
@@ -355,23 +390,66 @@ def test_hidden_cards_do_not_shorten_a_page_or_lose_older_rows(store, app):
     assert list(_by_id(app('list', limit=3))) == ['c01', 'c02', 'c04']
 
 
-def test_an_ordinary_page_is_one_read_and_a_long_hidden_run_is_bounded(store, app, monkeypatch):
+@pytest.fixture
+def reads(monkeypatch):
+    """The offset and limit of every list read, after an optional change of the stored rows."""
     read, calls = integration.conversations_db.get_conversations, []
 
     def counted(*args, **kwargs):
-        calls.append(kwargs['offset'])
-        return read(*args, **kwargs)
+        calls.append((kwargs['offset'], kwargs['limit']))
+        rows = read(*args, **kwargs)
+        for change in changes:
+            change()
+        changes.clear()
+        return rows
 
+    changes = []
     monkeypatch.setattr(integration.conversations_db, 'get_conversations', counted)
+    return SimpleNamespace(calls=calls, after=changes)
+
+
+def test_an_ordinary_page_is_one_read(store, app, reads):
     _add(store, 'older', minutes=-1)
-    assert list(_by_id(app('list', limit=1))) == ['visible'] and calls == [0]
+    assert list(_by_id(app('list', limit=1))) == ['visible'] and reads.calls == [(0, 1)]
     _add(store, 'hidden', minutes=1, sources=['no-such-recording'])
-    assert list(_by_id(app('list'))) == ['visible', 'older'] and calls == [0, 0]
+    reads.calls.clear()
+    assert list(_by_id(app('list', limit=100))) == ['visible', 'older'] and reads.calls == [(0, 100)]
+
+
+def test_a_small_page_looks_past_a_long_hidden_run_with_a_bound(store, app, reads):
+    _add(store, 'older', minutes=-1)
     for i in range(20):
-        _add(store, f'c{i:02}', minutes=60 - i, sources=['no-such-recording'])
-    calls.clear()
+        _add(store, f'c{i:03}', minutes=1000 - i, sources=['no-such-recording'])
+    assert list(_by_id(app('list', limit=2))) == ['visible', 'older']
+    assert reads.calls == [(0, 2), (2, 50)]
+    for i in range(20, 210):
+        _add(store, f'c{i:03}', minutes=1000 - i, sources=['no-such-recording'])
+    reads.calls.clear()
     assert _by_id(app('list', limit=2)) == {}
-    assert calls == [0, 2, 4, 6, 8] and integration.MAX_PAGE_READS == 5
+    assert reads.calls == [(0, 2), (2, 50), (52, 50), (102, 50), (152, 50)] and integration.MAX_PAGE_READS == 5
+
+
+def test_a_card_stored_between_two_reads_of_a_page_repeats_nothing(store, app, reads):
+    for i, cid in enumerate(['a', 'hidden', 'b', 'c']):
+        _add(store, cid, minutes=9 - i, sources=['no-such-recording'] if cid == 'hidden' else None)
+    reads.after += [lambda: _add(store, 'new', minutes=10), lambda: _add(store, 'newer', minutes=11)]
+    # The rows move by two, so the second read starts before ``b`` again.
+    result = app('list', limit=3)
+    assert [row['id'] for row in result.json()['conversations']] == ['a', 'b', 'c']
+    assert reads.calls == [(0, 3), (3, 50)]
+
+
+@pytest.mark.parametrize('discarded', [False, True])
+def test_a_page_moves_by_the_rows_it_used_up(store, app, reads, discarded):
+    """The list drops the raw recording itself. By how many rows were returned, the next read would repeat ``a``."""
+    _add(store, 'raw', minutes=9, recording=True)
+    _add(store, 'hidden', minutes=8, sources=['no-such-recording'])
+    for i, cid in enumerate(['a', 'b', 'c']):
+        _add(store, cid, minutes=7 - i)
+    result = app('list', limit=2, include_discarded=discarded)
+    assert [row['id'] for row in result.json()['conversations']] == ['a', 'b']
+    # With discarded rows the database layer counts the rows it shows, not the stored ones.
+    assert reads.calls == [(0, 2), (2 if discarded else 3, 50)]
 
 
 MERGED = dict(deleted=True, sync_merged_into='middle')
@@ -404,6 +482,9 @@ SHAPES = {
     ),
 }
 UNCUT = ['whole', 'overlap_live', 'merged']
+# No deletion here, only a claim that does not cover every line. The link shows no line without a claim. An app
+# reads every live conversation of the account, so it gets the card as stored.
+APP_UNCUT = ['piece_unclaimed', 'neighbor_live', 'not_claimed']
 
 
 def _install(store, shape, prefix=''):
@@ -422,7 +503,7 @@ def _install(store, shape, prefix=''):
 
 @both
 @pytest.mark.parametrize('shape', SHAPES)
-def test_an_app_reads_what_the_shared_link_shows(store, app, monkeypatch, endpoint, shape):
+def test_an_app_reads_what_the_shared_link_shows_and_every_undeleted_card(store, app, monkeypatch, endpoint, shape):
     monkeypatch.setattr(routes.users_db, 'get_people_by_ids', lambda *a: [])
     _add(store, 'card', sources=_install(store, shape))
     integration.redis_db.store_conversation_to_uid('card', UID)
@@ -432,7 +513,11 @@ def test_an_app_reads_what_the_shared_link_shows(store, app, monkeypatch, endpoi
         assert error.status_code == 404
         shared = None
     row = _by_id(app(endpoint)).get('card')
-    assert (row is None) == (shared is None) == (shape in ('not_claimed', 'audio_erased', 'source_missing'))
+    assert (shared is None) == (shape in ('not_claimed', 'audio_erased', 'source_missing'))
+    if shape in APP_UNCUT:
+        assert _whole(row) and (shared is None or shared.structured.title == '')
+        return
+    assert (row is None) == (shared is None)
     if row is None:
         return
     fields = ('text', 'start', 'end', 'is_user')
@@ -444,7 +529,7 @@ def test_an_app_reads_what_the_shared_link_shows(store, app, monkeypatch, endpoi
 
 
 @pytest.mark.parametrize('owner', [False, True])
-def test_page_gives_the_same_cards_as_one_by_one(store, monkeypatch, owner):
+def test_page_gives_the_same_cards_as_one_by_one_and_an_app_every_undeleted_card(store, monkeypatch, owner):
     rows = []
     for shape in SHAPES:
         cid = f'{shape}-card'
@@ -454,7 +539,200 @@ def test_page_gives_the_same_cards_as_one_by_one(store, monkeypatch, owner):
     whole = {row['id'] for row, card in zip(rows, single) if card is row}
     assert whole == {f'{shape}-card' for shape in UNCUT + ['neighbor_live'] * owner}
     assert sum(card is None for card in single) == (1 if owner else 3)
+    if not owner:
+        single = [row if row['id'].removesuffix('-card') in APP_UNCUT else card for row, card in zip(rows, single)]
     assert visible_cards(UID, rows, owner=owner) == [card for card in single if card is not None]
+
+
+def _merge(*sources):
+    return dict(merge_metadata=dict(source_conversation_ids=list(sources)))
+
+
+def _stored(store, *, claims, speech=SPEECH, spans=(), other=None, live=(), **fields):
+    """A card with its recordings, as a page hands it to the rule: with decoded lines."""
+    _source(store, 'source', [_claim(*claim) for claim in claims], deleted_spans=[_claim('past', *at) for at in spans])
+    if other:
+        _source(store, 'second', [_claim(*claim) for claim in other])
+    for cid in live:
+        _add(store, cid)
+    row = _add(store, 'card', speech=speech, sources=['source', 'second'][: 2 if other else 1], **fields)
+    return dict(row, transcript_segments=speech)
+
+
+def _line(start, end):
+    return dict(id='x', start=start, end=end, is_user=False, text='line')
+
+
+UNTOUCHED = {
+    'overlapping_voices': dict(claims=[('next', 0, 1), ('card', 0.8, 10)]),
+    'second_device': dict(claims=[('card', 0, 1), ('next', 1, 10)], other=[('next', 0, 1), ('card', 1.7, 10)]),
+    'merged': dict(claims=[('card', 0, 1), ('card', 2, 10)], external_data=_merge('first', 'last')),
+    'merge_still_running': dict(
+        claims=[('first', 0, 1), ('last', 1, 10)], live=['first', 'last'], external_data=_merge('first', 'last')
+    ),
+    'merge_rounding': dict(
+        claims=[('card', 0, 10)], speech=[_line(0, 10.000000001)], external_data=_merge('first', 'last')
+    ),
+    'claim_after_the_start': dict(claims=[('card', 0.2, 10)]),
+    'single_instant': dict(claims=[('card', 0, 10)], speech=[_line(0, 1), _line(10, 10)]),
+    'line_past_the_end': dict(claims=[('card', 0, 10)], speech=[_line(9, 11)]),
+    'deleted_elsewhere': dict(claims=[('card', 0.2, 10)], spans=[(-20, -10), (30, 40)]),
+    'deleted_up_to_the_edge': dict(claims=[('card', 0.2, 10)], spans=[(-20, 0), (10, 40)]),
+}
+
+
+@both
+@pytest.mark.parametrize('case', UNTOUCHED)
+def test_a_card_no_deletion_touches_reaches_an_app_as_stored(store, app, endpoint, case):
+    row = _stored(store, **UNTOUCHED[case])
+    assert project_card(UID, 'card', row) is not row, 'the strict rule must cut it, or this shows nothing'
+    assert visible_cards(UID, [row]) == [row]
+    answer = _by_id(app(endpoint))['card']
+    assert [line['text'] for line in answer['transcript_segments']] == [
+        line['text'] for line in row['transcript_segments']
+    ]
+    assert answer['structured']['title'] == 'card'
+
+
+TOUCHED_BY_TIME = {
+    'on_a_line': dict(spans=[(2, 2.5)]),
+    'between_the_lines': dict(spans=[(5, 6)]),
+    'on_the_edge': dict(spans=[(9.9995, 12)]),
+    'on_a_line_past_the_end': dict(spans=[(10.5, 12)], speech=[*SPEECH, _line(9, 11)]),
+    'at_a_single_instant': dict(spans=[(10, 12)], speech=[*SPEECH, _line(10, 10)]),
+    'at_a_single_instant_at_the_start': dict(spans=[(-5, 0)], speech=[*SPEECH, _line(0, 0)]),
+    'by_a_marked_neighbor': dict(claims=[('gone', 5, 6), ('card', 0.2, 10)]),
+}
+
+
+@pytest.mark.parametrize('case', TOUCHED_BY_TIME)
+def test_a_card_a_deletion_touches_follows_the_strict_rule(store, case):
+    store.tombstones.add('gone')
+    row = _stored(store, **{'claims': [('card', 0.2, 10)], **TOUCHED_BY_TIME[case]})
+    strict = project_card(UID, 'card', row)
+    assert strict['structured']['title'] == '' and len(strict['transcript_segments']) < len(row['transcript_segments'])
+    assert visible_cards(UID, [row]) == [strict]
+
+
+UNKNOWN = {
+    'no_lines': dict(speech=[]),
+    'lines_not_a_list': dict(speech='x'),
+    'line_without_an_end': dict(speech=[*SPEECH, dict(id='x', start=3, text='line')]),
+    'line_backwards': dict(speech=[*SPEECH, _line(5, 4)]),
+    'line_before_the_start': dict(speech=[*SPEECH, _line(-1, 1)]),
+    'line_not_a_number': dict(speech=[*SPEECH, _line(float('nan'), 4)]),
+    'line_out_of_range': dict(speech=[*SPEECH, _line(1, 1e300)]),
+    'merged_from_nothing': dict(external_data=_merge()),
+    'merged_from_a_bad_id': dict(external_data=_merge('first', 'a/b')),
+    'merged_without_a_list': dict(external_data=dict(merge_metadata=dict(merged_at='x'))),
+    'donors_not_a_list': dict(sync_merged_from='first'),
+    'recording_missing': dict(other=[('card', 0, 10)]),
+    'card_that_ends_before_it_starts': dict(),
+    'neighbor_without_an_end': dict(claims=[('next', 20, 30), ('card', 0.2, 10)]),
+}
+
+
+@pytest.mark.parametrize('case', UNKNOWN)
+def test_a_card_that_cannot_be_checked_follows_the_strict_rule(store, case):
+    row = _stored(store, **{'claims': [('card', 0.2, 10)], **UNKNOWN[case]})
+    if case == 'card_that_ends_before_it_starts':
+        row['finished_at'] = _at(-5)
+    if case == 'recording_missing':
+        del store._rows['second']
+    if case == 'neighbor_without_an_end':
+        del store._rows['source']['claims'][0]['end']
+    strict = project_card(UID, 'card', row)
+    assert strict is None or strict['structured']['title'] == ''
+    assert visible_cards(UID, [row]) == [strict] * (strict is not None)
+
+
+def _marked(cid):
+    return lambda store: store.tombstones.add(cid)
+
+
+def _left(**fields):
+    return lambda store: store._rows.update(first=_row('first', **fields))
+
+
+TOUCHED_BY_ORIGIN = {
+    'its_audio_erased': _left(v3_audio_erased=True),
+    'its_erasure_pending': _left(v3_audio_purge_pending=True),
+    'its_row_locked': _left(is_locked=True),
+    'its_row_hidden': _left(home_hidden_reason='pre_pairing', pre_pairing_quarantined=True),
+    'its_row_deleted': _left(deleted=True),
+    'its_row_moved_elsewhere': _left(deleted=True, sync_merged_into='elsewhere'),
+    'merged_into_the_card': _marked('bridge'),
+    'merged_into_the_recording': _marked('donor'),
+    'recording_deleted': _marked('source'),
+    'recording_erased': lambda store: store._rows['source'].update(
+        v3_audio_erased=True, started_at=_at(50), finished_at=_at(60)
+    ),
+    'recording_locked': lambda store: store._rows['source'].update(is_locked=True),
+}
+
+
+@pytest.mark.parametrize('case', TOUCHED_BY_ORIGIN)
+def test_a_card_made_from_something_deleted_follows_the_strict_rule_whatever_the_times_say(store, case):
+    row = _stored(store, claims=[('card', 0.2, 10)], external_data=_merge('first', 'last'), sync_merged_from=['bridge'])
+    store._rows['source']['sync_merged_from'] = ['donor']
+    assert visible_cards(UID, [row]) == [row]
+    TOUCHED_BY_ORIGIN[case](store)
+    strict = project_card(UID, 'card', row)
+    assert strict is None or strict['structured']['title'] == ''
+    assert visible_cards(UID, [row]) == [strict] * (strict is not None)
+
+
+def test_a_merge_leaves_its_sources_behind_without_a_deletion(store):
+    """It removes them without a marker. One that Go wrote stays as a redirect to the merged card."""
+    row = _stored(store, claims=[('card', 0.2, 10)], external_data=_merge('first', 'last'))
+    _left(deleted=True, sync_merged_into='middle')(store)
+    store._rows['middle'] = _row('middle', deleted=True, sync_merged_into='card')
+    assert visible_cards(UID, [row]) == [row]
+    # A marker on such a redirect is not the owner's word, so the strict rule decides.
+    store.tombstones.add('first')
+    assert visible_cards(UID, [row]) == [project_card(UID, 'card', row)] != [row]
+
+
+MERGES = {
+    'source_still_there': dict(claims=[('first', 0, 1), ('last', 1, 10)], live=['first', 'last']),
+    'source_gone': dict(claims=[('card', 0, 10)]),
+    'without_recordings': dict(claims=[]),
+    'locked': dict(claims=[('card', 0, 10)], is_locked=True),
+}
+
+
+@both
+@pytest.mark.parametrize('case', MERGES)
+def test_a_source_deleted_while_its_merge_runs_hides_the_merged_card_from_apps(store, app, endpoint, case):
+    row = _stored(store, external_data=_merge('first', 'last'), **MERGES[case])
+    if case == 'without_recordings':
+        for stored in (row, store._rows['card']):
+            del stored['v3_recording_ids']
+    assert 'card' in _by_id(app(endpoint)) and visible_cards(UID, [row]) == [row]
+    store.tombstones.add('first')
+    if case == 'source_still_there':
+        store._rows['first']['deleted'] = True
+    else:
+        assert project_card(UID, 'card', row) is row, 'the strict rule would show it whole'
+    assert 'card' not in _by_id(app(endpoint)) and visible_cards(UID, [row]) == []
+    # The owner's own read keeps its rule.
+    mine = project_card(UID, 'card', row, owner=True)
+    assert (mine is row) == (case != 'source_still_there')
+    assert visible_cards(UID, [row], owner=True) == [mine] * (mine is not None)
+
+
+def _watched(store, fail_first=False):
+    """The size and the limits of every batch this store answers from now on."""
+    batches, get_all = [], store.get_all
+
+    def watched(refs, field_paths=None, **limits):
+        batches.append((len(refs), limits))
+        if fail_first and len(batches) == 1:
+            raise ServiceUnavailable('synthetic')
+        return get_all(refs, field_paths, **limits)
+
+    store.get_all = watched
+    return batches
 
 
 def _with_queries(store, reads=None):
@@ -499,10 +777,17 @@ def test_reads_do_not_grow_with_rows(store, monkeypatch, deleted):
     assert cost(100) == ([200, 1, 100, 100] if deleted else [200, 1])
 
 
-def test_page_without_recordings_reads_only_markers(store, monkeypatch):
-    reads, get_all = [], store.get_all
-    monkeypatch.setattr(store, 'get_all', lambda refs, *a, **kw: reads.append(len(refs)) or get_all(refs, *a, **kw))
-    rows = [dict(_row(f'c{i}')) for i in range(3)]
+def test_page_without_recordings_reads_only_markers(store):
+    batches = _watched(store)
+    rows = [dict(_row(f'c{i}'), sync_merged_from=['donor']) for i in range(3)]
     assert visible_cards(UID, rows) == rows
-    assert reads == [3]
-    assert visible_cards(UID, []) == [] and reads == [3]
+    assert visible_cards(UID, []) == [] and [size for size, _ in batches] == [3]
+
+
+@pytest.mark.parametrize('owner, expected', [(False, [6, 2]), (True, [2, 1])])
+def test_a_merged_card_reads_what_it_was_made_from_in_the_same_batches(store, owner, expected):
+    row = _stored(store, claims=[('card', 0, 10)], external_data=_merge('first', 'last'))
+    store._rows['source']['sync_merged_from'] = ['donor']
+    batches = _watched(store)
+    assert visible_cards(UID, [row], owner=owner) == [row]
+    assert [size for size, _ in batches] == expected
