@@ -348,9 +348,6 @@ def _record_refusal(
         'reason': bounded_reason(reason),
         'branch': branch if branch in _LOG_BRANCHES else UNKNOWN,
     }
-    pinned = getattr(answer, 'go_pinned', None)
-    if status == 409 and type(pinned) is bool and branch in ('session_mismatch', 'owner_context_mismatch'):
-        event['go_pinned'] = pinned  # SCA-10811, deleted with the refused-speech count.
     if status == 409 and branch == 'session_mismatch':
         probe = getattr(answer, 'rollover_probe', None)
         if type(probe) is str and probe in _PROBE_RESULTS:

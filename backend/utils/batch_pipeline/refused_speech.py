@@ -5,8 +5,8 @@ the answer, stores or sends audio, or starts transcription: units are compared b
 by the local CPU detector. Estimate phone skew at request arrival and count remaining edge uncertainty separately.
 One file runs at a time per process. Busy, unclear or failed files are skipped.
 
-Accounts pinned to Go are sampled by account and reported apart, as one log line per file with a reason for each skip.
-The counters cover only accounts not pinned to Go.
+Accounts pinned to Go are sampled by account and counted apart, in the ``go_`` counters, with a reason for each skip.
+Metrics and logs carry only totals over many files. Nothing here can raise into the request.
 """
 
 from datetime import datetime, timezone
@@ -23,6 +23,7 @@ from prometheus_client import Counter
 
 from config.batch_pipeline_refused_speech import (
     MAX_DOCUMENT_READS,
+    go_account_selected,
     go_refused_speech_selected,
     refused_speech_dir,
     refused_speech_selected,
@@ -43,6 +44,7 @@ from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import wal_packets
 from utils.stt.local_vad import offline_pcm_speech_segments
 from utils.subscription import is_paid_plan
+from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,21 @@ files = Counter(
 cpu = Counter('omi_record_wal_handoff_refused_speech_cpu_seconds_total', 'Thread CPU spent on the measurement')
 for _outcome in ('measured', 'repeat', 'daily_limit', 'busy', 'too_large', 'unclear', 'failed'):
     files.labels(_outcome)
+go_seconds = Counter(
+    'omi_record_wal_handoff_refused_speech_go_seconds_total',
+    'The same seconds for sampled accounts pinned to Go, by whether the phone id is the same or changed',
+    ['phone_id', 'plan', 'age', 'kind'],
+)
+go_files = Counter(
+    'omi_record_wal_handoff_refused_speech_go_files_total',
+    'Sampled refused uploads of accounts pinned to Go, by measurement outcome',
+    ['phone_id', 'outcome'],
+)
+go_refusals = Counter(
+    'omi_record_wal_handoff_refused_speech_go_refusals_total',
+    'Every late refusal of the sampled accounts pinned to Go, retries included, by which engine holds the recording',
+    ['branch', 'held_by'],
+)
 
 _slot = threading.BoundedSemaphore(1)
 
@@ -77,21 +94,49 @@ class _Unclear(Exception):
 
 
 def _report(go, outcome, *, uid=None, plan=None, age=None, kinds=()) -> None:
-    """Count one file. ``go`` is None for an account not pinned to Go, else ``same`` or ``changed`` for its phone id."""
-    if go is None:
-        files.labels(outcome).inc()
+    """Count one file. ``go`` is None for an account not pinned to Go, else ``same`` or ``changed`` for its phone id.
+
+    Never raises: a count that fails is lost.
+    """
+    try:
+        if go is None:
+            files.labels(outcome).inc()
+            for kind, value in kinds:
+                seconds.labels(plan, age, kind).inc(value)
+            return
+        go_files.labels(go, outcome).inc()
         for kind, value in kinds:
-            seconds.labels(plan, age, kind).inc(value)
-        return
-    event = {'event': 'refused_speech_go', 'severity': 'INFO', 'outcome': outcome, 'phone_id': go}
-    if kinds:
-        event.update(plan=plan, age=age, **{kind: round(value, 1) for kind, value in kinds})
+            go_seconds.labels(go, plan, age, kind).inc(value)
+        if not kinds:
+            return
         found = dict(kinds)
-        so_far = refused_speech_accounts(uid, go, sum(found.values()), found['speech'] + found['edge_speech'])
-        event['so_far'] = {key: value if value is None else round(value, 5) for key, value in so_far.items()}
-    # A bare JSON line reaches Cloud Logging as jsonPayload. No id, trace, text or audio.
-    sys.stdout.write(json.dumps(event, separators=(',', ':'), sort_keys=True) + '\n')
-    sys.stdout.flush()
+        group = refused_speech_accounts(uid, go, sum(found.values()), found['speech'] + found['edge_speech'])
+        if group:
+            event = {'event': 'refused_speech_go_totals', 'severity': 'INFO', 'phone_id': go}
+            event.update((key, round(value, 5)) for key, value in group.items())
+            # A bare JSON line reaches Cloud Logging as jsonPayload. Totals over the group: nothing about this file.
+            sys.stdout.write(json.dumps(event, separators=(',', ':'), sort_keys=True) + '\n')
+            sys.stdout.flush()
+    except Exception as error:
+        _note('report', error)
+
+
+def _note(step, error) -> None:
+    try:
+        logger.info('event=refused_speech outcome=%s_failed exception_type=%s', step, type(error).__name__)
+    except Exception:
+        pass
+
+
+def count_refusal(uid, response) -> None:
+    """One late refusal of a sampled account pinned to Go, so the share this module cannot measure is known."""
+    try:
+        if getattr(response, 'status_code', None) == 409 and go_account_selected(uid):
+            _, branch, _ = getattr(response, MARKER_ATTR, (None, None, None))
+            branch = branch if branch in ('session_mismatch', 'owner_context_mismatch') else 'other'
+            go_refusals.labels(branch, 'go' if getattr(response, 'go_held', False) else 'python').inc()
+    except Exception as error:
+        _note('refusal', error)
 
 
 def uncovered(start: float, end: float, spans, *, minimum: float = MIN_GAP_SECONDS) -> list[tuple[float, float]]:
@@ -247,15 +292,23 @@ def _run(*args) -> None:
     except ArtifactReadLimit:
         outcome = 'too_large'
     except Exception as error:
-        logger.info('event=refused_speech outcome=failed exception_type=%s', type(error).__name__)
+        _note('measure', error)
     finally:
         if outcome != 'measured':
             _report(go, outcome)
         cpu.inc(time.thread_time() - started)
 
 
-def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, go=None) -> None:
-    """Link one sampled upload and measure it detached. Never raises.
+def launch(**upload) -> None:
+    """Measure one refused upload, or not. Never raises: the phone's answer is already decided."""
+    try:
+        _launch(**upload)
+    except Exception as error:
+        _note('launch', error)
+
+
+def _launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, go=None) -> None:
+    """Link one sampled upload and measure it detached.
 
     Synchronous on purpose: with no await, a cancelled request cannot stop between taking the slot and handing the
     files over. The future's callback then owns cleanup, and it also runs when the pool drops the task at shutdown.
@@ -274,10 +327,10 @@ def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, go
     if offset is None or not abs(offset) <= CLOCK_SKEW_SECONDS:
         _report(go, 'unclear' if go is None else 'unclear_clock')
         return
+    directory = refused_speech_dir(os.getpid())
     if not _slot.acquire(blocking=False):
         _report(go, 'busy')
         return
-    directory = refused_speech_dir(os.getpid())
 
     def finish(_=None):
         shutil.rmtree(directory, ignore_errors=True)
@@ -298,6 +351,6 @@ def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, go
     except Exception as error:
         finish()
         _report(go, 'failed')
-        logger.info('event=refused_speech outcome=not_started exception_type=%s', type(error).__name__)
+        _note('start', error)
         return
     future.add_done_callback(finish)

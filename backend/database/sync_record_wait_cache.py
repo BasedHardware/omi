@@ -23,7 +23,7 @@ import time
 from typing import Optional
 
 from config.batch_pipeline_coverage_wait import coverage_wait_ttl_seconds
-from config.batch_pipeline_refused_speech import MAX_DAILY_SAMPLES
+from config.batch_pipeline_refused_speech import GO_ENDS_AT, GO_MIN_ACCOUNTS, MAX_DAILY_SAMPLES
 from database.redis_connection import create_bounded_redis_client
 from utils.observability.fallback import record_fallback
 from database.redis_db import delete_generic_cache, get_generic_cache, set_generic_cache
@@ -111,23 +111,33 @@ def claim_refused_speech_marker(content_id: str) -> bool | None:
 
 
 def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float) -> dict:
-    """Add one file to its account and return totals over the sampled accounts. Only Redis can tell accounts apart.
+    """Add one file to its account. At most every ten minutes, return totals over the sampled accounts.
 
-    ``error`` is the standard error of speech / audio with whole accounts as the unit, so a few heavy ones widen it.
+    Only Redis can tell accounts apart. Its sums end at one fixed time, which no update moves. ``error`` is the standard error of speech / audio with whole accounts as the unit, so a few heavy ones widen it.
     """
     key, account = f'sync:refused_speech:accounts:v1:{phone_id}', hashlib.sha256(uid.encode()).hexdigest()
     try:
         with _marker_client().pipeline() as pipe:
             for kind, value in (('audio', audio), ('speech', speech)):
-                pipe.hincrbyfloat(f'{key}:{kind}', account, value).expire(f'{key}:{kind}', 30 * 86400)
-            pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech')
-            *_, held, spoken = pipe.execute()
+                pipe.hincrbyfloat(f'{key}:{kind}', account, value).expireat(f'{key}:{kind}', GO_ENDS_AT)
+            due = pipe.set(f'{key}:reported', '1', ex=600, nx=True).execute()[-1]
+        if not due:
+            return {}
+        with _marker_client().pipeline() as pipe:
+            held, spoken = pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech').execute()
+        if len(held) < GO_MIN_ACCOUNTS:
+            return {}
         rows = [(float(value), float(spoken.get(name, 0))) for name, value in held.items()]
         total, count = sum(a for a, _ in rows), len(rows)
         share = sum(s for _, s in rows) / total
         spread = sum((s - share * a) ** 2 for a, s in rows)
-        error = (spread * count / (count - 1)) ** 0.5 / total if count > 1 else None
-        return dict(accounts=count, largest_share=max(a for a, _ in rows) / total, speech_share=share, error=error)
+        return dict(
+            accounts=count,
+            audio_seconds=total,
+            largest_share=max(a for a, _ in rows) / total,
+            speech_share=share,
+            error=(spread * count / (count - 1)) ** 0.5 / total,
+        )
     except Exception:
         return {}
 
