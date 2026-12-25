@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from database import _client, conversations as conversations_db, conversations_v3
+from database import _client, conversations as conversations_db
 from routers import integration
 from utils.conversations.media_disclosure import is_visible, project_card, visible_cards
 
@@ -113,12 +113,12 @@ def test_an_app_sees_each_step_of_a_delete_in_the_next_read(user, app, endpoint)
     expected['card02'] = ['retained']
     assert app(endpoint) == expected
 
-    neighbor = dict(id='neighbor01', v3_derived=True, v3_recording_ids=['source01'], started_at=AT, finished_at=_at(1))
     markers.document('neighbor01').set({'conversation_id': 'neighbor01'})
     expected['card01'] = ['retained']
     assert app(endpoint) == expected
-    conversations_v3.release_claims(user.id, neighbor)
-    assert user.collection('conversations').document('source01').get().to_dict()['deleted_spans']
+    # The delete also takes its words off the recording.
+    cut = dict(claims=[_claim('card01', 1, 10)], deleted_spans=[_claim('neighbor01', 0, 1)])
+    user.collection('conversations').document('source01').update(cut)
     assert app(endpoint) == expected
 
     markers.document('card00').set({'conversation_id': 'card00'})
