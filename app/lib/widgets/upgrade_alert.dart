@@ -308,7 +308,7 @@ class _OmiAppIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final light = OmiColors.active == OmiPalette.light;
+    final light = OmiColors.isLight;
     return ExcludeSemantics(
       child: Container(
         width: _size,
@@ -353,7 +353,7 @@ class UpdateWhatsNew extends StatelessWidget {
       // A step away from the sheet: the grouped grey in light mode, a raised grey in dark mode
       // (surface0 there is black, a hole in the sheet).
       decoration: BoxDecoration(
-        color: OmiColors.active == OmiPalette.light ? OmiColors.surface0 : OmiColors.surface2,
+        color: OmiColors.isLight ? OmiColors.surface0 : OmiColors.surface2,
         borderRadius: OmiRadius.mdAll,
       ),
       child: Column(

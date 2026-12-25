@@ -1,0 +1,468 @@
+{
+ "_comment": "One recording made by Go Batch, shared by both languages' tests. Go writes `segments` (batchconv) and `reply` (workerd) from `pieces`; Python must recognise the owner from those two alone (test_go_units.py). When a Go test fails here, paste the value it prints.",
+ "uid": "synthetic-go-owner",
+ "recording": "bss_synthetic",
+ "card": "synthetic-card",
+ "origin": 1790000000,
+ "pieces": [
+  {
+   "key": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+   "start": 1790000000,
+   "end": 1790000010,
+   "result": {
+    "audio_seconds": 10,
+    "speech_seconds": 9,
+    "words_provider": "parakeet",
+    "language": "en",
+    "recovery_version": 0,
+    "words": [
+     {
+      "word": "i",
+      "timestamp": [
+       0.2,
+       0.6
+      ]
+     },
+     {
+      "word": "will",
+      "timestamp": [
+       0.6,
+       1.2
+      ]
+     },
+     {
+      "word": "send",
+      "timestamp": [
+       1.2,
+       2
+      ]
+     },
+     {
+      "word": "the",
+      "timestamp": [
+       2,
+       2.4
+      ]
+     },
+     {
+      "word": "report",
+      "timestamp": [
+       2.4,
+       3.4
+      ]
+     },
+     {
+      "word": "on",
+      "timestamp": [
+       3.4,
+       4
+      ]
+     },
+     {
+      "word": "friday.",
+      "timestamp": [
+       4,
+       5.8
+      ]
+     },
+     {
+      "word": "hm",
+      "timestamp": [
+       6.2,
+       6.4
+      ]
+     },
+     {
+      "word": "Great,",
+      "timestamp": [
+       6.6,
+       7.4
+      ]
+     },
+     {
+      "word": "thank",
+      "timestamp": [
+       7.4,
+       8.4
+      ]
+     },
+     {
+      "word": "you.",
+      "timestamp": [
+       8.4,
+       9.6
+      ]
+     }
+    ],
+    "diarization": {
+     "turns": [
+      {
+       "start": 0,
+       "end": 6,
+       "speaker": "SPEAKER_00"
+      },
+      {
+       "start": 6.5,
+       "end": 10,
+       "speaker": "SPEAKER_01"
+      }
+     ]
+    },
+    "speech_spans": [
+     {
+      "start": 0,
+      "end": 6
+     },
+     {
+      "start": 6.2,
+      "end": 9.2
+     }
+    ]
+   }
+  },
+  {
+   "key": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+   "start": 1790000010,
+   "end": 1790000018,
+   "result": {
+    "audio_seconds": 8,
+    "speech_seconds": 7.5,
+    "words_provider": "parakeet",
+    "language": "en",
+    "recovery_version": 0,
+    "words": [
+     {
+      "word": "Remind",
+      "timestamp": [
+       0.1,
+       1
+      ]
+     },
+     {
+      "word": "me",
+      "timestamp": [
+       1,
+       1.6
+      ]
+     },
+     {
+      "word": "to",
+      "timestamp": [
+       1.6,
+       2
+      ]
+     },
+     {
+      "word": "call",
+      "timestamp": [
+       2,
+       3
+      ]
+     },
+     {
+      "word": "Ana",
+      "timestamp": [
+       3,
+       4.4
+      ]
+     },
+     {
+      "word": "tomorrow.",
+      "timestamp": [
+       4.4,
+       6.9
+      ]
+     }
+    ],
+    "diarization": {
+     "turns": [
+      {
+       "start": 0,
+       "end": 7.5,
+       "speaker": "SPEAKER_00"
+      }
+     ]
+    },
+    "speech_spans": [
+     {
+      "start": 0,
+      "end": 7.5
+     }
+    ]
+   }
+  }
+ ],
+ "segments": [
+  {
+   "end": 5.8,
+   "id": "bbebd548-f72f-5753-a1f0-581e2c6d5482",
+   "is_user": false,
+   "person_id": null,
+   "speaker": "SPEAKER_00",
+   "speaker_id": 0,
+   "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+   "speaker_identity_status": "no_match",
+   "speaker_label_source": null,
+   "speaker_match_source": "batch_pyannote",
+   "speech_profile_processed": true,
+   "start": 0.2,
+   "stt_provider": "parakeet",
+   "text": "I will send the report on friday.",
+   "translations": []
+  },
+  {
+   "end": 6.4,
+   "id": "19cdc545-0a7f-56e4-8575-44dbb1ebab8b",
+   "is_user": false,
+   "person_id": null,
+   "speaker": "BATCH_UNASSIGNED_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a_1",
+   "speaker_id": 1,
+   "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+   "speaker_identity_status": "ambiguous",
+   "speaker_label_source": null,
+   "speaker_match_source": "batch_abstention",
+   "speech_profile_processed": true,
+   "start": 6.2,
+   "stt_provider": "parakeet",
+   "text": "Hm",
+   "translations": []
+  },
+  {
+   "end": 9.6,
+   "id": "4d3c8234-88cf-5548-971e-c97b756213b8",
+   "is_user": false,
+   "person_id": null,
+   "speaker": "SPEAKER_01",
+   "speaker_id": 2,
+   "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+   "speaker_identity_status": "no_match",
+   "speaker_label_source": null,
+   "speaker_match_source": "batch_pyannote",
+   "speech_profile_processed": true,
+   "start": 6.6,
+   "stt_provider": "parakeet",
+   "text": "Great, thank you.",
+   "translations": []
+  },
+  {
+   "end": 16.9,
+   "id": "74e0b74a-06aa-58cf-8473-e0427e08cd72",
+   "is_user": false,
+   "person_id": null,
+   "speaker": "SPEAKER_00",
+   "speaker_id": 3,
+   "speaker_id_scope": "final:batch:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+   "speaker_identity_status": "no_match",
+   "speaker_label_source": null,
+   "speaker_match_source": "batch_pyannote",
+   "speech_profile_processed": true,
+   "start": 10.1,
+   "stt_provider": "parakeet",
+   "text": "Remind me to call Ana tomorrow.",
+   "translations": []
+  }
+ ],
+ "reply": {
+  "pieces": [
+   {
+    "key": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+    "state": "ready",
+    "conversation_id": "bss_synthetic",
+    "capture_start": 1790000000,
+    "capture_end": 1790000010,
+    "audio_uri": "gs://staging/1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a#7",
+    "privacy_generation": 4,
+    "language": "en",
+    "result_sha256": "6e643fdd19f5835d3faaec722369034f20ae18f4502bbf92e02af82ba384e979",
+    "result": {
+     "words": [
+      {
+       "word": "i",
+       "timestamp": [
+        0.2,
+        0.6
+       ]
+      },
+      {
+       "word": "will",
+       "timestamp": [
+        0.6,
+        1.2
+       ]
+      },
+      {
+       "word": "send",
+       "timestamp": [
+        1.2,
+        2
+       ]
+      },
+      {
+       "word": "the",
+       "timestamp": [
+        2,
+        2.4
+       ]
+      },
+      {
+       "word": "report",
+       "timestamp": [
+        2.4,
+        3.4
+       ]
+      },
+      {
+       "word": "on",
+       "timestamp": [
+        3.4,
+        4
+       ]
+      },
+      {
+       "word": "friday.",
+       "timestamp": [
+        4,
+        5.8
+       ]
+      },
+      {
+       "word": "hm",
+       "timestamp": [
+        6.2,
+        6.4
+       ]
+      },
+      {
+       "word": "Great,",
+       "timestamp": [
+        6.6,
+        7.4
+       ]
+      },
+      {
+       "word": "thank",
+       "timestamp": [
+        7.4,
+        8.4
+       ]
+      },
+      {
+       "word": "you.",
+       "timestamp": [
+        8.4,
+        9.6
+       ]
+      }
+     ],
+     "language": "en",
+     "diarization": {
+      "turns": [
+       {
+        "end": 6,
+        "start": 0,
+        "speaker": "SPEAKER_00"
+       },
+       {
+        "end": 10,
+        "start": 6.5,
+        "speaker": "SPEAKER_01"
+       }
+      ]
+     },
+     "speech_spans": [
+      {
+       "end": 6,
+       "start": 0
+      },
+      {
+       "end": 9.2,
+       "start": 6.2
+      }
+     ],
+     "audio_seconds": 10,
+     "speech_seconds": 9,
+     "words_provider": "parakeet",
+     "recovery_version": 0
+    }
+   },
+   {
+    "key": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+    "state": "ready",
+    "conversation_id": "bss_synthetic",
+    "capture_start": 1790000010,
+    "capture_end": 1790000018,
+    "audio_uri": "gs://staging/2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b#8",
+    "privacy_generation": 4,
+    "language": "en",
+    "result_sha256": "9574654427401d606f4fd85420e0e44e20f1d9955c9af39c0c81a469e8ec8447",
+    "result": {
+     "words": [
+      {
+       "word": "Remind",
+       "timestamp": [
+        0.1,
+        1
+       ]
+      },
+      {
+       "word": "me",
+       "timestamp": [
+        1,
+        1.6
+       ]
+      },
+      {
+       "word": "to",
+       "timestamp": [
+        1.6,
+        2
+       ]
+      },
+      {
+       "word": "call",
+       "timestamp": [
+        2,
+        3
+       ]
+      },
+      {
+       "word": "Ana",
+       "timestamp": [
+        3,
+        4.4
+       ]
+      },
+      {
+       "word": "tomorrow.",
+       "timestamp": [
+        4.4,
+        6.9
+       ]
+      }
+     ],
+     "language": "en",
+     "diarization": {
+      "turns": [
+       {
+        "end": 7.5,
+        "start": 0,
+        "speaker": "SPEAKER_00"
+       }
+      ]
+     },
+     "speech_spans": [
+      {
+       "end": 7.5,
+       "start": 0
+      }
+     ],
+     "audio_seconds": 8,
+     "speech_seconds": 7.5,
+     "words_provider": "parakeet",
+     "recovery_version": 0
+    }
+   }
+  ],
+  "version": 1
+ }
+}
