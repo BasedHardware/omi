@@ -203,5 +203,47 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     )
 
     assert record.called is tombstoned
+    if tombstoned:
+        # Audio that Go holds for a donor still belongs to the survivor.
+        record.assert_called_once_with('u', 'donor', **({'kept_by_merge': True} if merged_into else {}))
     cleanup.assert_called_once_with('u', 'donor', purge_sync_sources=False, merged_into=merged_into)
     delete_row.assert_called_once_with('u', 'survivor', **({'merged_into': merged_into} if merged_into else {}))
+
+
+@pytest.mark.parametrize(
+    'row,owner_deleted,url,owed',
+    [
+        ({}, True, 'https://workerd', True),
+        ({}, False, 'https://workerd', False),
+        ({}, True, '', False),
+        ({purge.GO_SESSION_BINDING: 'session'}, False, '', True),
+    ],
+)
+def test_an_owners_deletion_owes_the_notice_without_a_binding(monkeypatch, row, owner_deleted, url, owed):
+    monkeypatch.setattr(purge, 'workerd_url', lambda: url)
+    writer = MagicMock()
+    purge.arm(writer, MagicMock(), 'u', 'conversation', row, owner_deleted=owner_deleted)
+    assert writer.set.called is owed
+
+
+def test_a_notice_pass_stops_at_its_budget(monkeypatch):
+    clock, sent = iter([0, 0, 15, 30]), []
+    monkeypatch.setattr(purge, 'workerd_url', lambda: 'https://workerd')
+    monkeypatch.setattr(purge, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    client = MagicMock()
+    rows = [
+        SimpleNamespace(
+            to_dict=lambda n=n: {'go_owner': 'u', 'conversation_id': n}, update_time=None, reference=MagicMock()
+        )
+        for n in 'abc'
+    ]
+    client.collection.return_value.where.return_value.order_by.return_value.limit.return_value.stream.return_value = (
+        rows
+    )
+    monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr('database.legal_holds.assert_account_deletion_permitted', lambda uid: None)
+    monkeypatch.setattr(
+        'database.batch_go_privacy.push_conversation_deletion', lambda uid, cid, required: sent.append(cid) or True
+    )
+    assert purge.reconcile() == 2
+    assert sent == ['a', 'b']

@@ -1,6 +1,7 @@
 """Commit Go purge notices with deletion and retry them independently of Python purge jobs."""
 
 import hashlib
+import time
 from datetime import datetime, timedelta, timezone
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
@@ -39,8 +40,12 @@ def merged_cloud_sync(rows) -> bool:
     return any(flags) or (unset and False not in flags)
 
 
-def arm(writer, client, uid, conversation_id, row):
-    if not row.get(GO_SESSION_BINDING):
+def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
+    """Owe workerd the notice. A deletion by the owner owes it for every row.
+
+    Audio that Go holds for a live recording names the row only in Go's ledger, so an unbound row proves nothing.
+    """
+    if not (row.get(GO_SESSION_BINDING) or owner_deleted and workerd_url()):
         return
     from database.conversation_batch_purge_jobs import COLLECTION
 
@@ -166,8 +171,11 @@ def delete_document(
     run_transactional(client, commit, transient=True)
 
 
-def reconcile(limit: int = 4) -> int:
-    """Only a 204 completes the notice; SQL coalesces duplicate deliveries."""
+def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
+    """Only a 204 completes the notice; SQL coalesces duplicate deliveries.
+
+    A pass stops at its budget, so slow answers from workerd cannot hold up the erasures that share the loop.
+    """
     if not workerd_url():
         return 0
 
@@ -185,7 +193,10 @@ def reconcile(limit: int = 4) -> int:
         .limit(limit)
     )
     completed = 0
+    started = time.monotonic()
     for snapshot in list(due.stream(timeout=3, retry=None)):
+        if time.monotonic() - started >= budget_seconds:
+            break
         row = snapshot.to_dict()
         uid = row['go_owner']
         acknowledged = False
