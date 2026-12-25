@@ -14,6 +14,7 @@ import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_step_scaffold.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 
 String _stripMarkdown(String text) {
   return text
@@ -50,8 +51,8 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
     setState(() => _resuming = true);
     try {
       await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
-    } catch (_) {
-      // Still paused: reported below.
+    } catch (error) {
+      Logger.debug('Resume from the tutorial failed: $error'); // Still paused, so the reader is told below.
     }
     if (!mounted) return;
     setState(() => _resuming = false);
@@ -75,7 +76,9 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final capture = context.watch<CaptureProvider?>();
+    // Only the pause matters here; capture notifies far more often than that.
+    final paused = context.select<CaptureProvider?, bool>((capture) => capture?.isPaused == true);
+    final capture = context.read<CaptureProvider?>();
     return Consumer<DeviceOnboardingProvider>(
       builder: (context, provider, _) {
         if (provider.voiceSessionActive && !_wasListening) {
@@ -95,7 +98,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
         final listening = provider.voiceSessionActive;
         final waiting = !listening && !provider.questionSent && provider.aiResponse == null;
         // A paused Omi sends no sound, so a press cannot ask anything until recording resumes.
-        final pausedCapture = waiting && (_resuming || capture?.isPaused == true) ? capture : null;
+        final pausedCapture = waiting && (_resuming || paused) ? capture : null;
         final String title;
         final String subtitle;
         if (provider.aiResponse != null || provider.questionSent) {
@@ -136,7 +139,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
                           isLoading: _resuming,
                           onPressed: () => _resumeRecording(pausedCapture),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: OmiSpacing.md),
                         _skipButton(),
                       ],
                     )
