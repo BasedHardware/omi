@@ -414,8 +414,7 @@ Operator and emulator scripts that call `firestore.Client(` without importing
 that import a module which imports `_client` (for example
 `backend/scripts/enrich_historical_memory_graph.py`) are covered by the class
 patch. Scripts that do not, including
-`backend/scripts/support/find_stripe_entitlement_mismatches.py` and
-`backend/scripts/scan_wake_word_variants.py`, are not.
+`backend/scripts/support/find_stripe_entitlement_mismatches.py`, are not.
 
 ## Readers this Python probe cannot see
 

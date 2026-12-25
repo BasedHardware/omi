@@ -390,7 +390,6 @@ test_runtime_image_contracts.py
 test_runtime_image_source_closures_half_a.py
 test_runtime_image_source_closures_half_b.py
 test_scan_async_blockers.py
-test_scan_wake_word_variants.py
 test_screen_activity_search_utc.py
 test_screen_activity_tool_result_bound.py
 test_screen_activity_tools_sanitization.py
