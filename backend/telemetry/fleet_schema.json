@@ -3247,6 +3247,143 @@
             "full_observed"
           ],
           "additionalProperties": false
+        },
+        "upload_files": {
+          "type": "object",
+          "properties": {
+            "stopped_sync_off": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "stopped_privacy_or_deleted": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "stopped_own_key": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "stopped_age": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "stopped_recheck_refused": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "stopped_refused_unlabelled": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "stopped_unknown": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "too_old": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "unsupported_audio": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "unreadable": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "rejected_retrying": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "rejected_final": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "retries_used_up": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "daily_retry": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "recheck_reopened": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "recheck_no_answer": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_400": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_409": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_413": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_422": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_429": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_500": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_502": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_503": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_504": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "refused_other": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          },
+          "required": [],
+          "additionalProperties": false
         }
       },
       "required": [],
