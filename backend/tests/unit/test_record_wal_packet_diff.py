@@ -1281,8 +1281,8 @@ async def test_shadow_counts_matched_partial_unmatched_separately_and_exports_sc
         } <= matched_names
 
 
-def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypatch):
-    assert packet_diff_config.SHADOW_EXPIRES[packet_diff_config.PACKET_DIFF_MODE_ENV] == '2027-01-06'
+def test_shadow_expires_after_seven_days_and_defaults_to_shadow_at_10_percent(monkeypatch):
+    assert packet_diff_config.SHADOW_EXPIRES[packet_diff_config.PACKET_DIFF_MODE_ENV] == '2026-12-16'
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.delenv('RECORD_WAL_PACKET_DIFF_MODE', raising=False)
@@ -1291,7 +1291,7 @@ def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypat
     class _ClockBefore(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime(2026, 12, 31, 12, 0, tzinfo=tz or timezone.utc)
+            return datetime(2026, 12, 15, 12, 0, tzinfo=tz or timezone.utc)
 
     monkeypatch.setattr(packet_diff_config, 'datetime', _ClockBefore)
     modes = [packet_diff_config.packet_diff_mode(f'user-{i}') for i in range(200)]
@@ -1302,7 +1302,7 @@ def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypat
     class _ClockExpired(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime(2027, 1, 6, 0, 0, tzinfo=tz or timezone.utc)
+            return datetime(2026, 12, 16, 0, 0, tzinfo=tz or timezone.utc)
 
     monkeypatch.setattr(packet_diff_config, 'datetime', _ClockExpired)
     assert all(packet_diff_config.packet_diff_mode(f'user-{i}') == 'off' for i in range(50))

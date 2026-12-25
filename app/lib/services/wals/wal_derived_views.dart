@@ -342,12 +342,16 @@ class WalDerivedViews {
   // Incremental even for a large local backlog. Zero-duration tails still
   // prevent a claim that everything was synced.
   int _phoneCount = 0, _keptCount = 0, _reviewCount = 0, _backupCount = 0;
-  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0;
+  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0, _linkedKeptSeconds = 0;
   bool get hasPhoneOnlyPending => _phoneCount > 0;
   bool get hasPhoneKeptWaiting => _keptCount > 0;
   bool get hasReviewCandidates => _reviewCount > 0;
   int get phoneOnlyPendingSeconds => _phoneSeconds;
   int get phoneKeptSeconds => _keptSeconds;
+
+  /// Linked recordings the free allowance kept here ([WalProcessingPolicy.isLinkedAudioKept]). Only
+  /// an upgrade can send them; the phone never transcribes them.
+  int get linkedKeptSeconds => _linkedKeptSeconds;
 
   /// Phone-only copies linked to a saved conversation ([WalProcessing.phoneBackup]). They wait
   /// for transcript coverage, not for transcription, so they are backups, never audio waiting.
@@ -365,6 +369,7 @@ class WalDerivedViews {
     } else if (entry.processing == WalProcessing.phoneBackup) {
       _backupCount += delta;
       _backupSeconds += seconds;
+      if (entry.linkedKept) _linkedKeptSeconds += seconds;
     } else {
       _phoneCount += delta;
       _phoneSeconds += seconds;
@@ -674,6 +679,7 @@ class _ViewEntry {
   _ViewEntry._(Wal w, this.display, bool moving)
       : processing = w.processing,
         reviewable = w.canReviewPhoneAudio,
+        linkedKept = w.isLinkedAudioKept,
         id = w.id,
         status = w.status,
         start = w.timerStart,
@@ -707,6 +713,7 @@ class _ViewEntry {
         ];
   final WalProcessing processing;
   final bool reviewable;
+  final bool linkedKept;
   final String id;
   final WalStatus status;
   final WalSyncDisplayState display;

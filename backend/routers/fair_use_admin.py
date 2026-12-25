@@ -314,8 +314,9 @@ def _user_facing_message(stage: str, case_ref: str = '') -> str:
             f'If non-personal content transcription continues, your service may be adjusted.{ref_note}'
         ),
         'throttle': (
-            'Your transcription quality has been temporarily reduced due to high non-personal usage. '
-            'This will reset automatically. Contact support at team@basedhardware.com if you believe this is an error. '
+            'Your account is flagged for high non-personal usage. Your transcription is not limited right now. '
+            'If this continues, cloud transcription may be limited. '
+            'Contact support at team@basedhardware.com if you believe this is an error. '
             f'Please quote your case reference when contacting support.{ref_note}'
         ),
         'restrict': (

@@ -25,6 +25,7 @@ from utils.observability.reasons import (
     HeldRecoverySkipOutcome,
     ReasonFamily,
     StagingRetryOutcome,
+    TemporaryFileReason,
     TransitionTailOutcome,
     reason_label,
 )
@@ -55,6 +56,16 @@ STAGING_RETRY = Counter(
 )
 DEFERRED_SECONDS = Counter('omi_held_content_deferred_seconds', 'Held seconds handed to encrypted staging journals')
 PCM_CUSTODY_SECONDS = Gauge('omi_held_content_pcm_custody_seconds', 'Process-local pending held PCM seconds')
+IDLE_HEARTBEATS = Counter('omi_listen_idle_heartbeats', 'Negotiated text keepalives received by Listen')
+LIVE_SLOT_SECONDS = Histogram(
+    'omi_held_content_live_slot_seconds',
+    'Audio duration per consumed slot at live writer group retirement or standalone receipt',
+    ['heartbeat'],
+    buckets=(0.005, 0.01, 0.02, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 45, 60),
+)
+HEARTBEAT_MODES = ('other', 'legacy', 'control', 'text')
+for _mode in HEARTBEAT_MODES:
+    LIVE_SLOT_SECONDS.labels(_mode)
 LIVE_STORAGE_QUOTA_REFUSALS = Counter(
     'omi_held_content_live_storage_quota_refusals',
     'Live sessions that hit the monthly held-audio storage quota at least once',
@@ -189,6 +200,12 @@ PUBLICATION_RETRY = Counter(
     'and dropped connections (connection). Labels are a closed set and never identify a person',
     ['outcome', 'cause'],
 )
+TEMPORARY_FILES = Counter(
+    'omi_temporary_files',
+    'Attempts that a legal hold stopped, or that left a chat voice message or import archive behind. '
+    'busy and other are retried, so one file can count more than once',
+    ['reason'],
+)
 COHORT_SOURCE = Gauge('omi_held_content_cohort_source', 'Active held-content cohort source', ['source'])
 COHORT_PERCENT = Gauge('omi_held_content_cohort_percent', 'Active held-content cohort percent; 0 denies by percent')
 COHORT_REFRESH_FAILURES = Counter(
@@ -214,6 +231,8 @@ for _source in BACKLOG_CHOICE_SOURCES:
         )
 for _outcome in HeldRecoverySkipOutcome:
     RECOVERY_SKIPPED.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldRecoverySkipOutcome))
+for _outcome in TemporaryFileReason:
+    TEMPORARY_FILES.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, _outcome, TemporaryFileReason))
 for _outcome in PACING_OUTCOMES:
     PACING.labels(outcome=_outcome)
     PACING_AUDIO.labels(outcome=_outcome)
@@ -235,6 +254,10 @@ def _inc(counter, **labels) -> None:
         logger.warning('event=held_content_metric outcome=dropped')
 
 
+def record_temporary_file(reason: TemporaryFileReason) -> None:
+    _inc(TEMPORARY_FILES, reason=reason_label(ReasonFamily.HELD_CONTENT, reason, TemporaryFileReason))
+
+
 def record_transition_tail(outcome: str) -> None:
     if outcome in TRANSITION_TAIL_OUTCOMES:
         _inc(TRANSITION_TAIL, outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, TransitionTailOutcome))
@@ -243,6 +266,17 @@ def record_transition_tail(outcome: str) -> None:
 def record_capture(kind: str) -> None:
     if kind in CAPTURE_KINDS:
         _inc(CAPTURE, kind=kind)
+
+
+def record_idle_heartbeat() -> None:
+    _inc(IDLE_HEARTBEATS)
+
+
+def record_live_slot(seconds: float, mode: str) -> None:
+    try:
+        LIVE_SLOT_SECONDS.labels(mode if mode in HEARTBEAT_MODES else 'other').observe(seconds)
+    except Exception:
+        logger.warning('event=held_content_metric outcome=dropped')
 
 
 def record_live_storage_quota_refusal() -> None:

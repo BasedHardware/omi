@@ -121,9 +121,20 @@ NIGHTLY_ONLY_WORKFLOWS = {
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
 REMOVED_NIGHTLY_JOBS = {
-    "mobile-app-checks.yml": {"admit"},
+    "mobile-app-checks.yml": {
+        # Paid-runner admission, removed with the paid runners.
+        "admit",
+        # Merge-queue copies; the workflow has no merge_group trigger.
+        "merge-group-scope",
+        "generated-files-merge-group",
+        "analyze-and-test-merge-group",
+        "journeys-hermetic-merge-group",
+        "ios-compile-check-merge-group",
+    },
     "repo-checks.yml": {"metadata-preflight"},
     "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+    # Ran on main pushes only, where its one output was always false.
+    "backend-go-checks.yml": {"port-tasks"},
 }
 ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
@@ -192,6 +203,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     # admit both plus the existing image builds.
     ("role_images.yml", "roles", "timeout-minutes"): "80",
     ("role_images.yml", "edge", "timeout-minutes"): "65",
+    # SCA-10974 (FC-shallow-checkout-fetch-outage-terminal): Runtime Image
+    # Contracts' shallow checkout now carries a 10-minute ceiling and a
+    # 10-minute fetch recovery under the same wall-clock retry window, so the
+    # job ceiling must admit both plus the closure check.
+    ("runtime_image_contracts.yml", "source-closure", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): "ubuntu-latest",
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
@@ -199,8 +215,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "30",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
-    ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
-    ("backend-go-checks.yml", "port-tasks", "timeout-minutes"): "90",
     ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
     # SCA-9085: the scope job's 15-minute ceiling no longer covers its 10-minute
     # checkout, the 10-minute hydration recovery that follows it, and the scope
@@ -308,18 +322,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    # Mobile merge-group lanes use their own scope resolution after checkout,
-    # and start only when one slim merge-group-scope runner selected them or
-    # could not decide (SCA-9202: 96 of 120 groups selected no mobile lane).
-    ("mobile-app-checks.yml", "merge-group-scope", "runs-on"): SLIM_RUNNER,
-    ("mobile-app-checks.yml", "merge-group-scope", "timeout-minutes"): "15",
-    ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
-    # Kept in sync with analyze-and-test's measured ceiling.
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "65",
-    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
+    # The Android merge-group copies never start (the workflow has no
+    # merge_group trigger); test_android_maven_mirror.py still reads them.
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
     # SCA-6903: Gradle's Maven Central 429 retry window is shared by every
     # Android job (app/android/gradle.properties: 6 attempts from 10 s, 310 s)
@@ -335,8 +339,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
-    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
-    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "timeout-minutes"): "50",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and
@@ -611,6 +613,46 @@ class WorkflowTests(unittest.TestCase):
 
     def test_adversarial_role_images_checkout_recovery_removal_detected(self):
         text = (WORKFLOWS / "role_images.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout"),
+            ("--depth=1", "--depth=2"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
+            ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            mutated = text.replace(tamper, replacement)
+            self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+
+    def test_runtime_image_contracts_shallow_checkout_retries_through_a_github_outage(self):
+        """SCA-10974: a brief github.com outage must not red Runtime Image Contracts.
+
+        Runtime Image Contracts run 50377892328 attempt 1 (source-closure job
+        155421833126, PR 29140, commit 1e44b9068c95) died inside its shallow
+        fetch-depth: 1 checkout with `fatal: unable to access
+        'https://github.com/BasedHardware/omi/': The requested URL returned
+        error: 503` across all three built-in retries; attempt 2 of the same
+        commit passed. The checkout had no recovery step, and
+        actions/checkout's own retries span only about 40 s.
+        """
+        text = (WORKFLOWS / "runtime_image_contracts.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        shallow_jobs = [
+            name for name, job_text in jobs(text).items()
+            if any(
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
+                for step in steps(job_text)
+            )
+        ]
+        self.assertEqual(shallow_jobs, ["source-closure"])
+
+    def test_adversarial_runtime_image_contracts_checkout_recovery_removal_detected(self):
+        text = (WORKFLOWS / "runtime_image_contracts.yml").read_text()
         self.assertEqual(shallow_checkout_recovery_gaps(text), [])
         for tamper, replacement in (
             ("continue-on-error: true", "continue-on-error: false"),

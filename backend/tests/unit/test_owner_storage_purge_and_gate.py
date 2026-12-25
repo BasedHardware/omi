@@ -442,9 +442,9 @@ def test_signed_url_receipt_binds_uploaded_generation_and_cleans_sign_failure(mo
         <= bucket.blob.return_value.custom_time
         <= after + datetime.timedelta(days=1)
     )
-    schedule.assert_called_once_with(
-        storage_mod.SyncingTemporalFileReceipt('syncing/uid1/job/input.wav', 'uid1', 'sync', 321)
-    )
+    (stored,) = bucket.blob.call_args.args
+    assert stored.startswith('syncing/uid1/job/') and stored.endswith('/input.wav')
+    schedule.assert_called_once_with(storage_mod.SyncingTemporalFileReceipt(stored, 'uid1', 'sync', 321))
 
 
 def test_receipt_cleanup_pins_generation_and_ignores_a_replacement(monkeypatch):

@@ -221,7 +221,7 @@ func fairMessage(current, ref string) string {
 	case "warning":
 		return "Your usage is higher than typical. Omi is designed for personal conversations. If non-personal content transcription continues, your service may be adjusted." + note
 	case "throttle":
-		return "Your transcription quality has been temporarily reduced due to high non-personal usage. This will reset automatically. Contact support at team@basedhardware.com if you believe this is an error. Please quote your case reference when contacting support." + note
+		return "Your account is flagged for high non-personal usage. Your transcription is not limited right now. If this continues, cloud transcription may be limited. Contact support at team@basedhardware.com if you believe this is an error. Please quote your case reference when contacting support." + note
 	case "restrict":
 		return "Your cloud transcription is temporarily limited. On-device transcription continues normally. Contact support at team@basedhardware.com to discuss your usage and resolve this. Please quote your case reference when contacting support." + note
 	default:
