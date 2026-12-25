@@ -2,21 +2,21 @@
 
 An Omi whose clock was never set still records. The app names such a file with an
 estimated start and marks it (``clock_run``). Nobody can connect an Omi before
-creating an account, so sound from the last day before the account existed is taken
-as not from this account's use of it. Such an upload is stored and acknowledged before
+creating an account, so sound from the last hours before the account existed is
+taken as not from this account's use of it. Such an upload is stored and acknowledged before
 any limit is read. It is not transcribed, uses no minutes, waits for none and makes no
 conversation. Any doubt lets the upload through.
 
-An estimate can be too early: an Omi that still holds dated sound from an earlier
-account counts on from that old date. ``WINDOW_SECONDS`` lets those through unless the
-old date is less than a day before the account.
+An estimate can be too early: an Omi that still holds dated sound from an earlier use
+counts on from that old date. ``WINDOW_SECONDS`` lets most of those through.
 
 The first connection is not used as the limit: the server can hear of it late
 (offline, a failed request), and the owner's first hours would then be hidden.
 
-Known limits, where the owner's own sound is stored and not shown: an Omi whose earlier
-account ended less than a day before this one began, and a phone clock slow by more than
-the allowed skew, for as long after the account began as the clock is slow beyond it.
+Known limits, where the owner's own sound is stored and not shown: an Omi that still holds
+older dated sound, when that date plus the unread sound after it lands inside the window;
+and a phone clock slow by more than the allowed skew, for as long after the account began
+as the clock is slow beyond it.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from utils.sync.recovery_source import recovery_source_conversation
 logger = logging.getLogger(__name__)
 
 # 99.8% of such sound was dated less than 12 hours before the account (453 new accounts, December 2026).
-WINDOW_SECONDS = 24 * 3600
+WINDOW_SECONDS = 12 * 3600
 BEFORE_ACCOUNT_REASON = 'before_account_created'
 
 
