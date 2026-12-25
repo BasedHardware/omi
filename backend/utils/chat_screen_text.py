@@ -25,14 +25,16 @@ _FIRST_LINE = (
 
 
 def drop_screen_text(text: str) -> str:
-    """Every released app puts the block first, so the same line further on is the person's own."""
-    if not text.startswith(_FIRST_LINE):
+    """Every released app puts the block first and a blank line after it; anything else is the person's own text."""
+    _, blank_line, rest = text.partition('\n\n')
+    if not text.startswith(_FIRST_LINE) or not blank_line:
         return text
     logger.info('chat_screen_text_dropped blocks=1')
-    return text.partition('\n\n')[2]
+    return rest
 
 
-def _drop_every_block(text: str) -> str:
+def drop_every_screen_block(text: str) -> str:
+    """Only for a model's copy that an app wrapped or trimmed: a block without a blank line goes to its end."""
     before, *blocks = text.split(_FIRST_LINE)
     if not blocks:
         return text
@@ -64,8 +66,8 @@ def drop_screen_text_from_messages(messages: object) -> None:
             continue
         content = message.get('content')
         if isinstance(content, str):
-            message['content'] = _drop_every_block(content)
+            message['content'] = drop_every_screen_block(content)
             continue
         for part in content if isinstance(content, list) else ():
             if isinstance(part, dict) and isinstance(part.get('text'), str):
-                part['text'] = _drop_every_block(part['text'])
+                part['text'] = drop_every_screen_block(part['text'])

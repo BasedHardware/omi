@@ -17,10 +17,10 @@ from database.chat_context import ChatContextStore
 from database.chat_context_reads import get_recent_activity
 from models.chat import Message, SendMessageRequest
 from models.feedback import FeedbackContextPointer, FeedbackContextTurn, FeedbackTargetKind
-from routers import chat, chat_sessions, desktop_chat
+from routers import chat, chat_sessions, desktop_chat, users
 from utils import ai_profile_refresh, app_integrations, chat as chat_util, chat_turn, encryption, feedback_context
 from utils.chat_screen_text import drop_screen_text, drop_screen_text_from_messages
-from utils.llm import goals, persona
+from utils.llm import ai_user_profile, goals, persona
 from utils.mcp_server.handlers.other import get_chat_messages
 from utils.messaging.context import digest_text
 from utils.messaging.history import search_history
@@ -68,6 +68,8 @@ def test_only_the_screen_block_is_removed(screen, question):
         '[Screen shared in chat — OCR of the screen]\nkept, the switch is on\n\nwhat is this?',
         sent(LOCAL, 'hi'),
         sent('why does it send this?', block('pasted'), 'end'),
+        block('why do you send this?'),  # the apps always put a blank line after the block
+        f"{block('pasted')}\nwhy do you send this?",
         "Why does it say [Screen context — OCR of what is on the user's screen right now, x] here?\nsecond\n\nthird",
     ],
 )
@@ -94,8 +96,8 @@ def test_a_blank_line_in_the_screen_text_leaves_the_rest_of_it():
     assert drop_screen_text(sent(block('secret'), 'more screen', LOCAL, 'hi')) == sent('more screen', LOCAL, 'hi')
 
 
-def test_a_block_with_nothing_after_it_leaves_nothing():
-    assert drop_screen_text(block('secret')) == ''
+def test_a_block_sent_without_words_leaves_nothing():
+    assert drop_screen_text(sent(block('secret'), '')) == ''
 
 
 def test_every_block_in_one_desktop_turn_is_removed():
@@ -135,14 +137,19 @@ def test_a_malformed_history_is_left_to_the_route(messages):
     drop_screen_text_from_messages(messages)
 
 
-@pytest.mark.parametrize('rest', [sent(LOCAL, 'hi'), sent('MINE0', LOCAL, 'MINE1')])
-def test_a_sent_message_reaches_the_turn_and_the_saved_chat_without_the_screen(monkeypatch, rest):
+@pytest.mark.parametrize(
+    'text, kept',
+    [
+        (sent(block('secret'), LOCAL, 'hi'), sent(LOCAL, 'hi')),
+        (sent(block('secret'), 'MINE0', LOCAL, 'MINE1'), sent('MINE0', LOCAL, 'MINE1')),
+        (block('why do you send this?'), block('why do you send this?')),
+    ],
+)
+def test_a_sent_message_reaches_the_turn_and_the_saved_chat_without_the_screen(monkeypatch, text, kept):
     turns = []
     monkeypatch.setattr(chat, 'run_chat_turn', lambda uid, surface, session, data, *a, **k: turns.append(data) or {})
-    chat.send_message(
-        SendMessageRequest(text=sent(block('secret'), rest)), request=SimpleNamespace(headers={}), uid='u'
-    )
-    assert turns[0].text == rest
+    chat.send_message(SendMessageRequest(text=text), request=SimpleNamespace(headers={}), uid='u')
+    assert turns[0].text == kept
 
 
 def test_blocks_saved_earlier_do_not_reach_the_model_again(monkeypatch):
@@ -176,6 +183,19 @@ def test_blocks_saved_earlier_do_not_reach_the_model_again(monkeypatch):
     stream = chat_turn.run_chat_turn('u', 'app', None, SendMessageRequest(text='next'), sink, principal=MagicMock())
     asyncio.run(drain(stream))
     assert models == [['question', 'answer', 'next']]
+
+
+def test_old_desktop_apps_send_saved_messages_for_the_profile_and_the_screen_is_cut(monkeypatch):
+    sources = []
+    answer = SimpleNamespace(profile_text='p', data_sources_used=[], item_count=0)
+    monkeypatch.setattr(users, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(
+        ai_user_profile, 'synthesize_ai_user_profile', lambda uid, given, **k: sources.append(given) or answer
+    )
+    # `fetchMessages` in v1.0.35-windows trims each line, so a block alone arrives without its blank line.
+    lines = [f"[human] {sent(block('secret'), LOCAL, 'question')}", f"[human] {block('secret alone')}", '[ai] answer']
+    asyncio.run(users.synthesize_ai_profile(users.SynthesizeAIUserProfileRequest(messages=lines), uid='u'))
+    assert sources[0].messages == [f"[human] {sent(LOCAL, 'question')}", '[human] ', '[ai] answer']
 
 
 def test_the_desktop_route_answers_from_the_cleaned_text(monkeypatch):
@@ -240,7 +260,7 @@ def saved_rows():
     texts = [
         ('human', encryption.encrypt(sent(block('secret balance'), QUESTION), 'u')),
         ('ai', 'the old answer'),
-        ('human', block('secret alone')),
+        ('human', sent(block('secret alone'), '')),
         ('human', UNTOUCHED),
     ]
     rows = [
@@ -442,7 +462,7 @@ def test_no_chat_model_gets_an_empty_message_for_a_block_alone(saved, monkeypatc
 def test_the_owner_and_the_export_still_get_everything_that_is_stored(saved, monkeypatch):
     replace(monkeypatch, chat, resolve_chat_target=lambda *a: SimpleNamespace(app_id=None, session_id='s'))
     replace(monkeypatch, chat_db, filter_chat_sources=lambda *a, **k: set())
-    stored = [UNTOUCHED, block('secret alone'), 'the old answer', sent(block('secret balance'), QUESTION)]
+    stored = [UNTOUCHED, sent(block('secret alone'), ''), 'the old answer', sent(block('secret balance'), QUESTION)]
     page = dict(app_id=None, limit=10, offset=0, uid='u')
     # `include_conversations` reads other collections; the rows themselves come from the same page.
     client = chat_db.db

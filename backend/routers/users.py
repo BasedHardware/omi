@@ -75,6 +75,7 @@ from database.redis_db import (
 
 from utils.storefront_copy import format_money
 from utils.chat_rating_triage import extract_rating_triage_fields, normalize_rating_reason
+from utils.chat_screen_text import drop_every_screen_block
 from database.users import (
     claim_deletion_wipe_for_task,
     resolve_deletion_wipe_job_id,
@@ -2940,7 +2941,7 @@ async def synthesize_ai_profile(
                     tasks=body.tasks,
                     goals=body.goals,
                     conversations=body.conversations,
-                    messages=body.messages,
+                    messages=[drop_every_screen_block(line) for line in body.messages],
                 ),
                 past_profiles=body.past_profiles,
             ),
