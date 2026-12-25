@@ -11,6 +11,7 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
+import utils.retrieval.agentic as agentic
 import utils.retrieval.google_transport as transport
 import utils.retrieval.tools.calendar_tools as ct
 import utils.retrieval.tools.gmail_tools as gmail_tools
@@ -219,6 +220,32 @@ async def test_an_unreadable_selected_calendar_is_admitted(google, monkeypatch, 
 
     assert ct.UNREADABLE_CALENDAR_NOTE in text
     assert ('Standup' in text) is has_event
+
+
+@pytest.mark.asyncio
+async def test_the_progress_line_matches_what_happened(google):
+    async def line(name, result):
+        callback = MagicMock(put_thought=AsyncMock())
+        await agentic._emit_calendar_status(callback, name, result)
+        return callback.put_thought.await_args.args[0]
+
+    read = lambda: ct.get_calendar_events_tool.coroutine(config=CONFIG)
+    assert await line('get_calendar_events_tool', await read()) == 'No events found'
+    assert await line('create_calendar_event_tool', await _create()) == 'Event created successfully'
+    google.events.clear()
+    google.add('evt-a', '✅ Error review')
+    google.add('evt-b', '✅ Error review')
+    assert await line('get_calendar_events_tool', await read()) == 'Found calendar events'
+    choose = await _update(event_title='review', title='New')
+    assert await line('update_calendar_event_tool', choose) == 'No event updated'
+    assert await line('update_calendar_event_tool', await _update(event_id='evt-a', title='New')) == (
+        'Event updated successfully'
+    )
+    assert await line('delete_calendar_event_tool', await _delete(event_id='gone')) == 'No event deleted'
+    assert await line('delete_calendar_event_tool', await _delete(event_id='evt-a')) == 'Event deleted successfully'
+    google.fail.update(GET=[GoogleAPIError(500, 'down')], POST=[httpx.ReadTimeout('t')])
+    assert await line('get_calendar_events_tool', await read()) == 'Could not read the calendar'
+    assert await line('create_calendar_event_tool', await _create()) == 'Event not confirmed'
 
 
 @pytest.mark.asyncio

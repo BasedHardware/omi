@@ -61,8 +61,8 @@ logger = logging.getLogger(__name__)
 
 SIGN_IN_EXPIRED = "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
 EVENT_GONE = (
-    "That event is no longer on the calendar: it was already deleted or the calendar was removed. "
-    "Nothing was changed, and trying again will not help."
+    "That event is no longer on the calendar, so there is nothing left to change or delete. "
+    "Trying again will not help."
 )
 CREATE_UNCONFIRMED = (
     "Error: Google Calendar did not confirm the new event, so it may or may not be on the calendar. Do not say it "

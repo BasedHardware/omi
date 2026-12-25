@@ -689,31 +689,29 @@ async def _emit_calendar_status(callback: AsyncStreamingCallback, tool_name: str
         return
 
     if 'create' in tool_name.lower():
-        if output and ('Successfully created' in output or '✅' in output):
+        if output and output.startswith('✅'):
             await callback.put_thought('Event created successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
+        elif output and 'did not confirm' in output:
+            await callback.put_thought('Event not confirmed')
+        else:
             await callback.put_thought('Failed to create event')
-        else:
-            await callback.put_thought('Creating event...')
     elif 'update' in tool_name.lower():
-        if output and ('Successfully updated' in output or '✅' in output):
+        if output and output.startswith('✅'):
             await callback.put_thought('Event updated successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to update event')
         else:
-            await callback.put_thought('Updating event...')
+            await callback.put_thought('No event updated')
     elif 'delete' in tool_name.lower():
-        if output and ('Successfully deleted' in output or '✅' in output):
+        if output and output.startswith('✅'):
             await callback.put_thought('Event deleted successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to delete event')
         else:
-            await callback.put_thought('Deleting event...')
+            await callback.put_thought('No event deleted')
     elif 'get' in tool_name.lower() or 'search' in tool_name.lower():
-        if output and len(output) > 0:
+        if output and output.startswith('Calendar Events'):
             await callback.put_thought('Found calendar events')
-        else:
+        elif not output or output.startswith('No calendar events found'):
             await callback.put_thought('No events found')
+        else:
+            await callback.put_thought('Could not read the calendar')
 
 
 # ---------------------------------------------------------------------------
