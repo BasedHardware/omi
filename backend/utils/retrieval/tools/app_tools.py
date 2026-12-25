@@ -417,9 +417,7 @@ def create_app_tool(
                     cb.record_success()
                     await run_blocking(db_executor, record_app_webhook_success, app_id, ENDPOINT_MCP_TOOL)
                     return _format_external_tool_result(f"{app_name} {app_tool.name} MCP result", result)
-                formatted = _format_external_tool_result(f"{app_name} {app_tool.name} MCP error", result)
-                # The transport failed, as opposed to the tool answering that it did.
-                return f"{formatted}\n\n{UNKNOWN_OUTCOME_NOTE}" if result.startswith('Error calling') else formatted
+                return _format_external_tool_result(f"{app_name} {app_tool.name} MCP error", result)
             except McpSignInRequired as refused:
                 # The server is up and answered: an expired sign-in is neither an outage nor a
                 # failure that should count toward disabling the app.
@@ -675,7 +673,8 @@ async def _call_tool_endpoint(
                             unit="app error response characters",
                             how_to_get_more="The app response was capped to keep this error detail short.",
                         )
-                return error_msg
+                # A server error says that something broke, not how far the app got.
+                return f"{error_msg}\n{UNKNOWN_OUTCOME_NOTE}" if response.status_code >= 500 else error_msg
 
     except UnsafeWebhookURLError as e:
         cb.record_failure()
