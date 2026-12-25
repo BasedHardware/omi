@@ -118,6 +118,12 @@ def test_mcp_sweeper_follows_service_role_and_kill_switch(startup, monkeypatch, 
     assert ('mcp_daily_rollup' in startup.run()) is starts
 
 
+@pytest.mark.parametrize('key, starts', [('synthetic-key', True), (' ', False)])
+def test_analytics_erase_starts_only_where_its_key_is(startup, monkeypatch, key, starts):
+    monkeypatch.setenv('POSTHOG_PERSON_ERASE_API_KEY', key)
+    assert ('periodic_account_analytics_erase' in startup.run()) is starts
+
+
 def test_run_fsr_loop_leases_the_loop(monkeypatch):
     lease = SimpleNamespace(run=Mock(return_value={'requeued': 1}))
     monkeypatch.setattr(fsr_leader_lease, 'loop_lease', Mock(return_value=lease))

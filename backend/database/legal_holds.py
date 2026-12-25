@@ -9,6 +9,7 @@ outcome is known. User-facing routes never write either authority document.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import random
 import time
@@ -189,8 +190,8 @@ def _gate_blocks(gate: dict[str, Any] | None, now: datetime, *, kind: str | None
         # stale bound ever transfers authority; only settlement clears it.
         if age_seconds >= GATE_STALE_AFTER_SECONDS:
             logger.error(
-                "event=destructive_gate_remote_unresolved uid=%s kind=%s age_seconds=%d",
-                gate["uid"],
+                "event=destructive_gate_remote_unresolved owner_hash=%s kind=%s age_seconds=%d",
+                hashlib.sha256(gate["uid"].encode()).hexdigest()[:12],
                 gate["kind"],
                 int(age_seconds),
             )
