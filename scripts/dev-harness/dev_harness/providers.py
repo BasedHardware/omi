@@ -20,7 +20,6 @@ from urllib.parse import urlparse
 from . import safety
 
 PROVIDER_MODES = {"real", "offline"}
-SECRET_REDACTION = "<redacted>"
 DEFAULT_SESSION_BUDGET_USD = 2.00
 DEFAULT_DAILY_BUDGET_USD = 10.00
 DEFAULT_MAX_CONCURRENCY = 2
@@ -304,22 +303,6 @@ def is_placeholder_secret(value: str) -> bool:
     if "your-key" in normalized or "changeme" in normalized:
         return True
     return False
-
-
-def redact_secret(value: str | None) -> str:
-    if value is None or value == "":
-        return "<unset>"
-    return SECRET_REDACTION
-
-
-def redacted_provider_env(env: Mapping[str, str]) -> dict[str, str]:
-    redacted: dict[str, str] = {}
-    for key, value in env.items():
-        if key in _PROVIDER_SECRET_NAMES or safety._PROVIDER_SECRET_RE.search(key):  # guarded local harness helper
-            redacted[key] = redact_secret(value)
-        else:
-            redacted[key] = value
-    return redacted
 
 
 def _normalize_endpoint(endpoint: str) -> str:

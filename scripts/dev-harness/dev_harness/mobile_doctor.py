@@ -56,10 +56,6 @@ PREFERRED_ANDROID_IMAGE = "system-images;android-36;google_apis;arm64-v8a"
 PREFERRED_ANDROID_IMAGE_DIR = ("system-images", "android-36", "google_apis", "arm64-v8a")
 
 
-class DoctorError(RuntimeError):
-    """Raised when doctor itself cannot run (not a readiness failure)."""
-
-
 @dataclass(frozen=True)
 class CheckResult:
     check: str
@@ -85,9 +81,6 @@ class DoctorReport:
 
     def as_dict(self) -> dict[str, Any]:
         return {"overall": self.overall, "checks": [check.as_dict() for check in self.checks]}
-
-    def by_status(self, status: str) -> tuple[CheckResult, ...]:
-        return tuple(check for check in self.checks if check.status == status)
 
 
 class Runner:

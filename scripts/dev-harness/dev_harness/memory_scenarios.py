@@ -1067,24 +1067,6 @@ def read_auth_uid_manifest(cfg: config.HarnessConfig) -> dict[str, object]:
     return payload if isinstance(payload, dict) else {}
 
 
-def canonical_users_from_manifest(cfg: config.HarnessConfig) -> str | None:
-    payload = read_auth_uid_manifest(cfg)
-    canonical = payload.get("canonical_users")
-    if isinstance(canonical, list):
-        values = [str(item).strip() for item in canonical if str(item).strip()]
-        if values:
-            return ",".join(values)
-    users = payload.get("users")
-    if isinstance(users, dict):
-        alice_uid = users.get(ALICE_USER_ID)
-        if isinstance(alice_uid, str) and alice_uid.strip():
-            return alice_uid.strip()
-    selected = payload.get("selected_user")
-    if isinstance(selected, str) and selected.strip():
-        return selected.strip()
-    return None
-
-
 def _apply_seed_operations(
     cfg: config.HarnessConfig, scenario: MemoryScenario, ops: tuple[SeedOperation, ...]
 ) -> dict[str, str] | None:

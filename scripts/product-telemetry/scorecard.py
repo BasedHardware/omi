@@ -211,10 +211,6 @@ class LoadReport:
     late_seconds: int
 
 
-class InsufficientEvidence(ValueError):
-    """Raised only by the CLI when no metric can be computed at all."""
-
-
 def read_jsonl(path: Path) -> tuple[list[Event], LoadReport]:
     events: list[Event] = []
     read = invalid = duplicates = late = late_seconds = 0

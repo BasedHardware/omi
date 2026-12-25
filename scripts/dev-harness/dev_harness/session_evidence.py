@@ -56,10 +56,6 @@ def utc_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def schema_path(repo_root: Path) -> Path:
-    return Path(repo_root) / SCHEMA_RELPATH
-
-
 # ---------------------------------------------------------------------------
 # Source identity
 # ---------------------------------------------------------------------------

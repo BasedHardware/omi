@@ -1280,14 +1280,3 @@ def overdue(registry: dict[str, list[dict[str, Any]]], as_of: date) -> list[str]
         and entry.get("review_by")
         and effective_due(entry) < as_of
     )
-
-
-def overdue_beyond_grace(registry: dict[str, list[dict[str, Any]]], as_of: date) -> list[str]:
-    """Return rollout/experiment rows whose review date plus the grace has passed."""
-    return sorted(
-        entry["key"]
-        for entry in registry.get("flags", [])
-        if entry.get("lifecycle") in {"rollout", "experiment"}
-        and entry.get("review_by")
-        and effective_due(entry) + timedelta(days=REVIEW_GRACE_DAYS) < as_of
-    )
