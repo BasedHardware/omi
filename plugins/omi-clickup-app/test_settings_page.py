@@ -318,6 +318,16 @@ class RealStorageTests(unittest.TestCase):
         self.sign_in(get_all_lists=Mock(return_value=self.LISTS[:1]))
         self.assertEqual(self.storage.users["u1"]["selected_list"], "l1")
 
+    def test_signing_in_again_keeps_the_members_when_they_cannot_be_read(self):
+        self.sign_in()
+        failed = Mock(return_value=[])  # what get_workspace_members returns on failure
+        self.sign_in(get_workspace_members=failed)
+        self.assertEqual(self.storage.users["u1"]["available_members"], self.MEMBERS)
+
+        # The members of another workspace would be wrong people.
+        self.sign_in(get_workspace_members=failed, get_workspaces=Mock(return_value=[{"id": "T2", "name": "Other"}]))
+        self.assertEqual(self.storage.users["u1"]["available_members"], [])
+
     def test_failed_refresh_keeps_the_stored_lists(self):
         self.sign_in()
         for method in ("get_workspaces", "get_all_lists"):

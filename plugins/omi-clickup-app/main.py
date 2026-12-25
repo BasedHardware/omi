@@ -650,7 +650,7 @@ async def auth_callback(
             selected_list=selected_list,
             available_workspaces=workspaces,
             available_lists=lists,
-            available_members=members,
+            available_members=members or (None if stored.get("team_id") == team_id else []),  # none: the call failed
             timezone=stored.get("timezone") or "America/Los_Angeles",  # Default timezone
             clickup_user_id=clickup_user_id or None,
         )
