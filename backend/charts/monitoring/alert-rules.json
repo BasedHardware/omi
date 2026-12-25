@@ -41535,7 +41535,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(sum((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) >= ignoring(state,reason,scope) group_left() (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400))))) and (count((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) >= ignoring(state,reason,scope) group_left() (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400))))) == 4)) or vector(1)",
+          "expr": "(sum((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) == ignoring(state,reason,scope) group_left() (max_over_time(timestamp(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"})[4h:1m]) >= (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))))) and (count((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) == ignoring(state,reason,scope) group_left() (max_over_time(timestamp(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"})[4h:1m]) >= (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))))) == 4)) or vector(1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -41645,7 +41645,7 @@
       "summary": "New V3 Home stalls or no complete census in four hours.",
       "user_impact": "Pendant recordings keep arriving but no new Home card appears for at least 12 hours.",
       "scope": "Blocked V3 builders, excluding the incident backlog. Upload alarms are separate.",
-      "verification": "Check for four new cause buckets sampled at or after the latest census clock. See the runbook for stale data and moving Home with set-aside recordings.",
+      "verification": "Check that all four new cause buckets share the latest census clock scrape. See the runbook for stale data and moving Home with set-aside recordings.",
       "safe_next_action": "Check census caps and indexes if blind. Otherwise compare builder blocks and the latest release. Escalate to Pipeline without releasing held work.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "runbook": "backend/docs/runbooks/v3-home-stalls.md"

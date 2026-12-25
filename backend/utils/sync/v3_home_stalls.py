@@ -5,6 +5,7 @@ import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from statistics import median
+from time import time
 
 from prometheus_client import Gauge
 
@@ -182,5 +183,7 @@ async def measure(*, firestore_client=None, now=None):
     MOVING.labels('all').set(len(moving))
     RECORDINGS.labels('all').set(len(ages))
     AGE.labels('all').set(median(ages) if ages else 0)
-    OBSERVED.labels('all').set(moment.timestamp())
+    # A scrape during the reads still contains the previous pass. Publish the
+    # completion clock last, keeping moment solely for classification and ages.
+    OBSERVED.labels('all').set(time())
     return {state: sum(counts[state, reason] for reason in REASONS) for state in STATES}

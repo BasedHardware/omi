@@ -9,7 +9,9 @@ An account can have both problems.
 The muted Pipeline warning fires after five minutes with any new stall or no
 complete reading in four hours. A missing new cause bucket on the chosen replica
 also fires, even if its previous zero remains in the four-hour range. Every bucket
-must have a scrape timestamp at or after the selected observation clock.
+must share the selected clock’s latest scrape timestamp. The census uses the start
+of the pass to classify people and calculate ages. It timestamps publication only
+after updating all gauges. A zero scraped during the reads belongs to the prior pass.
 A complete sample with zero new stalls clears the warning. A query error keeps the previous alert state.
 
 1. Check `time() - max(last_over_time(omi_v3_home_stalls_observed_at_seconds[4h]))`.
@@ -32,8 +34,9 @@ A complete sample with zero new stalls clears the warning. A query error keeps t
 ```promql
 (last_over_time(omi_v3_home_stalled_people[4h])
 and (max_over_time(timestamp(omi_v3_home_stalled_people)[4h:1m])
-  >= ignoring(state,reason,scope) group_left()
-  (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope="all"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope="all"}[4h])) > time() - 14400))))
+  == ignoring(state,reason,scope) group_left()
+  (max_over_time(timestamp(omi_v3_home_stalls_observed_at_seconds{scope="all"})[4h:1m])
+    >= (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope="all"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope="all"}[4h])) > time() - 14400)))))
 ```
 
 ## Moving Home with recordings set aside

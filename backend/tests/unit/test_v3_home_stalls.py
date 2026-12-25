@@ -29,6 +29,7 @@ def evidence(monkeypatch):
     monkeypatch.setenv('V3_HOME_STALL_CENSUS_ENABLED', 'true')
     census.PEOPLE.clear()
     census.OBSERVED.clear()
+    monkeypatch.setattr(census, 'time', NOW.timestamp)
     rows = SimpleNamespace(
         aside=[],
         builders=[lease('first', 'document_too_large')],
@@ -169,25 +170,57 @@ async def test_rule_hidden_card_cannot_clear_a_full_locked_stall(evidence):
     assert await sample() == {'held': 0, 'new': 0}
 
 
-def test_missing_bucket_on_same_replica_cannot_reuse_previous_zero(tmp_path):
+async def test_publish_clock_follows_gauges_and_classification_uses_start(evidence, monkeypatch):
+    # This arrival qualifies at the start but ages out during a 70-second scan.
+    evidence.latest = CUTOFF + timedelta(seconds=1)
+    completed = NOW.timestamp() + 70
+    last_gauge = census.AGE.labels('all')
+    last_gauge.set(123)
+    snapshots = []
+
+    def clock():
+        snapshots.append((census.PEOPLE.labels('new', 'document_too_large')._value.get(), last_gauge._value.get()))
+        return completed
+
+    monkeypatch.setattr(census, 'time', clock)
+    assert await sample() == {'held': 0, 'new': 1}
+    assert snapshots == [(1, 0)]
+    assert census.OBSERVED.labels('all')._value.get() == completed
+    evidence.latest = None
+    assert await sample(NOW + timedelta(minutes=2)) == {}
+    assert snapshots == [(1, 0)]
+    assert census.OBSERVED.labels('all')._value.get() == completed
+
+
+@pytest.mark.parametrize(
+    'interval, clock, missing, complete, expected',
+    [
+        ('1h', '0 3600 7200', '0 _ 0', '0 0 0', [('0h', 0), ('1h', 1), ('2h', 0)]),
+        # Owners' inflight.yml: a previous zero scraped at 3540s during a scan started at 3530s.
+        ('1m', '0+0x59 3530+0x6 4020', '0+0x59 _ _ _ _ _ _ _ 0', '0+0x67', [('1h', 1), ('66m', 1), ('67m', 0)]),
+    ],
+)
+def test_missing_bucket_on_same_replica_cannot_reuse_previous_zero(
+    tmp_path, interval, clock, missing, complete, expected
+):
     promtool = shutil.which('promtool')
     if not promtool:
         pytest.skip('promtool required')
     rule = json.loads((Path(__file__).parents[2] / 'charts/monitoring/alerts/v3-home-stalls.json').read_text())[0]
-    inputs = [{'series': 'omi_v3_home_stalls_observed_at_seconds{scope="all",instance="a"}', 'values': '0 3600 7200'}]
+    inputs = [{'series': 'omi_v3_home_stalls_observed_at_seconds{scope="all",instance="a"}', 'values': clock}]
     for reason in census.REASONS:
         inputs.append(
             {
                 'series': f'omi_v3_home_stalled_people{{state="new",reason="{reason}",instance="a"}}',
-                'values': '0 _ 0' if reason == 'document_too_large' else '0 0 0',
+                'values': missing if reason == 'document_too_large' else complete,
             }
         )
     checks = [
         {'expr': rule['data'][0]['model']['expr'], 'eval_time': at, 'exp_samples': [{'labels': '{}', 'value': value}]}
-        for at, value in [('0h', 0), ('1h', 1), ('2h', 0)]
+        for at, value in expected
     ]
     path = tmp_path / 'missing.yml'
-    path.write_text(json.dumps({'tests': [{'interval': '1h', 'input_series': inputs, 'promql_expr_test': checks}]}))
+    path.write_text(json.dumps({'tests': [{'interval': interval, 'input_series': inputs, 'promql_expr_test': checks}]}))
     subprocess.run([promtool, 'test', 'rules', str(path)], check=True, timeout=10)
 
 
