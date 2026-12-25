@@ -126,6 +126,8 @@ class _CaptureRow extends StatelessWidget {
       );
     }
     final title = copy.status;
+    final titleSaysAll =
+        state == CaptureDisplayState.resumePending || (state == CaptureDisplayState.paused && copy.detail == null);
 
     final canShowPreview = source != 'phone' &&
         snap.deviceType == DeviceType.omi &&
@@ -205,8 +207,8 @@ class _CaptureRow extends StatelessWidget {
         key: const Key('home_live_row'),
         tile: HomeRowTile(outline: noAudio ? OmiColors.warning : null, child: dot),
         title: title,
-        // The title already says all there is to say while a Resume waits for the pendant.
-        subtitleWidget: state == CaptureDisplayState.resumePending ? null : subtitle(),
+        // The title already says all there is to say: no second line repeats it.
+        subtitleWidget: titleSaysAll ? null : subtitle(),
         semanticsLabel: listening ? null : [title, if (copy.detail != null) copy.detail].join(', '),
         semanticsHint: l10n.liveTranscript,
         // No chevron: no Home row carries one; the row itself is the tap target.

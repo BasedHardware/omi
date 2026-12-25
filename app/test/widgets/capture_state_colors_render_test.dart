@@ -14,6 +14,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/conversation_capturing/capture_state_header.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
@@ -62,8 +63,14 @@ class _Wal implements IWalService {
 
 /// A real CaptureProvider recording from the pendant, with the two failure signals injected.
 class _Capture extends CaptureProvider {
-  _Capture({this.notTranscribing = false, this.noAudio = false, this.pausePending = false, this.resumePending = false})
-      : super(
+  _Capture({
+    this.notTranscribing = false,
+    this.noAudio = false,
+    this.paused = false,
+    this.micTaken = false,
+    this.pausePending = false,
+    this.resumePending = false,
+  }) : super(
           walService: _Wal(),
           connectivity: CaptureConnectivityBoundary(
               initiallyConnected: true, changes: const Stream.empty(), isConnected: () => true),
@@ -74,6 +81,8 @@ class _Capture extends CaptureProvider {
 
   final bool notTranscribing;
   final bool noAudio;
+  final bool paused;
+  final bool micTaken;
   @override
   final bool pausePending;
   @override
@@ -84,7 +93,9 @@ class _Capture extends CaptureProvider {
   MessageServiceStatusEvent? get terminalTranscriptionFailure =>
       notTranscribing ? MessageServiceStatusEvent(status: 'transcription_unavailable') : null;
   @override
-  bool get isPaused => pausePending;
+  bool get isPaused => paused || pausePending;
+  @override
+  bool get isCallActive => micTaken;
   @override
   bool get pendantCaptureActionRequired => noAudio;
   @override
@@ -119,11 +130,13 @@ void main() {
         child: ConversationStateAppBar(state: state),
       );
 
-  testWidgets('a Resume the pendant has not confirmed says Waiting for device once', (tester) async {
+  testWidgets('Paused, and a Resume the pendant has not confirmed, say it once', (tester) async {
     final listening = _Capture();
     final pausing = _Capture(pausePending: true);
     final resuming = _Capture(pausePending: true, resumePending: true);
-    for (final c in [listening, pausing, resuming]) {
+    final paused = _Capture(paused: true);
+    final micTaken = _Capture(paused: true, micTaken: true);
+    for (final c in [listening, pausing, resuming, paused, micTaken]) {
       addTearDown(c.dispose);
     }
     await tester.pumpWidget(MaterialApp(
@@ -135,6 +148,8 @@ void main() {
           KeyedSubtree(key: const Key('listening'), child: row(listening)),
           KeyedSubtree(key: const Key('pausing'), child: row(pausing)),
           KeyedSubtree(key: const Key('resuming'), child: row(resuming)),
+          KeyedSubtree(key: const Key('paused'), child: row(paused)),
+          KeyedSubtree(key: const Key('mic_taken'), child: row(micTaken)),
         ]),
       ),
     ));
@@ -145,10 +160,15 @@ void main() {
         .map((text) => text.data)
         .toList();
     expect(words('resuming'), ['Waiting for device…']);
+    expect(words('paused'), ['Paused']);
     expect(words('pausing'), ['Waiting for device…', 'Still recording']);
+    expect(words('mic_taken'), ['Paused', AppLocalizationsEn().captureMicInUseElsewhere],
+        reason: 'a pause with a reason keeps it');
     expect(find.descendant(of: find.byKey(const Key('resuming')), matching: find.byType(QuietSpinner)), findsOneWidget);
-    expect(tester.getSize(find.byKey(const Key('resuming'))), tester.getSize(find.byKey(const Key('listening'))),
-        reason: 'the row keeps its height');
+    for (final key in ['resuming', 'paused']) {
+      expect(tester.getSize(find.byKey(Key(key))), tester.getSize(find.byKey(const Key('listening'))),
+          reason: '$key keeps the row height');
+    }
   });
 
   for (final light in [true, false]) {

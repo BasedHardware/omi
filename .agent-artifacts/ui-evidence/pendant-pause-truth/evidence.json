@@ -84,6 +84,34 @@
       "description": "After: Device page, a Resume the pendant has not confirmed reads Waiting for device (light)",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-home-paused-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "Before: Home, a confirmed pause reads Paused twice (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-home-paused-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: Home, a confirmed pause reads Paused once (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-home-paused-before-light.png",
+      "platform": "mobile-ios",
+      "description": "Before: Home, a confirmed pause reads Paused twice (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-home-paused-after-light.png",
+      "platform": "mobile-ios",
+      "description": "After: Home, a confirmed pause reads Paused once (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
