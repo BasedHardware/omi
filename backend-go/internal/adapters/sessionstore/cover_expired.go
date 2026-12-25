@@ -29,11 +29,9 @@ const (
 // upload replaced it.
 const copyWritten = `(CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END)`
 
-// oldCopy says the bucket's age rule is about to delete an expired chunk's stored
-// copy, or already has. The bucket's 14-day rule returns to 7 days by January 5,
-// 14:00 UTC (deploy/workerd/README.md), and so does this.
-const oldCopy = `(` + copyWritten + `<=statement_timestamp()-
-  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END)`
+// oldCopy is a stored copy that only a hold can still keep. copyKept is the one place that knows
+// the bucket's age rule.
+const oldCopy = `(NOT (` + copyKept + `))`
 
 // guessedTime marks audio whose recording time the phone estimated. Sent again, it
 // gets another estimate, so its time cannot show whether it was already transcribed.
