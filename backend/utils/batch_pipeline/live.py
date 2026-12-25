@@ -1030,8 +1030,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         _tail_tagged(error, tail_fingerprint)
         raise
     if raw_gaps:
-        if not await run_blocking(db_executor, admit_with_gaps, store, pending, record_barrier, now=now):
-            raise record_raw_gaps.refusal(raw_gaps)
+        refused = await run_blocking(db_executor, admit_with_gaps, store, pending, record_barrier, now=now)
+        if refused:
+            raise record_raw_gaps.refusal(raw_gaps, code=refused)
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
     if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):

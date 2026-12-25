@@ -1130,8 +1130,13 @@ def test_strict_listing_still_refuses_a_pack_that_is_not_what_was_stored(
     break_pack(remote, _middle_pack(remote, monkeypatch, _shift(gapped_frames(), 2000.0)))
     with pytest.raises(ValueError, match=reason):
         raw_audio_read.list_packs(remote, UID, CID, strict=True, fresh=True)
-    with pytest.raises(ValueError, match='uncovered raw capture is invalid'):
+    with pytest.raises(ValueError, match='uncovered raw capture is invalid') as refused:
         _strict_gaps(remote)
+    assert refused.value.refusal_code == reason
+
+
+def test_the_named_fault_never_quotes_a_path_or_a_manifest():
+    assert audio_frame_table.broken_pack_refusal(KeyError('owner/private.json')) == 'KeyError'
 
 
 def test_only_the_part_that_encoded_audio_does_not_cover_is_a_gap():

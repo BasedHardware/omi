@@ -28,11 +28,11 @@ SECONDS = Counter(
 )
 
 
-def refusal(gaps):
-    """The refusal of a strict listing, naming the first pack's fault for the job."""
+def refusal(gaps, code=None):
+    """The refusal of a strict listing, naming the first pack's fault for the job, or ``code``, why it was refused."""
     ATTEMPTS.labels('refused').inc()
     error = ValueError(gaps[0]['reason'])
-    setattr(error, 'refusal_code', gaps[0]['code'])
+    setattr(error, 'refusal_code', code or gaps[0]['code'])
     return error
 
 

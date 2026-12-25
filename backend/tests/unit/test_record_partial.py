@@ -1,5 +1,6 @@
 """Real barriers, staging, admission and worker; all identities/audio synthetic."""
 
+import asyncio
 from copy import deepcopy
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
@@ -458,7 +459,7 @@ async def test_continuation_refuses_before_storage_reads(source, audio, monkeypa
     assert len([row for row in source[1].rows.values() if row.get('projection_binding')]) == 0
 
 
-@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained'])
+@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained', 'v3_audio_purge_pending', 'v3_audio_erased'])
 async def test_continuation_intake_rechecks_after_staging_race(source, audio, monkeypatch, refusal):
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -472,7 +473,7 @@ async def test_continuation_intake_rechecks_after_staging_race(source, audio, mo
         elif refusal == 'retained':
             source[1].rows[ROW]['retained_without_transcription_at'] = None
         else:
-            source[1].rows[ROW]['discarded'] = True
+            source[1].rows[ROW][refusal] = True
         return uri
 
     monkeypatch.setattr(audio.artifacts, 'stage_audio', racing)
@@ -1111,7 +1112,16 @@ async def test_custody_fence_old_partial_pass_then_bytes_land_is_rerun(source, a
     assert any(ref['path'] == audio.chunks[-1]['path'] for _, _, refs in plan['units'] for ref in refs)
 
 
-@pytest.mark.parametrize('stuck', ['quarantine_parked', 'dead'])
+STUCK = {
+    'quarantine_parked': {'state': 'quarantine_parked'},
+    'dead': {'state': 'dead'},
+    # What provider_stt leaves of a unit that the vendor could not recognize. No sweep changes it.
+    'failed_held': {'state': 'quarantined', 'recovery_state': 'failed_held'},
+    'cancelled': {'state': 'privacy_blocked'},
+}
+
+
+@pytest.mark.parametrize('stuck', STUCK)
 async def test_new_audio_waits_for_a_page_in_work_but_not_for_a_stuck_one(source, audio, stuck):
     from utils.batch_pipeline.record_lease_append import wake_partial
 
@@ -1125,7 +1135,8 @@ async def test_new_audio_waits_for_a_page_in_work_but_not_for_a_stuck_one(source
 
     def settle(*states):
         for index, state in enumerate(states):
-            source[1].rows['batch_pipeline_dev_jobs', record_partial.digest([content, index])]['state'] = state
+            unit = source[1].rows['batch_pipeline_dev_jobs', record_partial.digest([content, index])]
+            unit.update(STUCK.get(state) or {'state': state})
 
     settle('committed', stuck, 'allowance_held')
     audio.add(1300)
@@ -1139,8 +1150,53 @@ async def test_new_audio_waits_for_a_page_in_work_but_not_for_a_stuck_one(source
     run = pending(source)['partial_run']
     assert run['generation'] == 2 and not {'rescan_pending', 'rescan_check_at'} & run.keys()
     plan = audio.artifacts.load_record_plan(record_partial.seed_for(pending(source)), run['plan_uri'])
-    # What was recognized is not recognized again.
-    assert [start for start, _, _ in plan['units']] == [500, 1300]
+    # What was recognized is not recognized again, and what the owner cancelled never is.
+    assert [start for start, _, _ in plan['units']] == ([1300] if stuck == 'cancelled' else [500, 1300])
+
+
+async def test_a_page_that_is_admitted_while_a_wake_closes_it_is_not_admitted_twice(source, audio, monkeypatch):
+    """One worker stages the page. After a wake another one finds no ledger of it, and then the first one commits."""
+    from utils.batch_pipeline.record_lease_append import wake_partial
+
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    before_wake = pending(source)
+    wake_partial(source[0], 'synthetic', 'record', NOW)
+    load = audio.artifacts.load_record_plan
+    loop = asyncio.get_running_loop()
+
+    def admit_first(*args):
+        monkeypatch.setattr(audio.artifacts, 'load_record_plan', load)
+        first = live.admit_recording(source[0], before_wake, now=NOW, provider_outbox_factory=lambda: None)
+        asyncio.run_coroutine_threadsafe(first, loop).result(60)
+        return load(*args)
+
+    def units():
+        rows = source[1].rows.items()
+        return [job['capture_at'] for path, job in rows if path[0].endswith('_jobs') and job.get('projection_binding')]
+
+    monkeypatch.setattr(audio.artifacts, 'load_record_plan', admit_first)
+    for _ in range(4):
+        await audio.drain()
+    assert units() == [100] and pending(source)['partial_run']['generation'] == 1
+
+
+async def test_a_recording_is_not_finished_while_pages_remain(source, audio, monkeypatch):
+    monkeypatch.setattr(record_partial.config, 'PAGE_UNITS', 1)
+    for start in (100, 500):
+        audio.add(start)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    for page, applied in ((0, 0), (1, 1)):
+        await audio.drain()
+        run = pending(source)['partial_run']
+        assert run['page'] == page and not run['complete']
+        done = {'status': 'completed'}
+        source[0].run(lambda tx: tx.put('content', f'synthetic/{record_partial.page_content(run)}', done))
+        await audio.drain()
+        assert source[1].rows[ROW]['record_audio_partial']['applied_generation'] == applied
+    assert pending(source)['partial_run']['complete']
 
 
 @pytest.mark.parametrize('writer', ['renew', 'begin'])

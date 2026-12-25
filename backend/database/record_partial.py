@@ -193,7 +193,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
 
 
 def admit_with_gaps(store, pending, barrier, *, now):
-    """Continue a waiting recording as a partial one. False: it is not the untouched recording that was read."""
+    """Continue a waiting recording as a partial one. Returns why not when it is not the untouched recording read."""
     uid, cid, segment = pending['owner_id'], pending['conversation_id'], pending['segment_id']
     row_ref = store.client.collection('users').document(uid).collection('conversations').document(cid)
 
@@ -202,20 +202,23 @@ def admit_with_gaps(store, pending, barrier, *, now):
         tx = FirestoreTransaction(store.client, store.namespace, raw)
         row = tx.get('conversations', f'{uid}/{cid}')
         job = tx.get('jobs', segment)
+        if any(row.get(key) for key in GONE):
+            return 'recording_gone'
+        if row.get('data_protection_level') not in {None, 'standard', 'enhanced'}:
+            return 'privacy_refused'
+        if (job.get('policy') or {}).get('provider_reason') == 'byok':
+            return 'byok_refused'
         if (
             RETAINED_AT in row
             or not config.enabled()
             or job.get('state') != 'record_pending'
             or job.get('partial_coordinator')
-            or job.get('projection_binding')
-            or (job.get('policy') or {}).get('provider_reason') == 'byok'
-            # Nothing of it was ever admitted, so nothing can be recognized or billed a second time.
-            or tx.get('content', f"{uid}/{job.get('record_content_id')}")
-            or tx.get('intakes', f"bp_{job.get('record_content_id')}")
-            or any(row.get(key) for key in GONE)
-            or row.get('data_protection_level') not in {None, 'standard', 'enhanced'}
         ):
-            return False
+            return 'state_changed'
+        # Nothing of it was ever admitted, so nothing can be recognized or billed a second time.
+        content = job.get('record_content_id')
+        if job.get('projection_binding') or tx.get('content', f'{uid}/{content}') or tx.get('intakes', f'bp_{content}'):
+            return 'already_admitted'
         require_record_audio_barrier(row, expected=barrier)
         tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
         mark = {
@@ -232,13 +235,18 @@ def admit_with_gaps(store, pending, barrier, *, now):
         tx.put('jobs', segment, job)
         tx.flush()
         raw.update(row_ref, {'record_audio_closed': False, 'record_audio_partial': mark})
-        return True
+        return None
 
     return run_transactional(store.client, commit, transient=True)
 
 
-def update_run(store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None):
-    """CAS the coordinator and marker in one transaction; never overwrite text."""
+def update_run(
+    store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None, not_admitted=None
+):
+    """CAS the coordinator and marker in one transaction; never overwrite text.
+
+    ``not_admitted``: the content id of a page this update closes because it was never admitted. Read again here.
+    """
     uid, cid, segment = pending['owner_id'], pending['conversation_id'], pending['segment_id']
     row_ref = store.client.collection('users').document(uid).collection('conversations').document(cid)
 
@@ -257,6 +265,7 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
             or job.get('state') != 'record_pending'
             or not job.get('partial_coordinator')
             or job.get('partial_run') != expected_run
+            or (not_admitted and tx.get('content', f'{uid}/{not_admitted}'))
         ):
             return False
         if row.get('discarded') or (job.get('policy') or {}).get('provider_reason') == 'byok':

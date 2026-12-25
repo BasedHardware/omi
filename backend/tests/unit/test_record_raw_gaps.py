@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
 from config.record_drain import RAW_CAPTURE_NO_MANIFEST, RAW_GAP_NOT_SETTLED, TAIL_NOT_DURABLE, UNCOVERED_RAW_INVALID
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -241,6 +242,100 @@ async def test_a_recording_that_changed_under_the_attempt_is_not_admitted(world,
     assert not admitted(world)
 
 
+@pytest.mark.parametrize(
+    'change, code',
+    [
+        ({'state': 'dead'}, None),  # Another worker gave it up meanwhile. It stays as that one left it.
+        ({'partial_coordinator': True}, 'state_changed'),
+        ({'projection_binding': {'job_id': 'another'}}, 'already_admitted'),
+        ({'policy': {'provider_reason': 'byok'}}, 'byok_refused'),
+    ],
+    ids=['dead', 'partial', 'bound', 'byok'],
+)
+async def test_a_job_that_changed_under_the_attempt_is_not_admitted(world, monkeypatch, change, code):
+    await world.pass_(NOW)
+    real, results = live.admit_with_gaps, []
+
+    def changed(*args, **kwargs):
+        world.rows[('batch_pipeline_dev_jobs', SEGMENT)].update(change)
+        results.append(real(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(live, 'admit_with_gaps', changed)
+    await world.pass_(READY)
+    assert results == [code or 'state_changed']
+    assert 'record_audio_partial' not in world.rows[ROW] and not admitted(world)
+
+
+async def test_audio_kept_without_transcription_is_not_admitted(world, monkeypatch):
+    await world.pass_(NOW)
+    real, results = live.admit_with_gaps, []
+
+    def kept(*args, **kwargs):
+        world.rows[ROW][RETAINED_AT] = None
+        results.append(real(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(live, 'admit_with_gaps', kept)
+    await world.pass_(READY)
+    assert results == ['state_changed'] and 'record_audio_partial' not in world.rows[ROW]
+
+
+async def test_an_erased_account_is_not_admitted(world, monkeypatch):
+    """The privacy generation is read again in the transaction that turns the recording into a partial one."""
+    await world.pass_(NOW)
+    real, seen = live.admit_with_gaps, []
+
+    def older(store, pending, barrier, *, now):
+        with pytest.raises(BatchPrivacyBlocked) as refused:
+            real(store, {**pending, 'privacy_generation': pending['privacy_generation'] + 1}, barrier, now=now)
+        seen.append(refused.type)
+        return 'privacy_refused'
+
+    monkeypatch.setattr(live, 'admit_with_gaps', older)
+    await world.pass_(READY)
+    assert seen and 'record_audio_partial' not in world.rows[ROW]
+
+
+async def test_the_refusal_names_why_the_recording_was_not_admitted(world, monkeypatch):
+    await world.pass_(NOW)
+    monkeypatch.setattr(live, 'admit_with_gaps', lambda *_, **__: 'recording_gone')
+    job = await world.pass_(NOW + 86400)
+    assert job['state'] == 'dead' and job['record_refusal_code'] == 'recording_gone'
+
+
+@pytest.mark.parametrize('outcome', ['handback', 'terminal'])
+async def test_a_recording_that_go_took_is_refused_as_before(world, monkeypatch, outcome):
+    """Go's own custody of it ends elsewhere. Only an untouched recording becomes a partial one here."""
+    taken = {
+        'handback': {'outcome': 'go_handback', 'fence': {'engine': 'go'}, 'observed': {}},
+        'terminal': {
+            'outcome': live.go_native_record.REROUTE,
+            'verified_terminal_handle': 'handle',
+            'verified_terminal_token': 'token',
+        },
+    }[outcome]
+    monkeypatch.setattr(live.go_native_record, 'resume', AsyncMock(return_value=taken))
+    assert 'record_raw_gap' not in await world.pass_(NOW)
+    job = await world.pass_(READY)
+    assert not job.get('partial_coordinator') and 'record_audio_partial' not in world.rows[ROW]
+
+
+async def test_an_older_refusal_of_the_end_does_not_outlive_a_new_gap(world, monkeypatch):
+    """The end is missing, three walks prove it. Then its pack appears, unreadable: that is a gap, so read again."""
+    monkeypatch.setattr(live, 'runtime_revision', lambda: 'revision')
+    del world.chunks[1]
+    world.chunks[0].update(metageneration=1)
+    world.bad = [(104.0, 106.0, UNCOVERED_RAW_INVALID, 'frame_overlap')]
+    await world.pass_(NOW)
+    for minute in range(4):
+        job = await world.pass_(READY + minute * 60)
+    assert job['record_tail_refusals'] >= 3 and not job.get('partial_coordinator')
+    world.bad.append((106.0, 110.0, UNCOVERED_RAW_INVALID, 'frame_overlap'))
+    await world.pass_(READY + 300)
+    assert (await world.pass_(READY + 300 + 7200))['partial_coordinator']
+
+
 @pytest.mark.parametrize('table', ['content', 'intakes'])
 async def test_a_recording_that_was_admitted_before_is_not_admitted_again(world, table):
     content = record_identity('synthetic', 'record')[0]
@@ -360,6 +455,16 @@ async def test_a_wake_does_not_recognize_a_page_in_work_again(
     assert job['partial_run']['generation'] == 2
     assert [unit for unit in admitted(world) if unit not in first] == [(104, 106)]
     assert world.rows[ROW]['record_audio_partial']['applied_generation'] == 1
+
+
+async def test_a_gap_past_the_bounded_list_also_starts_the_two_hours_again(world):
+    world.bad = [
+        (104.0 + i / 200, 104.0 + (i + 1) / 200, UNCOVERED_RAW_INVALID, 'frame_overlap')
+        for i in range(record_raw_gaps.MAX_RECORDED)
+    ]
+    await world.pass_(NOW)
+    world.bad.append((105.9, 106.0, UNCOVERED_RAW_INVALID, 'frame_overlap'))
+    assert (await world.pass_(READY))['record_raw_gap']['since'] == READY
 
 
 def test_the_job_keeps_a_bounded_list():

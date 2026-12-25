@@ -84,6 +84,26 @@ FRAME_TABLE_REFUSALS = {
     'capture frames overlap': 'frame_overlap',
     'capture gap marker differs from frame positions': 'frame_gap_marker',
 }
+# The other faults of a pack: its integrity is broken, or it is not the pack its manifest describes.
+BROKEN_PACK_REFUSALS = frozenset(
+    {
+        'capture frame media mismatch',
+        'capture gap count differs from frame table',
+        'capture pack owner mismatch',
+        'frame manifest checksum mismatch',
+        'frame manifest exceeds read bound',
+        'frame manifest owner mismatch',
+        'frame manifest requires generation',
+        'frame receipt owner mismatch',
+        'regional raw-live manifest requires a committed route',
+        'unknown capture frame schema',
+    }
+)
+
+
+def broken_pack_refusal(error: Exception) -> str:
+    """The exact fault for the job. Only our own texts: another error may name a storage path or quote the manifest."""
+    return str(error) if str(error) in BROKEN_PACK_REFUSALS else type(error).__name__
 
 
 class CaptureFrameOverlap(ValueError):

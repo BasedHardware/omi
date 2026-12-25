@@ -13,6 +13,7 @@ from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
 from database.record_partial import update_run, continuation_refusal
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, missing_units, union
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.source_audio import MAGIC, batch_timing_store
@@ -22,8 +23,9 @@ from utils.other.storage import list_audio_chunks
 from utils.observability.reasons import ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
-# Units no worker will take again on its own. All other states count as in work.
-SETTLED_UNITS = frozenset({'committed', 'quarantine_parked', 'dead'})
+# In any other state a unit is in work, unless held_without_recovery says that its page waits for nothing.
+# A sweep can still bring a dead or parked unit back later. Its audio may then be recognized twice, as before.
+SETTLED_UNITS = frozenset({'committed', 'privacy_blocked', 'quarantine_parked', 'dead'})
 RERUNS = Counter(
     'omi_record_audio_partial_reruns_total', 'Observed partial continuation outcomes', ['phase', 'outcome']
 )
@@ -102,12 +104,12 @@ def unit_coverage(units):
     ]
 
 
-def recognized_units(store, content, units):
-    """The units of a page that are recognized. None: another one may still be, so the page is in work."""
+def finished_units(store, content, units):
+    """The units of a page that are never planned again: recognized, or cancelled by the owner. None: it is in work."""
     jobs = store.run(lambda tx: [tx.get('jobs', digest([content, index])) for index in range(len(units))])
-    if any(job.get('state') not in SETTLED_UNITS for job in jobs):
+    if any(job.get('state') not in SETTLED_UNITS and not held_without_recovery(job) for job in jobs):
         return None
-    return [unit for unit, job in zip(units, jobs) if job['state'] == 'committed']
+    return [unit for unit, job in zip(units, jobs) if job['state'] in ('committed', 'privacy_blocked')]
 
 
 def listed_again(run, coverage, now):
@@ -272,13 +274,24 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if not units:
         raise ValueError('partial page unavailable')
     if rescan and not recognized:
-        done = await run_blocking(db_executor, recognized_units, store, content, units) if ledger else []
+        done = await run_blocking(db_executor, finished_units, store, content, units) if ledger else []
         updated = (
             {**run, 'rescan_check_at': now + config.INVENTORY_POLL_SECONDS}
             if done is None
             else listed_again(run, unit_coverage(done), now)
         )
-        await run_blocking(db_executor, update_run, store, pending, barrier, run, updated, now=now)
+        # Another worker may be admitting a page that has no ledger yet: then it is not closed.
+        await run_blocking(
+            db_executor,
+            update_run,
+            store,
+            pending,
+            barrier,
+            run,
+            updated,
+            now=now,
+            not_admitted=None if ledger else content,
+        )
         event('waiting', late=run['generation'] > 1)
         return {'outcome': 'partial'}
     if recognized:

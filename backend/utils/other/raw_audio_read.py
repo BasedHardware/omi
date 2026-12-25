@@ -21,6 +21,7 @@ from utils.other.raw_audio import WAL_FORMAT, decode_capture, decode_capture_fra
 from utils.other.audio_frame_table import (
     FRAME_SCHEMA,
     FRAME_TABLE_REFUSALS,
+    broken_pack_refusal,
     committed_frames,
     entries,
     gapped_frames,
@@ -276,7 +277,8 @@ def list_packs(
             if strict:
                 raise
             if refusals is not None:
-                refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID, FRAME_TABLE_REFUSALS.get(str(error))))
+                code = FRAME_TABLE_REFUSALS.get(str(error))
+                refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID, code, broken=broken_pack_refusal(error)))
             continue
     result = sorted(packs, key=lambda item: item['timestamp'])
     if source_metadata:
@@ -288,14 +290,14 @@ def list_packs(
     return result
 
 
-def _refusal(start, end, reason, code=None):
-    """``code``: why the pack's frames cannot be placed. None: anything else, broken integrity included."""
+def _refusal(start, end, reason, code=None, broken=None):
+    """``code``: why the pack's frames cannot be placed. None: anything else, which ``broken`` names."""
     # A pack without valid capture bounds was never a placeable source in any
     # listing mode, so it cannot leave a hole in the units: stay tolerant.
     if start is None or end is None or not span_valid(start, end):
         return None
     span = {'start': start, 'samples': round((end - start) * 16000), 'sample_rate': 16000}
-    return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason, 'code': code}
+    return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason, 'code': code, 'broken': broken}
 
 
 def raise_uncovered_refusals(refusals, chunks, gaps=None):
@@ -308,7 +310,9 @@ def raise_uncovered_refusals(refusals, chunks, gaps=None):
         if not uncovered:
             continue
         if gaps is None or refusal['code'] is None:
-            raise ValueError(refusal['reason'])
+            error = ValueError(refusal['reason'])
+            setattr(error, 'refusal_code', refusal['code'] or refusal['broken'])
+            raise error
         gaps.extend(uncovered)
 
 
