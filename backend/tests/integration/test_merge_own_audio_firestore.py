@@ -5,15 +5,19 @@ real. Objects live in the local storage adapter; vectors, search and push delive
 """
 
 import asyncio
+from datetime import timedelta
 import os
 from uuid import uuid4
 
 import pytest
+from google.cloud.firestore_v1 import DELETE_FIELD
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import conversation_merge_jobs, conversation_tombstones, conversations
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
-from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
+from tests.unit.test_merge_own_audio import AT, RATE, CaptureSegment, Storage, World
+from tests.unit.test_sync_cross_job_assignment import chunk
 from utils import notification_dispatch
 from utils.batch_pipeline import record_wal_erasure
 from utils.conversations import merge_conversations as merge
