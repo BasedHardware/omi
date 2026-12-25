@@ -321,6 +321,8 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+    from google.cloud import firestore
+
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import UNRESOLVED_SOURCES, covered_by_delete, schedule, split_sources
 
