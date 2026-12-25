@@ -10,7 +10,8 @@ A provider or store that does not answer no longer counts as a finished step.
 - **Live session.** A failed usage or credit call is logged and tried on the next tick. Billing marks move
   only after a successful write, so the seconds carry over. The last flush can no longer stop finalization.
 - **Settled enrichment.** When the memory provider does not answer, tasks and the search vector are still
-  written, then the error is raised so the revision is not checkpointed and is tried again.
+  written, then the error is raised so the revision is not checkpointed and is tried again. This stops one
+  day after the conversation ended, because the outbox has no attempt limit. The eager path is unchanged.
 - **Playback.** A stored chunk that could not be read fails the build, which the task retries. A chunk that
   is missing or cannot be decoded is still skipped.
 

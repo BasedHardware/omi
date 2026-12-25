@@ -2402,6 +2402,9 @@ def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
     return Person.deserialize_many_safe(users_db.get_people_by_ids(uid, list(set(person_ids)))) if person_ids else []
 
 
+_MEMORY_RETRY_SECONDS = 24 * 60 * 60
+
+
 def apply_settled_enrichment(
     uid: str,
     conversation: Conversation,
@@ -2428,9 +2431,12 @@ def apply_settled_enrichment(
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
     if include_vector and save_structured_vector(uid, conversation) is False:
         raise RuntimeError('conversation vector is not ready')
-    if memory_error is not None:
-        # The callers checkpoint this revision as enriched and would never ask again.
-        raise memory_error
+    if memory_error is not None and effect_source is None:
+        # The caller checkpoints this revision and would never ask again. Its outbox has no attempt limit,
+        # so stop after a day. The eager path runs apps first and a repeat would run them again.
+        ended_at = conversation.finished_at or conversation.created_at
+        if time.time() - ended_at.timestamp() < _MEMORY_RETRY_SECONDS:
+            raise memory_error
 
 
 def apply_eager_sync_enrichment(

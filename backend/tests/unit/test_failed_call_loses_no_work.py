@@ -8,7 +8,7 @@ import asyncio
 import json
 from collections import deque
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -197,7 +197,8 @@ async def test_a_fallback_sync_labels_the_posts_it_stored(monkeypatch):
 # --- memories of a settled conversation -------------------------------------------------------
 
 
-def test_settled_enrichment_owes_memories_the_provider_never_gave_but_saves_tasks(monkeypatch):
+@pytest.mark.parametrize('days_old, owed', [(0, True), (2, False)], ids=['tried-again', 'gives-up-after-a-day'])
+def test_settled_enrichment_owes_memories_the_provider_never_gave(monkeypatch, days_old, owed):
     save_tasks = MagicMock()
     unavailable = SimpleNamespace(count=0, path='canonical', extractor_error=TimeoutError('no reply'))
     monkeypatch.setattr(process_conversation, '_extract_memories_inner', lambda *_a, **_k: unavailable)
@@ -213,12 +214,12 @@ def test_settled_enrichment_owes_memories_the_provider_never_gave_but_saves_task
         id='c1',
         created_at=datetime.now(timezone.utc),
         started_at=None,
-        finished_at=None,
+        finished_at=datetime.now(timezone.utc) - timedelta(days=days_old),
         structured={'title': 'Talk', 'overview': 'A talk'},
         transcript_segments=[],
     )
 
-    with pytest.raises(MemoryExtractionError):
+    with pytest.raises(MemoryExtractionError) if owed else nullcontext():
         process_conversation.apply_settled_enrichment(UID, conversation, people=[])
     save_tasks.assert_called_once()
 
