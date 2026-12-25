@@ -26,6 +26,7 @@ import type {
   CreateAppRequest,
   ThumbnailUploadResponse,
 } from '@/types/apps';
+import { clearAppsCache } from '@/components/apps/AppsExplorer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { LayoutGrid } from 'lucide-react';
 
@@ -512,9 +513,11 @@ export function AppForm({ mode, app }: AppFormProps) {
 
       if (mode === 'create') {
         const result = await createApp(data, logoFile || undefined);
+        clearAppsCache();
         router.push(`/connectors/${result.app_id}`);
       } else if (app) {
         await updateApp(app.id, data, logoFile || undefined);
+        clearAppsCache();
         router.push(`/connectors/${app.id}`);
       }
     } catch (err) {
@@ -538,6 +541,7 @@ export function AppForm({ mode, app }: AppFormProps) {
     setIsDeleting(true);
     try {
       await deleteApp(app.id);
+      clearAppsCache();
       router.push('/connectors');
     } catch (err) {
       console.error('Failed to delete app:', err);

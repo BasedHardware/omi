@@ -23,6 +23,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { cn, urlWithUidParam } from '@/lib/utils';
 import { getApp, enableApp, disableApp, reEnableApp } from '@/lib/api';
 import type { App } from '@/types/apps';
+import { clearAppsCache } from '@/components/apps/AppsExplorer';
 import { AppDisabledNotice } from '@/components/apps/AppDisabledNotice';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PostHogManager } from '@/lib/analytics/posthog';
@@ -111,10 +112,12 @@ export function AppDetail({ appId }: AppDetailProps) {
         await disableApp(app.id);
         PostHogManager.track('App Disabled', { app_id: app.id });
         setApp({ ...app, enabled: false });
+        clearAppsCache();
       } else {
         await enableApp(app.id);
         PostHogManager.track('App Enabled', { app_id: app.id });
         setApp({ ...app, enabled: true });
+        clearAppsCache();
       }
     } catch (err) {
       console.error('Failed to toggle app:', err);

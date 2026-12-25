@@ -39,6 +39,11 @@ interface AppsCache {
 const appsCache: Partial<AppsCache> = {};
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
+/** Call after an app is installed, removed, created, edited or deleted outside this page. */
+export function clearAppsCache(): void {
+  for (const key of Object.keys(appsCache) as (keyof AppsCache)[]) delete appsCache[key];
+}
+
 function isCacheValid(key: keyof AppsCache): boolean {
   if (!appsCache.timestamp) return false;
   if (!appsCache[key]) return false;
