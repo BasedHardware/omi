@@ -998,6 +998,12 @@ def test_a_line_after_a_silence_does_not_make_a_repeated_sentence_long(later):
     assert told(old, new) == {'n0': REFILL, 'n1': None}
 
 
+def test_a_few_words_over_a_long_time_are_one_speech():
+    """No word of such a line has a sure time, so the time between two of them is no silence."""
+    old = [segment('o0', 0, 40, PILLS)]
+    assert told(old, [segment('n0', 1, 41, f'{PILLS} now')]) == {'n0': 'now'}
+
+
 @pytest.mark.parametrize('silence, added', [(2.0, None), (30.0, 'plis remembr tow tak thee bleu pils')])
 def test_a_wording_takes_its_time_from_a_shown_word_beside_it(silence, added):
     """The long passage is one speech, timed eight seconds apart. After a silence that says nothing of what follows."""
@@ -1005,6 +1011,14 @@ def test_a_wording_takes_its_time_from_a_shown_word_beside_it(silence, added):
     old = [segment('o0', 0, 24, passage), segment('o1', at, at + 3, PILLS)]
     new = [segment('n0', 8, 32, passage), segment('n1', at + 8, at + 11, 'plis remembr tow tak thee bleu pils')]
     assert told(old, new) == {'n0': None, 'n1': added}
+
+
+def test_a_wording_takes_its_time_from_the_word_after_it_when_the_one_before_is_far():
+    passage = ' '.join(speech(60))
+    old = [segment('o0', 0, 24, passage), segment('o1', 54, 57, PILLS), segment('o2', 57.2, 61, VISIT)]
+    new = [segment('n0', 8, 32, passage), segment('n1', 54.5, 57.5, 'plis remembr tow tak thee bleu pils')]
+    new.append(segment('n2', 57.7, 61.5, VISIT))
+    assert told(old, new) == {'n0': None, 'n1': None, 'n2': None}
 
 
 @pytest.mark.parametrize('pause', [0.3, 0.8, 1.5])
