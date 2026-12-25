@@ -91,7 +91,7 @@ func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[
 	rows, err := docs.ScanCollection(ctx, docstore.GroupScan{
 		Collection: privacyCollection, Limit: 1,
 		Filters: []docstore.Filter{{Field: "go_owner_key", Operator: "==", Value: key}},
-		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_deletion_refused", "go_deleting"},
+		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_sync_off", "go_deletion_refused", "go_deleting"},
 	})
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -102,7 +102,7 @@ func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[
 	}
 	// Older projections may omit flags. A malformed flag must never be
 	// interpreted as a restore and cancel a pending owner purge.
-	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_deletion_refused"} {
+	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_sync_off", "go_deletion_refused"} {
 		if value, present := fields[name]; present {
 			if _, ok := value.(bool); !ok {
 				return nil, errors.New("invalid session privacy flag")
@@ -136,7 +136,11 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		return errors.New("invalid session privacy projection")
 	}
 	deleting := fields["blocked"] == true || fields["go_deleting"] == true
-	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true
+	restorable := fields["purging"] == true || fields["go_deletion_refused"] == true
+	policy := fields["go_user_refused"] == true
+	// Cloud sync off alone refuses only new uploads. During a deletion grace period it must not
+	// end work that a restore would resume.
+	syncOff := policy && fields["go_sync_off"] == true
 	var generation int64
 	if stored, ok := fields["generation"].(int64); ok {
 		generation = stored
@@ -146,8 +150,9 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		token = stored
 	}
 	return s.Apply(ctx, Notice{
-		UID: uid, Revision: revision, Generation: generation, MemoToken: token, Refused: refused, Deleting: deleting,
-		PurgeStaging: !deleting && fields["go_user_refused"] == true,
+		UID: uid, Revision: revision, Generation: generation, MemoToken: token,
+		Refused: deleting || restorable || policy && !syncOff, Deleting: deleting,
+		PurgeStaging: policy && !deleting && !(syncOff && restorable),
 	})
 }
 

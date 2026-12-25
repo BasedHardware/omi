@@ -49,17 +49,30 @@ def test_push_enabled_by_default_and_kill_switch_skips_io(destination, monkeypat
     assert snapshot.call_count == send.call_count == 1
 
 
+OFF = {'private_cloud_sync_enabled': False}
+E2EE = {'data_protection_level': 'e2ee'}
+
+
 @pytest.mark.parametrize(
-    ('family', 'patch', 'purge_staging'),
+    ('patches', 'state', 'purge_staging'),
     [
-        ('users', {'data_protection_level': 'e2ee'}, True),
-        ('users', {'private_cloud_sync_enabled': False}, True),
-        ('account_deletions', {'wipe_status': 'pending_deletion'}, False),
+        # Cloud sync off alone lets workerd finish what it accepted and keep no audio of it.
+        ([('users', {}, OFF)], 'allowed', True),
+        ([('users', {}, OFF), ('users', OFF, {'private_cloud_sync_enabled': True})], 'allowed', False),
+        ([('users', {}, E2EE)], 'refused', True),
+        ([('users', E2EE, OFF)], 'refused', True),
+        ([('users', OFF, {'migration_status': {'status': 'running'}})], 'refused', True),
+        ([('users', OFF, None)], 'refused', True),
+        ([('account_deletions', {}, {'wipe_status': 'pending_deletion'})], 'refused', False),
+        # A deletion that can still be cancelled must not end the work a restore resumes.
+        ([('users', {}, OFF), ('account_deletions', {}, {'wipe_status': 'pending_deletion'})], 'refused', False),
     ],
 )
-def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch, family, patch, purge_staging):
+def test_notice_tells_cloud_sync_off_from_a_refusal(destination, monkeypatch, patches, state, purge_staging):
     client = MagicMock()
-    projection = batch_go_privacy.authority_fields(family, {}, patch, True)
+    projection = {}
+    for family, previous, patch in patches:
+        projection.update(batch_go_privacy.authority_fields(family, previous, patch, True))
     projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
     client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = projection
     send = MagicMock()
@@ -69,7 +82,7 @@ def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch
 
     send.assert_called_once()
     body = send.call_args.args[1]
-    assert body['state'] == 'refused'
+    assert body['state'] == state
     assert body['deleting'] is False
     assert body.get('purge_staging', False) is purge_staging
 

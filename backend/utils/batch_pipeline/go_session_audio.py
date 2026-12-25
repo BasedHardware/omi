@@ -181,7 +181,7 @@ def _merged(row) -> bool:
 def _kept_off(uid, session, conversation_id, row, keys) -> str | None:
     """Why the row's own off stays, or None when only an earlier summary's default can have written it.
 
-    Go refuses to create a row while its owner's sync is off, and a session's piece keys name nobody else's speech.
+    Go takes audio only while its owner's sync is on, and a session's piece keys name nobody else's speech.
     """
     if conversation_id != session:
         return 'joined'
