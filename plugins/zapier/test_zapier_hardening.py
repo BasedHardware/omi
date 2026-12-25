@@ -344,7 +344,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         delivered = set()
         sent = []
 
-        def deliver(answer):
+        def deliver(answer, key="key-1"):
             def send(url, _data):
                 sent.append(url)
                 return answer if url.endswith("failing") else {"result": "{}"}
@@ -358,7 +358,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
                  patch.object(conversation_created, "get_zapier") as zapier:
                 zapier.return_value.send_hook_conversation_created.side_effect = send
                 try:
-                    status = 200 if conversation_created.zapier_conversations(conv, "u1", "key-1") == {} else None
+                    status = 200 if conversation_created.zapier_conversations(conv, "u1", key) == {} else None
                 except HTTPException as error:
                     status = error.status_code
             return status, remove
@@ -367,11 +367,13 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
             self.assertEqual(deliver({"error": error})[0], 503)
         self.assertEqual(sent, hooks[1:])  # the healthy hook got it once, on the first delivery
 
-        status, remove = deliver({"error": {"status": 404, "message": ""}})
+        status, remove = deliver({"error": {"status": 404, "message": ""}}, "key-2")
         self.assertEqual(status, 200)
         remove.assert_not_called()
+        deliver({"error": {"status": 404, "message": ""}}, "key-2")
+        self.assertEqual(sent, [])  # a final refusal is not repeated when another hook causes a retry
 
-        status, remove = deliver({"error": {"status": 410, "message": ""}})
+        status, remove = deliver({"error": {"status": 410, "message": ""}}, "key-3")
         self.assertEqual(status, 200)
         remove.assert_called_once_with("u1", hooks[1])
 

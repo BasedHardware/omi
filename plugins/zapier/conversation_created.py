@@ -384,7 +384,7 @@ def zapier_action_conversations(
 
 
 def create_zapier_conversation(uid: str, conversation: Conversation, delivery_key: str | None = None) -> bool:
-    """Send the conversation to each hook once. False when a hook should be tried again."""
+    """Send the conversation until each hook gave a final answer. False when a hook should be tried again."""
     done = True
     subscribes = get_zapier_subscribes(uid) or []
     for sub in subscribes:
@@ -411,7 +411,7 @@ def create_zapier_conversation(uid: str, conversation: Conversation, delivery_ke
                 remove_zapier_subscribes(uid, target_url)
             elif status is None or status >= 500 or status in (408, 425, 429):
                 done = False
-            continue
+                continue
         if delivery_key:
             mark_zapier_hook_delivered(uid, delivery_key, target_url)
 
