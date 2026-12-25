@@ -8,7 +8,7 @@ import json
 from typing import Any, Callable, Optional
 
 from babel import Locale as BabelLocale
-from babel.dates import format_skeleton
+from babel.dates import format_date as babel_format_date, format_skeleton
 
 import config.plan_catalog_generated as plan_catalog
 
@@ -285,6 +285,15 @@ def format_date(timestamp: int, locale: str | None = None) -> str:
         return format_skeleton('MMMd', moment, locale=tag)
     except (ValueError, LookupError):
         return f'{_MONTHS[moment.month - 1]} {moment.day}'
+
+
+def format_long_date(timestamp: int, locale: str | None = None) -> str:
+    """Locale day, month and year (`Jan 5, 2027`), for a date that can be a year away."""
+    moment = datetime.fromtimestamp(timestamp, timezone.utc).date()
+    try:
+        return babel_format_date(moment, format='medium', locale=_babel_tag(locale))
+    except (ValueError, LookupError):
+        return babel_format_date(moment, format='medium', locale='en')
 
 
 def reset_parts(reset_at: int, locale: str | None = None) -> tuple[str, str]:

@@ -136,6 +136,10 @@
         "resets": "resets {date}",
         "period_month": "mo",
         "period_year": "yr"
+      },
+      "cancel": {
+        "unpaid": "This period isn't paid, so your plan ends today and you won't be charged for it. You'll be moved to the Free plan.",
+        "charge_started": "A payment for this period has already started and may still go through. If it does, your plan stays active until {date}. If it doesn't, your plan ends."
       }
     },
     "ar": {
@@ -278,6 +282,10 @@
         "resets": "يُعاد في {date}",
         "period_month": "شهر",
         "period_year": "سنة"
+      },
+      "cancel": {
+        "unpaid": "هذه الفترة غير مدفوعة، لذلك ينتهي اشتراكك اليوم ولن يتم تحصيل رسوم منك مقابلها. سيتم نقلك إلى الخطة المجانية.",
+        "charge_started": "بدأت بالفعل عملية دفع لهذه الفترة وقد تكتمل. إذا اكتملت، يبقى اشتراكك نشطاً حتى {date}. وإذا لم تكتمل، ينتهي اشتراكك."
       }
     },
     "be": {
@@ -417,6 +425,10 @@
         "resets": "скідаецца {date}",
         "period_month": "мес.",
         "period_year": "год"
+      },
+      "cancel": {
+        "unpaid": "Гэты перыяд не аплачаны, таму ваш план заканчваецца сёння, і плата за яго не спаганяецца. Вы пяройдзеце на бясплатны план.",
+        "charge_started": "Плацеж за гэты перыяд ужо пачаўся і яшчэ можа прайсці. Калі ён пройдзе, ваш план застанецца актыўным да {date}. Калі не, ваш план скончыцца."
       }
     },
     "bg": {
@@ -538,6 +550,10 @@
         "resets": "се нулира на {date}",
         "period_month": "мес.",
         "period_year": "год."
+      },
+      "cancel": {
+        "unpaid": "Този период не е платен, затова планът ви приключва днес и няма да бъдете таксувани за него. Ще преминете към безплатния план.",
+        "charge_started": "Плащането за този период вече е започнало и все още може да бъде осъществено. Ако мине, планът ви остава активен до {date}. Ако не мине, планът ви приключва."
       }
     },
     "bn": {
@@ -659,6 +675,10 @@
         "resets": "{date}-এ রিসেট হয়",
         "period_month": "মাস",
         "period_year": "বছর"
+      },
+      "cancel": {
+        "unpaid": "এই মেয়াদের অর্থ পরিশোধ করা হয়নি, তাই আপনার প্ল্যান আজই শেষ হবে এবং এর জন্য আপনার কাছ থেকে টাকা নেওয়া হবে না। আপনাকে ফ্রি প্ল্যানে নেওয়া হবে।",
+        "charge_started": "এই মেয়াদের পেমেন্ট ইতিমধ্যে শুরু হয়েছে এবং এখনও সম্পন্ন হতে পারে। সম্পন্ন হলে আপনার প্ল্যান {date} পর্যন্ত সক্রিয় থাকবে। না হলে আপনার প্ল্যান শেষ হয়ে যাবে।"
       }
     },
     "bs": {
@@ -795,6 +815,10 @@
         "resets": "resetuje se {date}",
         "period_month": "mj.",
         "period_year": "god."
+      },
+      "cancel": {
+        "unpaid": "Ovaj period nije plaćen, pa vaš plan završava danas i neće vam biti naplaćen. Prelazite na besplatni plan.",
+        "charge_started": "Plaćanje za ovaj period je već započelo i još uvijek može proći. Ako prođe, vaš plan ostaje aktivan do {date}. Ako ne prođe, vaš plan završava."
       }
     },
     "ca": {
@@ -916,6 +940,10 @@
         "resets": "es reinicia el {date}",
         "period_month": "mes",
         "period_year": "any"
+      },
+      "cancel": {
+        "unpaid": "Aquest període no està pagat, així que el teu pla acaba avui i no se't cobrarà. Passaràs al pla gratuït.",
+        "charge_started": "Ja s'ha iniciat un pagament per aquest període i encara es pot completar. Si es completa, el teu pla continuarà actiu fins al {date}. Si no, el teu pla s'acaba."
       }
     },
     "cs": {
@@ -1052,6 +1080,10 @@
         "resets": "obnoví se {date}",
         "period_month": "měs.",
         "period_year": "rok"
+      },
+      "cancel": {
+        "unpaid": "Toto období není zaplaceno, takže váš plán končí dnes a nebude vám za něj nic účtováno. Přejdete na bezplatný plán.",
+        "charge_started": "Platba za toto období už začala a stále může proběhnout. Pokud proběhne, váš plán zůstane aktivní do {date}. Pokud ne, váš plán skončí."
       }
     },
     "da": {
@@ -1173,6 +1205,10 @@
         "resets": "nulstilles {date}",
         "period_month": "md.",
         "period_year": "år"
+      },
+      "cancel": {
+        "unpaid": "Denne periode er ikke betalt, så dit abonnement slutter i dag, og du bliver ikke opkrævet for den. Du flyttes til gratisplanen.",
+        "charge_started": "En betaling for denne periode er allerede startet og kan stadig gå igennem. Hvis den gør, forbliver dit abonnement aktivt indtil {date}. Hvis ikke, slutter dit abonnement."
       }
     },
     "de": {
@@ -1294,6 +1330,10 @@
         "resets": "setzt sich am {date} zurück",
         "period_month": "Mon.",
         "period_year": "Jahr"
+      },
+      "cancel": {
+        "unpaid": "Dieser Zeitraum ist nicht bezahlt. Dein Plan endet deshalb heute und dir wird dafür nichts berechnet. Du wechselst zum kostenlosen Plan.",
+        "charge_started": "Eine Zahlung für diesen Zeitraum wurde bereits gestartet und kann noch durchgehen. Wenn sie durchgeht, bleibt dein Plan bis {date} aktiv. Wenn nicht, endet dein Plan."
       }
     },
     "el": {
@@ -1415,6 +1455,10 @@
         "resets": "επαναφέρεται στις {date}",
         "period_month": "μήνα",
         "period_year": "έτος"
+      },
+      "cancel": {
+        "unpaid": "Αυτή η περίοδος δεν έχει πληρωθεί, οπότε το πρόγραμμά σας λήγει σήμερα και δεν θα χρεωθείτε για αυτήν. Θα μεταφερθείτε στο δωρεάν πρόγραμμα.",
+        "charge_started": "Μια πληρωμή για αυτή την περίοδο έχει ήδη ξεκινήσει και μπορεί ακόμη να ολοκληρωθεί. Αν ολοκληρωθεί, το πρόγραμμά σας μένει ενεργό έως {date}. Αν όχι, το πρόγραμμά σας λήγει."
       }
     },
     "es": {
@@ -1536,6 +1580,10 @@
         "resets": "se reinicia el {date}",
         "period_month": "mes",
         "period_year": "año"
+      },
+      "cancel": {
+        "unpaid": "Este período no está pagado, así que tu plan termina hoy y no se te cobrará por él. Pasarás al plan gratuito.",
+        "charge_started": "Ya se inició un pago por este período y todavía puede completarse. Si se completa, tu plan seguirá activo hasta el {date}. Si no, tu plan termina."
       }
     },
     "et": {
@@ -1657,6 +1705,10 @@
         "resets": "lähtestub {date}",
         "period_month": "kuu",
         "period_year": "aasta"
+      },
+      "cancel": {
+        "unpaid": "See periood on maksmata, seega lõpeb teie plaan täna ja teilt selle eest tasu ei võeta. Teid viiakse üle tasuta plaanile.",
+        "charge_started": "Makse selle perioodi eest on juba alanud ja võib veel õnnestuda. Kui see õnnestub, jääb teie plaan aktiivseks kuni {date}. Kui mitte, siis teie plaan lõpeb."
       }
     },
     "fa": {
@@ -1778,6 +1830,10 @@
         "resets": "در {date} بازنشانی می‌شود",
         "period_month": "ماه",
         "period_year": "سال"
+      },
+      "cancel": {
+        "unpaid": "هزینه این دوره پرداخت نشده است، بنابراین طرح شما امروز پایان می‌یابد و بابت آن هزینه‌ای از شما گرفته نمی‌شود. به طرح رایگان منتقل می‌شوید.",
+        "charge_started": "پرداخت این دوره از قبل آغاز شده و ممکن است همچنان انجام شود. اگر انجام شود، طرح شما تا {date} فعال می‌ماند. اگر انجام نشود، طرح شما پایان می‌یابد."
       }
     },
     "fi": {
@@ -1899,6 +1955,10 @@
         "resets": "nollautuu {date}",
         "period_month": "kk",
         "period_year": "v"
+      },
+      "cancel": {
+        "unpaid": "Tätä jaksoa ei ole maksettu, joten tilauksesi päättyy tänään eikä sinua veloiteta siitä. Siirryt ilmaiseen tilaukseen.",
+        "charge_started": "Tämän jakson maksu on jo aloitettu ja se voi vielä onnistua. Jos se onnistuu, tilauksesi pysyy aktiivisena {date} asti. Jos ei, tilauksesi päättyy."
       }
     },
     "fr": {
@@ -2020,6 +2080,10 @@
         "resets": "se réinitialise le {date}",
         "period_month": "mois",
         "period_year": "an"
+      },
+      "cancel": {
+        "unpaid": "Cette période n'est pas payée : votre forfait se termine aujourd'hui et elle ne vous sera pas facturée. Vous passerez au forfait gratuit.",
+        "charge_started": "Un paiement pour cette période a déjà commencé et peut encore aboutir. S'il aboutit, votre forfait reste actif jusqu'au {date}. Sinon, votre forfait se termine."
       }
     },
     "he": {
@@ -2141,6 +2205,10 @@
         "resets": "מתאפס ב-{date}",
         "period_month": "חודש",
         "period_year": "שנה"
+      },
+      "cancel": {
+        "unpaid": "התקופה הזו לא שולמה, ולכן התוכנית שלך מסתיימת היום ולא תחויב עליה. תועבר לתוכנית החינמית.",
+        "charge_started": "תשלום עבור התקופה הזו כבר התחיל ועדיין עשוי לעבור. אם יעבור, התוכנית שלך תישאר פעילה עד {date}. אם לא, התוכנית שלך תסתיים."
       }
     },
     "hi": {
@@ -2262,6 +2330,10 @@
         "resets": "{date} को रीसेट",
         "period_month": "माह",
         "period_year": "वर्ष"
+      },
+      "cancel": {
+        "unpaid": "इस अवधि का भुगतान नहीं हुआ है, इसलिए आपका प्लान आज समाप्त होगा और इसके लिए आपसे शुल्क नहीं लिया जाएगा। आपको मुफ्त प्लान में भेज दिया जाएगा।",
+        "charge_started": "इस अवधि का भुगतान पहले ही शुरू हो चुका है और अभी भी पूरा हो सकता है। अगर यह पूरा होता है, तो आपका प्लान {date} तक सक्रिय रहेगा। अगर नहीं, तो आपका प्लान समाप्त हो जाएगा।"
       }
     },
     "hr": {
@@ -2383,6 +2455,10 @@
         "resets": "resetira se {date}",
         "period_month": "mj.",
         "period_year": "god."
+      },
+      "cancel": {
+        "unpaid": "Ovo razdoblje nije plaćeno, pa vaš plan završava danas i neće vam biti naplaćeno. Prelazite na besplatni plan.",
+        "charge_started": "Plaćanje za ovo razdoblje već je započelo i još uvijek može proći. Ako prođe, vaš plan ostaje aktivan do {date}. Ako ne prođe, vaš plan završava."
       }
     },
     "hu": {
@@ -2504,6 +2580,10 @@
         "resets": "{date}-én nullázódik",
         "period_month": "hó",
         "period_year": "év"
+      },
+      "cancel": {
+        "unpaid": "Ez az időszak nincs kifizetve, ezért a csomagod ma véget ér, és nem számítjuk fel a díját. Az ingyenes csomagra váltasz.",
+        "charge_started": "Az időszak fizetése már elindult, és még teljesülhet. Ha teljesül, a csomagod eddig marad aktív: {date}. Ha nem, a csomagod véget ér."
       }
     },
     "id": {
@@ -2625,6 +2705,10 @@
         "resets": "direset {date}",
         "period_month": "bln",
         "period_year": "thn"
+      },
+      "cancel": {
+        "unpaid": "Periode ini belum dibayar, jadi paket Anda berakhir hari ini dan Anda tidak akan ditagih untuk periode ini. Anda akan dipindahkan ke paket gratis.",
+        "charge_started": "Pembayaran untuk periode ini sudah dimulai dan masih mungkin berhasil. Jika berhasil, paket Anda tetap aktif hingga {date}. Jika tidak, paket Anda berakhir."
       }
     },
     "it": {
@@ -2746,6 +2830,10 @@
         "resets": "si azzera il {date}",
         "period_month": "mese",
         "period_year": "anno"
+      },
+      "cancel": {
+        "unpaid": "Questo periodo non è pagato, quindi il tuo piano termina oggi e non ti verrà addebitato. Passerai al piano gratuito.",
+        "charge_started": "Un pagamento per questo periodo è già iniziato e potrebbe ancora andare a buon fine. In tal caso il tuo piano resta attivo fino al {date}. Altrimenti il tuo piano termina."
       }
     },
     "ja": {
@@ -2867,6 +2955,10 @@
         "resets": "{date}にリセット",
         "period_month": "月",
         "period_year": "年"
+      },
+      "cancel": {
+        "unpaid": "この期間は未払いのため、プランは本日終了し、この期間の料金は請求されません。無料プランに移行します。",
+        "charge_started": "この期間の支払いはすでに開始されており、このまま完了する場合があります。完了した場合、プランは{date}まで有効です。完了しなかった場合、プランは終了します。"
       }
     },
     "kn": {
@@ -2988,6 +3080,10 @@
         "resets": "{date} ರಂದು ಮರುಹೊಂದಿಸುತ್ತದೆ",
         "period_month": "ತಿಂ",
         "period_year": "ವ"
+      },
+      "cancel": {
+        "unpaid": "ಈ ಅವಧಿಗೆ ಪಾವತಿ ಆಗಿಲ್ಲ, ಆದ್ದರಿಂದ ನಿಮ್ಮ ಯೋಜನೆ ಇಂದು ಕೊನೆಗೊಳ್ಳುತ್ತದೆ ಮತ್ತು ಇದಕ್ಕಾಗಿ ನಿಮಗೆ ಶುಲ್ಕ ವಿಧಿಸುವುದಿಲ್ಲ. ನಿಮ್ಮನ್ನು ಉಚಿತ ಯೋಜನೆಗೆ ಬದಲಾಯಿಸಲಾಗುತ್ತದೆ.",
+        "charge_started": "ಈ ಅವಧಿಯ ಪಾವತಿ ಈಗಾಗಲೇ ಆರಂಭವಾಗಿದೆ ಮತ್ತು ಇನ್ನೂ ಪೂರ್ಣಗೊಳ್ಳಬಹುದು. ಪೂರ್ಣಗೊಂಡರೆ, ನಿಮ್ಮ ಯೋಜನೆ {date} ವರೆಗೆ ಸಕ್ರಿಯವಾಗಿರುತ್ತದೆ. ಇಲ್ಲದಿದ್ದರೆ, ನಿಮ್ಮ ಯೋಜನೆ ಕೊನೆಗೊಳ್ಳುತ್ತದೆ."
       }
     },
     "ko": {
@@ -3109,6 +3205,10 @@
         "resets": "{date}에 초기화",
         "period_month": "월",
         "period_year": "년"
+      },
+      "cancel": {
+        "unpaid": "이 기간의 요금이 결제되지 않아 플랜이 오늘 종료되며, 이 기간에 대한 요금은 청구되지 않습니다. 무료 플랜으로 전환됩니다.",
+        "charge_started": "이 기간의 결제가 이미 시작되어 그대로 완료될 수 있습니다. 완료되면 플랜은 {date}까지 유지됩니다. 완료되지 않으면 플랜이 종료됩니다."
       }
     },
     "lt": {
@@ -3248,6 +3348,10 @@
         "resets": "atnaujinama {date}",
         "period_month": "mėn.",
         "period_year": "m."
+      },
+      "cancel": {
+        "unpaid": "Šis laikotarpis neapmokėtas, todėl jūsų planas baigiasi šiandien ir mokestis už jį nebus nuskaičiuotas. Būsite perkelti į nemokamą planą.",
+        "charge_started": "Mokėjimas už šį laikotarpį jau pradėtas ir dar gali būti įvykdytas. Jei jis pavyks, jūsų planas liks aktyvus iki {date}. Jei ne, jūsų planas baigsis."
       }
     },
     "lv": {
@@ -3384,6 +3488,10 @@
         "resets": "atiestatās {date}",
         "period_month": "mēn.",
         "period_year": "g."
+      },
+      "cancel": {
+        "unpaid": "Šis periods nav apmaksāts, tāpēc jūsu plāns beidzas šodien, un maksa par to netiks iekasēta. Jūs tiksiet pārcelts uz bezmaksas plānu.",
+        "charge_started": "Maksājums par šo periodu jau ir sākts un vēl var tikt izpildīts. Ja tas izdosies, jūsu plāns paliks aktīvs līdz {date}. Ja ne, jūsu plāns beigsies."
       }
     },
     "mk": {
@@ -3517,6 +3625,10 @@
         "resets": "се ресетира на {date}",
         "period_month": "мес.",
         "period_year": "год."
+      },
+      "cancel": {
+        "unpaid": "Овој период не е платен, па твојот план завршува денес и нема да ти биде наплатен. Ќе преминеш на бесплатниот план.",
+        "charge_started": "Плаќањето за овој период веќе започна и сè уште може да помине. Ако помине, твојот план останува активен до {date}. Ако не помине, твојот план завршува."
       }
     },
     "mr": {
@@ -3638,6 +3750,10 @@
         "resets": "{date} रोजी रीसेट",
         "period_month": "महिना",
         "period_year": "वर्ष"
+      },
+      "cancel": {
+        "unpaid": "या कालावधीचे पैसे भरलेले नाहीत, त्यामुळे तुमची योजना आज संपते आणि त्यासाठी तुमच्याकडून शुल्क घेतले जाणार नाही. तुम्हाला मोफत योजनेत हलवले जाईल.",
+        "charge_started": "या कालावधीचे पेमेंट आधीच सुरू झाले आहे आणि ते अजूनही पूर्ण होऊ शकते. ते पूर्ण झाल्यास तुमची योजना {date} पर्यंत सक्रिय राहील. नाही झाल्यास तुमची योजना संपेल."
       }
     },
     "ms": {
@@ -3759,6 +3875,10 @@
         "resets": "diset semula {date}",
         "period_month": "bln",
         "period_year": "thn"
+      },
+      "cancel": {
+        "unpaid": "Tempoh ini belum dibayar, jadi pelan anda tamat hari ini dan anda tidak akan dicaj untuknya. Anda akan dipindahkan ke pelan percuma.",
+        "charge_started": "Pembayaran untuk tempoh ini sudah bermula dan masih boleh berjaya. Jika berjaya, pelan anda kekal aktif sehingga {date}. Jika tidak, pelan anda tamat."
       }
     },
     "nl": {
@@ -3880,6 +4000,10 @@
         "resets": "wordt gereset op {date}",
         "period_month": "mnd",
         "period_year": "jr"
+      },
+      "cancel": {
+        "unpaid": "Deze periode is niet betaald. Je abonnement stopt daarom vandaag en je betaalt er niets voor. Je gaat over naar het gratis abonnement.",
+        "charge_started": "Er is al een betaling voor deze periode gestart en die kan nog doorgaan. Als dat lukt, blijft je abonnement actief tot {date}. Als het niet lukt, stopt je abonnement."
       }
     },
     "no": {
@@ -4001,6 +4125,10 @@
         "resets": "nullstilles {date}",
         "period_month": "md.",
         "period_year": "år"
+      },
+      "cancel": {
+        "unpaid": "Denne perioden er ikke betalt, så abonnementet ditt avsluttes i dag, og du blir ikke belastet for den. Du flyttes til gratisplanen.",
+        "charge_started": "En betaling for denne perioden er allerede startet og kan fortsatt gå gjennom. Hvis den gjør det, forblir abonnementet ditt aktivt til {date}. Hvis ikke, avsluttes abonnementet."
       }
     },
     "pl": {
@@ -4140,6 +4268,10 @@
         "resets": "resetuje się {date}",
         "period_month": "mies.",
         "period_year": "rok"
+      },
+      "cancel": {
+        "unpaid": "Ten okres nie jest opłacony, więc Twój plan kończy się dzisiaj i nie pobierzemy za niego opłaty. Przejdziesz na darmowy plan.",
+        "charge_started": "Płatność za ten okres już się rozpoczęła i nadal może zostać zrealizowana. Jeśli się powiedzie, Twój plan pozostanie aktywny do {date}. Jeśli nie, Twój plan się zakończy."
       }
     },
     "pt": {
@@ -4261,6 +4393,10 @@
         "resets": "reinicia em {date}",
         "period_month": "mês",
         "period_year": "ano"
+      },
+      "cancel": {
+        "unpaid": "Este período não foi pago, então seu plano termina hoje e você não será cobrado por ele. Você passará para o plano gratuito.",
+        "charge_started": "Um pagamento deste período já começou e ainda pode ser concluído. Se for, seu plano continuará ativo até {date}. Se não for, seu plano termina."
       }
     },
     "ro": {
@@ -4382,6 +4518,10 @@
         "resets": "se resetează pe {date}",
         "period_month": "lună",
         "period_year": "an"
+      },
+      "cancel": {
+        "unpaid": "Această perioadă nu este plătită, așa că planul tău se încheie astăzi și nu vei fi taxat pentru ea. Vei trece la planul gratuit.",
+        "charge_started": "O plată pentru această perioadă a început deja și încă se poate finaliza. Dacă se finalizează, planul tău rămâne activ până la {date}. Dacă nu, planul tău se încheie."
       }
     },
     "ru": {
@@ -4503,6 +4643,10 @@
         "resets": "сбросится {date}",
         "period_month": "мес.",
         "period_year": "год"
+      },
+      "cancel": {
+        "unpaid": "Этот период не оплачен, поэтому ваш план заканчивается сегодня, и плата за него не будет списана. Вы перейдёте на бесплатный план.",
+        "charge_started": "Платёж за этот период уже начался и ещё может пройти. Если он пройдёт, ваш план останется активным до {date}. Если нет, ваш план закончится."
       }
     },
     "sk": {
@@ -4624,6 +4768,10 @@
         "resets": "resetuje sa {date}",
         "period_month": "mes.",
         "period_year": "rok"
+      },
+      "cancel": {
+        "unpaid": "Toto obdobie nie je zaplatené, takže váš plán končí dnes a nebude vám zaň nič účtované. Prejdete na bezplatný plán.",
+        "charge_started": "Platba za toto obdobie sa už začala a stále môže prebehnúť. Ak prebehne, váš plán zostane aktívny do {date}. Ak nie, váš plán sa skončí."
       }
     },
     "sl": {
@@ -4745,6 +4893,10 @@
         "resets": "se ponastavi {date}",
         "period_month": "mes.",
         "period_year": "leto"
+      },
+      "cancel": {
+        "unpaid": "To obdobje ni plačano, zato se tvoj paket konča danes in zanj ti ne bomo zaračunali. Prešel boš na brezplačni paket.",
+        "charge_started": "Plačilo za to obdobje se je že začelo in se še lahko izvede. Če se izvede, tvoj paket ostane aktiven do {date}. Če se ne, se tvoj paket konča."
       }
     },
     "sr": {
@@ -4866,6 +5018,10 @@
         "resets": "ресетује се {date}",
         "period_month": "мес.",
         "period_year": "год."
+      },
+      "cancel": {
+        "unpaid": "Овај период није плаћен, па се твој план завршава данас и неће ти бити наплаћен. Прелазиш на бесплатни план.",
+        "charge_started": "Плаћање за овај период је већ започето и још увек може да прође. Ако прође, твој план остаје активан до {date}. Ако не прође, твој план се завршава."
       }
     },
     "sv": {
@@ -4987,6 +5143,10 @@
         "resets": "nollställs {date}",
         "period_month": "mån",
         "period_year": "år"
+      },
+      "cancel": {
+        "unpaid": "Den här perioden är inte betald, så din plan avslutas idag och du debiteras inte för den. Du flyttas till gratisplanen.",
+        "charge_started": "En betalning för den här perioden har redan startat och kan fortfarande gå igenom. Om den gör det förblir din plan aktiv till {date}. Om inte avslutas din plan."
       }
     },
     "ta": {
@@ -5108,6 +5268,10 @@
         "resets": "{date} அன்று மீட்டமைக்கப்படும்",
         "period_month": "மாதம்",
         "period_year": "ஆண்டு"
+      },
+      "cancel": {
+        "unpaid": "இந்தக் காலத்திற்குப் பணம் செலுத்தப்படவில்லை, எனவே உங்கள் திட்டம் இன்று முடிகிறது, இதற்கு உங்களிடம் கட்டணம் வசூலிக்கப்படாது. நீங்கள் இலவசத் திட்டத்திற்கு மாற்றப்படுவீர்கள்.",
+        "charge_started": "இந்தக் காலத்திற்கான பணம் செலுத்துதல் ஏற்கனவே தொடங்கிவிட்டது, அது இன்னும் நிறைவடையலாம். நிறைவடைந்தால், உங்கள் திட்டம் {date} வரை செயலில் இருக்கும். இல்லையெனில், உங்கள் திட்டம் முடிவடையும்."
       }
     },
     "te": {
@@ -5229,6 +5393,10 @@
         "resets": "{date}న రీసెట్",
         "period_month": "నెల",
         "period_year": "సం."
+      },
+      "cancel": {
+        "unpaid": "ఈ కాలానికి చెల్లింపు జరగలేదు, కాబట్టి మీ ప్లాన్ ఈరోజు ముగుస్తుంది మరియు దీనికి మీ నుండి ఛార్జ్ తీసుకోబడదు. మీరు ఉచిత ప్లాన్‌కు మార్చబడతారు.",
+        "charge_started": "ఈ కాలానికి చెల్లింపు ఇప్పటికే ప్రారంభమైంది, అది ఇంకా పూర్తి కావచ్చు. పూర్తయితే, మీ ప్లాన్ {date} వరకు సక్రియంగా ఉంటుంది. లేకపోతే, మీ ప్లాన్ ముగుస్తుంది."
       }
     },
     "th": {
@@ -5350,6 +5518,10 @@
         "resets": "รีเซ็ต {date}",
         "period_month": "เดือน",
         "period_year": "ปี"
+      },
+      "cancel": {
+        "unpaid": "รอบนี้ยังไม่ได้ชำระเงิน แพ็คเกจของคุณจึงสิ้นสุดวันนี้และจะไม่มีการเรียกเก็บเงินสำหรับรอบนี้ คุณจะย้ายไปใช้แพ็คเกจฟรี",
+        "charge_started": "การชำระเงินสำหรับรอบนี้เริ่มขึ้นแล้วและอาจยังสำเร็จได้ หากสำเร็จ แพ็คเกจของคุณจะใช้งานได้จนถึง {date} หากไม่สำเร็จ แพ็คเกจของคุณจะสิ้นสุดลง"
       }
     },
     "tl": {
@@ -5471,6 +5643,10 @@
         "resets": "nare-reset sa {date}",
         "period_month": "buwan",
         "period_year": "taon"
+      },
+      "cancel": {
+        "unpaid": "Hindi pa bayad ang period na ito, kaya matatapos ang iyong plan ngayon at hindi ka sisingilin para dito. Ililipat ka sa libreng plan.",
+        "charge_started": "Nagsimula na ang bayad para sa period na ito at maaari pa itong matuloy. Kung matuloy, mananatiling aktibo ang iyong plan hanggang {date}. Kung hindi, matatapos ang iyong plan."
       }
     },
     "tr": {
@@ -5592,6 +5768,10 @@
         "resets": "{date} tarihinde sıfırlanır",
         "period_month": "ay",
         "period_year": "yıl"
+      },
+      "cancel": {
+        "unpaid": "Bu dönemin ödemesi yapılmadı, bu yüzden planınız bugün sona eriyor ve bu dönem için ücret alınmayacak. Ücretsiz plana geçeceksiniz.",
+        "charge_started": "Bu dönemin ödemesi zaten başladı ve hâlâ tamamlanabilir. Tamamlanırsa planınız {date} tarihine kadar aktif kalır. Tamamlanmazsa planınız sona erer."
       }
     },
     "uk": {
@@ -5713,6 +5893,10 @@
         "resets": "скидається {date}",
         "period_month": "міс.",
         "period_year": "рік"
+      },
+      "cancel": {
+        "unpaid": "Цей період не оплачено, тому ваш план закінчується сьогодні, і плату за нього не буде стягнуто. Ви перейдете на безкоштовний план.",
+        "charge_started": "Платіж за цей період уже розпочався і ще може пройти. Якщо він пройде, ваш план залишиться активним до {date}. Якщо ні, ваш план закінчиться."
       }
     },
     "ur": {
@@ -5834,6 +6018,10 @@
         "resets": "{date} کو ری سیٹ",
         "period_month": "مہینہ",
         "period_year": "سال"
+      },
+      "cancel": {
+        "unpaid": "اس مدت کی ادائیگی نہیں ہوئی، اس لیے آپ کا پلان آج ختم ہو رہا ہے اور اس کے لیے آپ سے رقم نہیں لی جائے گی۔ آپ کو مفت پلان پر منتقل کر دیا جائے گا۔",
+        "charge_started": "اس مدت کی ادائیگی پہلے ہی شروع ہو چکی ہے اور اب بھی مکمل ہو سکتی ہے۔ اگر مکمل ہو گئی تو آپ کا پلان {date} تک فعال رہے گا۔ اگر نہیں، تو آپ کا پلان ختم ہو جائے گا۔"
       }
     },
     "vi": {
@@ -5955,6 +6143,10 @@
         "resets": "đặt lại vào {date}",
         "period_month": "tháng",
         "period_year": "năm"
+      },
+      "cancel": {
+        "unpaid": "Kỳ này chưa được thanh toán nên gói của bạn kết thúc hôm nay và bạn sẽ không bị tính phí cho kỳ này. Bạn sẽ được chuyển sang gói miễn phí.",
+        "charge_started": "Khoản thanh toán cho kỳ này đã bắt đầu và vẫn có thể hoàn tất. Nếu hoàn tất, gói của bạn vẫn hoạt động đến {date}. Nếu không, gói của bạn sẽ kết thúc."
       }
     },
     "zh": {
@@ -6076,6 +6268,10 @@
         "resets": "{date}重置",
         "period_month": "月",
         "period_year": "年"
+      },
+      "cancel": {
+        "unpaid": "本期尚未付款，因此您的计划将于今天结束，不会向您收取本期费用。您将转为免费计划。",
+        "charge_started": "本期付款已经开始，仍有可能完成。如果付款成功，您的计划将保持有效至 {date}。如果未成功，您的计划将结束。"
       }
     }
   }

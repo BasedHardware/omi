@@ -2149,8 +2149,10 @@ def set_stripe_renewal_state(
 
 
 @cache_writer('subscription_cache')
-def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
-    """Persist terminal cancellation and remove its renewal fence atomically."""
+def clear_stripe_renewal_state(uid: str, subscription_id: str, ended_at: Optional[int] = None) -> bool:
+    """Persist terminal cancellation and remove its renewal fence atomically.
+
+    ``ended_at`` closes a stored period that nothing paid for, so the plan reads as Free before Stripe's own event."""
     document = db.collection('users').document(uid)
 
     @transactional
@@ -2168,6 +2170,8 @@ def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
         updates: dict[str, Any] = {}
         if current_matches:
             updates['subscription.cancel_at_period_end'] = True
+            if ended_at is not None and (subscription.get('current_period_end') or 0) > ended_at:
+                updates['subscription.current_period_end'] = ended_at
         if renewal_matches:
             updates[STRIPE_RENEWAL_FIELD] = firestore.DELETE_FIELD
         transaction.update(document, updates)

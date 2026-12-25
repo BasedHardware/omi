@@ -6,6 +6,13 @@ export function yourPlanEndsOn(plan: string, date: string): string {
   return `Your ${plan} plan ends ${date}.`;
 }
 
+/** What the cancel dialog says about a period that is paid. */
+export function activeUntil(periodEnd?: string): string {
+  return periodEnd
+    ? `Your subscription will remain active until ${periodEnd}. After that, you'll be moved to the Free plan.`
+    : "Are you sure you want to cancel your subscription? You'll lose access to unlimited features.";
+}
+
 export function yourPlanWillRenewOn(plan: string, date: string): string {
   return `Your ${plan} plan will renew on ${date}.`;
 }

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const cancelSubscription = vi.fn();
+const getCancelNotice = vi.fn();
 
 vi.mock('posthog-js', () => ({
   default: {
@@ -18,6 +19,7 @@ vi.mock('@/lib/api', () => ({
   createCheckoutSession: vi.fn(),
   upgradeSubscription: vi.fn(),
   cancelSubscription: (...args: unknown[]) => cancelSubscription(...args),
+  getCancelNotice: () => getCancelNotice(),
   getCustomerPortal: vi.fn(),
   getUserSubscription: vi.fn(),
 }));
@@ -67,6 +69,7 @@ async function confirmCancel() {
 describe('PlansSheet cancel', () => {
   beforeEach(() => {
     cancelSubscription.mockReset();
+    getCancelNotice.mockReset().mockResolvedValue(null);
   });
 
   it('treats the server "ok" answer as a recorded cancellation', async () => {
@@ -82,6 +85,21 @@ describe('PlansSheet cancel', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(screen.queryByText('Subscription scheduled for cancellation.')).toBeNull();
     expect(screen.queryByText('Failed to cancel subscription')).toBeNull();
+  });
+
+  it.each([
+    [null, /remain active until December (19|20), 2026/],
+    ['A payment for this period has already started.', /already started/],
+  ])('says what the server knows about the period (%s)', async (notice, text) => {
+    getCancelNotice.mockResolvedValue(notice);
+    renderSheet();
+    expect(getCancelNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel Subscription?' });
+    expect(await within(dialog).findByText(text)).toBeTruthy();
+    expect(within(dialog).queryAllByText(/remain active/)).toHaveLength(notice ? 0 : 1);
   });
 
   it("shows the server's refusal and keeps the plan", async () => {

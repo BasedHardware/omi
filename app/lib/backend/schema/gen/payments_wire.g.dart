@@ -204,16 +204,19 @@ class GeneratedPaymentSubscriptionResponse {
 
 class GeneratedPaymentStatusMessageResponse {
   final String message;
+  final String? notice;
   final String status;
 
   const GeneratedPaymentStatusMessageResponse({
     required this.message,
+    this.notice,
     required this.status,
   });
 
   factory GeneratedPaymentStatusMessageResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedPaymentStatusMessageResponse(
       message: _required(_readFieldValue<String>(_readField(json, const ["message"]), "message", _readString, requiredField: true, nullable: false), "message"),
+      notice: _readFieldValue<String>(_readField(json, const ["notice"]), "notice", _readString, requiredField: false, nullable: true),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
     );
   }
@@ -221,6 +224,7 @@ class GeneratedPaymentStatusMessageResponse {
   Map<String, dynamic> toJson() {
     return {
       'message': message,
+      'notice': notice,
       'status': status,
     };
   }
@@ -319,6 +323,7 @@ class GeneratedCustomerPortalSessionResponse {
 }
 
 class GeneratedRetentionOfferResponse {
+  final String? cancelNotice;
   final String? currency;
   final int? discountedAmount;
   final int durationMonths;
@@ -327,6 +332,7 @@ class GeneratedRetentionOfferResponse {
   final int? regularAmount;
 
   const GeneratedRetentionOfferResponse({
+    this.cancelNotice,
     this.currency,
     this.discountedAmount,
     required this.durationMonths,
@@ -337,6 +343,7 @@ class GeneratedRetentionOfferResponse {
 
   factory GeneratedRetentionOfferResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedRetentionOfferResponse(
+      cancelNotice: _readFieldValue<String>(_readField(json, const ["cancel_notice"]), "cancel_notice", _readString, requiredField: false, nullable: true),
       currency: _readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: false, nullable: true),
       discountedAmount: _readFieldValue<int>(_readField(json, const ["discounted_amount"]), "discounted_amount", _readInt, requiredField: false, nullable: true),
       durationMonths: _required(_readFieldValue<int>(_readField(json, const ["duration_months"]), "duration_months", _readInt, requiredField: true, nullable: false), "duration_months"),
@@ -348,6 +355,7 @@ class GeneratedRetentionOfferResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'cancel_notice': cancelNotice,
       'currency': currency,
       'discounted_amount': discountedAmount,
       'duration_months': durationMonths,

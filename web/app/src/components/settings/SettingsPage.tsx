@@ -1,5 +1,6 @@
 'use client';
 
+import { useCancelNotice } from '@/components/settings/useCancelNotice';
 import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
@@ -926,6 +927,12 @@ export function UsageSectionContent({
       year: 'numeric',
     });
   };
+  const cancelNoticeText = useCancelNotice(
+    showCancelConfirm,
+    subscription?.current_period_end
+      ? formatDate(subscription.current_period_end)
+      : undefined,
+  );
 
   // Get usage for selected period
   const usage = allUsage ? allUsage[selectedPeriod] : null;
@@ -1591,13 +1598,7 @@ export function UsageSectionContent({
       <ConfirmDialog
         isOpen={showCancelConfirm}
         title="Cancel Subscription?"
-        message={
-          subscription?.current_period_end
-            ? `Your subscription will remain active until ${formatDate(
-                subscription.current_period_end,
-              )}. After that, you'll be moved to the Free plan.`
-            : "Are you sure you want to cancel your subscription? You'll lose access to unlimited features."
-        }
+        message={cancelNoticeText}
         confirmLabel="Cancel Subscription"
         onConfirm={handleCancelSubscription}
         onCancel={() => setShowCancelConfirm(false)}

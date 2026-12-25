@@ -30,6 +30,7 @@ from typing import Any, Callable, Mapping, Optional
 import stripe
 
 from database import redis_db
+from utils import unpaid_cancellation
 from utils.billing_reads import stripe_read
 
 from models.users import PaymentIssueMonthlySwitch
@@ -180,9 +181,11 @@ def is_target_monthly(price_id: Optional[str]) -> bool:
     return _is_target_monthly(price_id)
 
 
-def restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = None) -> bool:
+def restore_collection(
+    uid: str, subscription_id: str, invoice_id: str, resume: Optional[Callable[[], Any]] = None
+) -> bool:
     """Put Stripe's automatic collection of the yearly invoice back. False when it could not."""
-    return _restore_collection(invoice_id, resume)
+    return _restore_collection(uid, subscription_id, invoice_id, resume)
 
 
 def prices_configured() -> bool:
@@ -388,8 +391,12 @@ def _set_collection(invoice_id: str, paused: bool) -> None:
     stripe.Invoice.modify(invoice_id, auto_advance=not paused)
 
 
-def _restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = None) -> bool:
+def _restore_collection(
+    uid: str, subscription_id: str, invoice_id: str, resume: Optional[Callable[[], Any]] = None
+) -> bool:
     """Resume Stripe's automatic collection of the yearly invoice after a switch that did not happen.
+
+    A plan cancelled during the switch stays uncollected (``unpaid_cancellation``).
 
     True once Stripe accepted it. False (reported) when the call failed and the invoice may still be
     paused: the automatic move keeps its attempt open and tries again; a reader can still pay with Update.
@@ -399,6 +406,7 @@ def _restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = N
             resume()
         else:
             _set_collection(invoice_id, paused=False)
+        unpaid_cancellation.after_resumed_collection(uid, subscription_id)
         return True
     except Exception as error:  # noqa: BLE001 - reported; the reader can still pay it with Update
         logger.error('monthly switch could not resume collection of %s error_type=%s', invoice_id, type(error).__name__)
@@ -484,12 +492,13 @@ def switch(
     try:
         _set_collection(invoice_id, paused=True)
     except BaseException:
-        _restore_collection(invoice_id)  # a timed-out pause may still have landed
+        _restore_collection(uid, subscription_id, invoice_id)  # a timed-out pause may still have landed
         raise
     try:
         held = hold_lock(uid, attempt)
     except BaseException:
-        _restore_collection(invoice_id)  # the lock store failed after the pause: never leave it paused
+        # The lock store failed after the pause: never leave it paused.
+        _restore_collection(uid, subscription_id, invoice_id)
         raise
     if not held:
         # Stripe was slow enough for the lock to pass to another switch: that one owns the charge. Its
@@ -499,7 +508,7 @@ def switch(
         except Exception:  # noqa: BLE001 - unreadable: put back this caller's own pause
             servers = False
         if not servers:
-            _restore_collection(invoice_id)
+            _restore_collection(uid, subscription_id, invoice_id)
         raise Refused('lock_lost')
     try:
         updated = stripe.Subscription.modify(
@@ -514,12 +523,12 @@ def switch(
         if _get(updated, 'status') != 'active' or _get(updated, 'pending_update'):
             raise Incomplete(str(_get(updated, 'status')))
     except stripe.CardError:
-        _restore_collection(invoice_id)  # declined: Stripe changed nothing
+        _restore_collection(uid, subscription_id, invoice_id)  # declined: Stripe changed nothing
         raise
     except BaseException:
         # Unknown outcome: keep collection paused only if the switch landed (the void follows on retry).
         if not _switch_landed(_get(sub, 'id'), invoice_id):
-            _restore_collection(invoice_id)
+            _restore_collection(uid, subscription_id, invoice_id)
         raise
     try:
         void_superseded(updated)
