@@ -30,9 +30,12 @@ omi_write_local_profile_env "$env_file"
 
 grep -qx 'OMI_DESKTOP_LOCAL_PROFILE=1' "$env_file"
 grep -qx 'OMI_DESKTOP_API_URL=http://127.0.0.1:10201' "$env_file"
+grep -qx 'OMI_AUTH_API_URL=http://127.0.0.1:8080' "$env_file"
 grep -qx 'OMI_LOCAL_AUTH_PASSWORD=local-profile-password-only-in-bundle' "$env_file"
 grep -qx 'FIRESTORE_DATABASE_ID=(default)' "$env_file"
 ! grep -q '^stale=' "$env_file"
+OMI_AUTH_API_URL="http://127.0.0.1:18000" omi_write_local_profile_env "$env_file"
+grep -qx 'OMI_AUTH_API_URL=http://127.0.0.1:18000' "$env_file"
 
 # A fast-only eligibility probe runs before any launch side effects. Local
 # profiles must now reach the ordinary bundle eligibility result; the secret
