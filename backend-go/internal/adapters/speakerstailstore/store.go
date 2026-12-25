@@ -225,7 +225,7 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 	uid := c.Tenant()
 	src := ClipSource{Window: w}
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		ref, e := docstore.Doc("users", uid, "conversations", w.ConversationID)
+		ref, _, e := conversation(tx, uid, w.ConversationID)
 		if e != nil {
 			return e
 		}
@@ -233,12 +233,6 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 		version, e := tx.GetVersion(ref, &m)
 		if e != nil {
 			return e
-		}
-		if version.IsZero() || m["deleted"] == true {
-			return api.ErrMissing
-		}
-		if m["is_locked"] == true {
-			return api.ErrLocked
 		}
 		if (w.PromptID == nil) != (w.EvidenceID == nil) {
 			return api.ErrStale
