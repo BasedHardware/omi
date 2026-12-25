@@ -3529,6 +3529,10 @@ async def _browse_speaker_conversations(
     # verified rows. The scan only yields a batch after its marker check.
     scan_error = None
 
+    def on_first_match():
+        # The verified prefix may cover only pages before the requested one.
+        read.has_candidates = True
+
     def verified_rows():
         nonlocal scan_error
         try:
@@ -3559,13 +3563,14 @@ async def _browse_speaker_conversations(
                 include_discarded=include_discarded,
                 budget=budget,
                 can_recover_locked=recovery.can_recover,
+                on_first_match=on_first_match,
             ),
         )
-        if not browse_results['items'] and scan_error is not None:
-            raise scan_error
-        if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
-            raise ListReadBudgetExhausted('deadline')
-        read.has_candidates = bool(browse_results['items'])
+        if not read.has_candidates:
+            if scan_error is not None:
+                raise scan_error
+            if budget.exhaustion_reason == 'deadline':
+                raise ListReadBudgetExhausted('deadline')
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page

@@ -524,15 +524,15 @@ def test_deadline_waiting_for_transcript_after_keyword_hit_does_not_publish_inde
 def test_speaker_browse_skips_late_recovery_without_revealing_locked_page(monkeypatch):
     budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
     monkeypatch.setattr(conv, 'list_read_budget_for_request', lambda *_args, **_kwargs: budget)
-    monkeypatch.setattr(conv.conversation_scan_db, 'speaker_browse_scan', lambda *a, **kw: iter(()))
     heal = MagicMock()
     monkeypatch.setattr(conv.paid_lock_recovery.PaidLockRecovery, 'heal', heal)
+    monkeypatch.setattr(conv.paid_lock_recovery.PaidLockRecovery, 'can_recover', lambda self, row: True)
 
-    def browse(*args, **kwargs):
+    def scan(*args, **kwargs):
+        yield {'id': 'locked', 'is_locked': True, 'transcript_segments': [{'is_user': True}]}
         budget.mark_exhausted('deadline')
-        return {'items': [{'id': 'locked', 'is_locked': True}], 'total_pages': 2, 'current_page': 1, 'per_page': 1}
 
-    monkeypatch.setattr(conv, 'browse_conversations_by_speaker', browse)
+    monkeypatch.setattr(conv.conversation_scan_db, 'speaker_browse_scan', scan)
     response = _post_search(monkeypatch, query='', speaker_id='user', per_page=1)
     assert response.status_code == 200
     assert response.json()['items'] == []

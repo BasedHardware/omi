@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database.conversation_scan import speaker_browse_scan
 from models.users import PlanType, Subscription, SubscriptionStatus
 from routers import conversations as routes
 from utils.conversations import paid_lock_recovery as recovery
@@ -250,4 +251,36 @@ def test_browse_marker_failure_preserves_only_verified_prefix(scenario, monkeypa
         assert [row['id'] for row in response.json()['items']] == ['verified']
     else:
         assert response.status_code == 503
+    scenario.write.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'incomplete', 'no_match'])
+def test_page_two_after_late_marker_failure(scenario, monkeypatch, failure):
+    # Only the first marker batch completes. Its one speaker row belongs to page 1
+    # unless it is ineligible for recovery, in which case there are no matches.
+    rows = [_row('first', scenario.speaker, processing_deferred=failure == 'no_match')]
+    rows.extend(_row(str(i), 'other') for i in range(99))
+    rows.append(_row('unverified', scenario.speaker, is_locked=False))
+    scan = routes.conversation_scan_db
+    monkeypatch.setattr(scan, 'speaker_browse_scan', speaker_browse_scan)
+    monkeypatch.setattr(scan, 'iter_conversations', lambda *a, **kw: iter(rows))
+
+    def check_markers(uid, ids, **kwargs):
+        if ids == ['first']:
+            return set()
+        assert ids == ['unverified']
+        if failure == 'incomplete':
+            raise routes.ConversationMarkersUnavailable()
+        raise routes.ConversationMarkersUnavailable() from TimeoutError()
+
+    monkeypatch.setattr(scan, 'deleted_ids', check_markers)
+    response = _browse(scenario, page=2, per_page=1)
+    if failure == 'timeout':
+        assert response.status_code == 200, response.text
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert response.json() == {'items': [], 'current_page': 2, 'total_pages': 2, 'per_page': 1}
+    else:
+        assert response.status_code == 503, response.text
+        assert response.headers['Retry-After'] == '2'
+        assert 'items' not in response.json()
     scenario.write.assert_not_called()
