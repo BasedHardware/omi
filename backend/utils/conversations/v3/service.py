@@ -33,7 +33,7 @@ from uuid import NAMESPACE_URL, uuid5
 from google.cloud.firestore_v1 import FieldFilter
 
 from utils.conversations.v3 import unopened
-from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
+from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
 from utils.conversations.summary_delivery import present
@@ -96,7 +96,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
-from utils.conversations.v3 import outline_replay, outline_reuse, size_park
+from utils.conversations.v3 import outline_replay, outline_reuse, quiet_late, size_park
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1664,6 +1664,9 @@ async def _plan_projection(
                 row['v3_process_pending'] = False
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
+            first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
+            if ended and not waiting and first_finish and not quarantined_row:
+                quiet_late.mark(row, prior, recordings, now)
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
@@ -2289,6 +2292,7 @@ async def reconcile(
         pass_timing.mark('commit')
         if not derive and not on_open:
             metrics.safe_metric(lambda: _observe_first_locks(rows, existing, datetime.now(timezone.utc)))
+            metrics.safe_metric(lambda: quiet_late.log_saved(rows, existing))
         if not derive and continuity:
             applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
             if applied_cuts:
@@ -2620,7 +2624,7 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
-            if result != NOT_BEGUN:
+            if result not in (NOT_BEGUN, DELETION_WAIT):
                 pass_budget.settled()
     except FinalizationOwnedElsewhere:
         return 'done'
@@ -2643,7 +2647,7 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
         raise
     finally:
         await _release_reconcile_lease(uid, key, token, primary_failed=primary_failed)
-    return 'memory_owed' if result is True else 'deferred' if result == NOT_BEGUN else 'done'
+    return 'memory_owed' if result is True else 'deferred' if result in (NOT_BEGUN, DELETION_WAIT) else 'done'
 
 
 async def drain_processing(uid, lane=handoff.BACKGROUND):
@@ -2755,19 +2759,31 @@ def pending_processing(uid):
     return due
 
 
-# _process outcome: the pass could not begin now and the row still owes its summary.
+# _process outcomes: the pass could not begin now and the row still owes its summary. With DELETION_WAIT a delete is
+# still releasing its claims, or the deletion state could not be read.
 NOT_BEGUN = 'not_begun'
+DELETION_WAIT = 'deletion_wait'
 
 
 def _process(uid, row, token, lane=handoff.BACKGROUND):
     from utils.conversations import lifecycle
     from utils.conversations.process_conversation import process_conversation
     from utils.conversations.v3 import memory as v3_memory
+    from utils.conversations.v3.processing import settle_deleted_text
 
     if not row or not python_owns_finalization(row):
         return
     if row.get('deleted') or row.get('is_locked') or pre_pairing_quarantine.is_pre_pairing_quarantined(row):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
+        return
+    try:
+        card = media_disclosure.read_card(uid, row['id'], row, owner=True)
+    except media_disclosure.CardUnreadable:
+        return DELETION_WAIT
+    if card.holds_deleted:
+        if card.releasing:
+            return DELETION_WAIT
+        settle_deleted_text(uid, row, token)
         return
     if policy.transcription_failed(row):
         writers.fail_processing(
@@ -2847,6 +2863,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     row.get('language') or 'en',
                     Conversation(**row),
                     persistence_observer=summary_persisted,
+                    before_persist=media_disclosure.refuse_deleted_text(uid, row['id'], row),
                     # Backfilled rows take the live trigger so relevance, speaker and meeting context and the
                     # short-clip floor match live notes; process_conversation withholds their derived effects.
                     trigger=ProcessingTrigger.CAPTURE_END,
@@ -3195,6 +3212,7 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
     Returns counts; ``remaining`` > 0 asks the caller for a continuation task. ``keep_going`` is
     checked before each chunk so an undo stops new notes work, and so is the account-deletion marker:
     once deletion starts no transcript goes to the notes model (``account_deletion`` is set).
+    A row that waits for a deletion stays owed, uses no attempt and counts as ``deletion_wait``.
     """
     counts: dict[str, Any] = {'processed': 0, 'failed': 0, 'retry': 0, 'busy': 0, 'remaining': 0, 'account_deletion': 0}
     pages_left = BACKFILL_SCAN_MAX_PAGES
@@ -3236,7 +3254,9 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 return
             failed = False
             try:
-                await _process_leased(uid, row, token)
+                if await _process_leased(uid, row, token) == DELETION_WAIT:
+                    counts[DELETION_WAIT] = counts.get(DELETION_WAIT, 0) + 1
+                    return
             except models.BackfillNotesDeletionBlocked:
                 counts['account_deletion'] = 1
                 return

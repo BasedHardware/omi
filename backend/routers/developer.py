@@ -472,16 +472,19 @@ def get_memories(
     if cached is not None:
         return cached
     read_limit = min(limit + 1, 5000 - offset)
-    memories = read_developer_memories(
-        service,
-        uid,
-        limit=read_limit,
-        offset=offset,
-        allowed=allowed,
-        budget=budget,
-        response_model=CleanerMemory,
-        logger=logger,
-    )
+    try:
+        memories = read_developer_memories(
+            service,
+            uid,
+            limit=read_limit,
+            offset=offset,
+            allowed=allowed,
+            budget=budget,
+            response_model=CleanerMemory,
+            logger=logger,
+        )
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(503, detail='Memories temporarily unavailable', headers={'Retry-After': '1'}) from exc
     if offset + limit == 5000 and len(memories) == limit:
         # The compatibility reader cannot probe beyond this window. Signal
         # incomplete coverage without introducing a newly failing lookahead.

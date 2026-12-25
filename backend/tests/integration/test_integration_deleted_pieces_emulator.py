@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from database import _client, conversations as conversations_db, conversations_v3
+from database import _client, conversations as conversations_db
 from routers import integration
 from utils.conversations.media_disclosure import is_visible, project_card, visible_cards
 
@@ -77,7 +77,7 @@ def user():
 @pytest.fixture
 def app(user, monkeypatch):
     external = dict(actions=[{'action': 'read_conversations'}])
-    monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
+    monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, key: True)
     monkeypatch.setattr(
         integration.apps_db, 'get_app_by_id_db', lambda _: dict(id='app', external_integration=external)
     )
@@ -105,7 +105,7 @@ def app(user, monkeypatch):
 
 @pytest.mark.parametrize('endpoint', ['conversations', 'search/conversations'])
 def test_an_app_sees_each_step_of_a_delete_in_the_next_read(user, app, endpoint):
-    expected = {f'card{n:02}': ['retained'] if n % 3 == 1 else ['withdrawn', 'retained'] for n in range(CARDS)}
+    expected = {f'card{n:02}': ['withdrawn', 'retained'] for n in range(CARDS)}
     markers = user.collection('deleted_conversations')
     assert app(endpoint) == expected
 
@@ -113,10 +113,12 @@ def test_an_app_sees_each_step_of_a_delete_in_the_next_read(user, app, endpoint)
     expected['card02'] = ['retained']
     assert app(endpoint) == expected
 
-    neighbor = dict(id='neighbor01', v3_derived=True, v3_recording_ids=['source01'], started_at=AT, finished_at=_at(1))
     markers.document('neighbor01').set({'conversation_id': 'neighbor01'})
-    conversations_v3.release_claims(user.id, neighbor)
-    assert user.collection('conversations').document('source01').get().to_dict()['deleted_spans']
+    expected['card01'] = ['retained']
+    assert app(endpoint) == expected
+    # The delete also takes its words off the recording.
+    cut = dict(claims=[_claim('card01', 1, 10)], deleted_spans=[_claim('neighbor01', 0, 1)])
+    user.collection('conversations').document('source01').update(cut)
     assert app(endpoint) == expected
 
     markers.document('card00').set({'conversation_id': 'card00'})
@@ -124,12 +126,16 @@ def test_an_app_sees_each_step_of_a_delete_in_the_next_read(user, app, endpoint)
     assert app(endpoint) == expected
 
 
-def test_a_page_is_what_each_card_shows_on_its_own(user):
+def test_a_page_is_what_each_card_shows_on_its_own_and_every_undeleted_card(user):
     markers = user.collection('deleted_conversations')
     for cid in ('neighbor01', 'neighbor02', 'card06'):
         markers.document(cid).set({'conversation_id': cid})
     rows = conversations_db.get_conversations_by_id(user.id, [f'card{n:02}' for n in range(CARDS)])
-    alone = [project_card(user.id, row['id'], row) for row in rows if is_visible(user.id, row['id'], row)]
+    rows = [row for row in rows if is_visible(user.id, row['id'], row)]
+    # The rule for one card also cuts a line of a live neighbor. A page for an app does not.
+    beside = {f'card{n:02}' for n in range(CARDS) if n % 3 == 1} - {'card01'}
+    alone = [project_card(user.id, row['id'], row) for row in rows]
+    assert {row['id'] for row, card in zip(rows, alone) if card is not row} == beside | {'card01', 'card02'}
     page = visible_cards(user.id, rows)
-    assert page == [card for card in alone if card is not None]
+    assert page == [row if row['id'] in beside else card for row, card in zip(rows, alone)]
     assert len(page) == CARDS - 1

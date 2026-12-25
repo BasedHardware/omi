@@ -50,8 +50,9 @@ logger = logging.getLogger(__name__)
 # well under that so a caller-supplied statuses list can never blow the query up into a 500.
 MAX_STATUSES_FILTER_VALUES = 20
 
-# Reads one page may spend to replace cards it had to hide.
+# Reads one page may spend to replace cards it had to hide, and the least rows each of the later ones asks for.
 MAX_PAGE_READS = 5
+REFILL_ROWS = 50
 
 router = APIRouter()
 
@@ -368,13 +369,13 @@ def get_conversations_via_integration(
                 status_code=400,
                 detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
             )
-    conversations_data: List[Dict[str, Any]] = []
+    found: Dict[str, Dict[str, Any]] = {}
     with _retry_if_unreadable():
-        for _ in range(MAX_PAGE_READS):
+        for attempt in range(MAX_PAGE_READS):
             page: Dict[str, Any] = {}
             rows = conversations_db.get_conversations(
                 uid,
-                limit=limit - len(conversations_data),
+                limit=max(limit - len(found), REFILL_ROWS) if attempt else limit,
                 offset=offset,
                 include_discarded=include_discarded,
                 presentation=True,
@@ -383,16 +384,17 @@ def get_conversations_via_integration(
                 end_date=cast(Optional[datetime], end_date),
                 cursor_page=page,
             )
-            cards = media_disclosure.visible_cards(uid, rows)
-            conversations_data += cards
+            # A conversation stored between two reads moves the rows, so the next read can repeat one.
+            for card in media_disclosure.visible_cards(uid, rows):
+                found.setdefault(card['id'], card)
             # An app may stop at a short page, so fill the places of hidden cards.
-            if len(cards) == len(rows) or not page.get('has_more'):
+            if len(found) >= limit or not page.get('has_more'):
                 break
             offset += page['storage_rows']
 
     # Convert database conversations
     conversation_items: List[integration_models.ConversationItem] = []
-    for conv in conversations_data:
+    for conv in [*found.values()][:limit]:
         try:
             conv = transcribing_hold.project(conv)
             redact_conversation_for_integration(conv)
