@@ -1,9 +1,10 @@
-"""Decide how a failed prod workerd install restores the prior Helm revision. Changes nothing in the cluster.
+"""Decide how prod workerd returns to an earlier Helm revision. Changes nothing in the cluster.
 
 `helm rollback` applies the stored manifest server-side. If another field manager (such as `kubectl set env`) has
 since given one of its settings another value, that is a conflict and Kubernetes refuses the whole restore. Only then
 this writes OUT/chart, OUT/values.json and OUT/kept.json: the stored chart and values, with the live value of those
 settings. Any other difference or conflict refuses. Without OUT the caller runs the ordinary rollback.
+Used by the automatic restore after a failed install and by the workerd-rollback mode.
 
 It prints names of settings and field managers, never values.
 """
@@ -80,7 +81,7 @@ def other_owners(live):
 
 
 def plan(stored, live, release):
-    """The settings to keep, who set each one, and the exact objects the restore must render."""
+    """The settings to keep, who set each one, the names the Deployment lacks, and the exact objects to render."""
     docs = documents(stored["manifest"])
     target = environment(docs, release)
     running = environment([live], release)
@@ -93,7 +94,7 @@ def plan(stored, live, release):
             raise Refused(f"{', '.join(sorted(managers))} changed {name}, which a restore may not keep")
         target[name]["value"] = kept[name] = running[name]["value"]
         owners[name] = ", ".join(sorted(managers))
-    return kept, owners, docs
+    return kept, owners, sorted(target.keys() - running.keys()), docs
 
 
 def write(stored, kept, out):
@@ -114,10 +115,17 @@ def write(stored, kept, out):
 def prepare(namespace, release, revision, out):
     stored = stored_release(namespace, release, revision)
     live = read("kubectl", "-n", namespace, "get", f"deployment/{release}", "-o", "json", "--show-managed-fields")
-    kept, owners, expected = plan(stored, live, release)
+    kept, owners, returning, expected = plan(stored, live, release)
+    notes = [f"- The running Deployment has no {name}; revision {revision} sets it again" for name in returning]
     if not kept:
-        print("- No setting changed outside Helm: ordinary rollback")
+        print("\n".join(["- No changed setting conflicts: ordinary rollback", *notes]))
         return
+    # `helm rollback` runs over an unfinished operation, but an upgrade refuses it.
+    newest = max(read("helm", "-n", namespace, "history", release, "-o", "json"), key=lambda entry: entry["revision"])
+    if newest["status"].startswith("pending-"):
+        raise Refused(f"Helm revision {newest['revision']} is still {newest['status']}. If no Helm operation is running, a person "
+                      f"clears its record with `kubectl -n {namespace} delete secret sh.helm.release.v1.{release}.v{newest['revision']}` "
+                      f"and dispatches gcp_backend.yml with mode=workerd-rollback, workerd_helm_revision={revision}")
     write(stored, kept, out)
     rendered = run("helm", "template", release, str(out / "chart"), "--namespace", namespace,
                    "-f", str(out / "values.json"), "-f", str(out / "kept.json"), "--no-hooks")
@@ -128,12 +136,13 @@ def prepare(namespace, release, revision, out):
            stdin=rendered.stdout).returncode:
         raise Refused("Kubernetes would still refuse the restore; another field changed outside Helm")
     for name, managers in owners.items():
-        print(f"- Restore keeps the live value of {name}, set by {managers}")
+        notes.append(f"- Restore keeps the live value of {name}, set by {managers}")
+    print("\n".join(notes))
 
 
 if __name__ == "__main__":
     try:
         prepare(os.environ["NAMESPACE"], os.environ["RELEASE"], os.environ["REVISION"], Path(sys.argv[1]))
     except Refused as error:
-        print(f"::error::Automatic restore refused, nothing changed: {error}.", file=sys.stderr)
+        print(f"::error::Restore refused, nothing changed: {error}.", file=sys.stderr)
         raise SystemExit(1)
