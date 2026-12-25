@@ -7,14 +7,16 @@ class SettingsSyncManager {
   static let shared = SettingsSyncManager()
   private let captureAuthorization: () -> RuntimeOwnerAuthorizationSnapshot?
   private let authorizationIsCurrent: (RuntimeOwnerAuthorizationSnapshot) -> Bool
-  private let readSettings: (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
-  private let writeSettings:
+  let readSettings: (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
+  let writeSettings:
     (AssistantSettingsResponse, RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
   private let refreshVoice: () async -> Void
   private var captureIntentRevision: UInt64 = 0
   private var pendingCaptureWrite: (revision: UInt64, owner: RuntimeOwnerAuthorizationSnapshot)?
-  private var captureWriteTask: Task<Void, Never>?
+  /// The account stores the settings as one document, so writes go out one at a time.
+  private var lastWrite: Task<Void, Never>?
   private var writesInFlight = 0
+  private var writesStarted: UInt64 = 0
 
   private convenience init() {
     self.init(
@@ -43,15 +45,27 @@ class SettingsSyncManager {
   /// Pull settings from server and apply non-nil values to local singletons.
   func syncFromServer() async {
     guard let authorization = captureAuthorization() else { return }
-    if writesInFlight == 0, let unsent = UnsentSettingsEdits.pending(ownerID: authorization.ownerID) {
-      await send(unsent, authorization: authorization)
+    if writesInFlight == 0 {
+      if let unsent = UnsentSettingsEdits.pending(ownerID: authorization.ownerID) {
+        await enqueueWrite { await self.send(unsent, authorization: authorization) }.value
+      }
+      await enqueueWrite { await self.sendRules(authorization) }.value
       guard authorizationIsCurrent(authorization) else { return }
     }
+    let quiet = writesInFlight == 0
+    let writesBefore = writesStarted
     let revision = captureIntentRevision
     let readDuringCaptureWrite = pendingCaptureWrite?.owner == authorization
     do {
-      let remote = try await readSettings(authorization)
+      var remote = try await readSettings(authorization)
       guard authorizationIsCurrent(authorization) else { return }
+      if quiet, writesStarted == writesBefore,
+        !mergeRules(from: remote, ownerID: authorization.ownerID).isEmpty
+      {
+        await enqueueWrite { await self.sendRules(authorization) }.value
+        guard authorizationIsCurrent(authorization) else { return }
+      }
+      for list in AppRuleList.allCases { list.set(nil, in: &remote) }
       // Activation can begin a read immediately before/after a notification click.
       // Its old account value must not undo a newer local choice or a pending PATCH.
       applyRemoteSettings(
@@ -83,15 +97,10 @@ class SettingsSyncManager {
       pendingCaptureWrite = (captureIntentRevision, authorization)
     }
     let revision = captureIntentRevision
-    let previousWrite = changesCapture ? captureWriteTask : nil
-    writesInFlight += 1
-    let task = Task {
-      await previousWrite?.value
+    return enqueueWrite { [self] in
       defer {
-        writesInFlight -= 1
         if changesCapture, pendingCaptureWrite?.revision == revision {
           pendingCaptureWrite = nil
-          captureWriteTask = nil
           captureIntentRevision &+= 1
         }
       }
@@ -100,9 +109,24 @@ class SettingsSyncManager {
       else { return }
       await send(settings, authorization: authorization)
     }
-    if changesCapture { captureWriteTask = task }
+  }
+
+  @discardableResult
+  func enqueueWrite(_ write: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    let previous = lastWrite
+    writesInFlight += 1
+    writesStarted &+= 1
+    let task = Task {
+      await previous?.value
+      await write()
+      writesInFlight -= 1
+    }
+    lastWrite = task
     return task
   }
+
+  func currentAuthorization() -> RuntimeOwnerAuthorizationSnapshot? { captureAuthorization() }
+  func isCurrent(_ authorization: RuntimeOwnerAuthorizationSnapshot) -> Bool { authorizationIsCurrent(authorization) }
 
   private func send(_ settings: AssistantSettingsResponse, authorization: RuntimeOwnerAuthorizationSnapshot) async {
     do {
@@ -244,9 +268,7 @@ class SettingsSyncManager {
         shippedDefault: TaskAssistantSettings.defaultAnalysisPrompt),
       extractionInterval: TaskAssistantSettings.shared.extractionInterval,
       minConfidence: TaskAssistantSettings.shared.minConfidence,
-      notificationsEnabled: TaskAssistantSettings.shared.notificationsEnabled,
-      allowedApps: Array(TaskAssistantSettings.shared.allowedApps),
-      browserKeywords: TaskAssistantSettings.shared.browserKeywords
+      notificationsEnabled: TaskAssistantSettings.shared.notificationsEnabled
     )
 
     let memory = MemorySettingsResponse(
@@ -258,8 +280,7 @@ class SettingsSyncManager {
         shippedDefault: MemoryAssistantSettings.defaultAnalysisPrompt),
       extractionInterval: MemoryAssistantSettings.shared.extractionInterval,
       minConfidence: MemoryAssistantSettings.shared.minConfidence,
-      notificationsEnabled: MemoryAssistantSettings.shared.notificationsEnabled,
-      excludedApps: Array(MemoryAssistantSettings.shared.excludedApps)
+      notificationsEnabled: MemoryAssistantSettings.shared.notificationsEnabled
     )
 
     let floatingBar = FloatingBarSettingsResponse(

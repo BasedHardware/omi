@@ -1481,6 +1481,26 @@ class ChatToolExecutor {
     toolName == "create_action_item" || toolName == "update_action_item"
   }
 
+  /// A task finished in chat is finished on this Mac too, so a repeating one gets its next occurrence.
+  private static func finishingTask(
+    _ id: String, when finishes: Bool, update: () async throws -> APIClient.ToolResponse
+  ) async throws -> APIClient.ToolResponse {
+    guard finishes, let authorization = currentOwnerAuthorizationSnapshot else { return try await update() }
+    struct Refused: Error { let response: APIClient.ToolResponse }
+    var response: APIClient.ToolResponse?
+    do {
+      try await TasksStore.shared.finishTask(id: id, authorizationSnapshot: authorization) {
+        let answer = try await update()
+        if answer.isError { throw Refused(response: answer) }
+        response = answer
+      }
+    } catch let refused as Refused {
+      return refused.response
+    }
+    guard let response else { throw CancellationError() }
+    return response
+  }
+
   static func executeBackendTaskWritePostEffects(
     toolName: String,
     expectedOwnerID: String?,
@@ -3769,14 +3789,18 @@ class ChatToolExecutor {
           if let error = result.error { return error }
           validatedUpdateDueAt = result.valid
         }
-        let resp = try await api.toolUpdateActionItem(
-          id: itemId,
-          completed: args["completed"] as? Bool,
-          description: args["description"] as? String,
-          dueAt: validatedUpdateDueAt,
-          expectedOwnerId: expectedOwnerID,
-          authorizationSnapshot: currentOwnerAuthorizationSnapshot
-        )
+        let update = {
+          try await api.toolUpdateActionItem(
+            id: itemId,
+            completed: args["completed"] as? Bool,
+            description: args["description"] as? String,
+            dueAt: validatedUpdateDueAt,
+            expectedOwnerId: expectedOwnerID,
+            authorizationSnapshot: currentOwnerAuthorizationSnapshot
+          )
+        }
+        let resp = try await finishingTask(
+          itemId, when: args["completed"] as? Bool == true, update: update)
         guard
           await executeBackendTaskWritePostEffects(
             toolName: "update_action_item",

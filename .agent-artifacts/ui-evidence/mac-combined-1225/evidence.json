@@ -63,6 +63,13 @@
       "description": "Omi opened without a network, minutes after the network is back: before it kept waiting, after it opens by itself. Synthetic data.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "010-desktop-macos-task-not-kept.png",
+      "platform": "desktop-macos",
+      "description": "Tasks when the Mac could not store a finished task: the task stays open and a notice says so. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
