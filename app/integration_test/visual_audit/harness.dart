@@ -26,6 +26,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import '../journeys/support/fixture_backend.dart';
 import '../journeys/support/hermetic_boot.dart';
 import 'image_precache.dart';
+import 'layout_checks.dart';
 
 /// The scenarios for one family of app revisions, with the theme and default providers they pump
 /// into. `registry.dart` is the suite for current main; `compat/<name>/registry.dart` holds the
@@ -152,12 +153,15 @@ Future<void> _loadFonts() async {
   }
   final dir = _materialFontsDir();
   if (dir == null) return;
-  final loader = FontLoader('Roboto');
-  for (final weight in ['Regular', 'Medium', 'Bold']) {
-    final bytes = File('${dir.path}/Roboto-$weight.ttf').readAsBytesSync();
-    loader.addFont(Future.value(ByteData.sublistView(bytes)));
+  // The app names these without shipping them; a phone draws its own font.
+  for (final family in ['Roboto', 'Manrope', 'Ubuntu Mono', 'monospace']) {
+    final loader = FontLoader(family);
+    for (final weight in ['Regular', 'Medium', 'Bold']) {
+      final bytes = File('${dir.path}/Roboto-$weight.ttf').readAsBytesSync();
+      loader.addFont(Future.value(ByteData.sublistView(bytes)));
+    }
+    await loader.load();
   }
-  await loader.load();
 }
 
 /// OMI_AUDIT_FONTS, else `<flutter>/bin/cache/artifacts/material_fonts` found above flutter_tester.
@@ -451,31 +455,43 @@ Future<AuditVariantResult> runAuditVariant(
   final errors = <FlutterErrorDetails>[];
   final previousOnError = FlutterError.onError;
   FlutterError.onError = errors.add;
+  // flutter_test draws shadows as solid blocks, which would hide what is really under a soft one.
+  debugDisableShadows = false;
   void drain(String step) {
     for (final error in errors) {
-      result.problems.add('$step: ${_describe(error)}');
+      // Measured with the test font at first layout; overflowProblems looks again with the real one.
+      if (!'${error.exception}'.contains(' overflowed by ')) result.problems.add('$step: ${_describe(error)}');
     }
     errors.clear();
   }
 
+  final run = AuditRun._(tester, scenario, server!, suite, [], false, variant: variant, onShot: (step, surface) async {
+    result.steps.add(step);
+    useSystemFont(surface);
+    await tester.pump(const Duration(milliseconds: 1));
+    drain(step);
+    result.problems.addAll(overflowProblems(surface).map((problem) => '$step: $problem'));
+    for (final problem in await inspect(step, surface)) {
+      result.problems.add('$step: $problem');
+    }
+  });
   try {
-    await scenario.run(AuditRun._(tester, scenario, server!, suite, [], false, variant: variant,
-        onShot: (step, surface) async {
-      result.steps.add(step);
-      drain(step);
-      for (final problem in await inspect(step, surface)) {
-        result.problems.add('$step: $problem');
-      }
-    }));
+    await scenario.run(run);
   } catch (error) {
     result.stopped = '$error'.split('\n').take(6).join(' ');
+    // A script written for the standard phone stops when its next row is off this screen. What the
+    // screen shows there still counts.
+    if (result.steps.isEmpty) await run.shot('Where the script stopped', step: 'stopped');
   }
   drain(result.steps.isEmpty ? scenario.id : result.steps.last);
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pump(const Duration(seconds: 16));
   drain('${scenario.id} (closing)');
   FlutterError.onError = previousOnError;
-  await tester.runAsync(server!.stop);
+  debugDisableShadows = true;
+  await tester.runAsync(server.stop);
+  // A request that ended as the server stopped leaves its connection's 15 s idle timer.
+  await tester.pump(const Duration(seconds: 16));
   JourneyHermeticBoot.stop();
   return result;
 }

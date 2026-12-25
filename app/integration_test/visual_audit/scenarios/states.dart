@@ -1,16 +1,20 @@
 // The states a main screen can be in besides its happy one: empty, loading, offline, failed, one item,
 // thousands of items, very long text, each plan, and each pendant condition. Everything is invented.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 
+import 'package:omi/backend/http/action_items_api_contract.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/memories.dart';
 import 'package:omi/backend/http/api/search.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/http/conversation_api_contract.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/schema.dart';
@@ -56,13 +60,13 @@ class _Offline extends ChangeNotifier implements ConnectivityProvider {
 
 SingleChildWidget _offline() => ChangeNotifierProvider<ConnectivityProvider>.value(value: _Offline());
 
-/// A pendant the device page draws as connected. The page reads `isConnected` only to ask the BLE link
-/// for the lights and microphone levels, and there is no link here.
+/// A connected pendant for the device page. Its paired copy has no id, so the page does not ask the
+/// BLE link for the lights and microphone levels: there is no link here.
 class _LinkedDevice extends AuditDeviceProvider {
   _LinkedDevice({super.battery = 72, super.charging, String name = 'Omi'})
       : super(connected: true, device: _pendant(name));
   @override
-  bool get isConnected => false;
+  BtDevice? get pairedDevice => BtDevice(id: '', name: device!.name, type: DeviceType.omi, rssi: -40);
 }
 
 /// A paired pendant this phone cannot reach.
@@ -102,8 +106,16 @@ Future<void> _home(
   await a.shot(action);
 }
 
-ConversationProvider _failing() =>
-    ConversationProvider(conversationListFetcher: () async => (items: <ServerConversation>[], ok: false), isSignedIn: () => true);
+/// What the app's own HTTP layer sees: [status], or a dropped connection when null.
+ApiSend _answers(int? status) =>
+    (_) async => status == null ? throw const SocketException('offline') : http.Response('{}', status);
+
+/// The production composition after its first read failed.
+Future<ConversationProvider> _failing(AuditRun a, {int? status = 500}) async {
+  final provider = createProductionConversationProvider(send: _answers(status));
+  await a.tester.runAsync(provider.fetchConversations);
+  return provider;
+}
 
 ServerConversation _conversation(
   int i, {
@@ -149,6 +161,10 @@ Future<void> _tasks(
         load(),
   );
   if (wait) await a.tester.runAsync(tasks.ensureLoaded);
+  await _pumpTasks(a, tasks, action);
+}
+
+Future<void> _pumpTasks(AuditRun a, ActionItemsProvider tasks, String action) async {
   await a.pump(
     const HomeRenderShell(tasks: ActionItemsPage()),
     scaffold: false,
@@ -290,7 +306,9 @@ AuditScenario _planScenario(String id, String title, UserSubscriptionResponse Fu
           scaffold: false,
           providers: [ChangeNotifierProvider<UsageProvider>.value(value: _usage(plan()))],
         );
-        await a.scrollSeries('Open Plan & Usage');
+        // The first scrollable is the row of periods.
+        await a.scrollSeries('Open Plan & Usage',
+            scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first);
       },
     );
 
@@ -332,7 +350,7 @@ class _SearchState extends AuditSearchSource {
   Future<ApiResult<List<T>>> _list<T>() => switch (kind) {
         'loading' => _never(),
         'failed' => Future.value(_down),
-        _ => Future.value(ApiSuccess(<T>[])),
+        _ => Future.value(ApiSuccess(List<T>.empty())),
       };
 
   @override
@@ -408,14 +426,10 @@ final statesScenarios = <AuditScenario>[
     );
   }),
   _state('home-failed', 'Home: the first read failed', _homePage, (a) async {
-    final provider = _failing();
-    await a.tester.runAsync(provider.fetchConversations);
-    await _home(a, provider, action: 'Open Home after a failed read');
+    await _home(a, await _failing(a), action: 'Open Home after a failed read');
   }),
   _state('home-offline', 'Home: offline with nothing saved', _homePage, (a) async {
-    final provider = _failing();
-    await a.tester.runAsync(provider.fetchConversations);
-    await _home(a, provider, more: [_offline()], action: 'Open Home offline');
+    await _home(a, await _failing(a, status: null), more: [_offline()], action: 'Open Home offline');
   }),
   _state('home-one', 'Home: one conversation', _homePage, (a) async {
     await _home(a, seededHomeConversationProvider(items: [_conversation(0)]), action: 'Open Home');
@@ -463,7 +477,16 @@ final statesScenarios = <AuditScenario>[
   _state('tasks-empty', 'Tasks: none', _tasksPage,
       (a) => _tasks(a, () async => const ActionItemsResponse(actionItems: []), 'Open Tasks')),
   _state('tasks-loading', 'Tasks: loading', _tasksPage, (a) => _tasks(a, _never, 'Open Tasks', wait: false)),
-  _state('tasks-failed', 'Tasks: the read failed', _tasksPage, (a) => _tasks(a, () async => null, 'Open Tasks')),
+  for (final (id, title, status) in const [
+    ('failed', 'the read failed', 500),
+    ('offline', 'offline with nothing saved', null),
+    ('signed-out', 'the sign-in expired', 401),
+  ])
+    _state('tasks-$id', 'Tasks: $title', _tasksPage, (a) async {
+      final tasks = createProductionActionItemsProvider(send: _answers(status));
+      await a.tester.runAsync(tasks.ensureLoaded);
+      await _pumpTasks(a, tasks, 'Open Tasks');
+    }),
   _state('tasks-one', 'Tasks: one', _tasksPage,
       (a) => _tasks(a, () async => ActionItemsResponse(actionItems: [_task(0, 'Call the dentist')]), 'Open Tasks')),
   _state(
@@ -486,7 +509,8 @@ final statesScenarios = <AuditScenario>[
       _tasksPage,
       (a) => _tasks(
           a,
-          () async => ActionItemsResponse(actionItems: [for (var i = 0; i < 5000; i++) _task(i, 'Follow up on item $i')]),
+          () async =>
+              ActionItemsResponse(actionItems: [for (var i = 0; i < 5000; i++) _task(i, 'Follow up on item $i')]),
           'Open Tasks')),
   _state('memories-empty', 'Memories: none', _memoriesPage,
       (a) => _memories(a, () async => const GetMemoriesResult([], true), 'Open Memories')),
@@ -528,7 +552,8 @@ final statesScenarios = <AuditScenario>[
   _state('conversation-failed', 'Conversation: notes failed', _detailPage, (a) async {
     await _detail(
       a,
-      _conversation(0, title: '', overview: '', status: ConversationStatus.failed, segments: [_line(0, 'Hello there.')]),
+      _conversation(0,
+          title: '', overview: '', status: ConversationStatus.failed, segments: [_line(0, 'Hello there.')]),
       'Open a conversation whose notes failed',
     );
   }),
@@ -574,7 +599,7 @@ final statesScenarios = <AuditScenario>[
   }),
   _state('chat-history-failed', 'Ask Omi: the history read failed', _chatPage, (a) async {
     for (var i = 0; i < 4; i++) {
-      a.server.failNext('GET', '/v2/messages', status: 500);
+      a.server.failNext('GET', '/v2/messages', status: 400);
     }
     await a.pump(const ChatPage());
     await a.shot('Open Ask Omi after a failed history read');
@@ -596,21 +621,18 @@ final statesScenarios = <AuditScenario>[
   _searchScenario('failed', 'launch'),
   _searchScenario('nothing', 'a very long search that matches nothing at all in this account'),
   _deviceScenario('low', 'battery low', () => _LinkedDevice(battery: 6)),
-  _deviceScenario('charging', 'charging',
-      () => _LinkedDevice(battery: 55, charging: true)),
-  _deviceScenario(
-      'paused', 'paused', _LinkedDevice.new,
-      live: AuditLive.pendantPaused),
+  _deviceScenario('charging', 'charging', () => _LinkedDevice(battery: 55, charging: true)),
+  _deviceScenario('paused', 'paused', _LinkedDevice.new, live: AuditLive.pendantPaused),
   _deviceScenario('away', 'not connected', _AwayDevice.new),
   _deviceScenario('none', 'no pendant', AuditDeviceProvider.new),
-  _deviceScenario('long-name', 'a very long name',
-      () => _LinkedDevice(name: 'The pendant I keep in my work bag')),
+  _deviceScenario('long-name', 'a very long name', () => _LinkedDevice(name: 'The pendant I keep in my work bag')),
   _planScenario('free', 'free, minutes left', () => demoFreeSubscription),
   _planScenario('free-used-up', 'free, no minutes left', () => _freeUsedUp),
   _planScenario('trial', 'trial ending tomorrow', () => _trial),
   _planScenario('paid', 'paid', () => _paid),
   _planScenario('ending', 'paid, cancelled, three days left', () => _ending),
-  _state('settings-long-identity', 'Account: a very long name and email', 'lib/pages/settings/profile.dart (ProfilePage)',
+  _state(
+      'settings-long-identity', 'Account: a very long name and email', 'lib/pages/settings/profile.dart (ProfilePage)',
       (a) async {
     await a.pump(const ProfilePage());
     await a.scrollSeries('Open Account');
