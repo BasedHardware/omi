@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
@@ -20,6 +22,67 @@ import 'leaf.dart';
 import 'store.dart';
 import 'transport.dart';
 
+/// When the journal sends. In front, every two seconds. In the background no timer runs: the packets that
+/// keep arriving start one drain per [backgroundInterval] (a parked uplink's burst interval), so the CPU
+/// is never woken for it and the radio sleeps in between. Leaving and returning drain at once.
+@visibleForTesting
+class JournalDrainCadence {
+  JournalDrainCadence(this._drain, {DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  static const foregroundInterval = Duration(seconds: 2);
+  static const backgroundInterval = Duration(seconds: 150);
+
+  final void Function() _drain;
+  final DateTime Function() _now;
+  Timer? _wake;
+  AppLifecycleListener? _lifecycle;
+  bool _foreground = true;
+  late DateTime _drainedAt;
+
+  static bool _inFront(AppLifecycleState? state) =>
+      state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+
+  void start() {
+    stop();
+    _lifecycle = AppLifecycleListener(onStateChange: onLifecycle);
+    _foreground = _inFront(WidgetsBinding.instance.lifecycleState);
+    _arm();
+  }
+
+  void stop() {
+    _wake?.cancel();
+    _wake = null;
+    _lifecycle?.dispose();
+    _lifecycle = null;
+  }
+
+  void onLifecycle(AppLifecycleState state) {
+    final foreground = _inFront(state);
+    if (foreground == _foreground) return;
+    _foreground = foreground;
+    _wake?.cancel();
+    _wake = null;
+    _arm();
+  }
+
+  void onPacket() {
+    if (_foreground) return;
+    final elapsed = _now().difference(_drainedAt);
+    if (!elapsed.isNegative && elapsed < backgroundInterval) return;
+    _run();
+  }
+
+  void _arm() {
+    if (_foreground) _wake = Timer.periodic(foregroundInterval, (_) => _run());
+    _run();
+  }
+
+  void _run() {
+    _drainedAt = _now();
+    _drain();
+  }
+}
+
 /// One store for the app. SQLite fences a previous writer across process
 /// restart. Only the authenticated account may enumerate or drain its rows.
 class PendantJournal {
@@ -31,7 +94,7 @@ class PendantJournal {
   bool _awaitingFrameStart = true;
   Object? _controller;
   int _revision = 0;
-  Timer? _wake;
+  late final _cadence = JournalDrainCadence(() => unawaited(drain()));
   Timer? _renewal;
   Future<void>? _sending;
   final _replay = JournalReplay();
@@ -81,8 +144,7 @@ class PendantJournal {
     _stream = null;
     _renewal?.cancel();
     _renewal = null;
-    _wake?.cancel();
-    _wake = null;
+    _cadence.stop();
     final source = _source;
     _source = null;
     _key = null;
@@ -211,8 +273,7 @@ class PendantJournal {
       Logger.debug('Pendant journal writer unavailable');
     }
     if (!current() || _key == null) return;
-    _wake = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(drain()));
-    unawaited(drain());
+    _cadence.start();
   }
 
   bool append(Object controller, int counter, int fragment, List<int> bytes) {
@@ -236,6 +297,7 @@ class PendantJournal {
     }
     if (fragment == 0) CaptureIntervals.active?.journaledFrame(_key!.owner);
     _awaitingFrameStart = false;
+    _cadence.onPacket();
     return true;
   }
 

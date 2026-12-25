@@ -125,7 +125,7 @@ func TestOldRowsDoNotHoldUpARelease(t *testing.T) {
 		t.Fatalf("first = %+v after %d lookups", first, f.bucket.lookups)
 	}
 	f.bucket.lookups = 0
-	if rest := f.release("two", fullCover, false); rest != (PaidRelease{State: "none", Gone: oldChecks}) || f.bucket.lookups != oldChecks {
+	if rest := f.release("two", fullCover, false); rest != (PaidRelease{State: "none", Gone: oldChecks, NotConsidered: 513}) || f.bucket.lookups != oldChecks {
 		t.Fatalf("rest = %+v after %d lookups", rest, f.bucket.lookups)
 	}
 }

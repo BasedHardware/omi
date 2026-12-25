@@ -16,10 +16,10 @@ import (
 // claim clears the deadline, so a row that still has one was never sent. Work
 // stopped before its deadline failed for another reason. A privacy refusal leaves
 // the staged copy due for cleanup, or already gone, whenever it came. Journal and
-// held-backfill audio has its own handback.
+// held-backfill audio has its own handback. One set aside as already recorded stays closed.
 const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AND c.authorized_at IS NULL AND c.result IS NULL
 	AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
-	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false))`
+	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
 
 const serverHeldKeys = "ARRAY['journal_generation','journal_content','hold_content']"
 
@@ -48,14 +48,14 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
 // that upload's audio, route and metadata, and no trace of the earlier hold.
 // received_at stays, because deletions are compared with when the audio first came.
-// An upload replaces a copy older than a day (replaceCopySQL). One that is still there
-// after two is under a hold, so the new attempt gets its full time.
+// $7 says the stored copy is under a hold: it does not end with its age, so the new
+// attempt gets its full time.
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
 		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
 		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
-			||CASE WHEN c.object_generation=$5 AND to_timestamp($5::bigint/1000000.0)<statement_timestamp()-interval '2 days' THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
+			||CASE WHEN $7::boolean THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
 	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + expiredHold + ` AND ` + reopenScope + `
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
 	RETURNING c.uid,c.session_id
@@ -70,7 +70,7 @@ func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, row, c session.Chu
 		return row, false, nil
 	}
 	var deleted bool
-	err := tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata).Scan(&deleted)
+	err := tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, c.HeldCopy).Scan(&deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, false, nil
 	}

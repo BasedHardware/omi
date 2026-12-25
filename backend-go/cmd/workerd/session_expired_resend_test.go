@@ -39,7 +39,7 @@ func (o *agedObjects) Stage(_ context.Context, a queue.Admitting, key session.Id
 	return o.ref(a, key), nil
 }
 
-func (o *agedObjects) Restage(_ context.Context, a queue.Admitting, key session.IdempotencyKey, old session.ObjectRef, _ []byte) (session.ObjectRef, error) {
+func (o *agedObjects) Restage(_ context.Context, a queue.Admitting, key session.IdempotencyKey, old session.ObjectRef, _ []byte) (session.ObjectRef, bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.staged[key] == 0 || o.staged[key] == old.Generation && !o.held {
@@ -49,7 +49,7 @@ func (o *agedObjects) Restage(_ context.Context, a queue.Admitting, key session.
 			o.onReplace()
 		}
 	}
-	return o.ref(a, key), nil
+	return o.ref(a, key), o.held, nil
 }
 
 func (*agedObjects) Open(context.Context, queue.Admitting, session.IdempotencyKey, session.ObjectRef) ([]byte, error) {
@@ -73,7 +73,7 @@ func newResendFixture(t *testing.T) *resendFixture {
 }
 
 func clipAt(start float64) session.Audio {
-	return session.Audio{Bytes: []byte("clip"), CaptureStart: start, Duration: 10, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":1}`)}
+	return session.Audio{Bytes: []byte("clip"), CaptureStart: start, Duration: 10, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":1,"client_device_id":"ios_0123abcd"}`)}
 }
 
 func (f *resendFixture) send(left int64, clips ...session.Audio) (session.UploadReceipt, error) {
