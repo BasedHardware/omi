@@ -18385,5 +18385,5 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freshTrialReminder => 'Paaalalahanan ka namin bago matapos ang trial mo.';
 
   @override
-  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+  String get doubleTapAskOmi => 'Magtanong kay Omi (naka-off ang isang tap)';
 }

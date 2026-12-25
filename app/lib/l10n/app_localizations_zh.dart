@@ -17917,5 +17917,5 @@ class AppLocalizationsZh extends AppLocalizations {
   String get freshTrialReminder => '我们会在试用结束前提醒您。';
 
   @override
-  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+  String get doubleTapAskOmi => '询问 Omi（单击已关闭）';
 }

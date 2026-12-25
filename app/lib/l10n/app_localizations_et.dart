@@ -18232,5 +18232,5 @@ class AppLocalizationsEt extends AppLocalizations {
   String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
 
   @override
-  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+  String get doubleTapAskOmi => 'Küsi Omilt (üksikkoputus väljas)';
 }

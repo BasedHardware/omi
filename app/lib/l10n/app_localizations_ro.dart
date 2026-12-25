@@ -18312,5 +18312,5 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshTrialReminder => 'Îți vom aminti înainte să se încheie perioada de probă.';
 
   @override
-  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+  String get doubleTapAskOmi => 'Întreabă Omi (tap unic dezactivat)';
 }

@@ -18312,5 +18312,5 @@ class AppLocalizationsMk extends AppLocalizations {
   String get freshTrialReminder => 'Ќе ве потсетиме пред да заврши пробниот период.';
 
   @override
-  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+  String get doubleTapAskOmi => 'Прашај Omi (еден допир исклучен)';
 }

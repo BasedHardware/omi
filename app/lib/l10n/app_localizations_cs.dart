@@ -18226,5 +18226,5 @@ class AppLocalizationsCs extends AppLocalizations {
   String get freshTrialReminder => 'Než zkušební období skončí, připomeneme vám to.';
 
   @override
-  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+  String get doubleTapAskOmi => 'Zeptat se Omi (jedno klepnutí vypnuto)';
 }
