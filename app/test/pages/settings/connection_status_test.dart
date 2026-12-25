@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // A connected service that stopped working, or has nowhere to send tasks, never reads as connected.
 import 'dart:convert';
 import 'dart:io';
@@ -70,6 +72,9 @@ void main() {
   late int refusals;
   late int defaultFailures;
 
+  /// Holds the answer to a save back while set.
+  Completer<void>? saveAnswer;
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -78,6 +83,7 @@ void main() {
     saves = [];
     refusals = 0;
     defaultFailures = 0;
+    saveAnswer = null;
   });
 
   TaskIntegrationProvider account({bool accept = true}) {
@@ -90,7 +96,8 @@ void main() {
           return false;
         }
         saves.add((key, details));
-        apps[key] = details;
+        await saveAnswer?.future;
+        apps[key] = {...?apps[key], ...details};
         return true;
       },
       setDefaultTaskIntegrationFn: (key) async {
@@ -262,6 +269,66 @@ void main() {
     expect(defaultApp, 'clickup');
     expect(find.text('Connected to ClickUp'), findsOneWidget);
     expect(saves, hasLength(1));
+  });
+
+  const newList = {'connected': true, 'team_id': 't1', 'space_id': 's-t1', 'list_id': null};
+  const todoist = {'connected': true};
+
+  test('a first list that is saved late does not replace the app chosen meanwhile', () async {
+    apps = {'clickup': newList, 'todoist': todoist};
+    final provider = account();
+    await provider.loadFromBackend();
+    saveAnswer = Completer();
+    final first = provider.saveDestination(TaskIntegrationApp.clickup, {'list_id': 'l1'});
+    await provider.setSelectedApp(TaskIntegrationApp.todoist);
+    saveAnswer!.complete();
+    expect(await first, isTrue);
+    expect(defaultApp, 'todoist');
+    expect(provider.selectedApp, TaskIntegrationApp.todoist);
+    expect(provider.owesDefault(TaskIntegrationApp.clickup), isFalse);
+    expect(provider.statusOf(TaskIntegrationApp.clickup), ConnectionStatus.connected);
+  });
+
+  testWidgets('Try Again does nothing once another app was chosen', (tester) async {
+    apps = {'clickup': newList, 'todoist': todoist};
+    defaultFailures = 1;
+    final provider = account();
+    await pump(tester, provider, ClickUpSettingsPage(service: _ClickUp()));
+    await tester.ensureVisible(find.text('Errands'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Errands'));
+    await tester.pumpAndSettle();
+    await provider.setSelectedApp(TaskIntegrationApp.todoist);
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+    expect(defaultApp, 'todoist');
+    expect(find.text('Connected to ClickUp'), findsNothing);
+  });
+
+  test('saving a list sends the list alone, and does not bring a removed app back', () async {
+    apps = {
+      'clickup': {...newList, 'connected': true},
+      'todoist': todoist,
+    };
+    final provider = account();
+    await provider.loadFromBackend();
+    await provider.saveDestination(TaskIntegrationApp.clickup, {'list_id': 'l1'});
+    expect(saves.single.$2, {'list_id': 'l1'});
+    expect(provider.getConnectionDetails('clickup'), {...newList, 'list_id': 'l1'});
+  });
+
+  test('an app removed while its list is being saved stays removed, and is not made the default', () async {
+    apps = {'clickup': newList};
+    final provider = account();
+    await provider.loadFromBackend();
+    saveAnswer = Completer();
+    final saving = provider.saveDestination(TaskIntegrationApp.clickup, {'list_id': 'l1'});
+    apps = {};
+    await provider.loadFromBackend(forceRefresh: true);
+    saveAnswer!.complete();
+    await saving;
+    expect(provider.statusOf(TaskIntegrationApp.clickup), ConnectionStatus.notConnected);
+    expect(defaultApp, isNull);
   });
 
   test('the next save tries the default again, unless another app was chosen since', () async {

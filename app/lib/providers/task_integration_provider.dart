@@ -161,9 +161,14 @@ class TaskIntegrationProvider extends ChangeNotifier {
   Future<void> _defaultWrites = Future.value();
   int _defaultChoice = 0;
 
+  /// Numbers every choice when the person makes it. [_defaultChoice] is the newest one that reached
+  /// [setSelectedApp], so a choice whose own save was slow can tell that it was overtaken.
+  int _choices = 0;
+
   /// The app whose list is saved while making it the default failed. Cleared once any default is
   /// chosen, so a later save tries again instead of leaving it connected with no tasks sent.
   TaskIntegrationApp? _owedDefault;
+  int _owedChoice = 0;
   bool owesDefault(TaskIntegrationApp app) => _owedDefault == app;
 
   /// Set default app and save to backend.
@@ -171,10 +176,13 @@ class TaskIntegrationProvider extends ChangeNotifier {
   /// Only publishes the selection after the server accepts it so local state
   /// cannot claim a default that was never persisted. A save made while an
   /// earlier one is in flight waits for it; a choice replaced before it is sent
-  /// is skipped, and a replaced choice never publishes.
-  Future<bool> setSelectedApp(TaskIntegrationApp app) async {
+  /// is skipped, and a replaced choice never publishes. [choice] is the number of a choice made
+  /// earlier; without one, this is a new choice.
+  Future<bool> setSelectedApp(TaskIntegrationApp app, {int? choice}) async {
     final generation = _sessionGeneration;
-    final choice = ++_defaultChoice;
+    choice ??= ++_choices;
+    if (choice < _defaultChoice) return false;
+    _defaultChoice = choice;
     if (_owedDefault != app) _owedDefault = null;
     final previous = _defaultWrites;
     final written = Completer<void>();
@@ -265,15 +273,42 @@ class TaskIntegrationProvider extends ChangeNotifier {
   }
 
   /// Saves where an app's tasks go; true once the server has it. The first choice finishes
-  /// connecting the app, so it also becomes the default: [owesDefault] says when that part failed.
+  /// connecting the app, so it also becomes the default, unless a newer choice was made meanwhile:
+  /// [owesDefault] says when that part failed.
+  ///
+  /// Sends [destination] alone. The rest of the remembered status, `connected` above all, is the
+  /// server's: sending it back would reconnect an app that was removed since.
   Future<bool> saveDestination(TaskIntegrationApp app, Map<String, dynamic> destination) async {
+    final generation = _sessionGeneration;
     final finishing = statusOf(app) != ConnectionStatus.connected || owesDefault(app);
-    final saved = await saveConnectionDetails(app.key, {...?getConnectionDetails(app.key), ...destination});
-    if (saved && finishing) {
-      _owedDefault = app;
-      await setSelectedApp(app);
+    final choice = ++_choices;
+    try {
+      if (!await _saveDetails(app.key, destination) || generation != _sessionGeneration) return false;
+    } catch (e) {
+      Logger.debug('Error saving the destination: ${e.runtimeType}');
+      return false;
     }
-    return saved;
+    final details = _connectionDetails[app.key];
+    if (details is! Map) return true; // Removed while this was on its way.
+    _connectionDetails[app.key] = {...details.cast<String, dynamic>(), ...destination};
+    notifyListeners();
+    if (finishing && choice >= _defaultChoice) {
+      _owedDefault = app;
+      _owedChoice = choice;
+      await setSelectedApp(app, choice: choice);
+    }
+    return true;
+  }
+
+  /// Tries again to make [app] the default, as the choice it was. False when it is not the default
+  /// after this; nothing is sent when a newer choice has replaced it or the app was removed.
+  Future<bool> retryDefault(TaskIntegrationApp app) async {
+    if (!owesDefault(app)) return false;
+    if (_connectionDetails[app.key] == null) {
+      _owedDefault = null;
+      return false;
+    }
+    return setSelectedApp(app, choice: _owedChoice);
   }
 
   /// Delete connection details from backend
