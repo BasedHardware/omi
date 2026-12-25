@@ -784,7 +784,7 @@ async def tool_create_page(request: Request):
         if not access_token:
             return ChatToolResponse(error="Please connect your Notion workspace first in the app settings.")
 
-        # Build page data
+        # Build page data. "title" is the fixed ID of the title column in every database, whatever its name.
         page_data = {
             "properties": {
                 "title": {
@@ -796,12 +796,6 @@ async def tool_create_page(request: Request):
         # Set parent
         if database_id:
             page_data["parent"] = {"database_id": database_id}
-            # For database pages, use Name property instead of title
-            page_data["properties"] = {
-                "Name": {
-                    "title": title_items(title)
-                }
-            }
         elif parent_page_id:
             page_data["parent"] = {"page_id": parent_page_id}
         else:

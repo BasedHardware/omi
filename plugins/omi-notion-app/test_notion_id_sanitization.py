@@ -199,6 +199,8 @@ class EndpointIdSanitizationTests(unittest.TestCase):
             self.assertIsNone(res.error)
             call_json = mock_req.call_args.kwargs.get("json_data", {})
             self.assertEqual(call_json.get("parent"), {"database_id": self.CLEAN_UUID})
+            # The title column can have any name; its ID is always "title".
+            self.assertEqual(list(call_json["properties"]), ["title"])
 
         # Case 2: parent_page_id 32-hex
         request_parent = Mock(json=AsyncMock(return_value={
