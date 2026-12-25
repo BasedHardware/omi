@@ -188,7 +188,7 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
-	gpu.store.ObserveDeletionStep = newDeletionTimes(registry)
+	gpu.store.ObserveDeletionSteps = newDeletionTimes(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
 		count429 = registerRoutes(registry, gpu, sampler)
@@ -463,16 +463,20 @@ func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
 }
 
 // newDeletionTimes shows where a piece's deletion check spends its time.
-func newDeletionTimes(registry *prometheus.Registry) func(string, bool, time.Duration) {
+func newDeletionTimes(registry *prometheus.Registry) func() func(string, bool) {
 	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "omi_session_vendor_deletion_step_seconds",
 		Help:    "Time in each step of a piece's deletion check: waiting for a database connection, its query, the card reads.",
 		Buckets: []float64{.005, .02, .05, .1, .2, .35, .5, .75, 1}}, []string{"step", "outcome"})
 	registry.MustRegister(seconds)
-	return func(step string, timeout bool, took time.Duration) {
-		outcome := "done"
-		if timeout {
-			outcome = "timeout"
+	return func() func(string, bool) {
+		began := time.Now()
+		return func(step string, timeout bool) {
+			outcome := "done"
+			if timeout {
+				outcome = "timeout"
+			}
+			seconds.WithLabelValues(step, outcome).Observe(time.Since(began).Seconds())
+			began = time.Now()
 		}
-		seconds.WithLabelValues(step, outcome).Observe(took.Seconds())
 	}
 }

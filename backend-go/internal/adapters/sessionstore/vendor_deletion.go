@@ -40,18 +40,18 @@ func (s *Store) CheckVendorDeletion(parent context.Context, a queue.Admitting, k
 	if err := a.Err(); err != nil {
 		return err
 	}
-	limit, observe := pieceCheckLimit, s.ObserveDeletionStep
+	limit, observe := pieceCheckLimit, s.ObserveDeletionSteps
 	if handle != "" {
 		limit, observe = receiptCheckLimit, nil
 	}
 	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
-	began := time.Now()
-	step := func(name string, err error) {
-		if observe != nil {
-			observe(name, err != nil && ctx.Err() != nil && parent.Err() == nil, time.Since(began))
+	step := func(string, error) {}
+	if observe != nil {
+		ended := observe()
+		step = func(name string, err error) {
+			ended(name, err != nil && ctx.Err() != nil && parent.Err() == nil)
 		}
-		began = time.Now()
 	}
 	conn, err := s.pool.Acquire(ctx)
 	step("connection", err)

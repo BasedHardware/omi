@@ -55,7 +55,7 @@ func TestPieceCheckWaitsOutAShortStall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newHandoverFixture(t)
 			reg := prometheus.NewRegistry()
-			f.gpu.store.ObserveDeletionStep = newDeletionTimes(reg)
+			f.gpu.store.ObserveDeletionSteps = newDeletionTimes(reg)
 			f.admitVendor(session.Modulate)
 			f.exec("UPDATE sessions SET conversation_id='bound'")
 			if _, err := f.db.Raw.Doc("users/owner/conversations/bound").Set(t.Context(), map[string]any{"deleted": false}); err != nil {
