@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-first-run-screen-step.png",
+      "platform": "desktop-macos",
+      "description": "First run, screen step: what Rewind keeps on the Mac and what is sent",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-desktop-macos-rewind-settings.png",
+      "platform": "desktop-macos",
+      "description": "Settings, Rewind: Meeting Screenshots and Excluded Apps texts",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "003-desktop-macos-screen-sharing-in-chat.png",
+      "platform": "desktop-macos",
+      "description": "Settings, Floating Bar: Screen Sharing in Chat text",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "004-desktop-macos-privacy-guarantees.png",
+      "platform": "desktop-macos",
+      "description": "Settings, Alerts & Privacy: Privacy Guarantees texts",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}
