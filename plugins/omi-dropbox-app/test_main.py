@@ -40,9 +40,10 @@ class DummyResponse:
 
 
 class EndpointResponseStub:
-    def __init__(self, result=None, error=None, **kwargs):
+    def __init__(self, result=None, error=None, message=None, **kwargs):
         self.result = result
         self.error = error
+        self.message = message
 
 
 class ResponseStandIn:
@@ -148,6 +149,10 @@ class SavedConversationTests(unittest.TestCase):
     """A conversation Dropbox could not take is delivered again; anything else is not."""
 
     FOLDER = "Sample (2030-01-02 00-00)"
+    BUSY, FULL, EXISTS = (
+        (409, json.dumps({"error": {".tag": "path", "path": {".tag": reason}}}))
+        for reason in ("too_many_write_operations", "insufficient_space", "conflict")
+    )
 
     def setUp(self):
         self.uploads = []
@@ -174,7 +179,8 @@ class SavedConversationTests(unittest.TestCase):
         if isinstance(answer, Exception):
             raise answer
         response = ResponseStandIn()
-        response.status_code = answer
+        response.status_code, response.text = answer if isinstance(answer, tuple) else (answer, "{}")
+        response.json = lambda: json.loads(response.text)
         if name == "audio.wav" and answer == 200:
             self.uploads.append(kwargs["data"])
         return response
@@ -195,9 +201,10 @@ class SavedConversationTests(unittest.TestCase):
             return asyncio.run(dropbox_main.on_conversation_created(self.conversation, uid="u1"))
 
     def test_an_outage_asks_for_another_delivery(self):
-        for answer in (429, 503, OSError("sample")):
-            with self.subTest(answer=answer):
-                self.failing = {"transcript.md": answer}
+        cases = [("transcript.md", answer) for answer in (429, 503, OSError("sample"), self.BUSY)]
+        for name, answer in cases + [(self.FOLDER, self.BUSY), ("Omi Conversations", self.BUSY)]:
+            with self.subTest(name=name, answer=answer):
+                self.failing = {name: answer}
                 with self.assertRaises(Refused) as refused:
                     self.deliver()
                 self.assertEqual(refused.exception.status_code, 503)
@@ -205,10 +212,34 @@ class SavedConversationTests(unittest.TestCase):
         self.deliver()
 
     def test_a_lasting_refusal_is_not_repeated(self):
-        for answer in (400, 401, 409):
+        for answer in (400, 401, self.FULL):
             with self.subTest(answer=answer):
                 self.failing = {"summary.md": answer, "transcript.md": answer}
                 self.deliver()
+
+    def test_a_folder_that_exists_is_no_failure(self):
+        self.failing = {self.FOLDER: self.EXISTS, "Omi Conversations": self.EXISTS}
+        self.assertEqual(self.deliver().message, "Saved to Dropbox: summary, transcript")
+
+    def test_the_message_says_when_the_audio_was_not_saved(self):
+        lost = "Saved to Dropbox: summary, transcript. The audio could not be saved."
+        self.record(b"first ")
+        self.failing = {"audio.wav": self.FULL}
+        self.assertEqual(self.deliver().message, lost)
+        self.assertEqual(self.deliver().message, lost)  # its first answer never arrived
+
+        self.record(b"second")
+        self.conversation.id = "c2"
+        with patch.object(dropbox_main, "MAX_HELD_AUDIO_BYTES", 10):
+            self.failing = {"audio.wav": 503}
+            with self.assertRaises(Refused):
+                self.deliver()
+            self.failing = {}
+            self.assertEqual(self.deliver().message, lost)
+
+            self.record(b"third ")
+            self.conversation.id = "c3"
+            self.assertEqual(self.deliver().message, "Saved to Dropbox: summary, transcript, audio")
 
     def record(self, audio):
         dropbox_main.audio_buffers["u1"] += audio
@@ -253,9 +284,9 @@ class SavedConversationTests(unittest.TestCase):
         with patch.object(dropbox_main, "MAX_HELD_AUDIO_BYTES", 100):
             for name in ("a", "b", "c"):
                 self.record(b"12")  # 46 bytes as a WAV file
-                dropbox_main.take_audio("u1", name)
+                self.assertEqual(len(dropbox_main.take_audio("u1", name)), 46)
         sizes = {key[1]: len(audio or b"") for key, (_, audio) in dropbox_main.held_audio.items()}
-        self.assertEqual(sizes, {"a": 0, "b": 46, "c": 46})
+        self.assertEqual(sizes, {"a": 46, "b": 46, "c": 0})
 
         def age(seconds):
             for key, (taken, audio) in list(dropbox_main.held_audio.items()):
@@ -264,7 +295,7 @@ class SavedConversationTests(unittest.TestCase):
 
         self.record(b"live")
         age(dropbox_main.AUDIO_BUFFER_TTL_SECONDS + 1)
-        self.assertIsNone(dropbox_main.take_audio("u1", "c"))
+        self.assertEqual(dropbox_main.take_audio("u1", "a"), b"")
         self.assertEqual(dropbox_main.audio_buffers["u1"], b"live")
         age(dropbox_main.HELD_AUDIO_MARK_SECONDS)
         self.assertEqual(dropbox_main.held_audio, {})

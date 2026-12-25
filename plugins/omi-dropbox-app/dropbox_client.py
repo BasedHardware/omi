@@ -29,8 +29,10 @@ class DropboxClient:
             "Content-Type": content_type,
         }
 
-    def _note_status(self, status_code: int) -> None:
-        self.unavailable = self.unavailable or status_code == 429 or status_code >= 500
+    def _note_refusal(self, response: requests.Response) -> None:
+        # Dropbox reports a busy account as a 409, the status it also uses for lasting refusals.
+        busy = response.status_code == 409 and "too_many_write_operations" in response.text
+        self.unavailable = self.unavailable or busy or response.status_code == 429 or response.status_code >= 500
 
     def _note_exception(self, error: Exception) -> None:
         self.unavailable = self.unavailable or isinstance(error, requests.exceptions.RequestException)
@@ -99,9 +101,10 @@ class DropboxClient:
                 error_data = response.json()
                 if "path" in str(error_data) and "conflict" in str(error_data):
                     return {"path": path, "already_exists": True}, None
+                self._note_refusal(response)
                 return None, f"Conflict: {response.text}"
             else:
-                self._note_status(response.status_code)
+                self._note_refusal(response)
                 return None, f"Failed to create folder: {response.text}"
 
         except Exception as e:
@@ -149,7 +152,7 @@ class DropboxClient:
             if response.status_code == 200:
                 return response.json(), None
             else:
-                self._note_status(response.status_code)
+                self._note_refusal(response)
                 return None, f"Failed to upload file: {response.text}"
 
         except Exception as e:

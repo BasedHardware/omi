@@ -88,8 +88,9 @@ audio_buffer_created: Dict[str, datetime] = {}
 
 # The audio each conversation took out of the live buffer, kept until Dropbox has it, for at most
 # AUDIO_BUFFER_TTL_SECONDS. The entry then stays a day without audio, so that another delivery of
-# the conversation never takes the recording that is running by then.
-MAX_HELD_AUDIO_BYTES = 100 * 1024 * 1024  # for all users together; the oldest goes first
+# the conversation never takes the recording that is running by then: None when there is no audio
+# left to save, b"" when it was lost.
+MAX_HELD_AUDIO_BYTES = 100 * 1024 * 1024  # for all users together; beyond it audio gets one attempt
 HELD_AUDIO_MARK_SECONDS = 24 * 3600
 held_audio: Dict[Tuple[str, str], Tuple[datetime, Optional[bytes]]] = {}
 
@@ -124,20 +125,19 @@ def take_audio(uid: str, conversation_id: str) -> Optional[bytes]:
     _evict_stale_audio_buffers()
     key = (uid, conversation_id)
     if key not in held_audio:
-        held_audio[key] = (datetime.now(timezone.utc), get_and_clear_audio(uid))
-        excess = sum(len(audio or b"") for _, audio in held_audio.values()) - MAX_HELD_AUDIO_BYTES
-        for oldest, (taken, audio) in list(held_audio.items()):
-            if excess <= 0:
-                break
-            excess -= len(audio or b"")
-            held_audio[oldest] = (taken, None)
+        audio = get_and_clear_audio(uid)
+        held_audio[key] = (datetime.now(timezone.utc), audio)
+        if audio and sum(len(held or b"") for _, held in held_audio.values()) > MAX_HELD_AUDIO_BYTES:
+            release_audio(uid, conversation_id)
+        return audio
     return held_audio[key][1]
 
 
-def release_audio(uid: str, conversation_id: str) -> None:
-    """Dropbox has the audio or will never take it."""
-    if (uid, conversation_id) in held_audio:
-        held_audio[uid, conversation_id] = (held_audio[uid, conversation_id][0], None)
+def release_audio(uid: str, conversation_id: str, saved: bool = False) -> None:
+    """Stop holding the audio, because Dropbox has it or because it is given up."""
+    taken, audio = held_audio.get((uid, conversation_id), (None, None))
+    if audio is not None:
+        held_audio[uid, conversation_id] = (taken, None if saved else b"")
 
 
 def _evict_stale_audio_buffers() -> None:
@@ -755,7 +755,7 @@ async def on_conversation_created(
             if error:
                 print(f"[WEBHOOK] ERROR uploading audio: {error}")
             else:
-                release_audio(uid, conversation_id)
+                release_audio(uid, conversation_id, saved=True)
                 print(f"[WEBHOOK] Audio uploaded successfully")
                 files_saved.append("audio")
         else:
@@ -768,7 +768,10 @@ async def on_conversation_created(
     # Return notification message
     if files_saved:
         print(f"[WEBHOOK] SUCCESS: Saved {files_saved}")
-        return EndpointResponse(message=f"Saved to Dropbox: {', '.join(files_saved)}")
+        message = f"Saved to Dropbox: {', '.join(files_saved)}"
+        if audio_wav is not None and "audio" not in files_saved:
+            message += ". The audio could not be saved."
+        return EndpointResponse(message=message)
 
     print(f"[WEBHOOK] No files saved")
     return EndpointResponse(message="")
