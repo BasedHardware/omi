@@ -194,6 +194,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'ea36dd77517de8410868747d1064cf99926e9bff7594125cdce2bc9868b64f38',
     'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
@@ -2151,14 +2152,27 @@ _add(
         },
     )
 )
-_add(DriverEntry('database.daily_summaries.get_daily_summary_by_date', base={'uid': UID, 'date': '2026-01-01'}))
+_add(
+    DriverEntry(
+        'database.daily_summaries.get_daily_summary_by_date',
+        base={'uid': UID, 'date': '2026-01-01'},
+        neutrals={'read_budget': _BUDGET},
+    )
+)
 _add(
     DriverEntry(
         'database.daily_summaries._count_quarantined_day_recordings',
         base={'collection': ref_collection(f'users/{UID}/conversations'), 'start': T0, 'end': T1},
+        neutrals={'read_budget': _BUDGET},
     )
 )
-_add(DriverEntry('database.daily_summaries.get_day_recording_count', base={'uid': UID, 'start': T0, 'end': T1}))
+_add(
+    DriverEntry(
+        'database.daily_summaries.get_day_recording_count',
+        base={'uid': UID, 'start': T0, 'end': T1},
+        neutrals={'read_budget': _BUDGET},
+    )
+)
 _add(
     DriverEntry(
         'database.mcp_memory_queries.read_mcp_memory_candidates',
@@ -4362,6 +4376,28 @@ _add(
         domains={'donor_id': [None, 'donor-1']},
         setup=_refresh_seed,
         patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
+    )
+)
+
+_add(
+    DriverEntry(
+        'database.action_item_refresh.keeps_tasks',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'earlier_notes_made_any': False, 'effects_only': False},
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_item_refresh.has_unmatched',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.action_item_refresh._membership',
+        ('database.action_item_refresh.keeps_tasks', 'database.action_item_refresh.has_unmatched'),
+        'One transactional snapshot of the conversation and its task rows; both callers run it.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.action_item_refresh._membership'],
     )
 )
 
