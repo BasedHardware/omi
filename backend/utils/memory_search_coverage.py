@@ -1,9 +1,9 @@
-"""Whether one memory search looked at everything it was meant to.
+"""Whether one memory or task search looked at everything it was meant to.
 
 A search that ran out of budget, or lost its index, returns the same empty list as a
 search of an account with no such memory. The readers under ``MemoryService.search``
-report the difference here, so a tool can say it could not look instead of reporting
-absence. Outside :func:`track_search_coverage` reporting is a no-op.
+and the task search report the difference here, so a tool can say it could not look
+instead of reporting absence. Outside :func:`track_search_coverage` reporting is a no-op.
 """
 
 from __future__ import annotations

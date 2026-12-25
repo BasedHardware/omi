@@ -1039,6 +1039,7 @@ _add(
                 False,
                 'Python-only post-read owner default preservation; query shape unchanged',
             ),
+            'fill_with_completed': (True, 'False only skips the completed read; no query shape of its own'),
         },
     )
 )
