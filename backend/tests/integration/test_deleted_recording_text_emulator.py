@@ -798,6 +798,23 @@ def test_an_upload_still_running_keeps_the_deletion_open_until_its_file_is_gone(
     assert not receipt.get().exists and not written.exists()
 
 
+def test_an_upload_into_the_recording_that_never_landed_goes_with_it(world, delete, monkeypatch):
+    """It has no ``conversation_ids`` and no clean-up date yet, but it was sent to this very recording."""
+    _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)])
+    _card(world, 'card', 0, 5)
+    _batch(world, world.files, RID, 'unit')
+    target = {'conversation_id': RID, 'conversation_ids': firestore.DELETE_FIELD, 'state': 'committed'}
+    target['projection_binding'] = {'target_conversation_id': RID, 'owner_id': world.uid}
+    world.client.collection('batch_pipeline_prod_jobs').document('unit').update(target)
+    landed = {'conversation_id': RID, 'conversation_ids': firestore.DELETE_FIELD, 'projection_state': 'ready'}
+    world.client.collection('batch_pipeline_prod_results').document('unit').update(landed)
+    world.client.collection('batch_pipeline_prod_artifacts').document('unit-result').update({'conversation_ids': [RID]})
+    delete('card')
+    _finish(world, monkeypatch)
+    assert SECRET not in _said(world) and not _batch_left(world, world.files, 'unit')
+    assert _row(world, RID).get().to_dict()[STATE_FIELD] == 'erased'
+
+
 @pytest.mark.parametrize(
     'names, reason',
     [

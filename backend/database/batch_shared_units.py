@@ -68,7 +68,7 @@ class SharedUnits:
         spoken: set[Any] = set()  # Named by a job or a result as a place where its speech went.
         for row in rows:
             first = {row.get('conversation_id'), (row.get('item') or {}).get('conversation_id')} - {None}
-            went = set(row.get('conversation_ids') or ())
+            went: set[Any] = set(row.get('conversation_ids') or ())
             for receipt in (row.get('projection') or {}, *(row.get('projection_parts') or {}).values()):
                 went.add(receipt.get('conversation_id'))
                 went.update(output.get('conversation_id') for output in receipt.get('size_rollover_outputs') or ())
