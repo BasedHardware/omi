@@ -2741,6 +2741,7 @@ def _wipe_with_one_storage_page(monkeypatch, *, renew=lambda *_: True):
     )
     monkeypatch.setattr(account_deletion, 'renew_job_run_lock', renew)
     monkeypatch.setattr(account_deletion, 'require_committed_erase', MagicMock())
+    monkeypatch.setattr(account_deletion, 'OperationalStorageHoldBlocked', type('Blocked', (RuntimeError,), {}))
     return account_deletion.background_wipe_user_data('uid1', erase_claim=('job-1', 'token')), erased
 
 
@@ -2773,13 +2774,21 @@ def test_a_storage_page_without_the_run_lock_leaves_the_wipe_to_its_new_owner(mo
 
 
 def test_a_storage_page_that_may_continue_lets_the_wipe_finish(monkeypatch):
-    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', MagicMock())
     permitted = account_deletion.assert_account_deletion_permitted
+    steps = []
 
-    outcome, erased = _wipe_with_one_storage_page(monkeypatch)
+    def step(name):
+        return lambda *_args, **_kwargs: steps.append(name) or True
+
+    monkeypatch.setattr(account_deletion.users_db, 'heartbeat_user_deletion_wipe', step('heartbeat'))
+    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', step('gate'))
+
+    outcome, erased = _wipe_with_one_storage_page(monkeypatch, renew=step('renew'))
 
     assert outcome is True and erased == ['storage', 'redis', 'canonical']
     permitted.assert_called_once_with('uid1')
+    page = steps.index('gate')
+    assert steps[page - 2 : page] == ['renew', 'heartbeat']
 
 
 def test_account_wipe_requires_all_retained_vector_copies_to_be_removed(monkeypatch):

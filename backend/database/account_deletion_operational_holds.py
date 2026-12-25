@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 import hashlib
 from itertools import groupby, islice
 import json
+import threading
+import time
 from typing import Any, Callable, TypeGuard
 
 from google.api_core.exceptions import Forbidden, GoogleAPICallError, NotFound, PreconditionFailed
@@ -18,9 +20,10 @@ from database import audio_purge
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.legal_holds import assert_account_deletion_permitted, assert_destructive_gate_still_ours
 
-# Names an account purge deletes between two checks of its right to continue. One worker clears
-# a page in under two minutes, inside the 180-second run lock that the check renews.
+# An account purge checks its right to continue before every page of names, and inside a page once
+# this much time has passed: the check renews a run lock that lasts 180 seconds.
 ACCOUNT_PURGE_PAGE_NAMES = 500
+ACCOUNT_PURGE_CHECK_SECONDS = 60.0
 # Runs one call on a bounded pool; None deletes in the caller's thread.
 PurgeSubmit = Callable[..., Future[int]]
 OPERATIONAL_HOLD_RELEASE_PLAN_MAX_OBJECTS = 20_000
@@ -110,11 +113,13 @@ def delete_owner_bucket_prefix(
     ``object_name_allowed`` scopes both deletion and verification when a raw
     storage prefix can contain complete generated names owned by another UID.
     Every retained candidate still passes the same hold and generation gates.
-    An account purge calls ``before_page`` ahead of every page, which raises when
-    the wipe may not continue, and asks ``purge_submit`` how to run that page.
+    An account purge needs ``before_page``, which raises when the wipe may not
+    continue, and asks ``purge_submit`` how to run each page.
     """
     listing_kwargs = {'versions': True} if real_gcs else {}
     if account_deletion_uid is not None:
+        if before_page is None:
+            raise ValueError('an account purge needs the check that it may continue')
         return _delete_account_bucket_prefix(
             bucket,
             prefix,
@@ -160,7 +165,7 @@ def _delete_account_bucket_prefix(
     real_gcs: bool,
     listing_kwargs: dict[str, bool],
     object_name_allowed: Callable[[str], bool] | None,
-    before_page: Callable[[], None] | None,
+    before_page: Callable[[], None],
     purge_submit: Callable[[], PurgeSubmit | None] | None,
 ) -> int:
     """Delete one owner prefix page by page. A later attempt lists, and continues with, what is left."""
@@ -187,27 +192,53 @@ def _delete_account_bucket_prefix(
     names = (list(versions) for _, versions in groupby(owned(), key=lambda blob: blob.name))
     deleted = 0
     while page := list(islice(names, ACCOUNT_PURGE_PAGE_NAMES)):
-        if before_page is not None:
-            before_page()
+        before_page()
         held = False
         for blob in (blob for versions in page for blob in versions):
             assert_no_protected_object_hold(blob)
             held = held or getattr(blob, 'temporary_hold', None) is True
         # A held object stops the purge there: in listing order nothing behind it goes first.
         submit = purge_submit() if purge_submit is not None and not held else None
-        if submit is None:
-            deleted += sum(map(erase, page))
+        if submit is not None:
+            deleted += _erase_page_in_pool(page, erase, submit, before_page)
             continue
-        futures = [submit(erase, versions) for versions in page]
-        _, unfinished = wait(futures, return_when=FIRST_EXCEPTION)
-        for future in unfinished:
-            future.cancel()
-        # No delete may outlive this attempt, or it would run beside the next one.
-        wait(futures)
-        deleted += sum(future.result() for future in futures if not future.cancelled())
+        checked = time.monotonic()
+        for versions in page:
+            if time.monotonic() - checked >= ACCOUNT_PURGE_CHECK_SECONDS:
+                before_page()
+                checked = time.monotonic()
+            deleted += erase(versions)
     if any(True for _ in owned()):
         raise RuntimeError('owner storage purge left objects under the owner prefix')
     return deleted
+
+
+def _erase_page_in_pool(
+    page: list[list[Any]], erase: Callable[[list[Any]], int], submit: PurgeSubmit, may_continue: Callable[[], None]
+) -> int:
+    """Run one page on the pool. Any way out of here leaves no delete running or waiting to run."""
+    ended = threading.Event()
+
+    def erase_unless_ended(versions: list[Any]) -> int:
+        return 0 if ended.is_set() else erase(versions)
+
+    futures: list[Future[int]] = []
+    try:
+        for versions in page:
+            futures.append(submit(erase_unless_ended, versions))
+        deleted, running = 0, set(futures)
+        while running:
+            wait(running, timeout=ACCOUNT_PURGE_CHECK_SECONDS, return_when=FIRST_EXCEPTION)
+            settled = {future for future in running if future.done()}
+            deleted += sum(future.result() for future in settled)
+            running -= settled
+            if running:
+                may_continue()
+        return deleted
+    finally:
+        ended.set()
+        # A delete that outlived this attempt would run beside the next one.
+        wait([future for future in futures if not future.cancel()])
 
 
 def _storage_error_reason(error: GoogleAPICallError) -> str:
