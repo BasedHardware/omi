@@ -113,7 +113,7 @@ func TestARepeatedClipNextToAFinishedOneIsNotWaiting(t *testing.T) {
 	f := newRecordedFixture(t)
 	upload := f.mustSend(0, clipAt(handoverKeyStart), clipAt(handoverKeyStart+7200)).Handle
 	f.exec(`UPDATE session_chunks SET state='failed',settled_at=now(),metadata=metadata||'{"already_recorded":10}' WHERE capture_start_s=` + strconv.Itoa(handoverKeyStart))
-	f.exec(`UPDATE session_chunks SET state='silent',settled_at=now() WHERE capture_start_s>` + strconv.Itoa(handoverKeyStart))
+	f.exec(`UPDATE session_chunks SET state='silent',session_id=NULL,settled_at=now() WHERE capture_start_s>` + strconv.Itoa(handoverKeyStart))
 	if status, _ := f.status(upload); status.Status != "processing" || status.Reason != "batch_unit_held" || status.Processed != 1 || status.Failed != 0 {
 		t.Fatalf("status = %+v", status)
 	}
