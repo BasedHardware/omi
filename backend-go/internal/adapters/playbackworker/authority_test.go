@@ -109,3 +109,23 @@ func TestQuarantineAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestALockWhoseReplyWasLostIsHeldByItsWorker(t *testing.T) {
+	var j job
+	j.Conversation, j.FileID = redistest.Unique(t, "conv"), "audio"
+	client, lost := redistest.Lossy(t, os.Getenv, j.Conversation)
+	s := store{Config{Redis: client, Stage: "dev"}}
+	token, err := s.acquire(t.Context(), j)
+	if err != nil || lost() != 1 {
+		t.Fatalf("acquire: %v after %d lost replies", err, lost())
+	}
+	if _, err = s.acquire(t.Context(), j); !errors.Is(err, errLocked) {
+		t.Fatal(err)
+	}
+	if err = s.release(t.Context(), j, token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.acquire(t.Context(), j); err != nil {
+		t.Fatal(err)
+	}
+}
