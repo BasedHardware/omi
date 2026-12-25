@@ -401,6 +401,7 @@ def _tools(account: Account, index: Any) -> Iterator[Dict[str, Callable[[str], s
     with (
         _index_access(index),
         patch.object(conversation_search, 'client', index),
+        patch.object(conversation_search, '_get_typesense_search_client', lambda _budget: index),
         patch.object(memory_handler, 'db', store),
         patch.object(memory_tools, 'firestore_db', store),
         patch.object(memory_service.memories_db, 'recent_search_memories', lambda *a, **k: []),
