@@ -38,6 +38,7 @@ def _pipeline():
     return resent_audio
 
 
+Result = Literal['stored', 'not_needed', 'unproven', 'later']
 _owner = auth.with_rate_limit(auth.get_current_user_uid, 'sync:audio_resend')
 
 
@@ -53,7 +54,7 @@ class AudioResendWindows(BaseModel):
 
 
 class AudioResendResult(BaseModel):
-    result: Literal['stored', 'not_needed', 'unproven', 'later']
+    result: Result
 
 
 class AudioResendHeld(BaseModel, extra='forbid'):
@@ -74,7 +75,7 @@ async def list_audio_resend_windows(
     page: Annotated[int, Query(ge=0, le=MAX_PAGE)] = 0, uid: str = Depends(admitted)
 ) -> AudioResendWindows:
     windows, following = await run_blocking(db_executor, lambda: _pipeline().wanted(uid, page))
-    return AudioResendWindows(windows=windows, next_page=following)
+    return AudioResendWindows(windows=[AudioResendWindow(**window) for window in windows], next_page=following)
 
 
 @router.post('/v2/sync-local-files/audio-resend/{page}/held', status_code=204, include_in_schema=False)
@@ -84,7 +85,7 @@ async def report_audio_resend_held(
     await run_blocking(db_executor, lambda: _pipeline().report(uid, page, held.windows, held.seconds))
 
 
-def _receive(uid: str, window_id: str, files: list[UploadFile]) -> str:
+def _receive(uid: str, window_id: str, files: list[UploadFile]) -> Result:
     names = [file.filename or '' for file in files]
     if len(set(names)) != len(names) or not all(map(_valid_name, names)):
         raise HTTPException(status_code=400, detail='Invalid sync file')

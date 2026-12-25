@@ -9,19 +9,23 @@ Nothing here transcribes, creates a conversation or spends an allowance.
 """
 
 import logging
+import os
+import shutil
 import sys
 from collections import Counter as Tally
+from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
+from typing import Literal, get_args
 
 from fastapi import HTTPException
 from prometheus_client import Counter
 
 from database import audio_resend
-from database._client import get_firestore_client
 from database.audio_timeline import chunk_span
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.conversation_disclosure import disclose
 from utils.batch_pipeline import go_session, go_session_audio, piece_audio
-from utils.batch_pipeline.audio import RATE, audio_unit
+from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
 from utils.batch_pipeline.capture_decode import decode_units, validated_frame_count
 from utils.other import storage
 
@@ -34,15 +38,19 @@ PIECES = Counter(
 )
 WINDOWS = Counter('omi_audio_resend_windows_total', 'Stretches a phone sent again, by the answer it got', ['result'])
 OUTCOMES = ('stored', 'present', 'conflict', 'no_words', 'no_retained_text', 'unproven', 'refused', 'later')
-RESULTS = ('stored', 'not_needed', 'unproven', 'later')
+Result = Literal['stored', 'not_needed', 'unproven', 'later']
+RESULTS = get_args(Result)
 for _outcome in OUTCOMES:
     PIECES.labels(_outcome)
 for _result in RESULTS:
     WINDOWS.labels(_result)
 
 MAX_ATTEMPTS = 3  # Uploads of one stretch without a proof before the server stops asking for it.
+MAX_DAYS = 10  # Days on which one stretch may be sent, whatever happens to it, failures of the server included.
 MAX_FRAMES = 120_000  # 20 minutes of 10 ms frames, before anything is decoded.
 WAV_HEADER = 44
+# One device's files start at whole seconds, so neighbours can overlap by up to a second.
+SIDE_BY_SIDE = 2.0
 # A stored chunk without a known length is assumed to last this long, the longest piece there is.
 UNKNOWN_SECONDS = 310.0
 SAME_START = piece_audio.TOLERANCE
@@ -56,14 +64,18 @@ def wanted(uid: str, page: int) -> tuple[list[dict], int | None]:
     windows = [
         {'id': f'{page}.{name}', 'start': window['start'], 'end': window['end']}
         for name, window in row['windows'].items()
+        if not _given_up(window)
     ]
     return sorted(windows, key=lambda window: window['start']), None if row['last'] else page + 1
 
 
-def in_place(uid: str, session: str, conversation_id: str) -> bool:
-    """Whether the session's own conversation is there: not deleted, and not merged into another."""
-    state, target, _ = go_session_audio._target(get_firestore_client(), uid, session, conversation_id)
-    return state in ('live', 'merging') and target == conversation_id
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _given_up(window: dict) -> bool:
+    """Sent on as many days as one stretch gets: it stays on its page, but no phone is asked for it again."""
+    return window.get('days', 0) >= MAX_DAYS and window['day'] != _today()
 
 
 def _consented(uid: str, row: dict) -> bool:
@@ -90,19 +102,64 @@ def report(uid: str, page: int, held: int, held_seconds: float) -> None:
         audio_resend.report(uid, page, counts)
 
 
-def prove(uid: str, paths: list[str], pieces: list[dict]) -> dict[str, bytes]:
-    """``{key: wav}`` for the pieces whose exact sound these files hold."""
+def prove(uid: str, paths: list[str], pieces: list[dict]) -> tuple[dict[str, bytes], bool]:
+    """``{key: wav}`` for the pieces whose exact sound these files hold, and whether a miss counts as a try.
+
+    Files of two pendants worn at the same time interrupt each other on one clock, so what the whole upload does not
+    prove is looked for in each device's files alone. Where one device name still covers two recordings of the same
+    time, nobody can tell the files apart, and a miss says nothing about the sound the phone has.
+    """
+    if sum(map(_frames, paths)) > MAX_FRAMES:
+        return {}, True
+    devices: dict[str, list[str]] = {}
+    for path in paths:
+        devices.setdefault(''.join(os.path.basename(path).split('_')[1:2]), []).append(path)  # audio_<device>_...
+    with TemporaryDirectory() as scratch:
+        # Decoding removes a file, so a second look needs a copy.
+        alone = (
+            [[shutil.copy(path, scratch) for path in group] for group in devices.values()] if len(devices) > 1 else []
+        )
+        units = _decode(paths)
+        proven = _matches(uid, pieces, units)
+        mixed = not alone and _side_by_side(units)
+        for group in alone:
+            if len(proven) == len(pieces):
+                break
+            units = _decode(group)
+            proven.update(_matches(uid, [piece for piece in pieces if piece['key'] not in proven], units))
+            mixed = mixed or _side_by_side(units)
+    return proven, not mixed
+
+
+def _frames(path: str) -> int:
     try:
-        if sum(validated_frame_count(path) for path in paths) > MAX_FRAMES:
-            return {}
-        # The files lie on one clock whatever upload they once belonged to, so a piece is cut by its own times.
-        units = list(decode_units(paths))
+        return validated_frame_count(path)
     except ValueError:
-        return {}
+        return 0  # Broken: ``_decode`` refuses it before it decodes anything.
+
+
+def _decode(paths: list[str]) -> list[AudioUnit]:
+    """The sound of these files. They lie on one clock whatever upload they once belonged to."""
+    try:
+        return list(decode_units(paths))
+    except ValueError:
+        return []
     except HTTPException as error:
         if error.status_code != 400:
             raise
-        return {}  # Not one file could be decoded.
+        return []  # Not one file could be decoded.
+
+
+def _side_by_side(units: list[AudioUnit]) -> bool:
+    end = 0.0
+    for unit in units:
+        if unit.capture_at < end - SIDE_BY_SIDE:
+            return True
+        end = max(end, unit.capture_at + unit.duration_seconds)
+    return False
+
+
+def _matches(uid: str, pieces: list[dict], units: list[AudioUnit]) -> dict[str, bytes]:
     proven = {}
     for piece in pieces:
         start, frames = piece['start'], round((piece['end'] - piece['start']) * RATE)
@@ -208,12 +265,12 @@ def _save_session(uid: str, session: str, origin: str, pieces: list[dict], wavs:
     return Tally({name: count for name, count in tried.counts.items() if count})
 
 
-def receive(uid: str, window_id: str, paths: list[str]) -> str:
+def receive(uid: str, window_id: str, paths: list[str]) -> Result:
     """The answer for one stretch: a member of ``RESULTS``. Raises when the phone should try again soon."""
     page, _, name = window_id.partition('.')
     row = audio_resend.read(uid, int(page))
-    window = (row or {}).get('windows', {}).get(name)
-    if window is None:
+    window = row['windows'].get(name) if row else None
+    if row is None or window is None or _given_up(window):
         WINDOWS.labels('not_needed').inc()
         return 'not_needed'
     if not _consented(uid, row):
@@ -221,7 +278,9 @@ def receive(uid: str, window_id: str, paths: list[str]) -> str:
         WINDOWS.labels('later').inc()
         return 'later'
     pieces = window['pieces']
-    wavs = prove(uid, paths, pieces)
+    if window.get('day') != _today():
+        audio_resend.begin(uid, int(page), name, _today())  # First, so that a try that crashes counts too.
+    wavs, counted = prove(uid, paths, pieces)
     counts: Tally[str] = Tally(unproven=len(pieces) - len(wavs))
     sessions: dict[tuple[str, str], list[dict]] = {}
     for piece in pieces:
@@ -230,14 +289,15 @@ def receive(uid: str, window_id: str, paths: list[str]) -> str:
     for (session, origin), group in sessions.items():
         # Read again: proving takes seconds, and the owner may have switched or deleted something meanwhile.
         counts += _save_session(uid, session, origin, group, wavs) if _consented(uid, row) else Tally(later=len(group))
+    result: Result
     if counts['later']:
         result = 'later'
     elif counts['unproven']:
         result = 'unproven'
-        if window.get('attempts', 0) + 1 < MAX_ATTEMPTS:
-            audio_resend.missed(uid, int(page), name)
-        else:
+        if window.get('attempts', 0) + 1 >= MAX_ATTEMPTS and counted:
             audio_resend.finish(uid, int(page), name)
+        elif counted:
+            audio_resend.missed(uid, int(page), name)
     else:
         result = 'stored' if counts['stored'] or counts['present'] else 'not_needed'
         audio_resend.finish(uid, int(page), name)

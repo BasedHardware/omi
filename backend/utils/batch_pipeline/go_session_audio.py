@@ -9,6 +9,7 @@ import logging
 from collections import Counter as Tally
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Callable
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
@@ -142,6 +143,12 @@ def _target(client, uid, session, conversation_id) -> tuple[str, str, dict | Non
         if not current.get('deleted'):
             return _live(survivor, current)
     return 'unresolved', conversation_id, None
+
+
+def in_place(uid: str, session: str, conversation_id: str) -> bool:
+    """Whether the session's own conversation is there: not deleted, and not merged into another."""
+    state, target, _ = _target(get_firestore_client(), uid, session, conversation_id)
+    return state in ('live', 'merging') and target == conversation_id
 
 
 def _live(conversation_id, row) -> tuple[str, str, dict]:
@@ -432,7 +439,9 @@ class Attempt:
     corrected: dict[str, int]
 
 
-def attempt(uid: str, session: str, origin: str, pieces: list[dict], *, dry_run: bool = False, make=Save) -> Attempt:
+def attempt(
+    uid: str, session: str, origin: str, pieces: list[dict], *, dry_run: bool = False, make: Callable[..., Save] = Save
+) -> Attempt:
     """Store these pieces where the session's words are now. Settling the outcome with workerd is the caller's."""
     client = get_firestore_client()
     counts: Tally[str] = Tally()

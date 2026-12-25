@@ -6,6 +6,8 @@
 - **Proof:** a piece's key names its owner, its start and its exact decoded sound. The server decodes the files on one
   clock, cuts them at the piece's own times and stores a piece only if that gives the same key. File names, the
   grouping of the upload and the phone's own claims decide nothing.
+- **Two pendants at once:** what the whole upload does not prove is looked for in each device's files alone. If one
+  device name still covers two recordings of the same time, a miss does not count as a try.
 - **Two accounts on one phone:** the key names the account, so one account's files prove nothing for another.
 - **Where it goes:** through `go_session_audio`, so deletions, the owner's and the row's cloud sync, deleted words, the
   protection level and the owed erasure are decided as for every other save. `owns_pieces` must confirm the session
@@ -18,9 +20,12 @@
   their seconds, kept on the page. No names, no times.
 - **What it never does:** transcribe, create a conversation, use an allowance, or tell a phone to delete its copy.
 - **Answers:** `stored`, `not_needed`, `unproven` (asked for three times at most) and `later`. The first two remove the
-  stretch from the list. A temporary failure is a 503 with `Retry-After`.
-- **The list:** `users/{uid}/audio_resend/{page}`, written by `scripts/load_audio_resend_windows.py` (dry run by default; it
-  writes only the input whose checksum it is given), erased with the account.
+  stretch from the list. A temporary failure is a 503 with `Retry-After`. Whatever the answer, one stretch is asked for
+  on at most ten different days, server errors included; the day is written down before anything is decoded.
+- **The list:** `users/{uid}/audio_resend/{page}`, written by `scripts/load_audio_resend_windows.py`, erased with the
+  account. `--record` first writes the times, line counts and consent versions to a private file, so a save that settles
+  a piece as `staged_missing` before the list is written changes nothing. The list itself is a dry run by default and
+  takes only the input whose checksum it is given. Failed calls are tried again, and a stopped run goes on where it was.
 - **Refactor:** `go_session_audio.save` is split into listing, `attempt` and settling, so both callers share one save. Its
   behavior is unchanged.
 - **Watch:** `omi_audio_resend_pieces_total{outcome}` and `omi_audio_resend_windows_total{result}`.
