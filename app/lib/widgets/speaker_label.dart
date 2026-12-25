@@ -1,4 +1,3 @@
-
 import 'package:omi/backend/schema/person.dart';
 
 Person? personById(List<Person> people, String? id) {

@@ -172,6 +172,17 @@ abstract final class OmiColors {
   static Color get live => active.live;
   static Color get highlight => active.highlight;
 
+  /// Colours for categories: folders, avatars, permission kinds, syntax. They leave out red, orange,
+  /// yellow and green so a category never reads as a status, and anything off-brand
+  /// (INV-UI-1). The same in both appearances: blue, teal, mint, brown, grey.
+  static const List<Color> categorical = [
+    Color(0xFF007AFF), // blue
+    Color(0xFF30B0C7), // teal
+    Color(0xFF00C7BE), // mint
+    Color(0xFFA2845E), // brown
+    Color(0xFF8E8E93), // grey
+  ];
+
   /// The storage meter's near-full bands, the same in both appearances.
   static const Color storageWarning = Color(0xFFF59E0B);
   static const Color storageCritical = Color(0xFFEF4444);

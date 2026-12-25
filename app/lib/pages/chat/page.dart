@@ -1336,7 +1336,8 @@ class _PlansSheetWrapperState extends State<_PlansSheetWrapper> with TickerProvi
   void initState() {
     super.initState();
     _waveController = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat();
-    _notesController = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();  }
+    _notesController = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
+  }
 
   @override
   void dispose() {

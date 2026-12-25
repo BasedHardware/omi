@@ -324,7 +324,6 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     _waveController = AnimationController(duration: const Duration(milliseconds: 18000), vsync: this)..repeat();
     _notesController = AnimationController(duration: const Duration(milliseconds: 36000), vsync: this)..repeat();
 
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.debugSkipFetch) return;
       context.read<UsageProvider>().fetchUsageStats(period: 'today');

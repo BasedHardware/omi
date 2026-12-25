@@ -303,9 +303,7 @@ abstract class DeviceConnection {
 
   Future<bool> ping() async {
     try {
-      final result = await transport.ping();
-      if (result) {}
-      return result;
+      return await transport.ping();
     } catch (e) {
       Logger.debug('Transport ping failed: $e');
       return false;
