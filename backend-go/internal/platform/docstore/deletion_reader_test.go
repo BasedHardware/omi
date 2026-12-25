@@ -73,7 +73,7 @@ func TestSendWaitsForAnUnfinishedDelete(t *testing.T) {
 		"claims are not a list":      {rows: map[string]fields{"conversations/rec": {claims: textValue("x")}}, want: docstore.ErrSpanUnknown},
 		"block on a redirected row": {rows: map[string]fields{
 			"conversations/rec":  {blocks: held("gone", 90, 120), "sync_merged_into": textValue("into")},
-			"conversations/into": {claims: held("kept", 0, 50)}}, want: docstore.ErrSendBlocked},
+			"conversations/into": {blocks: held("old", 0, 50), claims: held("kept", 0, 50)}}, want: docstore.ErrSendBlocked},
 		"block next to a finished cut": {rows: map[string]fields{"conversations/rec": {cuts: held("old", 0, 50), blocks: held("gone", 90, 120)}}, want: docstore.ErrSendBlocked},
 		"block without a mark":         {rows: map[string]fields{"conversations/rec": {blocks: held("gone", 90, 120), claims: held("kept", 90, 105)}}, want: docstore.ErrSendBlocked},
 		"instant elsewhere": {rows: map[string]fields{"deleted_conversations/gone": {},
