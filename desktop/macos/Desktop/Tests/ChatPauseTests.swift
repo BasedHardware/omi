@@ -261,6 +261,23 @@ final class ChatPauseTests: XCTestCase {
     await fulfillment(of: [shown], timeout: 1)
   }
 
+  func testAnOpenPopupKeepsItsTextUntilTheNextOneOrAnotherAccount() throws {
+    let state = AppState()
+    let pause = try XCTUnwrap(quota().topPlanPause())
+    state.triggerUsageLimitPopup(reason: "chat", pause: pause)
+    XCTAssertTrue(state.showUsageLimitPopup)
+    XCTAssertEqual(state.usageLimitPause, pause)
+
+    state.triggerUsageLimitPopup(reason: "transcription")
+    XCTAssertTrue(state.showUsageLimitPopup)
+    XCTAssertNil(state.usageLimitPause)
+
+    state.triggerUsageLimitPopup(reason: "chat", pause: pause)
+    NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
+    XCTAssertFalse(state.showUsageLimitPopup)
+    XCTAssertNil(state.usageLimitPause)
+  }
+
   func testAnUnreadQuotaFallsBackToTheCachedPlan() throws {
     let defaults = try makeIsolatedDefaults()
     defaults.set(omiProPlanId, forKey: .floatingBarCachedPlan)

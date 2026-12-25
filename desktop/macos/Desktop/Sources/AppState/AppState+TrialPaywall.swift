@@ -5,13 +5,14 @@ import SwiftUI
 
 @MainActor
 extension AppState {
-  func triggerUsageLimitPopup(reason: String) {
+  func triggerUsageLimitPopup(reason: String, pause: ChatPause? = nil) {
     // Debug escape hatch for self-test runs that don't want the overage modal in the way.
     if ProcessInfo.processInfo.environment["OMI_SKIP_USAGE_POPUP"] == "1" { return }
     // A modal the user did not ask for, arriving over what they were doing: the same "something
     // just opened" cue the what's-new card gets.
     OmiUISound.play(.reveal)
     usageLimitReason = reason
+    usageLimitPause = pause
     showUsageLimitPopup = true
   }
 

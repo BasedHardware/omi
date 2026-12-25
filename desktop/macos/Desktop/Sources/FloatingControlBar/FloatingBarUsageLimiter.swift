@@ -183,7 +183,7 @@ final class FloatingBarUsageLimiter: ObservableObject {
 
   func presentRealtimeLimit() async {
     let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
-    if !hasLimitToExplain { await syncQuota(within: Self.waitingSync) }
+    if serverQuota == nil || !hasLimitToExplain { await syncQuota(within: Self.waitingSync) }
     if let owner, !RuntimeOwnerIdentity.isAuthorizationCurrent(owner) { return }
     guard hasLimitToExplain else { return }
     NotificationCenter.default.post(name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "realtime"])
