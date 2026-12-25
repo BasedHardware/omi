@@ -370,17 +370,40 @@ export async function readVisibleContent(
   };
 }
 
+const isEmpty = (value: unknown) =>
+  !value ||
+  (Array.isArray(value) && value.length === 0) ||
+  (isRecord(value) && Object.keys(value).length === 0);
+
+/** The backend's `recorded_no_speech`: an untouched recording of silence. */
+function recordedNoSpeech(row: Row): boolean {
+  if (!isRecord(row.structured) || !isEmpty(row.apps_results)) return false;
+  const {
+    title,
+    emoji: _emoji,
+    category: _category,
+    ...notes
+  } = row.structured;
+  return title === "No speech detected" && Object.values(notes).every(isEmpty);
+}
+
 /**
- * Whether a decoded line reaches from the conversation into a deleted part of
- * its recording. Such a line cannot be cut, so the conversation is not shown.
+ * The last check, on the decoded lines, for a conversation made from
+ * recordings. A line that reaches into a deleted part cannot be cut. One with
+ * no lines left may have lost them to a deletion while its title still retells
+ * them. Null means the lines could not be read, for example when encrypted:
+ * then the conversation is shown only if nothing in its recordings was deleted.
  */
-export function linesReachDeletedPart(
-  { row, deletedParts }: VisibleConversation,
-  lines: unknown[]
+export function linesAreClear(
+  { id, row, deletedParts }: VisibleConversation,
+  lines: unknown[] | null
 ): boolean {
-  if (deletedParts.length === 0) return false;
+  if (recordingIds(id, row)?.length === 0) return true;
+  if (lines === null) return deletedParts.length === 0;
+  if (lines.length === 0) return recordedNoSpeech(row);
+  if (deletedParts.length === 0) return true;
   const origin = micros(row.started_at) ?? NaN;
-  return !lines.every((line) => {
+  return lines.every((line) => {
     const start = isRecord(line) ? Number(line.start ?? NaN) : NaN;
     const end = isRecord(line) ? Number(line.end ?? NaN) : NaN;
     if (!(start <= end)) return false;

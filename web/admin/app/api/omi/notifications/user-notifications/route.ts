@@ -4,7 +4,7 @@ import { requireScope } from "@/lib/auth";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
 import { auditUserDataRead } from "@/lib/audit-user-read";
 import {
-  linesReachDeletedPart,
+  linesAreClear,
   readVisibleContent,
   type VisibleConversation,
 } from "@/lib/deleted-content";
@@ -14,26 +14,28 @@ export const dynamic = "force-dynamic";
 
 // Decompress transcript_segments stored in Firestore. The backend stores
 // them as compressed bytes (standard), a raw array (legacy) or, for
-// enhanced data protection, ciphertext this dashboard never decrypts.
-function extractTranscriptSegments(convo: any): any[] {
+// enhanced data protection, ciphertext this dashboard never decrypts. Null when
+// the lines are missing or unreadable, unlike a stored empty list.
+function extractTranscriptSegments(convo: any): any[] | null {
   const raw = convo.transcript_segments;
-  if (!raw || convo.data_protection_level === "enhanced") return [];
+  if (!raw || convo.data_protection_level === "enhanced") return null;
 
   // Legacy: already an array
   if (Array.isArray(raw)) return raw;
 
-  if (convo.transcript_segments_compressed !== true) return [];
+  if (convo.transcript_segments_compressed !== true) return null;
   try {
     // Firestore returns bytes fields as Buffer or Uint8Array
     if (raw instanceof Uint8Array) {
       const decompressed = zlib.inflateSync(Buffer.from(raw)).toString("utf-8");
-      return JSON.parse(decompressed);
+      const segments = JSON.parse(decompressed);
+      return Array.isArray(segments) ? segments : null;
     }
   } catch (e) {
     console.error("Failed to extract transcript_segments:", e);
   }
 
-  return [];
+  return null;
 }
 
 /** Placeholder for enhanced-protection text, which stays encrypted. */
@@ -41,7 +43,7 @@ const ENCRYPTED_PLACEHOLDER = "[encrypted]";
 /** Placeholder for text about a conversation the owner deleted. */
 const UNAVAILABLE_PLACEHOLDER = "[not available]";
 
-/** Null when a line runs into a deleted part, which only decoding can tell. */
+/** Null when the decoded lines show that a deletion reaches the text. */
 function buildConvoContext(visible: VisibleConversation) {
   const { id } = visible;
   const convo: any = visible.row;
@@ -49,8 +51,9 @@ function buildConvoContext(visible: VisibleConversation) {
   const overview = convo.structured?.overview || convo.overview || "";
 
   let transcript = "";
-  const segments = extractTranscriptSegments(convo);
-  if (linesReachDeletedPart(visible, segments)) return null;
+  const lines = extractTranscriptSegments(convo);
+  if (!linesAreClear(visible, lines)) return null;
+  const segments = lines ?? [];
   if (segments.length > 0) {
     const sampled =
       segments.length > 50

@@ -455,6 +455,39 @@ describe("user-notifications conversations made from recordings", () => {
   });
 });
 
+describe("user-notifications lines of a conversation from a recording", () => {
+  const lines = (transcript_segments: unknown, title = "SECRET title") => ({
+    transcript_segments_compressed: false,
+    transcript_segments,
+    structured: { title, overview: "", action_items: [] },
+  });
+  const enhanced = { data_protection_level: "enhanced" };
+  const cut = { deleted_spans: [part("gone", 20, 21)] };
+  beforeEach(() => notification());
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["has lost all its lines", lines([]), {}],
+    ["has unreadable lines beside a deleted part", enhanced, cut],
+    ["has lines without times beside a deleted part", lines([{}]), cut],
+  ])("hides one that %s", async (_case, fields, source) => {
+    card("c1", ["rec"], fields);
+    recording("rec", source);
+    const { body, context } = await readNotifications();
+    expect(context).toEqual([]);
+    expect(JSON.stringify(body)).not.toContain("SECRET");
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["of silence", lines([], "No speech detected"), cut],
+    ["whose lines are encrypted", enhanced, {}],
+    ["whose lines are stored elsewhere", lines(undefined), {}],
+  ])("still shows one %s", async (_case, fields, source) => {
+    card("c1", ["rec"], fields);
+    recording("rec", source);
+    expect(await shownIds()).toEqual(["c1"]);
+  });
+});
+
 describe("user-notifications match by time", () => {
   const near = { created_at: iso(T0 + 50_000) };
   beforeEach(() => notification());
