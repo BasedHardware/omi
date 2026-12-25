@@ -1641,9 +1641,9 @@ async def _answer_registered_upload(
                 store=store,
             )
             if acked:
-                if before_coverage is not None:
-                    from database import archive_links
+                from database import archive_links
 
+                if before_coverage is not None and archive_links.enabled():
                     await run_blocking(
                         db_executor, store.run, lambda tx: archive_links.covered(tx, uid, content_id, [conversation_id])
                     )

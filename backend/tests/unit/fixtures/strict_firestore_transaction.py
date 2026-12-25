@@ -263,7 +263,7 @@ class StrictFirestoreDocument:
                     'data_protection_level',
                     'retained_without_transcription_at',
                 ],
-                ['owner_id', 'content_id', 'wal_overlap_repair', 'archive_cut', 'archive_cut_ids', 'coalesce_target'],
+                ['owner_id', 'content_id', 'wal_overlap_repair', 'archive_cut', 'coalesce_target'],
                 ['discarded', 'deleted', 'sync_merged_into'],
                 [
                     'deleted',

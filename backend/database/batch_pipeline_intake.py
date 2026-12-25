@@ -503,15 +503,18 @@ def admit(
             # Only the canonical coordinator counts, regardless of page count or retries.
             if custody.OUTCOME not in pending and (custody.exposed(pending) or custody.exposed(row)):
                 paused_parent = partial_parent
+        cut = cut_fields(intake or {})
+        if any(item.live_receipt_overlap_samples for item in items):
+            cut['archive_cut'] = True
         if intake is not None:
-            tx.put('intakes', binding.job_id, {**intake, 'accepted_at': now})
+            tx.put('intakes', binding.job_id, {**intake, **(cut if cut['archive_cut'] else {}), 'accepted_at': now})
         timestamp = datetime.fromtimestamp(now, timezone.utc)
         tx.put(
             'content',
             content_key,
             {
                 **coalescing_completion.manifest(coalescing_group),
-                **cut_fields(intake or {}),
+                **cut,
                 **context_fields(intake),
                 **({'end_checkpoint': intake['end_checkpoint']} if intake and intake.get('end_checkpoint') else {}),
                 'status': 'processing',

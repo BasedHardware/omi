@@ -253,10 +253,6 @@ class IntakeOverlap:
                     {'segment_id': item.segment_id, 'capture_at': start, 'duration_seconds': item.duration_seconds}
                 )
 
-    @property
-    def covering_ids(self):
-        return sorted({item.conversation_id for item in self.dependencies.values() if item.conversation_id})
-
     def commit(self, tx):
         for key, row in self.rows.items():
             if tx.get(TABLE, key) != row:

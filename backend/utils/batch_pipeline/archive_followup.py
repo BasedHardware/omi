@@ -164,7 +164,6 @@ def deliver(client, bucket, snapshot):
             if cut['archive_cut']:
                 proof = links.INCOMPLETE
                 suppressed = True
-                ids.update(cut['archive_cut_ids'])
         if ledger.get('status') != 'completed' or proof == 'unknown' or (not authoritative and proof == 'empty'):
             attempts = row.get('attempts', 0) + 1
             delay = min(86400, 60 * 2 ** min(attempts, 11))

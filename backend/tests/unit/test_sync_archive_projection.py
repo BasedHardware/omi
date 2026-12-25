@@ -69,7 +69,7 @@ def test_projected_and_cached_evidence(setup, monkeypatch, case):
             'owner_id': uid,
             'content_id': binding.content_id,
             'segment_ids': list(binding.segment_ids),
-            'wal_overlap_repair': {'cuts': {'0': [1, 2]}, 'conversation_ids': ['prior']},
+            'wal_overlap_repair': {'cuts': {'0': [1, 2]}},
         }
         admit(
             intake_store,
@@ -85,8 +85,7 @@ def test_projected_and_cached_evidence(setup, monkeypatch, case):
         ledger_row(client, binding).update(
             links.cut_fields(intake_store.rows['content', f'{uid}/{binding.content_id}'])
         )
-        assert ledger_row(client, binding)['archive_cut_ids'] == ['prior']
-        client.rows[('users', uid, 'conversations', 'prior')] = {'deleted': False}
+        assert ledger_row(client, binding)['archive_cut']
     good = row(client, 'results', 'good')
     if case in ('mixed', 'speech', 'cut_silent'):
         good['result']['outcome'] = 'silence'
@@ -188,9 +187,7 @@ def test_projected_and_cached_evidence(setup, monkeypatch, case):
         assert blob.metadata.get(links.FINAL) != '[]'
         assert blob.metadata[links.UNCERTAIN] == ('true' if partial and not cut else links.INCOMPLETE)
         assert any(r.get('state') == 'missed' for r in client.rows.values()) == (not partial or cut)
-        assert links.final_ids(blob.metadata) == (
-            ({'destination'} if case.endswith('visible') or partial else set()) | ({'prior'} if cut else set())
-        )
+        assert links.final_ids(blob.metadata) == (({'destination'} if case.endswith('visible') or partial else set()))
 
 
 @pytest.mark.parametrize('enabled', [False, True])

@@ -1584,12 +1584,13 @@ async def accept_upload(
 
             def acknowledge(tx):
                 overlap.commit(tx)
-                archive_links.covered(tx, uid, content_id, overlap.covering_ids)
+                archive_links.covered(tx, uid, content_id, ())
 
             await run_blocking(db_executor, store.run, acknowledge)
             return covered_response()
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
-            await run_blocking(db_executor, store.run, lambda tx: archive_links.covered(tx, uid, content_id, ()))
+            if archive_links.enabled():
+                await run_blocking(db_executor, store.run, lambda tx: archive_links.covered(tx, uid, content_id, ()))
             return covered_response()
         binding = ProjectionBinding(
             owner_id=uid,
@@ -1651,20 +1652,12 @@ async def accept_upload(
                 'cuts': overlap.cuts,
                 'ceiling': max_unit_seconds,
                 'per_file': per_file,
-                'conversation_ids': overlap.covering_ids,
             }
             if overlap is not None and overlap.cuts
             else None
         )
 
-        cut = any(item.live_receipt_overlap_samples for item in items) or (
-            bool((intake_context or {}).get('capture_evidence_claims')) and serving_for('CAPTURE_COVERAGE_MODE', uid)
-        )
-        cut_ids = (
-            sorted({item.conversation_id for item in live_receipt_proof.dependencies.values() if item.conversation_id})
-            if live_receipt_proof
-            else []
-        )
+        cut = bool((intake_context or {}).get('capture_evidence_claims')) and serving_for('CAPTURE_COVERAGE_MODE', uid)
 
         async def admit_prepared():
             return await run_blocking(
@@ -1691,7 +1684,7 @@ async def accept_upload(
                     **_end_checkpoint_metadata(intake_context),
                     'repair_lineage': lineage_record(intake_context),
                     'repair_languages': repair_languages,
-                    **({'archive_cut': True, 'archive_cut_ids': cut_ids} if cut else {}),
+                    **({'archive_cut': True} if cut else {}),
                     **({'wal_overlap_repair': wal_overlap_repair} if wal_overlap_repair is not None else {}),
                     **context_fields(intake_context),
                     # Funded period the owner's choice was made in (cap-hold re-entry); projection

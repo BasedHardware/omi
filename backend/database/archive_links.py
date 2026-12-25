@@ -119,9 +119,7 @@ def legacy(result, *, joined=False):
 
 
 def cut_fields(intake):
-    repair = intake.get('wal_overlap_repair') or {}
-    ids = set(repair.get('conversation_ids') or ()) | set(intake.get('archive_cut_ids') or ())
-    return {'archive_cut': bool(repair or ids or intake.get('archive_cut')), 'archive_cut_ids': sorted(ids)}
+    return {'archive_cut': bool(intake.get('wal_overlap_repair') or intake.get('archive_cut'))}
 
 
 def ledger_cut(client, uid, content, ledger, transaction=None):
@@ -137,7 +135,6 @@ def ledger_cut(client, uid, content, ledger, transaction=None):
                 'content_id',
                 'wal_overlap_repair',
                 'archive_cut',
-                'archive_cut_ids',
                 'coalesce_target',
             ],
         ).to_dict()
@@ -187,7 +184,7 @@ def prepare(client, transaction, binding, ledger):
 
 def publish(transaction, rows, result, previous=None, *, partial=False, completed_at=None):
     for ref, joined, prior in rows:
-        ids = sorted(set(destinations(result) + prior.get('archive_cut_ids', [])))
+        ids = destinations(result)
         proof = INCOMPLETE if prior.get('archive_cut') or suppressed(result) else evidence(result, partial=partial)
         fields = {'due': time.time(), 'state': 'ready', 'partial': partial, 'offset': 0, 'empty': proof == 'empty'}
         if not partial and proof == 'unknown' and not ids:
