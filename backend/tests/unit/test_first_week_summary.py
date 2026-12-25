@@ -536,7 +536,8 @@ def test_campaign_off_subscription_writer_round_trips_paid_since_at_user_level(m
     ref.reads.clear()
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'false')
     users_db.update_user_subscription.__wrapped__('uid', {'plan': 'unlimited', 'status': 'active'})
-    assert ref.reads == [('subscription',)]  # the plan it replaces, and no first-week field
+    # The plan it replaces, any referral month to bank, and no first-week field.
+    assert ref.reads == [('subscription', 'subscription_promo', 'referral_credit')]
     assert ref.data['paid_since'] == paid_since
 
 
@@ -620,7 +621,7 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
             self.writes = []
 
         def get(self, field_paths=None, transaction=None):
-            assert field_paths == ['subscription'] and transaction is not None
+            assert field_paths == ['subscription', 'subscription_promo', 'referral_credit'] and transaction is not None
             return SimpleNamespace(to_dict=lambda: dict(self.data))
 
         def update(self, patch):

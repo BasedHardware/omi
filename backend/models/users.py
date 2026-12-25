@@ -157,6 +157,9 @@ class Subscription(BaseModel):
     # Set only while a Pro referral month grants this access. Never stored or served.
     _without_referral: Optional['Subscription'] = PrivateAttr(default=None)
 
+    def without_referral(self) -> 'Subscription':
+        return self._without_referral or self
+
     @model_serializer(mode='wrap')
     def serialize_optional_provider(self, handler):
         data = handler(self)
@@ -172,8 +175,7 @@ class Subscription(BaseModel):
 
 def billing_view(subscription: Optional[Subscription]) -> Optional[Subscription]:
     """The plan a paid decision must see: the same object, unless a Pro referral month grants the access."""
-    base = subscription._without_referral if isinstance(subscription, Subscription) else None
-    return base or subscription
+    return subscription.without_referral() if isinstance(subscription, Subscription) else subscription
 
 
 class PricingOption(BaseModel):
