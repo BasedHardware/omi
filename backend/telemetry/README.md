@@ -196,7 +196,7 @@ Do not sum longer ranges: the same phone and the same waiting file report every 
 | `stopped_own_key` | never sent again: the recording belongs to an own-key or custom provider setup |
 | `stopped_age` | never sent again: a 503 at least 72 hours after the first refusal, only with `mobile-wal-temporary-503-retry-off` |
 | `stopped_recheck_refused` | stopped without a reason, then the permission check said no |
-| `stopped_refused_unlabelled` | the server's answer stopped the file, and the phone stored no reason: an earlier build, an answer without a known code, or a stop while analytics was off |
+| `stopped_refused_unlabelled` | the server's answer stopped the file, and the phone has no stored reason: an earlier build, an answer without a known code, analytics off at the time, or a sign-out since |
 | `stopped_unknown` | stopped by a build that stored no reason |
 | `too_old` | not sent again by itself: the server said a recording is older than it accepts. One such answer also retires the older waiting files, which were never sent |
 | `unsupported_audio` | not sent again by itself: the server took the file and could not read its audio |
