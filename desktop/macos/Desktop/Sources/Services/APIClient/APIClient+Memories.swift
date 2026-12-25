@@ -769,7 +769,7 @@ extension APIClient {
   private static let deviceScopeSupportedHeader = "X-Omi-Memory-Device-Scope-Supported"
   private static let defaultDeleteSupportedHeader = "X-Omi-Memory-Default-Delete-Supported"
   private static let nextCursorHeader = "X-Omi-Memory-Next-Cursor"
-  private static let listTruncatedHeader = "X-Omi-List-Truncated"
+  static let listTruncatedHeader = "X-Omi-List-Truncated"
   struct MemoryListPage {
     let memories: [ServerMemory]
     let nextCursor: String?

@@ -65,6 +65,36 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
     XCTAssertEqual(fallback?["to"] as? String, "id_census")
   }
 
+  /// A page the server cut short, and one that ends at its hard maximum, both
+  /// leave tasks out. Neither may remove what this Mac still holds.
+  @MainActor
+  func testInitialLoadKeepsLocalRowsWhenTheServerDidNotListEveryTask() async {
+    for truncated in [true, false] {
+      let store = TasksStore.shared
+      await prepareStore(store)
+      let localTask = task(id: "not-on-the-returned-page")
+      let probe = EmptyCloudReconcileProbe()
+      let operations = TasksStore.OwnerBoundOperations(
+        fetchPage: { _, offset, _, _ in
+          let atHardMaximum = offset >= 1500
+          return .init(
+            items: [self.task(id: "listed-\(offset)")], hasMore: truncated || !atHardMaximum, truncated: truncated)
+        },
+        syncPage: { _, _, _ in },
+        hardDeleteAbsent: { ids, _ in
+          probe.hardDeleteCalls.append(ids)
+          return 1
+        },
+        loadIncomplete: { _ in [localTask] },
+        refreshDashboard: { _ in })
+
+      await store.loadIncompleteTasks(operations: operations)
+
+      XCTAssertEqual(probe.hardDeleteCalls, [], "truncated=\(truncated)")
+      XCTAssertTrue(store.incompleteTasks.contains { $0.id == localTask.id })
+    }
+  }
+
   @MainActor
   func testInitialLoadResolvesStaleRowsAgainstNonEmptyCensusWithoutBlindDeletion() async {
     let store = TasksStore.shared

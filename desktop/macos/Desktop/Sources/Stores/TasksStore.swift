@@ -72,6 +72,8 @@ class TasksStore: ObservableObject {
     struct ActionItemsPage {
       let items: [TaskActionItem]
       let hasMore: Bool
+      /// The server ran out of time and returned only part of this page.
+      var truncated = false
     }
 
     struct IncompleteTaskSurface {
@@ -669,7 +671,7 @@ class TasksStore: ObservableObject {
       // (completed/deleted on mobile). Safe: only deletes synced records.
       // An empty page is reconciled only after the IDs endpoint confirms the
       // account truly has zero incomplete tasks (degraded-backend guard).
-      if response.items.count < apiLimit, legacyConversationRecoveryCompleted(for: lease) {
+      if !response.hasMore, legacyConversationRecoveryCompleted(for: lease) {
         if response.items.isEmpty {
           if !incompleteTasks.isEmpty {
             _ = await reconcileConfirmedEmptyCloud(lease: lease, operations: operations)
@@ -687,7 +689,7 @@ class TasksStore: ObservableObject {
             log("TasksStore: Reconciled: hard-deleted \(reconciled) absent tasks during auto-refresh")
           }
         }
-      } else if response.items.count < apiLimit {
+      } else if !response.hasMore {
         log("TasksStore: Auto-refresh skipped destructive reconciliation until legacy task recovery succeeds")
       }
 
@@ -829,6 +831,29 @@ class TasksStore: ObservableObject {
     }
   }
 
+  /// Every incomplete task ID the server holds, or nil when it did not list them all.
+  /// Absence proves nothing in that case, so callers must not remove local rows.
+  private func fetchAllIncompleteIDs(
+    lease: OwnerOperationLease,
+    operations: OwnerBoundOperations
+  ) async throws -> Set<String>? {
+    let batchSize = 500
+    var ids = Set<String>()
+    var offset = 0
+    // The server stops listing at its hard maximum and reports that page as the last one.
+    while offset + batchSize < APIClient.actionItemsListHardMax {
+      let page = try await fetchPage(
+        completed: false, offset: offset, limit: batchSize, lease: lease, operations: operations)
+      guard isCurrent(lease) else { return nil }
+      if page.truncated { break }
+      ids.formUnion(page.items.map(\.id))
+      if !page.hasMore { return ids }
+      offset += batchSize
+    }
+    log("TasksStore: Reconciliation skipped because the server did not list every task")
+    return nil
+  }
+
   /// Full reconciliation: paginate ALL incomplete task IDs from API, then hard-delete
   /// local tasks not present. Throttled to run at most every 5 minutes.
   /// Catches cases where the user has more tasks than one page of auto-refresh can cover.
@@ -855,25 +880,8 @@ class TasksStore: ObservableObject {
       return
     }
 
-    let batchSize = 500
-    var allApiIds = Set<String>()
-    var offset = 0
-
     do {
-      while true {
-        guard isCurrent(lease) else { return }
-        let response = try await fetchPage(
-          completed: false,
-          offset: offset,
-          limit: batchSize,
-          lease: lease,
-          operations: operations
-        )
-        guard isCurrent(lease) else { return }
-        allApiIds.formUnion(response.items.map { $0.id })
-        offset += response.items.count
-        if response.items.count < batchSize { break }
-      }
+      guard let allApiIds = try await fetchAllIncompleteIDs(lease: lease, operations: operations) else { return }
 
       let deleted: Int
       if allApiIds.isEmpty {
@@ -1180,7 +1188,7 @@ class TasksStore: ObservableObject {
       expectedOwnerId: lease.ownerID,
       authorizationSnapshot: lease.authorizationSnapshot
     )
-    return .init(items: response.items, hasMore: response.hasMore)
+    return .init(items: response.items, hasMore: response.hasMore, truncated: response.truncated)
   }
 
   /// Keep the dated and null-due buckets disjoint even if a concurrent backend
@@ -1897,31 +1905,8 @@ class TasksStore: ObservableObject {
     operations: OwnerBoundOperations
   ) async {
     guard isCurrent(lease) else { return }
-    let batchSize = 500
-    var allApiIds = Set<String>()
-    var offset = 0
-
     do {
-      while true {
-        guard isCurrent(lease) else { return }
-        let response: OwnerBoundOperations.ActionItemsPage
-        if let fetchPage = operations.fetchPage {
-          response = try await fetchPage(false, offset, batchSize, lease.ownerID)
-        } else {
-          let page = try await APIClient.shared.getActionItems(
-            limit: batchSize,
-            offset: offset,
-            completed: false,
-            expectedOwnerId: lease.ownerID,
-            authorizationSnapshot: lease.authorizationSnapshot
-          )
-          response = .init(items: page.items, hasMore: page.hasMore)
-        }
-        guard isCurrent(lease) else { return }
-        allApiIds.formUnion(response.items.map { $0.id })
-        offset += response.items.count
-        if response.items.count < batchSize { break }
-      }
+      guard let allApiIds = try await fetchAllIncompleteIDs(lease: lease, operations: operations) else { return }
 
       let deleted: Int
       if allApiIds.isEmpty {
@@ -2192,9 +2177,10 @@ class TasksStore: ObservableObject {
             expectedOwnerId: lease.ownerID,
             authorizationSnapshot: lease.authorizationSnapshot
           )
-          page = .init(items: response.items, hasMore: response.hasMore)
+          page = .init(items: response.items, hasMore: response.hasMore, truncated: response.truncated)
         }
         guard isCurrent(lease) else { return }
+        if page.truncated { throw APIError.invalidResponse }
         if page.items.isEmpty { break }
         if let syncPage = operations.syncPage {
           try await syncPage(page.items, true, lease.ownerID)
@@ -2210,14 +2196,15 @@ class TasksStore: ObservableObject {
         guard isCurrent(lease) else { return }
         allIncompleteApiIds.formUnion(page.items.map { $0.id })
         totalSynced += page.items.count
-        offset += page.items.count
+        offset += batchSize
         log("TasksStore: Full sync progress - \(totalSynced) tasks synced (incomplete)")
-        if page.items.count < batchSize { break }
+        if !page.hasMore { break }
       }
 
       // Now that we have ALL incomplete API IDs, mark any local tasks
-      // not in this set as staged. This is safe because we have the full dataset.
-      if !allIncompleteApiIds.isEmpty {
+      // not in this set as staged. At the server's hard maximum the listing may
+      // have stopped early, so absence proves nothing there.
+      if !allIncompleteApiIds.isEmpty, offset < APIClient.actionItemsListHardMax {
         if let markAbsent = operations.markAbsent {
           try await markAbsent(allIncompleteApiIds, lease.ownerID)
         } else {
@@ -2246,9 +2233,10 @@ class TasksStore: ObservableObject {
             expectedOwnerId: lease.ownerID,
             authorizationSnapshot: lease.authorizationSnapshot
           )
-          page = .init(items: response.items, hasMore: response.hasMore)
+          page = .init(items: response.items, hasMore: response.hasMore, truncated: response.truncated)
         }
         guard isCurrent(lease) else { return }
+        if page.truncated { throw APIError.invalidResponse }
         if page.items.isEmpty { break }
         if let syncPage = operations.syncPage {
           try await syncPage(page.items, false, lease.ownerID)
@@ -2262,9 +2250,9 @@ class TasksStore: ObservableObject {
         }
         guard isCurrent(lease) else { return }
         totalSynced += page.items.count
-        offset += page.items.count
+        offset += batchSize
         log("TasksStore: Full sync progress - \(totalSynced) tasks synced (completed)")
-        if page.items.count < batchSize { break }
+        if !page.hasMore { break }
       }
 
       // Purge any soft-deleted rows from local SQLite (one-time cleanup)

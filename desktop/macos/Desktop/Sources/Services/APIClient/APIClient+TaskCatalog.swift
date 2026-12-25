@@ -8,11 +8,13 @@ import OmiWAL
 struct ActionItemsListResponse: Decodable {
   let items: [TaskActionItem]
   let hasMore: Bool
+  let truncated: Bool
 
   enum CodingKeys: String, CodingKey {
     case actionItems = "action_items"
     case items
     case hasMore = "has_more"
+    case truncated
   }
 
   init(from decoder: Decoder) throws {
@@ -23,6 +25,7 @@ struct ActionItemsListResponse: Decodable {
       self.items = try container.decode([TaskActionItem].self, forKey: .items)
     }
     self.hasMore = try container.decode(Bool.self, forKey: .hasMore)
+    self.truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
   }
 }
 extension APIClient {
