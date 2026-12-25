@@ -186,6 +186,10 @@ async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeyp
 @pytest.mark.parametrize('pair', ['alice,bob', 'alice,carol', ''])
 def test_trial_then_prepaid_month_after_pair_change(env, bob, monkeypatch, pair, first_week):
     monkeypatch.setenv(summary_guarantee.FIRST_WEEK_ENABLED_ENV, first_week)
+    # With the first-week feature off, main stores Basic with a plain update.
+    monkeypatch.setattr(
+        StrictFirestoreDocument, 'update', lambda ref, data: env.db.rows[ref.path].update(data), raising=False
+    )
     assert referrals.apply('bob', inviter='alice')
     monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
     now = int(time.time())
