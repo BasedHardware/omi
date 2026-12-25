@@ -366,6 +366,9 @@ def _rendered_runtime_env_outputs(
             outputs[f'{output_prefix}_flags'] = _render_cloud_run_flags(job_config.get('flags', {}))
             outputs[f'{output_prefix}_env_vars'] = _render_cloud_run_env_vars(job_config.get('env', {}))
             outputs[f'{output_prefix}_secrets'] = _render_cloud_run_secrets(job_config.get('secrets', {}))
+            outputs[f'{output_prefix}_secret_names'] = ','.join(
+                (_as_config_dict(job_config.get('secrets')) or {}).keys()
+            )
             outputs[f'{output_prefix}_remove_env_extra'] = _job_remove_env_extra(job, job_config)
     return outputs
 
