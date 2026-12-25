@@ -39,9 +39,9 @@ final class GoogleCalendarGrantEventTests: XCTestCase {
     XCTAssertFalse(event.isAllDay)
   }
 
-  private var chicago: Calendar {
+  private func chicagoCalendar() throws -> Calendar {
     var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: "America/Chicago")!
+    calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Chicago"))
     return calendar
   }
 
@@ -61,6 +61,7 @@ final class GoogleCalendarGrantEventTests: XCTestCase {
 
   func testEveningEventIsTodayAndReadsInLocalTime() throws {
     let event = try eveningEvent()
+    let chicago = try chicagoCalendar()
     let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-08-26T17:00:00Z"))
     let locale = Locale(identifier: "en_GB")
 
@@ -105,6 +106,7 @@ final class GoogleCalendarGrantEventTests: XCTestCase {
     XCTAssertEqual(event.attendees, [])
     XCTAssertEqual(event.location, "")
 
+    let chicago = try chicagoCalendar()
     let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-08-26T17:00:00Z"))
     XCTAssertEqual(
       event.startLabel(now: now, calendar: chicago, locale: Locale(identifier: "en_GB")), "Today",
