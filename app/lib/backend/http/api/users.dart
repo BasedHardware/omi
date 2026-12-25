@@ -516,10 +516,12 @@ Future<bool> deletePerson(String personId) async {
 }
 
 /// Sent once: the server deletes by position, so a repeat after a lost answer would delete the next sample.
+/// [sampleId] is the file name in the sample's URL; the server refuses when another sample holds the position.
 /// False when it was refused or when the answer is unknown.
-Future<bool> deletePersonSpeechSample(String personId, int sampleIndex) async {
+Future<bool> deletePersonSpeechSample(String personId, int sampleIndex, String sampleId) async {
   var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/people/$personId/speech-samples/$sampleIndex',
+    url:
+        '${Env.apiBaseUrl}v1/users/people/$personId/speech-samples/$sampleIndex?sample_id=${Uri.encodeQueryComponent(sampleId)}',
     headers: {},
     method: 'DELETE',
     body: '',

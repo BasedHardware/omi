@@ -11,7 +11,7 @@ class PeopleProvider extends BaseProvider {
   PeopleProvider({
     Future<bool> Function(String, String)? renamePerson,
     Future<PeopleListResponse?> Function()? loadPeople,
-    Future<bool> Function(String, int)? deleteSample,
+    Future<bool> Function(String, int, String)? deleteSample,
     Future<bool> Function(String)? deletePersonById,
     Future<bool> Function(String, bool)? setPinned,
     void Function(ApiFallbackEvent)? fallback,
@@ -26,7 +26,7 @@ class PeopleProvider extends BaseProvider {
   final Future<PeopleListResponse?> Function() _loadPeople;
   final void Function(ApiFallbackEvent) _fallback;
   final Future<bool> Function(String, String) _renamePerson;
-  final Future<bool> Function(String, int) _deleteSample;
+  final Future<bool> Function(String, int, String) _deleteSample;
   final Future<bool> Function(String) _deletePersonById;
   final Future<bool> Function(String, bool) _setPinned;
   final Stream<PlayerState>? _samplePlayerStates;
@@ -241,7 +241,7 @@ class PeopleProvider extends BaseProvider {
     final sentIdx = sampleIndex(personIndex());
     if (sentIdx < 0) return;
     _samplePositionsUnknown = true;
-    bool success = await _deleteSample(personId, sentIdx);
+    bool success = await _deleteSample(personId, sentIdx, Uri.parse(sampleUrl).pathSegments.last);
     if (generation != _sessionGeneration) return;
     if (success) {
       _samplePositionsUnknown = false;

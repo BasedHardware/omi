@@ -171,7 +171,7 @@ void main() {
         return PeopleListResponse(people: [alex()]);
       },
       // The server deletes whatever is at that position when the request arrives.
-      deleteSample: (_, index) async {
+      deleteSample: (_, index, __) async {
         final gate = Completer<void>();
         gates.add(gate);
         await gate.future;

@@ -69,14 +69,14 @@ void main() {
           () async {
         final requests = <String>[];
         server.listen((request) async {
-          requests.add('${request.method} ${request.uri.path}');
+          requests.add('${request.method} ${request.uri}');
           if (lost) return (await request.response.detachSocket(writeHeaders: false)).destroy();
           request.response.statusCode = HttpStatus.gatewayTimeout;
           await request.response.close();
         });
 
-        expect(await deletePersonSpeechSample('p1', 0), isFalse);
-        expect(requests, ['DELETE /v1/users/people/p1/speech-samples/0']);
+        expect(await deletePersonSpeechSample('p1', 0, 'a b.wav'), isFalse);
+        expect(requests, ['DELETE /v1/users/people/p1/speech-samples/0?sample_id=a+b.wav']);
       });
     }
 
