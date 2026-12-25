@@ -142,6 +142,15 @@ def test_words_the_model_itself_says_are_no_reminder_are_dropped_and_counted(wor
     assert world.dropped == {'not_a_reminder': 1}
 
 
+@pytest.mark.parametrize(
+    'tag',
+    ['yes', {}, {'kind': 'reminder'}, {'kind': 'explicit_reminder', 'due_expression': 4, 'note': 'x'}],
+)
+def test_a_misspelled_reminder_tag_does_not_cost_the_task(world, tag):
+    world.process(answer(reminder_intent=tag))
+    assert [row['description'] for row in world.created] == ['Call the bank'] and world.dropped == {}
+
+
 @pytest.mark.parametrize('flag', ['true', 'false'])
 def test_a_desktop_reminder_that_does_not_validate_is_still_proposed(world, monkeypatch, flag):
     monkeypatch.setenv(conversation_capture.reminder_policy.FLAG, flag)

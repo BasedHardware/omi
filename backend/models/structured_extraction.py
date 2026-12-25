@@ -5,7 +5,7 @@ from typing import Any, ClassVar, Dict, List, Literal, Optional, Tuple, Type
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from config.action_item_counts import TaskDropReason, count_dropped
+from config.action_item_counts import TaskChangeReason, TaskDropReason, count_changed, count_dropped
 from models.task_due import ReminderIntent
 from models.conversation_emoji import fallback_emoji
 from models.conversation_enums import CategoryEnum
@@ -105,6 +105,22 @@ DUE_AT_DESCRIPTION = (
 DUE_WORDS_DESCRIPTION = 'Exact source words for due_at'
 
 
+def _usable_intent(value: Any) -> Any:
+    """A misspelled reminder tag costs the tag at most, never the task."""
+    if not isinstance(value, dict):
+        kept = value if isinstance(value, ReminderIntent) else None
+    else:
+        spoken = value.get('due_expression')
+        spoken = spoken if isinstance(spoken, str) and len(spoken) <= 512 else None
+        try:
+            kept = ReminderIntent(kind=value.get('kind'), due_expression=spoken)
+        except ValidationError:
+            kept = None
+    if value is not None and kept is None:
+        count_changed(TaskChangeReason.REMINDER_AS_TASK)
+    return kept
+
+
 class ExtractedActionItem(BaseModel):
     reminder_intent: Optional[ReminderIntent] = None
     description: str = Field(description="The action item to be completed")
@@ -145,6 +161,7 @@ class ExtractedActionItem(BaseModel):
                 coerced[field] = coerced[field].isoformat()
             elif not isinstance(coerced.get(field), str):
                 coerced[field] = None
+        coerced['reminder_intent'] = _usable_intent(coerced.get('reminder_intent'))
         for field, vocabulary in _OPTIONAL_LITERAL_VOCABULARIES.items():
             value = coerced.get(field)
             if value is None or value in vocabulary:

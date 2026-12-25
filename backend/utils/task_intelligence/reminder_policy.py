@@ -262,11 +262,11 @@ def prepare_reminder(
     due = getattr(item, 'due', None)
     if due is None:
         due = resolve_due(expression, source_at=source_at, capture_timezone=capture_timezone)
-        if due.kind == 'date':
-            zone = getattr(conversation, 'person_timezone', None) or due.timezone
+        if due.date and due.timezone:
+            zone: str = getattr(conversation, 'person_timezone', None) or due.timezone
             due = day_only(due.date, zone, now=extracted_at, expression=expression, basis=due.year_basis)
         due, change = settle(
-            due, now=extracted_at, old=is_old(getattr(conversation, 'finished_at', None), extracted_at)
+            due, now=extracted_at, old=is_old(getattr(conversation, 'finished_at', None) or source_at, extracted_at)
         )
         if change is not None:
             count_changed(change)
