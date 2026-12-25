@@ -131,7 +131,8 @@ function isActiveGroup(
  * The transcript is displayed as merged same-speaker blocks, but the backend
  * edits one segment at a time (keyed by `segment.id`). So in edit mode each
  * underlying segment gets its own field — the edit granularity matches the API.
- * Mirrors the `EditableTitle` interaction: Enter / blur saves, Escape cancels.
+ * Enter saves and closes the block, Escape cancels, and leaving a field saves it but
+ * keeps the block open so the next field stays reachable.
  */
 function SegmentTextEditor({
   segment,
@@ -149,17 +150,21 @@ function SegmentTextEditor({
 
   const canEdit = Boolean(segment.id);
 
-  // Queue the edit (if changed) and close. The parent persists it serially and
+  // Queue the edit (if changed). The parent persists it serially and
   // owns the saving/error UI, so the editor stays intentionally lightweight.
-  const commit = useCallback(() => {
+  const save = useCallback(() => {
     if (committedRef.current) return;
-    committedRef.current = true;
     const trimmed = draft.trim();
     if (segment.id && trimmed && trimmed !== segment.text) {
       onEnqueueSave(segment.id, trimmed);
     }
+  }, [draft, segment.id, segment.text, onEnqueueSave]);
+
+  const commit = useCallback(() => {
+    save();
+    committedRef.current = true;
     onExitEdit();
-  }, [draft, segment.id, segment.text, onEnqueueSave, onExitEdit]);
+  }, [save, onExitEdit]);
 
   const cancel = useCallback(() => {
     committedRef.current = true; // stop the blur handler from committing
@@ -195,7 +200,7 @@ function SegmentTextEditor({
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={handleKeyDown}
-        onBlur={commit}
+        onBlur={save}
         rows={Math.min(6, Math.max(2, Math.ceil(draft.length / 60)))}
         className={cn(
           'w-full resize-y rounded-lg px-3 py-2 text-sm leading-relaxed',
