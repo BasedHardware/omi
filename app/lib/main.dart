@@ -35,6 +35,7 @@ import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -78,6 +79,7 @@ import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/backend/http/action_items_api_contract.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
+import 'package:omi/mobile/mobile_app.dart' show MobileApp;
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -360,6 +362,24 @@ Future _init() async {
       () => waitForLocalDevStack(endpoints: localDevStack, show: runApp),
     );
   }
+  // The account this phone already knows waits for its checks on a screen, not on the launch image.
+  // The app itself is still built only after them.
+  final launch = LaunchWait();
+  if (!PhysicalQualification.enabled &&
+      AuthenticationProvider.isKnownAccount(FirebaseAuth.instance.currentUser) &&
+      MobileApp.opensHome()) {
+    final appearance = AppearanceProvider();
+    final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    final brightness = resolveAppearanceBrightness(appearance.shown, platformBrightness);
+    OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
+    runApp(LaunchShell(
+      onRetry: launch.askAgain,
+      themeMode: appearance.shown,
+      fresh: appearance.fresh,
+      locale: LocaleProvider.savedIn(await SharedPreferences.getInstance()),
+    ));
+    appearance.dispose();
+  }
   // ConnectivityService snapshots its health-check URLs when ServiceManager
   // initializes, so initialize it only after restoring (or clearing) the
   // persisted override. This also makes release builds pin their flavor URL
@@ -407,7 +427,7 @@ Future _init() async {
 
   bool isAuth = await PhysicalQualification.startupStage(
     'resolve_auth',
-    () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
+    () => launch.run(() => resolveStartupAuth(() => AuthService.instance.getIdToken())),
   );
   if (isAuth) {
     OnboardingSyncRuntime.wake();
@@ -428,7 +448,7 @@ Future _init() async {
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
       await PhysicalQualification.startupStage(
         'bind_owner',
-        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
+        () => launch.run(() => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid)),
       );
     }
   }

@@ -141,6 +141,20 @@ class AuthenticationProvider extends BaseProvider {
     return _deletionStatus!;
   }
 
+  /// Whether [user] is the onboarded account this phone was last signed in to, with no deletion the
+  /// server has reported. Never a permission: only its checks let the account in.
+  static bool isKnownAccount(User? user) {
+    final prefs = SharedPreferencesUtil();
+    return user != null &&
+        !user.isAnonymous &&
+        canUseCachedAccountOffline(
+          uid: user.uid,
+          startupUid: prefs.uid,
+          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(user.uid) ? user.uid : '',
+          onboardingCompleted: prefs.onboardingCompleted,
+        );
+  }
+
   Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid) async {
     if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     final prefs = SharedPreferencesUtil();
