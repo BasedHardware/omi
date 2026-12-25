@@ -18,6 +18,7 @@ from database import guarded_scan
 from database import legal_holds
 from services.users import account_analytics_erasure as erasure
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils import omi_flags, reliability_flags
 from utils.other import fsr_leader_lease
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
@@ -55,6 +56,7 @@ def world(monkeypatch):
         hold=False,
         gate=[],
         admits=lambda uid: True,
+        rule_age=0.0,
     )
 
     real_datetime = datetime
@@ -106,6 +108,7 @@ def world(monkeypatch):
 
     monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     monkeypatch.setattr(reliability_experiments, '_resolver', resolver)
+    monkeypatch.setattr(omi_flags, 'snapshot_age_seconds', lambda: state.rule_age)
     monkeypatch.setenv('POSTHOG_PERSON_ERASE_API_KEY', KEY)
     monkeypatch.setattr(erase_db, 'datetime', _Clock)
     monkeypatch.setattr(erase_db, 'account_deletion_firestore_client', lambda firestore_client=None: state.db)
@@ -179,11 +182,7 @@ def test_the_person_events_and_recordings_are_deleted_inside_the_hold_gate(world
     assert gate == ['open', 'renewed']
 
 
-def _unreadable(_uid):
-    raise ConnectionError('the flag store is down')
-
-
-@pytest.mark.parametrize('admits', [lambda _uid: False, None, _unreadable], ids=['not named', 'no rule', 'unreadable'])
+@pytest.mark.parametrize('admits', [lambda _uid: False, None], ids=['not named', 'no rule'])
 def test_nobody_is_erased_until_the_rule_admits_the_account(world, monkeypatch, caplog, admits):
     if admits is None:
         monkeypatch.setattr(reliability_experiments, '_resolver', None)
@@ -196,6 +195,45 @@ def test_nobody_is_erased_until_the_rule_admits_the_account(world, monkeypatch, 
     row = world.db.rows[ROW]
     assert row['analytics_erase_due_at'] == NOW + timedelta(hours=6)
     assert (row['analytics_erase_requests'], row['analytics_erase_failures']) == (0, 0)
+
+
+def test_an_erase_waits_while_the_flag_store_cannot_be_read(world, monkeypatch):
+    """The real flag cache, which keeps its last answer when a read fails. The erase must not go on with it."""
+    clock, failing = [1000.0], []
+    rule = {'active': True, 'rollout_percentage': 0, 'allow_uids': [UID]}
+
+    def read(answer):
+        if failing:
+            raise TimeoutError('slow store')
+        return answer
+
+    store = SimpleNamespace(
+        store_target=lambda: ('flags-project', '(default)'),
+        flags_client=object,
+        read_redis_version=lambda: None,
+        read_version=lambda _client: read(1),
+        read_all=lambda _client: read((1, {'account_analytics_erase': rule})),
+    )
+    monkeypatch.setattr(omi_flags, 'store', store)
+    monkeypatch.setattr(omi_flags, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(omi_flags, '_cache', omi_flags._SnapshotCache())
+    monkeypatch.setattr(omi_flags, 'snapshot_age_seconds', lambda: omi_flags._cache.age_seconds())
+    monkeypatch.setattr(reliability_experiments, '_resolver', reliability_flags.admits)
+
+    def run_at(moment):
+        world.now = moment
+        clock[0] += omi_flags.STORE_POLL_SECONDS
+        assert erasure.reconcile_account_analytics_erases() == {'handled': 1, 'failed': 0}
+        return len(world.sent)
+
+    assert run_at(NOW) == 1
+    failing.append(True)
+    week = NOW + timedelta(days=7)
+    assert run_at(week) == 1
+    assert omi_flags.resolve('account_analytics_erase', UID).enabled, 'the last answer is still a yes'
+    assert world.db.rows[ROW]['analytics_erase_due_at'] == week + timedelta(hours=6)
+    failing.clear()
+    assert run_at(week + timedelta(hours=6)) == 2
 
 
 def test_only_the_admitted_account_is_erased_however_many_wait_before_it(world):

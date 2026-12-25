@@ -7,7 +7,8 @@ session recordings. The wipe never waits for PostHog. Code:
 ## Who it runs for
 
 The Omi flag store rule `account_analytics_erase` decides, read for each account right before its request. No
-rule, an inactive rule or a flag store that cannot be read means nobody.
+rule or an inactive rule means nobody. While the flag store cannot be read nothing is sent either: unlike other
+flags, this one does not keep its last answer.
 
 ```
 python scripts/omi_flags.py --project <project> set account_analytics_erase --active --rollout 0 --allow <uid> --reason "..."
@@ -17,8 +18,8 @@ python scripts/omi_flags.py --project <project> set account_analytics_erase --ac
 - An account that must not be erased goes on the rule's deny list, which wins over the allow list and the
   percentage.
 - Never pass `--mirror-posthog`: the lists hold account ids.
-- To stop, set the rule `--inactive`. Later requests stop within 15 seconds. What PostHog has accepted
-  cannot be taken back.
+- To stop, set the rule `--inactive`. Later requests stop within 15 seconds, or a minute without Redis. What
+  PostHog has accepted cannot be taken back.
 - After 100%, remove the rule and its check. From then on a legal hold is what keeps an account.
 
 Only a deletion that first completes after this shipped is ever picked up. Older ones are left alone, also
@@ -38,7 +39,7 @@ when the allow list names them, the rule is at 100%, or the T+7 check or a late 
 
 | Case | What happens |
 | --- | --- |
-| The rule does not admit the account | Send nothing, look again after 6 hours |
+| The rule does not admit the account, or the flag store cannot be read | Send nothing, look again after 6 hours |
 | PostHog fails or answers with an error | Retry after 5 minutes, doubling to 6 hours, without a limit |
 | Active legal hold | Look again after one day |
 | Somebody can sign in with the id | Send nothing, look again after 7 days |

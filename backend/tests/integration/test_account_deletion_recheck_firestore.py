@@ -11,8 +11,10 @@ import pytest
 from database import account_deletion_analytics as analytics_db
 from database import account_deletion_recheck as recheck_db
 from database import account_deletion_transitions as transitions
+from database import legal_holds
 from database._client import delete_collection_recursive
 from database.home_feed_writer import suppress_during_account_erasure
+from services.users import account_analytics_erasure as erasure
 from services.users import account_deletion_recheck as recheck
 
 pytestmark = pytest.mark.integration
@@ -106,6 +108,35 @@ def test_only_a_deletion_that_first_completes_now_is_due_for_the_analytics_erase
     the_end = again['wipe_completed_at'] + analytics_db.ANALYTICS_ERASE_WATCH_PERIOD
     assert analytics_db.record_analytics_erase(again, 0, firestore_client=client, now=the_end) is True
     assert due(now=the_end + timedelta(days=365)) == []
+
+
+def test_a_hold_placed_during_the_wait_stops_the_analytics_erase(client, monkeypatch):
+    marker = client.collection('account_deletions').document('waiting')
+    marker.set({'wipe_status': 'running', 'wipe_intent_at': NOW})
+    transitions.mark_wipe_completed(client.transaction(), marker, operation_id=uuid.uuid4().hex)
+    sent = []
+    monkeypatch.setenv('POSTHOG_PERSON_ERASE_API_KEY', 'test')
+    monkeypatch.setattr('database._client.get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(erasure, '_open_for', lambda _uid: True)
+    monkeypatch.setattr(erasure, 'sign_in_exists', lambda _uid: False)
+    monkeypatch.setattr(erasure, '_other_accounts', lambda _uid: set())
+    monkeypatch.setattr(erasure, '_request_erase', lambda uid: sent.append(uid) or 1)
+
+    def a_day_later():
+        """What the job finds once the wait is over."""
+        due = datetime.now(timezone.utc) - timedelta(seconds=1)
+        marker.update({'analytics_erase_due_at': due})
+        erasure._SCAN.reset()
+        assert erasure.reconcile_account_analytics_erases() == {'handled': 1, 'failed': 0}
+        return marker.get().to_dict()
+
+    legal_holds.place_legal_hold('waiting', issuer='admin')
+    held = a_day_later()
+    assert sent == [] and held['analytics_erase_requests'] == 0
+    assert held['analytics_erase_due_at'] > datetime.now(timezone.utc) + timedelta(hours=23)
+
+    legal_holds.place_legal_hold('waiting', issuer='admin', active=False)
+    assert a_day_later()['analytics_erase_requests'] == 1 and sent == ['waiting']
 
 
 def test_deferred_t7_row_yields_to_newer_due_rows(client):

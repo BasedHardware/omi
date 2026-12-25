@@ -21,6 +21,7 @@ from database import legal_holds
 from database.account_deletion_marker import read_account_deletion_marker
 from database.guarded_scan import GuardedScan
 from services.users.account_deletion_recheck import sign_in_exists
+from utils import omi_flags
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ _ANONYMOUS_ID = re.compile(r'(\$device:)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{1
 _TIMEOUT = httpx.Timeout(legal_holds.ERASE_RPC_SECONDS, connect=1.0)
 # About an hour and a half of failures in a row.
 _ALARM_AFTER_FAILURES = 5
+# While the flag store answers, its snapshot is at most a minute old. A failed read makes the age infinite.
+_RULE_MAX_AGE_SECONDS = 2 * omi_flags.STORE_POLL_SECONDS
 _SCAN = GuardedScan('account_analytics_erase', page_size=25, max_pages=1, deadline_seconds=120.0)
 
 
@@ -51,8 +54,13 @@ def analytics_erase_configured() -> bool:
 
 
 def _open_for(uid: str) -> bool:
-    """The rollout rule admits the account. No rule, or a flag store that cannot be read, admits nobody."""
-    return reliability_experiments.enabled(reliability_experiments.ACCOUNT_ANALYTICS_ERASE_FLAG_KEY, uid)
+    """The rollout rule admits the account. No rule admits nobody.
+
+    Other flags keep their last answer while the flag store cannot be read. An erase cannot be taken back,
+    so it waits: the rule may have been turned off, or the account denied, since that answer.
+    """
+    admitted = reliability_experiments.enabled(reliability_experiments.ACCOUNT_ANALYTICS_ERASE_FLAG_KEY, uid)
+    return admitted and omi_flags.snapshot_age_seconds() <= _RULE_MAX_AGE_SECONDS
 
 
 def _call(method: str, url: str, **content: Any) -> Any:
