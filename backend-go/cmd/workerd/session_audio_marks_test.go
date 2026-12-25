@@ -64,6 +64,16 @@ func (f sessionAudioFixture) marks(name string, arg ...any) []string {
 	return got
 }
 
+// owing is the count of "others", without the time that follows it.
+func (f sessionAudioFixture) owing() []string {
+	f.t.Helper()
+	count, now, _ := strings.Cut(f.marks("others")[0], " ")
+	if _, err := time.Parse("2006-01-02 15:04:05.999999-07", now); err != nil {
+		f.t.Fatal(err)
+	}
+	return []string{count}
+}
+
 func (f sessionAudioFixture) want(name string, got []string, want ...string) {
 	f.t.Helper()
 	if !slices.Equal(got, want) {
@@ -100,13 +110,13 @@ func TestAMarkIsAllAnOldRecordingNeedsToBeSaved(t *testing.T) {
 	f.want("sent without a mark", *sent)
 	f.want("owners", f.marks("owners"), "owner")
 	unsaved := f.unsaved()
-	f.want("list", f.marks("list", []string{"owner", "nobody"}), fmt.Sprint("owner bss_a conv-a [", unsaved[0], "#7 ", unsaved[1], "#7]"))
+	f.want("list", f.marks("list", []string{"owner", "nobody"}), fmt.Sprint("owner bss_a conv-a false [", unsaved[0], "#7 ", unsaved[1], "#7]"))
 
 	mark := []audioMark{{"owner", "bss_a", f.now}}
 	f.want("poll", f.marks("poll", mark), "owner bss_a unmarked map[unsettled:2]")
 	f.want("mark", f.marks("mark", mark), "owner bss_a")
 	f.want("poll", f.marks("poll", mark), "owner bss_a waiting map[unsettled:2]")
-	f.want("others", f.marks("others"), "1")
+	f.want("others", f.owing(), "1")
 	f.want("list", f.marks("list", []string{"owner"}))
 	tick()
 	f.want("sent", *sent, "bss_a")
@@ -146,7 +156,7 @@ func TestMarksKeepTheOrderOfTheListAndUndoTakesBackOnlyUntakenOnes(t *testing.T)
 	undo := append(slices.Clone(marks), audioMark{"owner", "bss_new", f.now})
 	f.want("undo", f.marks("undo", undo), "owner bss_b", "owner bss_d")
 	f.want("undo", f.marks("undo", undo))
-	f.want("others", f.marks("others"), "3")
+	f.want("others", f.owing(), "3")
 	f.want("poll", f.marks("poll", marks), "owner bss_a taken map[unsettled:1]", "owner bss_b unmarked map[unsettled:1]",
 		"owner bss_c taken map[unsettled:1]", "owner bss_d unmarked map[unsettled:1]")
 }
@@ -173,7 +183,25 @@ func TestOnlyAPublishedRecordingThatOwesNothingIsMarked(t *testing.T) {
 	}
 	f.want("list", f.marks("list", owners))
 	f.want("mark", f.marks("mark", append(marks, audioMark{"nobody", "bss_nobody", f.now})))
-	f.want("others", f.marks("others"), "1")
+	f.want("others", f.owing(), "1")
+}
+
+// Switching storage off makes pieces due for erasure. Switching it on again does not take that back.
+func TestARecordingWithAPieceDueForErasureOrErasedIsNotMarked(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	for name, change := range map[string]string{
+		"due":    "staging_purge_at=now()+interval '1 day'",
+		"erased": "object_uri=NULL,object_generation=NULL",
+	} {
+		f.seed(name, "bss_"+name, "conv-"+name, 2)
+		f.exec("UPDATE session_chunks SET object_uri='gs://bucket/owners/o/'||chunk_key||'/audio' WHERE uid=$1", name)
+		mark := []audioMark{{name, "bss_" + name, f.now}}
+		f.exec("UPDATE session_chunks SET "+change+" WHERE uid=$1 AND capture_start_s=(SELECT min(capture_start_s) FROM session_chunks WHERE uid=$1)", name)
+		if got := f.marks("list", []string{name}); len(got) != 1 || !strings.HasPrefix(got[0], name+" bss_"+name+" conv-"+name+" true [") {
+			t.Fatalf("list = %q", got)
+		}
+		f.want("mark", f.marks("mark", mark))
+	}
 }
 
 func TestARecordingDeletedAfterItsMarkIsNotSaved(t *testing.T) {

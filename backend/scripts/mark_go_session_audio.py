@@ -15,27 +15,38 @@ PRIVATE FILES: the list, the journal and the --leave-out file name people. They 
 mode 0600; delete them after the run. Output has counts only.
 
 The list leaves out: people in --leave-out, under legal hold, without an account, with a deletion started or with cloud
-storage off; conversations that are deleted, merging or unresolved; and recordings with a file that is gone from
-staging while another copy exists, because a save would settle that file as ``staged_missing`` for good. ``mark``
-repeats the checks of people and conversations for each step, and the save repeats its own for each recording.
-A list or --leave-out file older than a day is refused: rebuild both and run again with the same journal.
+storage off; conversations that are deleted, merging or unresolved; recordings with a file that is due for erasure or
+erased, whatever the person's setting is now; and recordings with a file that is gone from staging while another copy
+exists, because a save would settle that file as ``staged_missing`` for good. ``mark`` repeats the checks of people and
+conversations and reads --leave-out again for each step, and the save repeats its own checks for each recording. The
+save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit nobody with a
+recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is refused:
+rebuild both and run again with the same journal.
 
-New recordings go first: workerd asks for one when it is published, without the retry list that marks wait in. The most
-that can be open is 299, below the 500 that workerd takes in one pass, and nothing is marked while more than
---others recordings of anybody else owe a save.
+New recordings go first: workerd asks for one when it is published, without the retry list that marks wait in. But
+their saves and summaries share a queue with these. So marking is limited to --files-per-minute, at most 299 recordings
+are open, and nothing is marked while more than --others recordings of anybody else owe a save, while that queue holds
+more tasks than it runs at once, or while summaries take over 30 minutes.
+
+A mark that is open for half an hour counts as ``stuck``. workerd goes on asking for it, but it no longer holds up the
+run. When the staging bucket deletes a file is read from its rule for each step.
 
 ``mark --apply`` looks once a minute and ends by itself (``ended`` in the last line):
 
-    done, limit       nothing left, or --limit recordings marked, and none open
+    done, limit       nothing left, or --limit recordings marked, and none open. Some may be stuck
     stop_file         the stop file exists
     list_old          the list is older than a day
     saving_off        GO_BATCH_SAVE_SESSION_AUDIO is off in the workerd deployment
     not_taken         workerd left a mark alone for 10 minutes: saving is off or it does not run
     ledger_cpu        the ledger's CPU was above 75% in every minute of the last 10. Above 75% now only pauses
+    summaries_slow    1 in 10 new recordings of the last 30 minutes waited over an hour for its summary
     erasure_overdue   the expression of the alert omi-go-session-audio-purge-overdue is above its threshold
     after_delete      a stored file is newer than the deletion of its conversation
     conflicts         more than 1% of 1,000 files in a row ended as ``conflict``
+    files_missing     a save found fewer files in staging than the list did
+    stuck             more than 500 marks are stuck
     stalled           no recording finished in an hour although some are open
+    leave_out         the --leave-out file is empty or older than a day
     blind             a check could not be read 10 times in a row. Nothing is marked meanwhile
 
 Every end leaves the open marks as they are: workerd finishes them. ``undo`` takes back those it has not taken.
@@ -61,6 +72,7 @@ from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -79,20 +91,23 @@ from database.batch_account_authority_schema import account_recording_policy_den
 SQL_FILE = Path(__file__).resolve().parents[2] / 'backend-go/internal/adapters/sessionstore/audio_marks.sql'
 STEP = 200
 OPEN = 100
-STEP_FILES = 5_000
+FILES_PER_MINUTE = 500
 OTHERS = 500
 CPU_LIMIT = 0.75
+QUEUE_SLOTS = 300  # What the enrichment queue runs at once (deploy/ops/prod.yaml).
+SUMMARY_PAUSE, SUMMARY_END = 1800, 3600
 OVERDUE_PASSES = 10  # The alert's own threshold. It fires after 15 minutes above it; this does not wait.
 FILES_IN_A_ROW = 1_000
 CONFLICT_SHARE = 0.01
 NOT_TAKEN_SECONDS = 600
+STUCK_SECONDS = 1800  # workerd asks again after 15 minutes, so this is after two tries.
+MOST_STUCK = 500
 STALLED_SECONDS = 3600
 BLIND_ROUNDS = 10
 MAX_AGE = 86_400
 # A recording whose first staged file goes this soon may lose it between the mark and the save.
 ERASE_MARGIN = 2 * 3600
-STAGING_DAYS = 14  # The delete rule of the staging bucket.
-FILES_PER_HOUR = 25_000
+ENVIRONMENT = 'GOOGLE_CLOUD_PROJECT', 'FIRESTORE_DATABASE_ID', 'BUCKET_BATCH_PIPELINE', 'BUCKET_PRIVATE_CLOUD_SYNC'
 STAGED = 'batch-pipeline/batch_pipeline_prod/session-staging/owners/'
 COPIES = 'session-staging/owners/'
 
@@ -118,6 +133,8 @@ except Exception as error:
 SAVING = 'GO_BATCH_SAVE_SESSION_AUDIO'
 CPU = 'max(cloudsql_googleapis_com:database_cpu_utilization{database_id=~".*prod-jobs.*"})'
 CPU_TEN_MINUTES = f'min_over_time({CPU}[10m:1m])'
+QUEUE = 'max(cloudtasks_googleapis_com:queue_depth{queue_id="enrichment"})'
+SUMMARY = 'histogram_quantile(0.9, sum by (le) (rate(omi_accept_to_summary_seconds_bucket[30m])))'
 PASSES = 'sum(increase(omi_go_session_audio_purge_passes_total[30m]))'
 OVERDUE = 'sum(increase(omi_go_session_audio_purge_passes_total{result=~"overdue|error"}[30m])) or vector(0)'
 
@@ -177,17 +194,29 @@ def prometheus(query: str) -> float:
     return float(result[0]['value'][1])
 
 
-def trouble(saving_on, value) -> tuple[str | None, bool]:
-    """Why the run must end, and whether it must pause."""
+def trouble(saving_on, value) -> tuple[str | None, str | None]:
+    """Why the run must end, or why it must pause."""
+
+    def read(query) -> float:
+        if not math.isfinite(number := value(query)):
+            raise Unreadable('not a number')  # It would pass every comparison below.
+        return number
+
     if not saving_on():
-        return 'saving_off', False
-    if value(CPU_TEN_MINUTES) > CPU_LIMIT:
-        return 'ledger_cpu', False
-    if value(PASSES) <= 0:
+        return 'saving_off', None
+    if read(CPU_TEN_MINUTES) > CPU_LIMIT:
+        return 'ledger_cpu', None
+    if read(PASSES) <= 0:
         raise Unreadable('nobody looks for overdue erasures')
-    if value(OVERDUE) > OVERDUE_PASSES:
-        return 'erasure_overdue', False
-    return None, value(CPU) > CPU_LIMIT
+    if read(OVERDUE) > OVERDUE_PASSES:
+        return 'erasure_overdue', None
+    if (summary := read(SUMMARY)) > SUMMARY_END:
+        return 'summaries_slow', None
+    if summary > SUMMARY_PAUSE:
+        return None, 'summaries_slow'
+    if read(QUEUE) > QUEUE_SLOTS:
+        return None, 'queue_full'
+    return None, 'ledger_cpu' if read(CPU) > CPU_LIMIT else None
 
 
 def owner_key(uid: str) -> str:
@@ -290,31 +319,48 @@ class Records:
         return late
 
 
+def delete_after(bucket) -> float:
+    """The age in seconds at which the bucket's own rule deletes staged audio. The rule changes, so read it each time."""
+    bucket.reload(timeout=60)
+    ages = []
+    for rule in bucket.lifecycle_rules:
+        condition = rule['condition']
+        applies = any(STAGED.startswith(prefix) for prefix in condition.get('matchesPrefix') or [''])
+        if rule['action']['type'] == 'Delete' and 'age' in condition and applies:
+            ages.append(condition['age'])
+    if not ages:
+        raise Unreadable('the staging bucket has no delete rule for staged audio')
+    return min(ages) * 86400.0
+
+
 def objects(bucket, prefix: str, uid: str) -> dict[str, tuple[int, datetime | None]]:
-    """key -> generation and time of erasure (None while held) of one owner's audio objects."""
+    """key -> generation and time of arrival (None while held, when no rule deletes it) of one owner's audio objects."""
     base, found = f'{prefix}{owner_key(uid)}/', {}
     fields = 'items(name,generation,timeCreated,temporaryHold,eventBasedHold),nextPageToken'
     for blob in bucket.list_blobs(prefix=base, fields=fields, timeout=60):
         key, _, leaf = blob.name[len(base) :].partition('/')
         if leaf == 'audio':
             held = blob.temporary_hold or blob.event_based_hold
-            found[key] = blob.generation, None if held else blob.time_created + timedelta(days=STAGING_DAYS)
+            found[key] = blob.generation, None if held else blob.time_created
     return found
 
 
 def staged_state(pieces, staged, copies) -> tuple[str | None, int, float | None]:
-    """Why a recording is left out, its files that can be saved, and when the first of them is erased."""
-    files, erased, other_copy = 0, [], False
+    """Why a recording is left out, its files that can be saved, and when the first of them arrived."""
+    files, arrived, other_copy = 0, [], False
     for piece in pieces:
+        if piece is None:
+            other_copy = True  # An object of a name this script does not know.
+            continue
         key, _, generation = piece.partition('#')
         if key in staged and str(staged[key][0]) == generation:
             files += 1
-            erased.append(staged[key][1])
+            arrived.append(staged[key][1])
         elif key in staged or key in copies():
             other_copy = True
     if not files:
         return ('copy_elsewhere' if other_copy else 'nothing_staged'), 0, None
-    times = [at.timestamp() for at in erased if at]
+    times = [at.timestamp() for at in arrived if at]
     return ('copy_elsewhere' if other_copy else None), files, min(times) if times else None
 
 
@@ -335,8 +381,11 @@ def build(ledger, records, staging, copies, now) -> tuple[list[dict], Counter]:
 
     def group(uids):
         kept, counts, found = [], Counter(), []
-        for uid, session, conversation, pieces in read(uids, counts):
-            found.append(({'uid': uid, 'session': session, 'conversation': conversation}, pieces))
+        for uid, session, conversation, erasing, pieces in read(uids, counts):
+            if erasing:
+                counts['left_out_erasure'] += 1
+            else:
+                found.append(({'uid': uid, 'session': session, 'conversation': conversation}, pieces))
         staged = {uid: objects(staging, STAGED, uid) for uid in {row['uid'] for row, _ in found}}
         elsewhere: dict[str, dict] = {}
 
@@ -346,25 +395,31 @@ def build(ledger, records, staging, copies, now) -> tuple[list[dict], Counter]:
             return elsewhere[uid]
 
         for (row, pieces), why in zip(found, records.left_out([row for row, _ in found]) if found else []):
-            state, files, erase_at = staged_state(pieces, staged[row['uid']], lambda: other(row['uid']))
+            state, files, staged_at = staged_state(pieces, staged[row['uid']], lambda: other(row['uid']))
             why = why or state
             counts[f'left_out_{why}' if why else 'recordings'] += 1
             counts[f'files_left_out_{why}' if why else 'files'] += files
             if not why:
-                counts['files_already_gone'] += len(pieces) - files
+                missing = len(pieces) - files
+                counts['files_already_gone'] += missing
                 row.pop('conversations', None)
-                kept.append({**row, 'files': files, 'erase_at': erase_at, 'listed_at': now})
+                kept.append({**row, 'files': files, 'missing': missing, 'staged_at': staged_at, 'listed_at': now})
         return kept, counts
 
     owners = [uid for uid, in ledger.run('owners')]
-    rows, totals = [], Counter()
+    rows, totals = [], Counter(names=len(records.named), names_unmatched=unmatched(records.named, owners))
     with ThreadPoolExecutor(4) as pool:
         for kept, counts in pool.map(group, batches(owners, 25)):
             rows += kept
             totals.update(counts)
-    rows.sort(key=lambda row: (row['erase_at'] or float('inf'), row['uid'], row['session']))
+    rows.sort(key=lambda row: (row['staged_at'] or float('inf'), row['uid'], row['session']))
     totals['people'] = len({row['uid'] for row in rows})
     return rows, totals
+
+
+def unmatched(names: set[str], owners) -> int:
+    """How many names fit none of these owners. All of them is a wrong file."""
+    return len(names - {name for uid in owners for name in (uid, owner_key(uid))})
 
 
 def identity(row) -> tuple[str, str]:
@@ -383,76 +438,120 @@ def poll(ledger, rows) -> dict[tuple[str, str], tuple[str, dict]]:
 
 
 class Run:
-    """One ``mark --apply``. ``trouble``, ``late`` and ``others`` are its views of the world; tests replace them."""
+    """One ``mark --apply``. The keyword arguments up to ``delete_after`` are its views of the world."""
 
-    def __init__(self, ledger, records, journal, stop_file, *, trouble, late, limit=None, others=OTHERS, say=print):
+    def __init__(
+        self,
+        ledger,
+        records,
+        journal,
+        stop_file,
+        *,
+        trouble,
+        late,
+        names,
+        delete_after,
+        owners=(),
+        limit=None,
+        others=OTHERS,
+        files_per_minute=FILES_PER_MINUTE,
+        say=print,
+    ):
         self.ledger, self.records, self.journal, self.stop_file = ledger, records, journal, stop_file
-        self.trouble, self.late, self.limit, self.others, self.say = trouble, late, limit, others, say
+        self.trouble, self.late, self.names, self.delete_after = trouble, late, names, delete_after
+        self.owners, self.limit, self.others, self.say = owners, limit, others, say
+        self.files_per_minute = files_per_minute
         self.open: dict[tuple[str, str], dict] = {}
+        self.stuck: dict[tuple[str, str], dict] = {}
         self.totals: Counter = Counter()
         self.window: Counter = Counter()
         self.last_at = datetime.fromtimestamp(0, timezone.utc)
-        self.progress = time.time()
+        self.progress = self.next_step = self.oldest_listing = 0.0
+
+    def resume(self, marks) -> None:
+        """An earlier run's marks that workerd still holds. One that waits starts anew: workerd may have been off."""
+        rows = {identity(row): row for row in marks}
+        for key, (state, _) in poll(self.ledger, marks).items():
+            since = time.time() if state == 'waiting' else datetime.fromisoformat(rows[key]['at']).timestamp()
+            if state in ('waiting', 'taken'):
+                self.open[key] = {**rows[key], 'since': since}
 
     def finish(self) -> str | None:
         """Take what workerd finished out of the open marks, and say why the run must end."""
-        states = poll(self.ledger, self.open.values()) if self.open else {}
+        watched = {**self.stuck, **self.open}
+        states = poll(self.ledger, watched.values()) if watched else {}
         closed = [key for key, (state, _) in states.items() if state in ('settled', 'gone', 'unmarked')]
-        if closed and self.late([self.open[key] for key in closed]):
+        if closed and self.late([watched[key] for key in closed]):
             return 'after_delete'
+        end = None
         for key in closed:
             state, pieces = states[key]
-            del self.open[key]
+            self.open.pop(key, None)
+            self.stuck.pop(key, None)
             self.totals[state] += 1
             if state == 'settled':
                 self.totals.update({f'files_{name}': n for name, n in pieces.items()})
                 self.window.update(pieces)
+                if pieces.get('staged_missing', 0) > watched[key]['missing']:
+                    end = 'files_missing'
             # Tumbling windows, and no waiting for the end of one that is already over its share.
             files = self.window.total()
             if self.window['conflict'] > CONFLICT_SHARE * max(files, FILES_IN_A_ROW):
-                return 'conflicts'
+                end = 'conflicts'
             if files >= FILES_IN_A_ROW:
                 self.window.clear()
+        if end:
+            return end
+        now = time.time()
         if closed:
-            self.progress = time.time()
-        oldest = min((self.open[key]['at'] for key, (state, _) in states.items() if state == 'waiting'), default=None)
-        if oldest and time.time() - datetime.fromisoformat(oldest).timestamp() > NOT_TAKEN_SECONDS:
-            return 'not_taken'
-        if self.open and time.time() - self.progress > STALLED_SECONDS:
+            self.progress = now
+        for key, row in list(self.open.items()):
+            waited = now - row['since']
+            if states[key][0] == 'waiting' and waited > NOT_TAKEN_SECONDS:
+                return 'not_taken'
+            if states[key][0] == 'taken' and waited > STUCK_SECONDS:
+                self.stuck[key] = self.open.pop(key)
+        if len(self.stuck) > MOST_STUCK:
+            return 'stuck'
+        if self.open and now - self.progress > STALLED_SECONDS:
             return 'stalled'
         return None
 
-    def step(self, ahead: deque) -> None:
-        """Mark the next recordings of the list."""
-        rows, files = [], 0
+    def step(self, ahead: deque, now: datetime) -> None:
+        """Mark the next recordings of the list. ``now`` is the database's time."""
+        rows, files, erased_after = [], 0, self.delete_after()
         room = STEP if self.limit is None else min(STEP, self.limit - self.totals['marked'])
-        while ahead and len(rows) < room and (not rows or files + ahead[0]['files'] <= STEP_FILES):
+        while ahead and len(rows) < room and (not rows or files + ahead[0]['files'] <= self.files_per_minute):
             row = ahead.popleft()
-            if row['erase_at'] and row['erase_at'] < time.time() + ERASE_MARGIN:
+            if row['staged_at'] and row['staged_at'] + erased_after < time.time() + ERASE_MARGIN:
                 self.totals['left_out_expiring'] += 1
                 continue
             rows.append(row)
             files += row['files']
+        good, left_out = [], Counter()
         try:
-            reasons = self.records.left_out(rows) if rows else []
+            for row, why in zip(rows, self.records.left_out(rows) if rows else []):
+                if why:
+                    left_out[f'left_out_{why}'] += 1
+                else:
+                    self.last_at = max(self.last_at + timedelta(microseconds=1), now)
+                    good.append({**row, 'at': self.last_at.isoformat()})
+            # Journal first: a mark that nobody wrote down could not be undone. Its line starts anew after a cut one.
+            self.journal.write(''.join('\n' + json.dumps(row) for row in good))
+            self.journal.flush()
+            os.fsync(self.journal.fileno())
         except Exception:
             ahead.extendleft(reversed(rows))
             raise
-        good = []
-        for row, why in zip(rows, reasons):
-            if why:
-                self.totals[f'left_out_{why}'] += 1
-            else:
-                self.last_at = max(self.last_at + timedelta(microseconds=1), datetime.now(timezone.utc))
-                good.append({**row, 'at': self.last_at.isoformat()})
+        self.totals.update(left_out)
         if not good:
             return
-        # Journal first: a mark that nobody wrote down could not be undone.
-        self.journal.write(''.join(json.dumps(row) + '\n' for row in good))
-        self.journal.flush()
-        os.fsync(self.journal.fileno())
-        self.open.update({identity(row): row for row in good})
-        self.progress = time.time()
+        if not self.open:
+            self.progress = time.time()
+        # On a schedule, with a minute to catch up: the rounds are a minute apart too, and would miss every other one.
+        spent = 60 * sum(row['files'] for row in good) / self.files_per_minute
+        self.next_step = max(self.next_step, time.time() - 60) + spent
+        self.open.update({identity(row): {**row, 'since': time.time()} for row in good})
         # Counted before the answer, which may get lost: --limit is never exceeded.
         self.totals['marked'] += len(good)
         marked = {(uid, session) for uid, session in self.ledger.run('mark', list(map(as_mark, good)), write=True)}
@@ -473,27 +572,35 @@ class Run:
             return 'limit' if limited else 'done'
         state = 'waiting'
         if pause:
-            state = 'paused_ledger_cpu'
-        elif ahead and not limited and len(self.open) < OPEN:
-            if min(row['listed_at'] for row in ahead) < time.time() - MAX_AGE:
+            state = f'paused_{pause}'
+        elif ahead and not limited and len(self.open) < OPEN and time.time() >= self.next_step:
+            if self.oldest_listing < time.time() - MAX_AGE:
                 return 'list_old'
-            owed = self.ledger.run('others')[0][0] - len(self.open)
-            self.totals['others_open'] = owed
-            if owed > self.others:
+            try:
+                self.records.named = self.names()
+            except Unreadable:
+                return 'leave_out'
+            self.totals['names'] = len(self.records.named)
+            self.totals['names_unmatched'] = unmatched(self.records.named, self.owners)
+            [[owed, now]] = self.ledger.run('others')
+            self.totals['others_open'] = owed - len(self.open) - len(self.stuck)
+            if self.totals['others_open'] > self.others:
                 state = 'new_recordings_first'
             else:
-                self.step(ahead)
+                self.step(ahead, datetime.fromisoformat(now))
                 state = 'marked'
         self.report(state, ahead)
         return None
 
     def report(self, state, ahead) -> None:
         at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        counts = {**dict(sorted(self.totals.items())), 'open': len(self.open), 'left_in_list': len(ahead)}
-        self.say(json.dumps({'at': at, 'state': state, **counts}), flush=True)
+        counts = {**dict(sorted(self.totals.items())), 'open': len(self.open), 'stuck': len(self.stuck)}
+        self.say(json.dumps({'at': at, 'state': state, **counts, 'left_in_list': len(ahead)}), flush=True)
 
     def go(self, ahead: deque, sleep=time.sleep) -> str:
         blind = 0
+        self.progress = time.time()
+        self.oldest_listing = min((row['listed_at'] for row in ahead), default=0.0)
         while True:
             start = time.monotonic()
             try:
@@ -509,25 +616,30 @@ class Run:
             sleep(max(60 - (time.monotonic() - start), 0))
 
 
-def rows_of(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-
-
 def journaled(path: Path) -> list[dict]:
     """The last mark of every recording. One that was undone and marked again has two lines."""
-    return list({identity(row): row for row in rows_of(path)}.values())
+    found = {}
+    for line in path.read_text().splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:  # Empty, or cut off by a full disk: the marks of an incomplete write are never sent.
+            continue
+        found[identity(row)] = row
+    return list(found.values())
 
 
 def private(path: Path, mode: str):
     """A new or continued file that only its owner can read."""
     flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if mode == 'x' else os.O_APPEND)
-    return os.fdopen(os.open(path, flags, 0o600), 'w' if mode == 'x' else 'a')
+    descriptor = os.open(path, flags, 0o600)
+    os.fchmod(descriptor, 0o600)
+    return os.fdopen(descriptor, 'w' if mode == 'x' else 'a')
 
 
 def named_people(path: Path) -> set[str]:
     names = {line.strip() for line in path.read_text().splitlines() if line.strip()}
     if not names or time.time() - path.stat().st_mtime > MAX_AGE:
-        raise SystemExit('--leave-out is empty or older than a day: rebuild it')
+        raise Unreadable('--leave-out is empty or older than a day: rebuild it')
     return names
 
 
@@ -543,6 +655,7 @@ def main() -> int:
     marking.add_argument('--stop-file', type=Path, required=True)
     marking.add_argument('--limit', type=int, help='mark at most this many recordings')
     marking.add_argument('--others', type=int, default=OTHERS, help='mark only while at most this many others owe')
+    marking.add_argument('--files-per-minute', type=int, default=FILES_PER_MINUTE)
     for command in (marking, undoing, checking):
         command.add_argument('--journal', type=Path, required=True)
     for command in (marking, undoing):
@@ -558,6 +671,9 @@ def main() -> int:
         else:
             print(json.dumps({'mode': 'dry_run', **Counter(state for state, _ in poll(ledger, marks).values())}))
         return 0
+
+    if unset := [name for name in ENVIRONMENT if not os.environ.get(name)]:
+        parser.error('not set: ' + ', '.join(unset))
 
     from google.cloud import storage
 
@@ -584,11 +700,19 @@ def main() -> int:
         print(json.dumps({'mode': 'list', **dict(sorted(counts.items()))}))
         return int(counts['owners_unread'] > 0)
 
-    rows = rows_of(args.input)
+    rows = [json.loads(line) for line in args.input.read_text().splitlines()]
     if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
         raise SystemExit('the list is empty or older than a day: rebuild it')
     states = poll(ledger, rows)
-    ahead = deque(row for row in rows if states[identity(row)][0] == 'unmarked')
+    # Files that an earlier save already found missing are expected too.
+    ahead = deque(
+        {**row, 'missing': row['missing'] + pieces.get('staged_missing', 0)}
+        for row in rows
+        for state, pieces in [states[identity(row)]]
+        if state == 'unmarked'
+    )
+    staging = buckets.bucket(os.environ['BUCKET_BATCH_PIPELINE'])
+    owners = [uid for uid, in ledger.run('owners')]
 
     def checks():
         return trouble(ledger.saving_on, prometheus)
@@ -596,10 +720,12 @@ def main() -> int:
     if not args.apply:
         end, pause = checks()
         files = sum(row['files'] for row in ahead)
-        plan = {'to_mark': len(ahead), 'files': files, 'hours': round(files / FILES_PER_HOUR, 1)}
+        plan = {'to_mark': len(ahead), 'files': files, 'hours_at_least': round(files / args.files_per_minute / 60, 1)}
         plan.update({'others_open': ledger.run('others')[0][0], 'would_end': end, 'would_pause': pause})
-        soon = sum(bool(row['erase_at']) and row['erase_at'] < time.time() + ERASE_MARGIN for row in ahead)
-        print(json.dumps({'mode': 'dry_run', 'listed': len(rows), **plan, 'expiring': soon}))
+        plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
+        soon = time.time() + ERASE_MARGIN - delete_after(staging)
+        expiring = sum(bool(row['staged_at']) and row['staged_at'] < soon for row in ahead)
+        print(json.dumps({'mode': 'dry_run', 'listed': len(rows), **plan, 'expiring': expiring}))
         return 0
     with private(args.journal, 'a') as journal:
         try:
@@ -613,17 +739,28 @@ def main() -> int:
             args.stop_file,
             trouble=checks,
             late=lambda closed: records.after_delete(closed, bucket),
+            names=lambda: named_people(args.leave_out),
+            delete_after=lambda: delete_after(staging),
+            owners=owners,
             limit=args.limit,
             others=args.others,
+            files_per_minute=args.files_per_minute,
         )
-        # An earlier run's marks that workerd still holds count as open here.
-        marks = journaled(args.journal)
-        still = {key for key, (state, _) in poll(ledger, marks).items() if state in ('waiting', 'taken')}
-        run.open = {identity(row): row for row in marks if identity(row) in still}
+        run.resume(journaled(args.journal))
         end = run.go(ahead)
     print(json.dumps({'mode': 'apply', 'ended': end}))
-    return 0 if end in ('done', 'limit', 'stop_file') else 1
+    return 0 if end in ('done', 'limit', 'stop_file') and not run.stuck else 1
+
+
+def quietly(command) -> int | str:
+    """The exit code, or an error without its text: a path or a query in it can name a person."""
+    try:
+        return command()
+    except Unreadable as error:
+        return str(error)
+    except Exception as error:
+        return f'failed: {type(error).__name__}'
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(quietly(main))

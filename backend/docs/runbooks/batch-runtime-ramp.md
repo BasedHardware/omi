@@ -167,19 +167,30 @@ Then, each step only if the one before is clean:
 
 1. `list`, then `mark` without `--apply`. Read the `left_out_*` counts. `copy_elsewhere` are recordings with a file
    that is gone from staging while the copies bucket still has it. A save would settle that file as `staged_missing`,
-   which is final, so they wait until a save can read that bucket.
-2. `mark --apply --limit 10`, then `check`. Compare the stored files with the ledger and play one in the app. Repeat
-   `check` 24 hours later: `files_after_delete` must be 0.
+   which is final, so they wait until a save can read that bucket. `erasure` are recordings with a file that is due for
+   erasure or erased because storage was off once. `names_unmatched` are names in `--leave-out` that fit nobody with a
+   recording: a few may be right, all of them means a wrong file.
+2. `mark --apply --limit 10`, then `check`. `--limit` takes the top of the list, so give `--input` a file with ten
+   lines of the list that you chose. Compare count, size, checksum and length of the stored files with the ledger.
+   Play only a recording of our own test account. Repeat `check` 24 hours later: `files_after_delete` must be 0.
 3. `--limit 100`, then `--limit 1000`, then no limit. Rebuild the list every day; the script refuses an older one.
    `--limit` counts the recordings of one run, so the next run goes on with the rest of the list.
 
-**How long.** At 25,000 files an hour, 64,000 recordings (about 984,000 files) take about 39 hours, after the wait for
-the recordings that go first. It is a measured average for new recordings, not a promise. Files leave staging 14 days
-after they arrived, so start early enough for the first `erase_at` of the list. A recording whose first file goes within
-2 hours is not marked.
+**How long.** The dry run prints `files` and `hours_at_least`, the time at `--files-per-minute` without a pause. New
+recordings use the same capacity, so measure first how much they leave. The staging bucket's delete rule sets the
+deadline. `mark` reads it for each step and leaves out a recording whose first file goes within 2 hours. Do not shorten
+that rule before the run is done.
 
-**New recordings.** Theirs is asked for when they are published, not through the retry list. At most 299 older ones are
-open at once, about 11 minutes of work at that speed, which is the most a new one can wait behind them.
+**New recordings.** Theirs is asked for when they are published, not through the retry list. But all saves and
+summaries share the `enrichment` queue. So the script marks at most `--files-per-minute` (500), keeps at most 299
+recordings open, and pauses (`state` is `paused_*`) while that queue holds more than it runs at once, while 1 in 10
+summaries takes over 30 minutes, or while the ledger's CPU is above 75%. Over an hour for summaries ends the run.
+
+**Stuck.** A mark that is open for half an hour moves from `open` to `stuck` and no longer holds up the rest, also after
+a restart with the same journal. `workerd` goes on asking for it. More than 500 end the run. Look at them with `check`.
+
+**Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
+already open is still saved, so stop and `undo` first if that matters.
 
 **Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
 --apply` takes back those `workerd` has not asked for yet. If that is not enough, turn saving off as below; that also
