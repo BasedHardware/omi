@@ -48,6 +48,7 @@ from typing import Any, Dict, Optional, cast
 
 from prometheus_client import Counter
 
+from models.conversation_enums import CategoryEnum
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
@@ -292,9 +293,13 @@ def build_conversation_index_document(uid: str, conversation_data: Dict[str, Any
     finished_at = _epoch_seconds(conversation_data.get("finished_at"))
     if finished_at is not None:
         document["finished_at"] = finished_at
-    structured = conversation_data.get("structured")
-    if isinstance(structured, dict) and structured:
-        document["structured"] = _json_safe(structured)
+    stored = conversation_data.get("structured")
+    structured = _json_safe(stored) if isinstance(stored, dict) else {}
+    category = structured.get("category")
+    if not isinstance(category, str) or not category.strip():
+        # The collection requires a category and refuses the whole document without one.
+        structured["category"] = CategoryEnum.other.value
+    document["structured"] = structured
     geolocation = _geolocation_point(conversation_data.get("geolocation"))
     if geolocation is not None:
         document["geolocation"] = geolocation
