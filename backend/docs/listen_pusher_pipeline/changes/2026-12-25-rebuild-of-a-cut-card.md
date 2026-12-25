@@ -14,7 +14,8 @@ summary builder now follow the same rule.
   only when its transcript was rebuilt after the deletion. The automatic retry decides this before it spends its daily
   budget. The builder settles the row as skipped, unless other text landed meanwhile. That text stays due.
 - All of them check again right before the save (`before_persist`). A piece deleted while the model works stops the save
-  and every task, memory and webhook behind it. Reprocess then answers the same 503 and does not mark the card failed.
+  and every task, memory and webhook behind it. Reprocess then answers the same 503. When the delete is complete by
+  then, the card is not marked failed.
 - The builder and the automatic retry leave the card due while the state cannot be read. They also wait while a delete
   is releasing its claims: for up to 10 minutes after the marker, a line that lies in two cards seems to be in the
   deleted piece.
@@ -26,7 +27,8 @@ its recording claims it from a moment after its start has nothing deleted and is
 
 A card with a deleted piece carries `updated_at`: the latest Firestore update time among the card row, the recordings it
 stands on (after following merges) and the existing deletion markers of other cards on those recordings. A client can
-tell from it that its cached copy is out of date, and a plain read does not move it. The Mac replaces its whole copy when
-an answer has a revision, so the view also carries `starred` and `folder_id`. Other reduced views have no `updated_at`.
+tell from it that its cached copy is out of date, and a plain read does not move it. The Mac replaces its whole copy
+when an answer has a revision, so the view also carries `starred` and `folder_id`. Other reduced views have no
+`updated_at`.
 
 No flag or data rewrite. See `tests/unit/test_cut_card_rebuild.py` and `tests/unit/test_recording_retry.py`.
