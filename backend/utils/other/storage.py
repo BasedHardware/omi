@@ -1841,7 +1841,7 @@ def get_or_create_merged_audio(
 ) -> tuple[bytes, bool]:
     """
     Get merged audio from cache or create it.
-    Cached files are stored in GCS with 1-day TTL (via lifecycle policy).
+    Cached files carry an ``expires_at`` 3 days ahead; an expired one is rebuilt.
 
     Returns:
         Tuple of (audio_data_bytes, was_cached)

@@ -1250,7 +1250,6 @@ def _zero_initialize_rejection_children() -> None:
     """
     for plan in NEW_BUYER_CHECKOUT_REJECT_PLANS:
         OMI_NEW_BUYER_CHECKOUT_REJECTED.labels(reason='non_omi_pro_price', plan=plan)
-        OMI_NEW_BUYER_CHECKOUT_REJECTED.labels(reason='unknown_platform_allowed', plan=plan)
 
 
 _zero_initialize_rejection_children()

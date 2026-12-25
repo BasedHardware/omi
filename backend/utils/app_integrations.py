@@ -189,8 +189,8 @@ def get_github_docs_content(repo="BasedHardware/omi", path="docs/doc"):
     Recursively retrieves content from GitHub docs folder and subfolders using GitHub API.
     Returns a dict mapping file paths to their raw content.
 
-    If cached, returns cached content. (24 hours)
-    So any changes to the docs will take 24 hours to be reflected.
+    If cached, returns cached content. (10,080 seconds, about 2.8 hours)
+    So any changes to the docs take up to that long to be reflected.
     """
     if cached := get_generic_cache(f'get_github_docs_content_{repo}_{path}'):
         return cached
