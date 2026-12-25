@@ -1,7 +1,7 @@
 """
 Pydantic models for the GitHub Omi plugin.
 """
-from typing import List, Optional
+from typing import Optional
 from pydantic import BaseModel
 
 
@@ -19,20 +19,3 @@ class GitHubRepo(BaseModel):
     private: bool
     description: Optional[str] = None
     url: str
-
-
-class GitHubIssue(BaseModel):
-    """GitHub issue information."""
-    number: int
-    title: str
-    state: str
-    body: Optional[str] = None
-    labels: List[str] = []
-    url: str
-
-
-class GitHubLabel(BaseModel):
-    """GitHub label information."""
-    name: str
-    color: str
-    description: Optional[str] = None
