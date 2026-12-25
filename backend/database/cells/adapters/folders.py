@@ -8,6 +8,7 @@ import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from database.folders import counts_in_folder
 from database.ports.base import MutationConflict, Page
 from database.ports.folders import FolderCreate, FolderEntity, FolderUpdate, SYSTEM_FOLDERS
 
@@ -178,6 +179,8 @@ class CellFolders(Repo):
     def conversations_in_folder(
         self, folder_id: str, *, limit: int = 100, offset: int = 0, include_discarded: bool = False
     ) -> list[dict]:
+        from database.conversations import is_visible_conversation
+
         where = "jsonb_typeof(doc->'folder_id')='string' AND doc->>'folder_id'=%s"
         if not include_discarded:
             where += " AND doc->'discarded'='false'::jsonb"
@@ -186,10 +189,14 @@ class CellFolders(Repo):
             where,
             [folder_id],
             order='q_created_at DESC, entity_id COLLATE "C"',
-            limit=limit,
-            offset=offset,
         )
-        return [{**row, 'id': eid} for eid, row in rows if not row.get('deleted')]
+        # Offsets count visible rows, as in the Firestore adapter.
+        visible = [
+            {**row, 'id': eid}
+            for eid, row in rows
+            if is_visible_conversation(row, include_discarded=include_discarded, presentation=True)
+        ]
+        return visible[offset : offset + limit]
 
     @atomic
     def refresh_conversation_count(
@@ -199,7 +206,7 @@ class CellFolders(Repo):
         if prior is not None:
             return prior
         count = sum(
-            row.get('folder_id') == folder_id and row.get('discarded') is False
+            row.get('folder_id') == folder_id and counts_in_folder(row)
             for row in self.store.state['conversations'].values()
         )
         row = self.store.state['folders'].get(folder_id)

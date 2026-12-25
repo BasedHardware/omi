@@ -37,6 +37,7 @@ def commit_manual_assignment(
     expected_voices: Optional[dict] = None,
     decided_at: Optional[str] = None,
     recording_voice_defaults: bool = False,
+    live_capture: bool = False,
 ):
     """The assignment transaction plus the background work it earned, one call."""
     recording_options: _RecordingAssignmentOptions = {}
@@ -57,6 +58,7 @@ def commit_manual_assignment(
         use_for_speech_training=use_for_speech_training,
         rejection=rejection,
         time_range=time_range,
+        live_capture=live_capture,
         **recording_options,
     )
     if background_tasks is not None and resolved:

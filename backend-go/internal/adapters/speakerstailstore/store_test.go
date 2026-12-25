@@ -144,6 +144,13 @@ func TestLockedAndDeleted(t *testing.T) {
 	}
 	b.put(t, path, row{"deleted": true})
 	b.request(t, 4, "", clipQuery, 404, "Conversation not found")
+	b.put(t, path, row{"recording": true})
+	for i, body := range map[int]string{0: rejectBody, 4: "", 8: renameBody} {
+		b.request(t, i, body, clipQuery, 404, "Conversation not found")
+	}
+	b.put(t, path, row{"id": "c"})
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 0, rejectBody, clipQuery, 404, "Conversation not found")
 }
 
 func TestRollback(t *testing.T) {
