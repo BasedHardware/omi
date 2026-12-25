@@ -89,7 +89,30 @@ def test_first_party_edit_atomically_replaces_overview_and_removes_stale_section
     assert payload['structured.sections'] is conversations_db.firestore.DELETE_FIELD
     assert isinstance(payload['updated_at'], datetime)
     assert payload['updated_at'].tzinfo == timezone.utc
-    assert set(payload) == {'structured.overview', 'structured.sections', 'updated_at'}
+    assert set(payload) == {
+        'structured.overview',
+        'structured.sections',
+        'updated_at',
+        'user_overview',
+        'summary_due_at',
+    }
+    assert payload['user_overview'] == 'User corrected text' and payload['summary_due_at'] is None
+
+
+def test_later_processing_keeps_the_edited_overview_until_the_user_clears_it(monkeypatch):
+    stored = {'structured': {'title': 'Budget review', 'overview': 'Generated'}, 'status': 'completed'}
+    ref = _install_db(monkeypatch, stored)
+
+    def reprocess() -> str:
+        generated = {'id': CONVERSATION_ID, 'structured': {'title': 'Budget review', 'overview': 'Regenerated text'}}
+        conversations_db._quality_processing_notes(UID, generated, stored)
+        return generated['structured']['overview']
+
+    for content, expected in (('My own words', 'My own words'), (' ', 'Regenerated text')):
+        assert conversations_db.update_conversation_summary(UID, CONVERSATION_ID, None, content) == 'ok'
+        stored['user_overview'] = ref.update_calls[-1]['user_overview']
+        assert reprocess() == expected
+        ref.get_transactions.clear()
 
 
 def test_app_edit_preserves_other_results_and_advances_freshness(monkeypatch):
