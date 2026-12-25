@@ -5,11 +5,9 @@ import {
   BROWSER_APPS,
   BROWSER_KEYWORDS,
   MESSAGING_APPS as REEXPORTED_MESSAGING_APPS,
-  PROMPT_MESSAGING_APPS,
   isAppAllowed,
   isBrowserApp,
   isMessagingApp,
-  isPromptMessagingApp,
   isWindowAllowed
 } from './appLists'
 
@@ -22,13 +20,11 @@ describe('list shapes', () => {
     // 16 Mac allowed apps collapse to 15 after the two WhatsApp variants merge.
     expect(ALLOWED_APPS).toHaveLength(15)
     expect(BROWSER_APPS).toHaveLength(7)
-    // 6 Mac reminder apps collapse to 5 after the WhatsApp variants merge.
-    expect(PROMPT_MESSAGING_APPS).toHaveLength(5)
     expect(BROWSER_KEYWORDS.length).toBeGreaterThan(35)
   })
 
   it('every entry is lowercase (substring matching depends on it)', () => {
-    for (const list of [ALLOWED_APPS, BROWSER_APPS, BROWSER_KEYWORDS, PROMPT_MESSAGING_APPS]) {
+    for (const list of [ALLOWED_APPS, BROWSER_APPS, BROWSER_KEYWORDS]) {
       for (const entry of list) expect(entry).toBe(entry.toLowerCase())
     }
   })
@@ -84,21 +80,12 @@ describe('isBrowserApp / isWindowAllowed', () => {
   })
 })
 
-describe('isMessagingApp (fast-path set) vs isPromptMessagingApp (reminder set)', () => {
+describe('isMessagingApp (fast-path set)', () => {
   it('fast-path uses the shared 8-app set', () => {
     expect(isMessagingApp('Messenger')).toBe(true)
     expect(isMessagingApp('iMessage')).toBe(true)
     expect(isMessagingApp('Signal')).toBe(true)
     expect(isMessagingApp('Slack')).toBe(true)
     expect(isMessagingApp('Google Chrome')).toBe(false)
-  })
-
-  it('the prompt-reminder set is narrower (no iMessage/Signal/Messenger)', () => {
-    expect(isPromptMessagingApp('Slack')).toBe(true)
-    expect(isPromptMessagingApp('WhatsApp')).toBe(true)
-    expect(isPromptMessagingApp('Telegram')).toBe(true)
-    expect(isPromptMessagingApp('Discord')).toBe(true)
-    expect(isPromptMessagingApp('Signal')).toBe(false)
-    expect(isPromptMessagingApp('Messenger')).toBe(false)
   })
 })

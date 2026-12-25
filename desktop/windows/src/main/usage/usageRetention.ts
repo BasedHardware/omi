@@ -9,10 +9,6 @@ export const DEFAULT_RETENTION_DAYS = 45
 export const MIN_RETENTION_DAYS = 7
 export const MAX_RETENTION_DAYS = 365
 
-// Presets surfaced in the Settings dropdown. Any value persists (clamped), these
-// are just the convenient choices.
-export const RETENTION_PRESETS: readonly number[] = [30, 45, 60, 90, 180]
-
 // Timestamp (ms epoch) before which app_usage rows are considered stale. A row
 // whose last_used is < this should be pruned.
 export function usageCutoff(now: number, retentionDays = DEFAULT_RETENTION_DAYS): number {

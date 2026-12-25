@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   PiMonoAdapter,
   PiMonoRuntimeAdapter,
-  HarnessFeature,
   resolveBundledPi,
   piCliCandidates,
   resolveBundledExtension,
@@ -1163,13 +1162,6 @@ describe('PiMonoRuntimeAdapter binding + capabilities', () => {
       dispatchAttempted: true,
       adapterAcknowledged: false
     })
-  })
-
-  it('does not advertise native session resume as a feature', () => {
-    const { adapter } = createAdapter()
-    expect(adapter.supportsFeature(HarnessFeature.SESSION_RESUME)).toBe(false)
-    expect(adapter.supportsFeature(HarnessFeature.BIDIRECTIONAL_RPC)).toBe(true)
-    expect(adapter.supportsFeature(HarnessFeature.COST_TRACKING)).toBe(true)
   })
 })
 

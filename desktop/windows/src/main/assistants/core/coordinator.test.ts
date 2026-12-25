@@ -14,12 +14,7 @@ vi.mock('../../appSettings', () => ({
   onAppSettingsChanged: vi.fn(() => () => {})
 }))
 
-import {
-  AssistantCoordinator,
-  type CoordinatorDeps,
-  type ProactiveAssistant,
-  type SendEvent
-} from './coordinator'
+import { AssistantCoordinator, type CoordinatorDeps, type ProactiveAssistant } from './coordinator'
 import type { RewindFrame } from '../../../shared/types'
 
 const T0 = 1_700_000_000_000
@@ -85,7 +80,7 @@ class TestAssistant implements ProactiveAssistant {
     if (this.gate) await this.gate
     return { ok: true }
   }
-  handleResult(result: Record<string, unknown>, _sendEvent: SendEvent): void {
+  handleResult(result: Record<string, unknown>): void {
     this.handled.push(result)
   }
   onContextSwitch(departing: RewindFrame | null, app: string, title: string): void {
@@ -144,22 +139,6 @@ describe('plumbing (no-op assistant, end to end)', () => {
     expect(a.handled).toEqual([{ ok: true }])
     // Seeded to -Infinity, so the first frame reads as "never analyzed".
     expect(a.shouldAnalyzeCalls[0]).toEqual({ frameNumber: 1, since: Infinity })
-  })
-
-  it('routes results through the coordinator event callback', async () => {
-    const c = make()
-    const events: [string, Record<string, unknown>][] = []
-    c.setEventCallback((type, data) => events.push([type, data]))
-    const a = new TestAssistant()
-    // Emit an event from handleResult, the way a real assistant would.
-    a.handleResult = (result, sendEvent): void => sendEvent('test:done', result)
-    c.register(a)
-
-    latest = frame()
-    c.tick()
-    await flush()
-
-    expect(events).toEqual([['test:done', { ok: true }]])
   })
 
   it('skips a disabled assistant', async () => {

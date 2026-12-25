@@ -33,9 +33,8 @@
 //   - Capabilities: the wrapper reads `adapterCapabilitiesFor('pi-mono')` from
 //     the shared ADAPTER_CAPABILITY_MATRIX (PR-D added the entry; it previously
 //     held a local static set equal to what the macOS matrix entry produces).
-//   - The small HarnessConfig / HarnessFeature / HarnessAdapter / SessionOpts /
-//     PromptResult / ToolExecutor / EventCallback / WarmupSessionConfig types
-//     were trimmed from Windows' interface.ts; they are re-declared locally so
+//   - The small HarnessConfig / SessionOpts / PromptResult / ToolExecutor /
+//     EventCallback types were trimmed from Windows' interface.ts; they are re-declared locally so
 //     the port stays self-contained and does not widen the shared contract.
 
 import { ChildProcess, spawn } from 'child_process'
@@ -125,11 +124,6 @@ interface PromptResult {
 /** Callback for tool execution — harness calls this, host returns the result. */
 type ToolExecutor = (name: string, input: Record<string, unknown>) => Promise<string>
 
-interface WarmupSessionConfig {
-  model?: string
-  systemPrompt?: string
-}
-
 /**
  * The harness's own event vocabulary. It is a superset of Windows'
  * AdapterStreamEvent: pi additionally emits `tool_use` (display-redundant with
@@ -143,16 +137,6 @@ type PiStreamEvent =
   | { type: 'error'; message: string; adapterSessionId?: string }
 
 type EventCallback = (event: PiStreamEvent) => void
-
-/** Features a harness may or may not support (parity with macOS HarnessFeature). */
-export enum HarnessFeature {
-  MCP_CLIENT = 'mcp_client',
-  BIDIRECTIONAL_RPC = 'bidirectional_rpc',
-  SESSION_RESUME = 'session_resume',
-  COST_TRACKING = 'cost_tracking',
-  OAUTH = 'oauth',
-  MODEL_SWITCH = 'model_switch'
-}
 
 type PiMonoConfig = HarnessConfig & {
   onRestart?: (reason: string) => void
@@ -846,30 +830,6 @@ export class PiMonoAdapter {
     this.clearRelayContext(attemptId)
   }
 
-  async setModel(sessionId: string, model: string): Promise<void> {
-    const mapped = mapModel(model)
-    const session = this.sessions.get(sessionId)
-    if (session) {
-      session.model = mapped
-    }
-    this.sendCommand({
-      type: 'set_model',
-      provider: 'omi',
-      modelId: mapped
-    })
-  }
-
-  async warmup(cwd: string, sessions: WarmupSessionConfig[]): Promise<void> {
-    // Pre-create sessions
-    for (const config of sessions) {
-      await this.createSession({
-        cwd,
-        model: config.model,
-        systemPrompt: config.systemPrompt
-      })
-    }
-  }
-
   invalidateSession(sessionKey: string): void {
     this.sessions.delete(sessionKey)
   }
@@ -959,11 +919,6 @@ export class PiMonoAdapter {
     return true
   }
 
-  /** Whether a prompt is currently in-flight */
-  get isIdle(): boolean {
-    return this.pendingRequests.size === 0
-  }
-
   /** Whether the pi subprocess is currently spawned. */
   get isRunning(): boolean {
     return this.process !== null
@@ -1010,25 +965,6 @@ export class PiMonoAdapter {
     process.stderr.write(
       `[pi-mono] deferred restart executed (${reasons.join('+')}; subprocess restarted)\n`
     )
-  }
-
-  supportsFeature(feature: HarnessFeature): boolean {
-    switch (feature) {
-      case HarnessFeature.BIDIRECTIONAL_RPC:
-        return true
-      case HarnessFeature.MODEL_SWITCH:
-        return true
-      case HarnessFeature.COST_TRACKING:
-        return true // Server-side via Omi API
-      case HarnessFeature.MCP_CLIENT:
-        return false // Pi-mono doesn't use MCP
-      case HarnessFeature.SESSION_RESUME:
-        return false
-      case HarnessFeature.OAUTH:
-        return false // Uses Firebase token, not OAuth
-      default:
-        return false
-    }
   }
 
   // ── Private helpers ──────────────────────────────────────────────────

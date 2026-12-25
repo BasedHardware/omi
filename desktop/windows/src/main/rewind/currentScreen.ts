@@ -29,8 +29,3 @@ export function setCurrentScreen(t: string): void {
 export function getCurrentScreen(): { text: string; ts: number } {
   return { text, ts }
 }
-
-/** Age of the cached text in ms; Infinity if never set. For diagnostics/staleness. */
-export function currentScreenAgeMs(): number {
-  return ts === 0 ? Infinity : Date.now() - ts
-}

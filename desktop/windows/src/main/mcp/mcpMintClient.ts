@@ -20,12 +20,6 @@ export interface MintedMcpKey {
   key: string
 }
 
-/** Key metadata as listed by the backend (never includes the secret). */
-export interface McpKeyInfo {
-  id: string
-  name: string
-}
-
 /** Injectable fetch so tests can mock the network. Defaults to global fetch. */
 export type FetchLike = typeof fetch
 
@@ -65,26 +59,6 @@ export async function mintMcpKey(
   const data = (await res.json()) as Partial<MintedMcpKey>
   if (!data.id || !data.key) throw new Error('MCP key mint returned no key')
   return { id: data.id, name: data.name ?? name, key: data.key }
-}
-
-/** List existing hosted MCP keys (metadata only). Tolerates array or {keys:[…]}. */
-export async function listMcpKeys(
-  apiBase: string,
-  token: string,
-  fetchImpl: FetchLike = fetch
-): Promise<McpKeyInfo[]> {
-  const res = await fetchImpl(base(apiBase), { method: 'GET', headers: authHeaders(token) })
-  if (!res.ok) throw await asError(res, 'list')
-  const data = (await res.json()) as unknown
-  const rows = Array.isArray(data)
-    ? data
-    : Array.isArray((data as { keys?: unknown[] })?.keys)
-      ? (data as { keys: unknown[] }).keys
-      : []
-  return rows
-    .map((r) => r as Partial<McpKeyInfo>)
-    .filter((r): r is McpKeyInfo => typeof r.id === 'string')
-    .map((r) => ({ id: r.id, name: r.name ?? '' }))
 }
 
 /** Revoke a hosted MCP key by id. A 404 is treated as already-gone (idempotent). */

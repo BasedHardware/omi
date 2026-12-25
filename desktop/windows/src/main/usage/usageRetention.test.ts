@@ -4,8 +4,7 @@ import {
   normalizeRetentionDays,
   DEFAULT_RETENTION_DAYS,
   MIN_RETENTION_DAYS,
-  MAX_RETENTION_DAYS,
-  RETENTION_PRESETS
+  MAX_RETENTION_DAYS
 } from './usageRetention'
 
 const DAY_MS = 86_400_000
@@ -46,12 +45,9 @@ describe('normalizeRetentionDays', () => {
     expect(normalizeRetentionDays('45')).toBe(DEFAULT_RETENTION_DAYS)
   })
 
-  it('exposes sane bounds and presets', () => {
+  it('exposes sane bounds', () => {
     expect(DEFAULT_RETENTION_DAYS).toBeGreaterThanOrEqual(30)
     expect(MIN_RETENTION_DAYS).toBeLessThan(DEFAULT_RETENTION_DAYS)
     expect(MAX_RETENTION_DAYS).toBeGreaterThan(DEFAULT_RETENTION_DAYS)
-    expect(RETENTION_PRESETS).toContain(DEFAULT_RETENTION_DAYS)
-    // Every preset must survive normalization unchanged.
-    for (const p of RETENTION_PRESETS) expect(normalizeRetentionDays(p)).toBe(p)
   })
 })
