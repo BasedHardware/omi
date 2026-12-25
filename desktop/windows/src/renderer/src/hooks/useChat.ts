@@ -972,12 +972,12 @@ export function useChat(): UseChat {
         // invisible in logs/Sentry. The bubble stays friendly; the log stays raw.
         console.error('[chat] kernel turn failed:', result.error)
         errored = true
-        errorLine = await failedTurnLine(result.error ?? '')
+        if (isCurrent()) errorLine = await failedTurnLine(result.error ?? '')
       }
     } catch (e) {
       console.error('[chat] kernel turn threw:', e)
       errored = true
-      errorLine = await failedTurnLine((e as Error).message)
+      if (isCurrent()) errorLine = await failedTurnLine((e as Error).message)
     } finally {
       // A normal completion (before the deadline) cancels the watchdog. If the
       // watchdog already fired it bumped the generation, so the isCurrent() block
@@ -1040,8 +1040,13 @@ export function useChat(): UseChat {
     // Pre-send quota gate (Mac AgentBridge.quotaExceeded parity). A signed-out
     // user has no quota to gate; fail-open so a forced-reauth can't lock the send.
     if (auth.currentUser) {
+      // Busy already here: the check can wait for the network, and a second send must not pass it.
+      setBusy(true)
+      const asked = genRef.current
       const verdict = await mainChatQuotaGate.check()
+      if (genRef.current !== asked) return // dismissed while it waited
       if (verdict.blocked) {
+        setBusy(false)
         showUsageLimit('chat', verdict.pause)
         return
       }

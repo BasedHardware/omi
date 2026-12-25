@@ -146,11 +146,14 @@ describe('a refusal that no longer holds', () => {
   })
 })
 
+const pro = quota({ plan: 'Omi Pro', plan_type: 'unlimited_v2', used: 1, limit: 1000 })
+const spent = quota({ allowed: false, used: 30 })
+
 describe('a send the server refused', () => {
   it('reads the quota again at once, whatever was read a moment ago', async () => {
     const fetchQuota = vi
       .fn<() => Promise<ChatUsageQuota>>()
-      .mockResolvedValueOnce(quota({ used: 3 }))
+      .mockResolvedValueOnce(pro)
       .mockResolvedValue(paused())
     const gate = createChatQuotaGate(fetchQuota)
     expect(await gate.check()).toEqual({ blocked: false })
@@ -159,20 +162,40 @@ describe('a send the server refused', () => {
       pause: { title: 'Chat is paused' }
     })
   })
+
+  it('does not trust a read that left before the refusal, however late it lands', async () => {
+    let answerOld: (q: ChatUsageQuota) => void = () => {}
+    const fetchQuota = vi
+      .fn<() => Promise<ChatUsageQuota>>()
+      .mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)))
+      .mockResolvedValue(paused())
+    const gate = createChatQuotaGate(fetchQuota)
+    const old = gate.sync()
+    expect(await gate.recheck()).toMatchObject({ blocked: true })
+    answerOld(pro)
+    await old
+    expect(gate.checkSync()).toMatchObject({ blocked: true })
+  })
+
+  it('asks nothing on a plan whose words would stay the same', async () => {
+    const fetchQuota = vi.fn(async () => quota({ used: 3 }))
+    const gate = createChatQuotaGate(fetchQuota)
+    await gate.check()
+    expect(await gate.recheck()).toEqual({ blocked: false })
+    expect(fetchQuota).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('another account on the same PC', () => {
-  const free = quota({ allowed: false, used: 30 })
-  const pro = quota({ plan: 'Omi Pro', plan_type: 'unlimited_v2', used: 1, limit: 1000 })
+  let uid: string | undefined
+  const gateFor = (
+    fetchQuota: () => Promise<ChatUsageQuota>
+  ): ReturnType<typeof createChatQuotaGate> =>
+    createChatQuotaGate(fetchQuota, 50, 60_000, () => uid)
 
   it('does not inherit the refusal, even within the minute', async () => {
-    let uid: string | undefined = 'free'
-    const gate = createChatQuotaGate(
-      async () => (uid === 'free' ? free : pro),
-      50,
-      60_000,
-      () => uid
-    )
+    uid = 'free'
+    const gate = gateFor(async () => (uid === 'free' ? spent : pro))
     expect(await gate.check()).toMatchObject({ blocked: true })
     uid = 'pro'
     expect(gate.checkSync()).toEqual({ blocked: false })
@@ -180,19 +203,26 @@ describe('another account on the same PC', () => {
   })
 
   it('does not get an answer that was asked for the previous one', async () => {
-    let uid: string | undefined = 'free'
+    uid = 'free'
     let answer: (q: ChatUsageQuota) => void = () => {}
-    const gate = createChatQuotaGate(
-      () => new Promise<ChatUsageQuota>((resolve) => (answer = resolve)),
-      50,
-      60_000,
-      () => uid
-    )
+    const gate = gateFor(() => new Promise((resolve) => (answer = resolve)))
     const late = gate.sync()
     uid = 'pro'
-    answer(free)
+    answer(spent)
     await late
     expect(gate.checkSync()).toEqual({ blocked: false })
+  })
+
+  it('gets its own answer while the previous one is still on its way', async () => {
+    uid = 'pro'
+    const fetchQuota = vi
+      .fn<() => Promise<ChatUsageQuota>>()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(spent)
+    const gate = gateFor(fetchQuota)
+    void gate.sync()
+    uid = 'free'
+    expect(await gate.check()).toMatchObject({ blocked: true })
   })
 })
 

@@ -1165,6 +1165,39 @@ describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', (
     expect(result.current.sending).toBe(false)
   })
 
+  it('lets no second send past while the first one waits for the quota', async () => {
+    let answer: (v: QuotaVerdict) => void = () => {}
+    gateMocks.check.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const { result } = renderHook(() => useChat())
+    let first: Promise<void> = Promise.resolve()
+    await act(async () => {
+      first = result.current.send('one')
+      await result.current.send('two')
+    })
+    expect(gateMocks.check).toHaveBeenCalledTimes(1)
+    expect(result.current.sending).toBe(true)
+    await act(async () => {
+      answer({ blocked: true, message: 'limit' })
+      await first
+    })
+    expect(result.current.sending).toBe(false)
+  })
+
+  it('drops a send that was dismissed while it waited for the quota', async () => {
+    let answer: (v: QuotaVerdict) => void = () => {}
+    gateMocks.check.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      const waiting = result.current.send('one')
+      result.current.reset()
+      answer({ blocked: false })
+      await waiting
+    })
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(result.current.history).toHaveLength(0)
+    expect(result.current.sending).toBe(false)
+  })
+
   it('lets an in-quota send through and records the query optimistically', async () => {
     const { result } = renderHook(() => useChat())
     void act(async () => {

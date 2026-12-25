@@ -1,5 +1,5 @@
 import type { ChatUsageQuota } from './omiApi.generated'
-import { chatPauseText, fetchChatQuota } from './billing'
+import { chatPauseText, fetchChatQuota, TOP_PLAN_ID } from './billing'
 import { auth } from './firebase'
 import type { ChatPauseText } from '../../../shared/types'
 
@@ -73,7 +73,8 @@ export type ChatQuotaGate = {
    *  snapshot yet ⇒ { blocked:false } (fail open, same posture as check()'s
    *  cold-start branch, minus the one sync it deliberately cannot afford here). */
   checkSync: () => QuotaVerdict
-  /** Verdict from a fresh read, for a send the server refused after check() let it go. */
+  /** Verdict from a fresh read, for a send the server refused after check() let it go. Only the top
+   *  plan reads something else than usual then, so on a known other plan nothing is fetched. */
   recheck: () => Promise<QuotaVerdict>
   /** Count a query sent since the last server sync (call after a send goes out). */
   recordQuery: () => void
@@ -168,7 +169,8 @@ export function createChatQuotaGate(
     const reader = owner
     const read = fetchQuota()
       .then((next) => {
-        if (currentUid() === reader) applyQuota(next)
+        // Not for the account that has left, and not over a newer read.
+        if (inFlight === read && currentUid() === reader) applyQuota(next)
       })
       .catch(() => {
         // Silent + fail-open: a quota probe must never surface an error or block
@@ -196,8 +198,13 @@ export function createChatQuotaGate(
       optimisticDelta += 1
     },
     recheck: async () => {
-      lastSyncAt = 0
-      await withTimeout(sync(), coldStartTimeoutMs)
+      forgetPreviousAccount()
+      if (!quota || quota.plan_type === TOP_PLAN_ID) {
+        // A read already on its way may have left before the refusal.
+        inFlight = null
+        lastSyncAt = 0
+        await withTimeout(sync(), coldStartTimeoutMs)
+      }
       return verdict()
     },
     check: async () => {

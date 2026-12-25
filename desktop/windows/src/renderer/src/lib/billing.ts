@@ -267,6 +267,9 @@ function formatUsageValue(quota: ChatUsageQuota): string {
   return `${Math.round(quota.used ?? 0)} / ${limit}`
 }
 
+/** Omi Pro, the plan with nothing above it. */
+export const TOP_PLAN_ID = 'unlimited_v2'
+
 /** What the top plan reads at its limit, or undefined while there is a higher plan to offer. The
  *  caller decides whether the limit is reached. The words are the server's; ours stand in when this
  *  PC counts to the limit before the server has said so (same text as Mac's `topPlanPause`). */
@@ -276,7 +279,7 @@ export function chatPauseText(quota: ChatUsageQuota | null): ChatPauseText | und
     if (pause.upgrade_label) return undefined
     return { title: pause.title, detail: `${pause.body} ${pause.reset_line}` }
   }
-  if (quota?.plan_type !== 'unlimited_v2') return undefined
+  if (quota?.plan_type !== TOP_PLAN_ID) return undefined
   const back = quota.reset_at
     ? `on ${new Date(quota.reset_at * 1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
     : 'next month'
