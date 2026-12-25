@@ -27,6 +27,8 @@ from tests.unit.test_record_wal_rollover import (
     INTAKE,
     LATEST,
     ORIGIN,
+    OWNER,
+    RECORD,
     UNIT,
     client,  # noqa: F401
     rollover,  # noqa: F401
@@ -405,11 +407,15 @@ def test_a_neighbor_held_by_go_is_skipped_and_said_so(pinned):
     assert added(before) == {('same', 'unclear_go_held'): 1.0, ('session_mismatch', 'python'): 1.0} and not pinned.seen
 
 
-def test_a_recording_held_by_go_is_counted_but_not_measured(pinned):
-    pinned.rows[ledger_path(measure.record_identity(UID, CID)[0])] = dict(engine='go', kind='native_record')
-    before = totals()
-    pinned.send(device='87654321')
-    assert added(before) == {('owner_context_mismatch', 'go'): 1.0} and not pinned.seen
+def test_a_recording_held_by_go_is_counted_but_not_measured(pinned, monkeypatch):
+    pinned.rows[OWNER] = dict(batch_engine='go', batch_engine_epoch=3, go_batch_external=True)
+    pinned.rows[ledger_path(RECORD)] = dict(engine='go', kind='native_record')
+    launch, before = MagicMock(), totals()
+    monkeypatch.setattr(measure, 'launch', launch)
+    response = pinned.send(device='87654321')
+    assert response.json() == dict(code='record_capture_conflict', detail='Retain local audio', retryable=False)
+    launch.assert_not_called()
+    assert added(before) == {('owner_context_mismatch', 'go'): 1.0}
 
 
 @pytest.mark.parametrize('case', ['switch', 'account', 'ended'])

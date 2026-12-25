@@ -20,7 +20,7 @@ Pinned accounts are sampled by account, 5%, then 6% of their files, and counted 
 the only mismatch; that upload is measured against its own recording. A file is skipped as `unclear_go_held` if Go holds
 a neighboring conversation it is compared with. A recording Go holds itself never reaches the measurement:
 `..._go_refusals_total{branch,held_by}` counts every late refusal of the sampled accounts, retries included, so that share
-is known.
+is known. Do not apply the measured share to those recordings: Go cannot say which of their audio failed.
 
 Metrics and logs hold only totals over many files. At most every ten minutes, and only from ten accounts up, one
 `refused_speech_go_totals` line gives the number of accounts, their audio, the largest one's share, the speech share and
