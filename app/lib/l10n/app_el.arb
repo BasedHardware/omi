@@ -5432,5 +5432,10 @@
     "freshKickerAlmostThere": "Σχεδόν έτοιμοι",
     "freshUseOnMac": "Χρησιμοποιήστε το Omi στο Mac σας",
     "freshWhileYouWait": "Όσο περιμένετε",
-    "freshTrialReminder": "Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος."
+    "freshTrialReminder": "Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος.",
+    "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
+    "planChangedNowMessage": "Your new plan is active now.",
+    "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
+    "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it."
 }

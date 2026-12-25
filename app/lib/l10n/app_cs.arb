@@ -5432,5 +5432,10 @@
     "freshKickerAlmostThere": "Už to skoro je",
     "freshUseOnMac": "Používejte Omi na Macu",
     "freshWhileYouWait": "Zatímco čekáte",
-    "freshTrialReminder": "Než zkušební období skončí, připomeneme vám to."
+    "freshTrialReminder": "Než zkušební období skončí, připomeneme vám to.",
+    "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
+    "planChangedNowMessage": "Your new plan is active now.",
+    "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
+    "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it."
 }
