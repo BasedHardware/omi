@@ -2120,7 +2120,7 @@
       "verification": "Check the Firestore stopped latch and disagreement total.",
       "evaluated_bad": "Fixture with missing phone audio on server",
       "evaluated_good": "Fixture with one exact match",
-      "dashboard_url": "https://monitor.omi.me/"
+      "dashboard_url": "https://monitor.omi.me/d/6d3d0897-c5a8-4f7b-b034-a3718c52a63b"
     },
     "labels": {
       "component": "sync",

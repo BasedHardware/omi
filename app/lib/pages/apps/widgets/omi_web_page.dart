@@ -73,6 +73,7 @@ class OmiWebPage extends StatefulWidget {
     this.showClose = false,
     this.navigationPolicy,
     this.pageCheck,
+    this.onClosed,
   });
 
   final String title;
@@ -90,6 +91,9 @@ class OmiWebPage extends StatefulWidget {
 
   /// When set, a matching page is shown only after its check passes.
   final WebPageCheck? pageCheck;
+
+  /// The page the reader was on when they left, before the route's own result is delivered.
+  final void Function(Uri? page)? onClosed;
 
   @override
   State<OmiWebPage> createState() => _OmiWebPageState();
@@ -202,7 +206,7 @@ class _OmiWebPageState extends State<OmiWebPage> {
       // A sheet closes as a whole; a pushed page walks back through its web history first.
       canPop: widget.showClose || !_canGoBack || _failed || _unavailable,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
+        if (didPop) return widget.onClosed?.call(_current);
         await _controller.goBack();
         final canGoBack = await _controller.canGoBack();
         if (mounted) setState(() => _canGoBack = canGoBack);
