@@ -2283,7 +2283,7 @@ class ListenReceiver(ReplayFilterMixin):
                 return
 
     def _note_shed(self, ring: Any, start: int, end: int) -> None:
-        """Audio the live tail dropped before any provider got it: not owed, not metered."""
+        """Audio the live tail dropped before any provider got it: nothing to replay, not metered."""
         if ring is not None:
             ring.discard(start, end)
         if self.host.state.fair_use_track_dg_usage and not self._replay_ingesting:

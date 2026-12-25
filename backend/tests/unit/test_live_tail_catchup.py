@@ -322,37 +322,38 @@ async def test_outage_burst_larger_than_the_tail_sheds_the_oldest_and_keeps_the_
 
 
 @pytest.mark.asyncio
-async def test_failed_write_after_a_shed_replays_the_unanswered_speech_before_it(monkeypatch, virtual_clock):
-    """Shedding takes its own interval out of recovery. What the dead provider
-    was sent but never answered, and what still waits, both reach the next one."""
-    monkeypatch.setattr(replay_delivery, 'LIVE_TAIL_SECONDS', 10.0)
+async def test_provider_death_right_after_a_shed_replays_only_the_newest_19_seconds(virtual_clock):
+    """At the shipped limits a shed still leaves over 20 s waiting, more than one
+    replay carries (25 s wall - 5 s connect - 1 s margin). The unanswered speech
+    before the hole is still in the ring, and that older limit cuts it."""
     ring = ResilientAudio(SAMPLE_RATE, ring_seconds=90, strict_replay=True)
     leg = Leg(virtual_clock, recovery=False, packet_seconds=1.0, write_wait_seconds=2.0, ring=ring)
 
     def emit(second):
-        start, data = leg._sample, (second + 1).to_bytes(2, 'little') * SAMPLE_RATE
+        start, data = leg._sample, second.to_bytes(2, 'little') * SAMPLE_RATE
         accepted = leg.emit(data)
         ring.append(data, start)  # The receiver retains a packet once the tail accepts it.
         return accepted
 
+    def seconds(chunks):
+        return [value for _, data in chunks for value, _ in itertools.groupby(memoryview(data).cast('H'))]
+
     try:
         leg.delivery.start_tail()
-        for second in range(3):
-            assert emit(second)
+        assert all(emit(second) for second in (1, 2, 3))
         await virtual_clock.until(lambda: leg.transport.byte_count == 3 * BYTES_PER_SECOND)
         leg.transport.gate.clear()  # The provider stops taking audio and has answered nothing.
-        for second in range(3, 23):
-            assert emit(second)
+        assert all(emit(second) for second in range(4, 31))
         await virtual_clock.until(lambda: leg.delivery.is_connection_dead)
 
-        replay = bounded_snapshot(ring, 'modulate', 'soniox', birth=leg.birth)
-        owed = [value for _, data in replay for value, _ in itertools.groupby(memoryview(data).cast('H'))]
-        assert owed[:3] == [1, 2, 3]
-        waiting = [packet.start // SAMPLE_RATE + 1 for packet in leg.delivery.tail]
-        assert [value for value in owed if value > 3] == waiting
-        assert len(waiting) < 20 and waiting[-1] == 23
-        # The hole neither fills the replay ring nor comes back with a late append.
+        waiting = [4, *range(11, 31)]  # The 27th packet shed 5 to 10; 4 was mid-write.
+        assert [packet.start // SAMPLE_RATE + 1 for packet in leg.delivery.tail] == waiting
+        assert seconds(ring.snapshot()) == [1, 2, 3, *waiting]
+        # The hole does not count against the ring's capacity.
         assert ring.projected_span_samples(b'\0\0', leg._sample) == ring.buffered_bytes // 2 + 1
+        before = skipped_seconds()
+        assert seconds(bounded_snapshot(ring, 'parakeet', 'modulate', birth=leg.birth)) == list(range(12, 31))
+        assert skipped_seconds() - before == 5  # 1, 2, 3, 4 and 11 are lost live too, and metered.
     finally:
         leg.transport.gate.set()
         await leg.close()

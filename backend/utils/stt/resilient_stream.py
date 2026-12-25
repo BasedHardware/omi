@@ -94,7 +94,8 @@ class ResilientAudio:
         return kept
 
     def discard(self, start: int, end: int) -> None:
-        """Take one shed interval out of recovery; owed speech on both sides stays."""
+        """Take one shed interval out of the ring. Both sides stay, but one replay
+        still carries only the newest audio that fits its budget."""
         if self._shed and self._shed[-1][1] == start:
             self._shed[-1][1] = end
         else:

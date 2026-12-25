@@ -27,7 +27,6 @@ from utils.stt import live_session, recovery_state, replay_delivery, resilient_s
 from utils.stt import streaming as st
 
 RATE = 16000
-HELD_SECONDS = 120
 LIVE_SECONDS = 60
 
 
@@ -97,10 +96,19 @@ def second(index):
 
 @pytest.mark.parametrize('own_keys', [False, True], ids=['managed', 'own-keys'])
 @pytest.mark.parametrize(
-    'one_message, outages', [(False, 1), (True, 1), (False, 2)], ids=['one-second-frames', 'one-message', 'two-outages']
+    'one_message, outages, held_seconds, live_lost',
+    [
+        (False, 1, 10, 0),
+        (False, 1, 30, 6),
+        (False, 1, 60, 36),
+        (False, 1, 120, 96),
+        (True, 1, 120, 96),
+        (False, 2, 120, 96),
+    ],
+    ids=['10s', '30s', '60s', '120s', 'one-message', 'two-outages'],
 )
-def test_burst_after_a_long_outage_keeps_the_session_and_stores_every_second(
-    monkeypatch, one_message, outages, own_keys
+def test_burst_after_an_outage_keeps_the_session_and_stores_every_second(
+    monkeypatch, one_message, outages, held_seconds, live_lost, own_keys
 ):
     for name, value in {
         'SONIOX_API_KEY': 'test',
@@ -147,11 +155,11 @@ def test_burst_after_a_long_outage_keeps_the_session_and_stores_every_second(
 
     frames, words = [], []
     for outage in range(outages):
-        first, reconnected = outage * (HELD_SECONDS + LIVE_SECONDS), outage * (LIVE_SECONDS + 1.0)
-        held = [second(first + index) for index in range(HELD_SECONDS)]
+        first, reconnected = outage * (held_seconds + LIVE_SECONDS), outage * (LIVE_SECONDS + 1.0)
+        held = [second(first + index) for index in range(held_seconds)]
         frames += [(reconnected, frame) for frame in ([b''.join(held)] if one_message else held)]
         for index in range(LIVE_SECONDS):
-            frames.append((reconnected + index + 1.0, second(first + HELD_SECONDS + index)))
+            frames.append((reconnected + index + 1.0, second(first + held_seconds + index)))
     messages = [(when, {'type': 'websocket.receive', 'bytes': data}) for when, data in frames]
     messages.append((frames[-1][0], {'type': 'websocket.disconnect', 'code': 1000}))
     inbound, closes, tasks = iter(messages), [], set()
@@ -239,18 +247,21 @@ def test_burst_after_a_long_outage_keeps_the_session_and_stores_every_second(
         for blob in bucket.list_blobs('audio-outbox/user/')
         for frame in json.loads(blob.data)['frames']
     )
-    assert stored == outages * (HELD_SECONDS + LIVE_SECONDS) * RATE
+    assert stored == outages * (held_seconds + LIVE_SECONDS) * RATE
     heard = Counter(memoryview(b''.join(bytes(supplier.pcm) for supplier in suppliers)).cast('H').tolist())
-    # Whatever the live supplier missed is the oldest held audio, never what follows it.
+    # The live supplier misses the oldest held audio, never what follows it. The first
+    # held second is already on its way unless everything came in one message.
+    lost = set()
     for outage in range(outages):
-        first = outage * (HELD_SECONDS + LIVE_SECONDS)
-        assert all(
-            heard[first + index + 1] == RATE for index in range(HELD_SECONDS - 20, HELD_SECONDS + LIVE_SECONDS - 3)
-        )
+        first = outage * (held_seconds + LIVE_SECONDS) + (1 if one_message or outage else 2)
+        lost |= set(range(first, first + live_lost))
+    assert {value: heard[value] for value in range(1, stored // RATE + 1)} == {
+        value: 0 if value in lost else RATE for value in range(1, stored // RATE + 1)
+    }
     # Every word shows at the second it was spoken, on both sides of each hole.
     placed = {int(segment['text'].strip(' w.')): segment for segment in words}
     assert sorted(placed) == sorted(value for value, samples in heard.items() if samples == RATE)
-    assert (one_message or min(placed) == 1) and max(placed) > outages * (HELD_SECONDS + LIVE_SECONDS) - 3
+    assert (one_message or min(placed) == 1) and max(placed) > outages * (held_seconds + LIVE_SECONDS) - 3
     for value, segment in placed.items():
         assert segment['start'] == pytest.approx(value - 0.99) and segment['end'] == pytest.approx(value - 0.01)
 

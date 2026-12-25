@@ -15,11 +15,17 @@ audio no faster than the catch-up rate.
 - Later words keep their own audio. The provider clock runs on over a hole, so with
   `AUDIO_TIMELINE_V2` off both callback paths add the dropped length to visible times. A sentence
   across a hole starts where it was spoken and gets no capture window.
-- A shed interval alone leaves the replay ring. Speech sent before it and not yet answered stays
-  owed to the next provider. Expiry (28 s residence) still cuts everything older, as before.
+- Live words are still lost. A client that sends held audio at once, then stays connected, loses 6 s
+  of live words after 30 s offline and 36 s after 60 s. After 10 s it loses none.
+- Only the shed interval leaves the replay ring. That does not save speech sent before it if the
+  provider dies right after: one replay carries the newest 19 s (25 s wall, less 5 s to connect and a
+  1 s margin), and over 20 s are waiting. That limit is unchanged. Expiry (28 s residence) still cuts
+  everything older.
 - A stalled provider dies on its 2 s write limit, now also on a replacement leg. Without one, a full
   tail ends the leg only when nothing was written for 10 s.
-- Fair-use provider minutes are taken back for shed audio.
+- Fair-use provider minutes are taken back for shed audio. Two small errors remain: a debit still open
+  when the session ends is dropped, and audio inherited by a replacement was never counted but can be
+  taken back. Each is at most 26 s a time.
 - Bounds are unchanged and now hold for inherited and admitted audio too: 26 s per live tail
   (832,000 bytes at 16 kHz), 28 s residence.
 - Shed audio counts in the same `REPLAY_SKIPPED` seconds as expired audio. A full tail no longer

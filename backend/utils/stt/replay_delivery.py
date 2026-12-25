@@ -701,7 +701,9 @@ class ReplayTailSocket:
         """Meter a packet already taken off the tail and move the leg's clock past it.
 
         An expired packet cuts recovery through its end. A shed one leaves only its
-        own interval: speech sent before it may still be waiting for its words.
+        own interval. That keeps earlier unanswered speech in the ring, but right
+        after a shed the waiting audio alone exceeds one replay's budget, so a
+        provider death then still loses that speech live.
         """
         self._tail_bytes -= len(packet.data)
         end = packet.start + len(packet.data) // 2
