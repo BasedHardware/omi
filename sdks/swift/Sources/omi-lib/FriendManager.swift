@@ -89,23 +89,19 @@ class FriendManager {
         transcriptCompletion = completion
         transcriptTimer?.invalidate()
         transcriptTimer = Timer.scheduledTimer(withTimeInterval: 8.0, repeats: true, block: { timer in
-            if let recording = device.recording {
-                let recordingFileURL = recording.fileURL
-                device.resetRecording()
-                if self.fileHasData(url: recordingFileURL) {
-                    print("file has data")
-                }
-                else {
-                    print("no data in file")
-                }
-                
-                self.transcribeAudio(url: recordingFileURL, completion: { result, error in
-                    completion(result)
-                })
-            }
-            else {
-                completion(nil)
-            }
+            self.transcribeRecording(of: device, completion: completion)
+        })
+    }
+
+    /// Transcribes what was recorded so far and goes on recording in a new file.
+    private func transcribeRecording(of device: Friend, completion: @escaping (String?) -> Void) {
+        guard let audioURL = device.takeRecordedAudio() else {
+            completion(nil)
+            return
+        }
+        self.transcribeAudio(url: audioURL, completion: { result, error in
+            try? FileManager.default.removeItem(at: audioURL)
+            completion(result)
         })
     }
     
@@ -151,35 +147,12 @@ class FriendManager {
     }
     
     func getCurrentTranscription(completion: @escaping (String?) -> Void) {
-        if let friendDevice = self.friendDevice, let recording = friendDevice.recording {
-            let recordingFileURL = recording.fileURL
-            self.friendDevice?.resetRecording()
-            if self.fileHasData(url: recordingFileURL) {
-                print("file has data")
-            }
-            else {
-                print("no data in file")
-            }
-            
-            self.transcribeAudio(url: recordingFileURL, completion: { result, error in
-                completion(result)
-            })
+        if let friendDevice = self.friendDevice {
+            self.transcribeRecording(of: friendDevice, completion: completion)
         }
         else {
             completion(nil)
         }
-    }
-    
-    func fileHasData(url: URL) -> Bool {
-        do {
-            let fileAttributes = try FileManager.default.attributesOfItem(atPath: url.path)
-            if let fileSize = fileAttributes[FileAttributeKey.size] as? UInt64 {
-                return fileSize > 0
-            }
-        } catch {
-            print("Error checking file size: \(error.localizedDescription)")
-        }
-        return false
     }
     
     func replayAudio(from url: URL) {

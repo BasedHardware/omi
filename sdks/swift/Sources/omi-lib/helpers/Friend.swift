@@ -133,6 +133,15 @@ class Friend : WearableDevice, BatteryInformation, AudioRecordingDevice {
         recording?.updateFileURL()
     }
     
+    /// Copies what was recorded so far to a temporary file and goes on recording in a new one.
+    /// The copy comes first, because resetRecording() deletes the recorded file.
+    func takeRecordedAudio() -> URL? {
+        flushRecordingBuffer()
+        let audioURL = recording?.closeAndCopyFile()
+        resetRecording()
+        return audioURL
+    }
+
     func flushRecordingBuffer() {
         guard !packetsBuffer.isEmpty else { return }
         recording?.append(packets: packetsBuffer)

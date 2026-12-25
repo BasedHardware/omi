@@ -95,6 +95,21 @@ class Recording: Identifiable {
         return documentsDirectory
     }
 
+    /// Copies the file to a temporary one. It is closed first, because the WAV header
+    /// gets its length only then. Call updateFileURL() to go on recording.
+    func closeAndCopyFile() -> URL? {
+        autoreleasepool { recordingFile = nil }
+        let copyURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent(UUID().uuidString + ".wav")
+        do {
+            try FileManager.default.copyItem(at: fileURL, to: copyURL)
+            return copyURL
+        } catch {
+            print("Failed to copy the recording: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     func updateFileURL() {
         // Generate a new filename (e.g., with a new timestamp or unique identifier)
         let newFilename = "Recording_\(UUID().uuidString).wav"
