@@ -453,6 +453,42 @@ def test_resubscribe_with_new_linked_token_moves_the_entitlement(subscribed):
     assert _row(subscribed).plan == PlanType.unlimited_v2
 
 
+@pytest.mark.parametrize('delivered_by', ['app', 'notification'])
+def test_replacement_bought_while_the_old_period_runs_is_acknowledged_and_granted(subscribed, delivered_by):
+    """Monthly to yearly, or subscribing again before a cancelled period ends. Google ends the old token at
+    once, but the stored row still shows its period, and Google refunds a purchase nobody acknowledges."""
+    subscribed.publisher.acks.clear()
+    subscribed.publisher.resources[TOKEN] = resource('SUBSCRIPTION_STATE_EXPIRED')
+    subscribed.publisher.resources['play-token-2'] = resource(linkedPurchaseToken=TOKEN, expiry=NOW + 365 * DAY)
+    if delivered_by == 'app':
+        assert _verify(token='play-token-2').status == 'active'
+    else:
+        assert _notify(4, token='play-token-2') == 'active'
+    assert subscribed.publisher.acks == ['play-token-2']
+    assert _row(subscribed).current_period_end == NOW + 365 * DAY
+    # The old token's expiry arrives last and changes nothing.
+    assert _notify(13) == 'inactive'
+    assert _row(subscribed).current_period_end == NOW + 365 * DAY
+
+
+def test_unlinked_second_purchase_never_replaces_a_live_one(subscribed):
+    subscribed.publisher.acks.clear()
+    subscribed.publisher.resources['play-token-2'] = resource(expiry=NOW + 365 * DAY)
+    assert _verify(token='play-token-2').status == 'inactive'
+    assert subscribed.publisher.acks == []  # Google refunds it
+    assert _row(subscribed).current_period_end == NOW + 30 * DAY
+
+
+def test_replaced_token_read_late_never_takes_the_row_back(subscribed):
+    """A worker that read the old token as active before the replacement settles it afterwards."""
+    old = play_billing.read_state(resource(linkedPurchaseToken='play-token-0'))
+    subscribed.publisher.resources['play-token-2'] = resource(linkedPurchaseToken=TOKEN, expiry=NOW + 365 * DAY)
+    _verify(token='play-token-2')
+    token_hash = play_db.token_key(TOKEN)
+    assert play_billing._settle(UID, token_hash, old, TOKEN, subscribed.publisher, fresh=False) == 'not_current'
+    assert _row(subscribed).current_period_end == NOW + 365 * DAY
+
+
 def test_linked_token_owned_by_another_account_is_refused(subscribed):
     subscribed.publisher.resources['play-token-2'] = resource(
         linkedPurchaseToken=TOKEN, account=play_billing.obfuscated_account_id(OTHER)

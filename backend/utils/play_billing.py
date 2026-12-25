@@ -530,8 +530,11 @@ def _settle(uid: str, token_hash: str, state: PlayState, token: str, publisher: 
                 raise PlayBillingError(*_STRIPE_ACTIVE)
             _record_stripe_conflict(uid, token_hash, state, billable_ids)
             return 'stripe_conflict'
-        if pointer and pointer != token_hash and _holds_live_paid_row(uid, require_play=True):
-            return 'not_current'  # a newer Play token owns the live row
+        # A plan change or an early re-subscribe is a new token linked to the current one, whose stored period
+        # still runs. Any other token beside a live row is an older or an unrelated purchase.
+        replaces_current = bool(state.linked_token) and play_db.token_key(state.linked_token) == pointer
+        if pointer and pointer != token_hash and not replaces_current and _holds_live_paid_row(uid, require_play=True):
+            return 'not_current'
         _acknowledge(publisher, state, token)
         _grant(uid, replace(state, acknowledged=True), token_hash)
         if state.test_purchase:
