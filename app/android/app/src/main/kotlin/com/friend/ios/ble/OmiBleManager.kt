@@ -4,8 +4,6 @@ import com.friend.ios.BleBatteryPoint
 import com.friend.ios.BleFlutterApi
 import com.friend.ios.BlePeripheral
 import com.friend.ios.BleService
-import com.friend.ios.batch.CaptureAdmissionPolicy
-import com.friend.ios.batch.SharedPreferencesValues
 import com.friend.ios.ble.BleTransferPriority.Transfer
 import com.friend.ios.sync.SyncTransferForegroundService
 
@@ -58,10 +56,6 @@ class OmiBleManager private constructor(private val application: Application) {
             "b189a505-a86c-11ee-a5fb-8f2089a49e7e", // Bee
             "82a48422-3ca9-4156-ae67-4170f58666e0", // Fieldy
         )
-        internal const val BUTTON_SERVICE = "23ba7924-0000-1000-7450-346eac492e92"
-        internal const val BUTTON_CHAR = "23ba7925-0000-1000-7450-346eac492e92"
-        private const val SPEAKER_SERVICE = "cab1ab95-2ea5-4f4d-bb56-874b72cfc984"
-        private const val SPEAKER_CHAR = "cab1ab96-2ea5-4f4d-bb56-874b72cfc984"
         private const val OTA_SERVICE = "19b10010-e8f2-537e-4f6c-d104768a1214"
         private const val OTA_CONTROL = "19b10011-e8f2-537e-4f6c-d104768a1214"
         private const val OTA_DATA = "19b10012-e8f2-537e-4f6c-d104768a1214"
@@ -130,36 +124,6 @@ class OmiBleManager private constructor(private val application: Application) {
     var connectionListener: BleConnectionListener? = null
 
     val batchAudioWriter by lazy { com.friend.ios.batch.OmiBatchAudioWriter(application) }
-
-    private val pendingVoiceQuestion by lazy {
-        PendingVoiceQuestion(
-            directory = java.io.File(application.filesDir, PendingVoiceQuestion.DIRECTORY_NAME),
-            haptic = { address, level ->
-                writeCharacteristic(address, SPEAKER_SERVICE, SPEAKER_CHAR, byteArrayOf(level.toByte())) {}
-            },
-            schedule = { delayMs, task -> mainHandler.postDelayed({ Thread(task).start() }, delayMs) },
-            onLost = ::countButtonTapBeforeFlutter,
-        )
-    }
-
-    private val flutterPreferences
-        get() = application.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-
-    /** Dart reports these as `no_flutter_engine` drops, then clears the count. */
-    @Synchronized
-    private fun countButtonTapBeforeFlutter() {
-        val key = "pendantButtonTapsBeforeFlutter"
-        val count = SharedPreferencesValues(flutterPreferences).integer(key, 0)
-        flutterPreferences.edit().putLong("flutter.$key", count + 1L).apply()
-    }
-
-    private fun onButtonBeforeFlutter(address: String, value: ByteArray) {
-        if (!flutterPreferences.getBoolean("flutter.omiButtonActionsEnabled", true)) return
-        val paused = CaptureAdmissionPolicy.load(SharedPreferencesValues(flutterPreferences)).muted
-        pendingVoiceQuestion.press(address, value, paused, owner = flutterPreferences.getString("flutter.uid", null).orEmpty())
-    }
-
-    fun handOverPendingVoiceQuestion() = pendingVoiceQuestion.handOver()
 
     fun enterLockedPark(config: org.json.JSONObject): Boolean {
         if (characteristicValueListener == null || !batchAudioWriter.enterLockedPark(config)) return false
@@ -1237,13 +1201,9 @@ class OmiBleManager private constructor(private val application: Application) {
             }
 
             ringReadDiagnostics.received(address, gatt, charUuid, value, SystemClock.elapsedRealtime())
-            if (charUuid == OMI_AUDIO) pendingVoiceQuestion.audio(address, value)
             if (characteristicValueListener?.onCharacteristicValue(address, serviceUuid, charUuid, value.copyOf()) == true) return
             observeTransferNotification(address, gatt, serviceUuid, charUuid, value)
-            if (!isFlutterAlive) {
-                if (charUuid == BUTTON_CHAR) onButtonBeforeFlutter(address, value)
-                return
-            }
+            if (!isFlutterAlive) return
             val api = flutterApi ?: return
             if (bleAudioBatchingEnabled && (charUuid in liveAudioCharacteristics || charUuid == PLAUD_NOTIFY)) {
                 // Plaud shares its notification characteristic between audio and command replies.

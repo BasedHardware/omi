@@ -11,14 +11,6 @@ enum OmiBleConnectionPolicy {
         min(60, pow(2, Double(min(max(attempt - 1, 0), 6))))
     }
 
-    /// A link up this long has settled (the Mac app uses the same 10 s).
-    static let settledLink: TimeInterval = 10
-
-    /// 1, 2, 4, 8, 16, then 30 s. Below the 60 s a tap on Connect waits, so a tap still succeeds.
-    static func unsettledDropDelay(earlier: Int) -> TimeInterval {
-        min(30, savedRetryDelay(attempt: earlier))
-    }
-
     static let savedScanWindow: TimeInterval = 5
     static let savedScanRest: TimeInterval = 55
 

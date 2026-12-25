@@ -358,7 +358,6 @@ class OmiBleForegroundService : Service() {
         if (bleManager.connectedGatts[addr] !== gatt || bleManager.connectionListener !== connectionListener) return false
 
         ensureBackgroundAudioSubscription(addr, services)
-        ensureButtonSubscriptionBeforeFlutter(addr, services)
         reportSavedReconnect(addr, "connected")
         limitlessDrainEngine.onDeviceReady(addr)
         if (OmiBleManager.isFlutterAlive) {
@@ -387,15 +386,6 @@ class OmiBleForegroundService : Service() {
 
         Log.i(TAG, "Ensuring BLE audio subscription for background transcription on $address")
         bleManager.subscribeCharacteristic(address, target.first, target.second)
-    }
-
-    /** Dart subscribes to the button itself; a link made after the app was closed has only native. */
-    private fun ensureButtonSubscriptionBeforeFlutter(address: String, services: List<BleService>) {
-        if (OmiBleManager.isFlutterAlive) return
-        val hasButton = services.any { service ->
-            service.characteristicUuids.any { it.equals(OmiBleManager.BUTTON_CHAR, ignoreCase = true) }
-        }
-        if (hasButton) bleManager.subscribeCharacteristic(address, OmiBleManager.BUTTON_SERVICE, OmiBleManager.BUTTON_CHAR)
     }
 
     private fun mapGattServices(services: List<BluetoothGattService>): List<BleService> =

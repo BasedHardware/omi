@@ -56,7 +56,6 @@ extension _CaptureVoiceQuestions on CaptureController {
           continue;
         }
         if (question.peripheralUuid.toLowerCase() != deviceId.toLowerCase()) continue;
-        if (question.owner != null && question.owner != _preferences.uid) continue;
         final codec = await _getAudioCodec(deviceId).timeout(const Duration(seconds: 10));
         final result = await externalActions.sendVoiceMessageStreamToServer(
           question.frames,
@@ -74,19 +73,6 @@ extension _CaptureVoiceQuestions on CaptureController {
     } finally {
       _nativeVoiceQuestionsSending = false;
     }
-  }
-
-  /// Pendant audio never reaches a question while the Omi is paused or an Omi call holds the
-  /// microphone. Say no with the failure pulse instead of listening to nothing.
-  bool _refuseUnheardQuestion(String deviceId, DeviceConnection? link) {
-    if (!isPaused && !_omiCallActive) return false;
-    unawaited(_acknowledgeButton(deviceId, link, level: _questionFailedPulse));
-    _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.emptyFrames);
-    // The tutorial shows its own paused notice.
-    if (!isPaused && deviceOnboardingProvider?.isOnboardingActive == true) {
-      deviceOnboardingProvider!.onVoiceQuestionFailed(VoiceQuestionFailure.unavailable);
-    }
-    return true;
   }
 
   // Auto-ends the voice command if the user forgets to tap again: 15 s, or 60 s for a Lead Agent.
@@ -127,16 +113,7 @@ extension _CaptureVoiceQuestions on CaptureController {
         submissionGeneration == _voiceCommandSubmissionGeneration &&
         (tutorial == null ||
             (identical(tutorial, deviceOnboardingProvider) && tutorial.acceptsQuestionResult(attempt!)));
-    var failurePulsed = false;
-    void pulseFailure() {
-      if (failurePulsed || !isCurrent()) return;
-      failurePulsed = true;
-      // Not awaited: a stalled BLE lookup or write must not strand the tutorial or its retry.
-      unawaited(_acknowledgeButton(deviceId, null, level: _questionFailedPulse));
-    }
-
     void finish(VoiceQuestionResult result) {
-      if (result.failure != null) pulseFailure();
       if (isCurrent()) tutorial?.onVoiceQuestionFinished(result, attempt!);
     }
 
@@ -181,7 +158,14 @@ extension _CaptureVoiceQuestions on CaptureController {
         playResponseAudio: true,
         // The tutorial teaches Omi's own spoken answer, so its question never goes to an agent.
         source: tutorial == null ? leadAgentVoice?.uploadSource : null,
-        onNoSpeech: () async => pulseFailure(),
+        onNoSpeech: () async {
+          if (!isCurrent()) return;
+          // A best-effort vibration is not request-completion authority. A
+          // stalled BLE lookup/write must not strand the tutorial or its retry.
+          unawaited(_playVoiceQuestionFailureHaptic(deviceId).catchError((Object error) {
+            Logger.warning('Pendant failure haptic failed: ${error.runtimeType}');
+          }));
+        },
       );
       if (result.routedToAgent && isCurrent()) unawaited(_confirmSentToAgent(deviceId));
       finish(result);
@@ -218,16 +202,17 @@ extension _CaptureVoiceQuestions on CaptureController {
     }
     return connection.performPlayToSpeakerHaptic(level);
   }
+
+  Future<void> _playVoiceQuestionFailureHaptic(String deviceId) async {
+    await _playSpeakerHaptic(deviceId, _questionFailedPulse);
+  }
 }
 
 /// A question iOS `OmiPendingVoiceQuestion` saved: headerless audio frames from one pendant.
 class _NativeVoiceQuestion {
-  _NativeVoiceQuestion(this.peripheralUuid, this.owner, this.createdAt, this.frames);
+  _NativeVoiceQuestion(this.peripheralUuid, this.createdAt, this.frames);
 
   final String peripheralUuid;
-
-  /// The account that asked, when native recorded it.
-  final String? owner;
   final DateTime createdAt;
   final List<List<int>> frames;
 
@@ -237,13 +222,11 @@ class _NativeVoiceQuestion {
       final decoded = jsonDecode(json);
       if (decoded is! Map || decoded['version'] != 1) return null;
       final peripheralUuid = decoded['peripheral_uuid'];
-      final owner = decoded['owner'];
       final createdAt = decoded['created_at_ms'];
       final frames = decoded['frames'];
       if (peripheralUuid is! String || createdAt is! int || frames is! List || frames.isEmpty) return null;
       return _NativeVoiceQuestion(
         peripheralUuid,
-        owner is String ? owner : null,
         DateTime.fromMillisecondsSinceEpoch(createdAt),
         [for (final frame in frames) base64Decode(frame as String)],
       );

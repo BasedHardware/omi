@@ -16,7 +16,6 @@ import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/single_press_step.dart';
 import 'package:omi/providers/app_provider.dart';
-import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -40,11 +39,9 @@ Stream<ServerMessageChunk> answered() async* {
       message: row('a', 'Your meeting is at two.', MessageSender.ai));
 }
 
-Widget questionStep(PendantTutorialHarness h, {VoidCallback? onComplete}) => MultiProvider(
-      providers: [
-        ChangeNotifierProvider<DeviceOnboardingProvider>.value(value: h.tutorial),
-        ChangeNotifierProvider<CaptureProvider>.value(value: h.capture),
-      ],
+Widget questionStep(PendantTutorialHarness h, {VoidCallback? onComplete}) =>
+    ChangeNotifierProvider<DeviceOnboardingProvider>.value(
+      value: h.tutorial,
       child: MaterialApp(
         theme: buildOmiTheme(),
         localizationsDelegates: const [
@@ -397,41 +394,6 @@ void main() {
     await flush(tester);
     expect(find.text('Auto answer'), findsOneWidget);
     await tester.runAsync(() => response.close());
-    await tester.pumpWidget(const SizedBox());
-    h.dispose();
-    await tester.pump();
-  });
-
-  testWidgets('a paused Omi offers Resume Recording instead of listening to nothing', (tester) async {
-    SharedPreferences.setMockInitialValues({'deviceIdHash': 'fixture', 'voiceResponseMode': 0, 'deviceMuted': true});
-    await SharedPreferencesUtil.init();
-    final h = PendantTutorialHarness(messages(answered));
-    addTearDown(h.dispose);
-    var skipped = false;
-    await tester.pumpWidget(questionStep(h, onComplete: () => skipped = true));
-    for (var press = 0; press < 2; press++) {
-      h.press();
-      await flush(tester);
-      expect(h.tutorial.voiceSessionActive, isFalse);
-      expect(h.capture.hasVoiceCommandSessionForTesting, isFalse);
-      expect(find.text('Say it out loud. Omi is listening.'), findsNothing);
-      expect(find.text("Didn't catch that — try again"), findsNothing);
-      expect(find.text('Recording paused'), findsOneWidget);
-      expect(find.text('Resume Recording'), findsOneWidget);
-    }
-    await tester.tap(find.byKey(const Key('device_onboarding_skip_step')));
-    expect(skipped, isTrue);
-
-    await tester.tap(find.byKey(const Key('device_onboarding_resume_recording')));
-    await flush(tester);
-    // No link to resume on: the notice says so and stays, ready for another try.
-    expect(find.text("Couldn't resume recording. Try again."), findsOneWidget);
-    expect(find.text('Resume Recording'), findsOneWidget);
-
-    await SharedPreferencesUtil().setCaptureMuted(false);
-    h.submit();
-    await flush(tester);
-    expect(find.text('Your meeting is at two.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     h.dispose();
     await tester.pump();
