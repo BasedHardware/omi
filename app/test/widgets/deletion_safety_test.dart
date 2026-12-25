@@ -235,4 +235,70 @@ void main() {
     expect(productBuilds, 0);
     expect(find.text('Restore my account'), findsOneWidget);
   });
+
+  // The gate asks `check` for the account's latest answer whenever its parent rebuilds, as the app does
+  // when sign-in finishes.
+  group('a newer account check', () {
+    late Future<ApiResult<AccountDeletionStatus>> latest;
+    late List<ApiProblemKind> errors;
+    late int restarts;
+    setUp(() {
+      errors = [];
+      restarts = 0;
+    });
+    const down = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.server));
+    const turnedAway = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.authTerminal));
+    const active = ApiSuccess(AccountDeletionStatus());
+    const deleting = ApiSuccess(AccountDeletionStatus(pendingDeletion: true));
+
+    Future<void> build(WidgetTester tester, ApiResult<AccountDeletionStatus> answer) async {
+      latest = Future.value(answer);
+      await tester.pumpWidget(deletionTestHost(AccountDeletionGate(
+        check: ({bool refresh = false}) => latest,
+        productBuilder: (_) => const Text('Product'),
+        onFinished: () {},
+        onRestored: () => restarts++,
+        onErrorShown: errors.add,
+      )));
+      await tester.pumpAndSettle();
+    }
+
+    final errorPage = find.byKey(const Key('deletion_status_retry'));
+
+    testWidgets('that succeeds replaces a failed one, with no tap', (tester) async {
+      await build(tester, turnedAway);
+      expect(errorPage, findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      await build(tester, active);
+      expect(errorPage, findsNothing);
+      expect(find.text('Product'), findsOneWidget);
+      expect(restarts, 1);
+      expect(errors, [ApiProblemKind.authTerminal]);
+    });
+
+    testWidgets('that says the account is being deleted wins over a failed one', (tester) async {
+      await build(tester, turnedAway);
+      await build(tester, deleting);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect(restarts, 0);
+    });
+
+    testWidgets('that fails too lets nobody in and keeps Try Again', (tester) async {
+      await build(tester, down);
+      await build(tester, down);
+      expect(errorPage, findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect(restarts, 0);
+      expect(errors, [ApiProblemKind.server]);
+    });
+
+    testWidgets('never replaces an answer that the account is being deleted', (tester) async {
+      await build(tester, deleting);
+      await build(tester, active);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect(errors, isEmpty);
+    });
+  });
 }

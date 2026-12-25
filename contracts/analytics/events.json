@@ -7329,6 +7329,30 @@
       "correlation": null
     },
     {
+      "id": "accountCheckErrorShown",
+      "wire_name": "Account Check Error Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "network",
+            "session",
+            "server",
+            "other"
+          ]
+        }
+      },
+      "consumers": [
+        "account-check-error"
+      ],
+      "correlation": null
+    },
+    {
       "id": "batteryReadingHidden",
       "wire_name": "Battery Reading Hidden",
       "status": "active",

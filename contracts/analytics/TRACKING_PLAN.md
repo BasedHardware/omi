@@ -260,6 +260,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | walIndexMix | WAL Index Mix | rows, encoded_bytes, invalid_rows, invalid_bytes, not_disk_rows, not_disk_bytes, playback_copy_rows, playback_copy_bytes, empty_ring_marker_rows, empty_ring_marker_bytes, protected_rows, protected_bytes, pending_rows, pending_bytes, synced_unconfirmed_rows, synced_unconfirmed_bytes, synced_recent_rows, synced_recent_bytes, synced_old_rows, synced_old_bytes, duplicate_groups, duplicate_extra_rows, duplicate_extra_bytes, duplicate_file_missing_rows, same_path_variant_rows, census_complete | active | wal-index-mix |
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
+| accountCheckErrorShown | Account Check Error Shown | reason | active | account-check-error |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
