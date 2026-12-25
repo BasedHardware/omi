@@ -44,7 +44,7 @@ func TestSequences(t *testing.T) {
 	fmt.Printf("seed %d: %d sequences and %d shrinking runs in %s, %d states, %d transitions, %d distinct failures\n", *seed,
 		report.Runs, report.ShrinkRuns, report.Elapsed.Round(time.Second), report.States, report.Transitions, len(report.Failures))
 	if report.Err != nil || len(report.Failures) > 0 {
-		t.Fatal(report.Err)
+		t.Fatalf("%d broken promises, tool error: %v", len(report.Failures), report.Err)
 	}
 }
 
