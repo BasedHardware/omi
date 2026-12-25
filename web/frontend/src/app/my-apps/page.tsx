@@ -11,7 +11,7 @@ interface App {
   id: string;
   name: string;
   description: string;
-  icon_url?: string;
+  image?: string;
   deleted?: boolean;
 }
 
@@ -41,7 +41,9 @@ export default function MyAppsPage() {
         throw new Error('Authentication token not available.');
       }
       const response = await fetch(
-        `${envConfig.API_URL || 'http://localhost:8000'}/v1/apps`,
+        `${
+          envConfig.API_URL || 'http://localhost:8000'
+        }/v2/apps/search?my_apps=true&limit=100`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
 
@@ -53,7 +55,7 @@ export default function MyAppsPage() {
         throw new Error(errorData.detail || `HTTP error ${response.status}`);
       }
 
-      const userApps: App[] = await response.json();
+      const { data: userApps }: { data: App[] } = await response.json();
       setApps(userApps.filter((app) => !app.deleted));
       console.log('✅ [fetchUserApps] Apps fetched successfully:', userApps.length);
     } catch (err) {
@@ -195,9 +197,9 @@ export default function MyAppsPage() {
                 <div className="rounded-xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm transition-all duration-300 ease-in-out group-hover:-translate-y-1 group-hover:border-white/20 group-hover:bg-white/10 group-hover:shadow-xl">
                   <div className="flex items-start space-x-4">
                     <div className="flex-shrink-0">
-                      {app.icon_url ? (
+                      {app.image ? (
                         <Image
-                          src={app.icon_url}
+                          src={app.image}
                           alt={`${app.name} icon`}
                           width={48}
                           height={48}
