@@ -19,10 +19,10 @@
 schema_version: 1
 
 firestore_collections:
-  sync_archive_links: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
-  sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
-  sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
-  sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
+  sync_archive_links: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   users: {"retention_class": "user_data", "notes": "Canonical user accounts", "owner": "code"}
   conversations: {"retention_class": "user_data", "notes": "User conversations"}
   people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}

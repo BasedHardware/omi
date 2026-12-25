@@ -242,7 +242,7 @@ def reconcile(snapshot):
         raise
 
 
-DELETED = Counter('omi_sync_archive_deleted_total', 'Link deliveries finding a deletion mark')
+DELETED = Counter('omi_sync_archive_deleted_total', 'Archive link deliveries with a closed destination')
 WAITING = Gauge('omi_sync_archive_waiting_rows', 'Outstanding archive work', ['cause'])
 OLDEST = Gauge('omi_sync_archive_oldest_seconds', 'Age of oldest outstanding archive work', ['cause'])
 OVERDUE = Gauge('omi_sync_archive_overdue_rows', 'Archive work over 30 days beyond original expiry', ['cause'])

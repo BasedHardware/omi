@@ -256,7 +256,7 @@ async def test_switch_pauses_all_writers_and_resumes_queue(store, monkeypatch):
     assert links.final_ids(blob.metadata) == {'source'}
 
 
-def test_ordinary_delete_ignores_new_field_even_if_unreadable(monkeypatch):
+def test_archive_metadata_leaves_existing_routes_unchanged(monkeypatch):
 
     b, blob = bucket()
     blob.metadata = {links.FINAL: 'invalid'}
