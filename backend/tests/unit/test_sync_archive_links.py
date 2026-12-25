@@ -295,3 +295,110 @@ def test_registration_reuses_content_without_replacing_result(monkeypatch):
     patch = ref.update.call_args.args[0]
     assert 'state' not in patch and 'ids' not in patch and 'since' not in patch
     assert list(patch['paths'].values) == [PATH]
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+@pytest.mark.asyncio
+async def test_losing_lease_or_disabling_revokes_published_counts(monkeypatch, enabled):
+    monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', str(enabled).lower())
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: SimpleNamespace(store=Mock()))
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    leader = Mock()
+    leader.seconds_left.return_value = 0
+    leader.acquire.return_value = False
+    monkeypatch.setattr(serving, 'LeaderLease', lambda *a, **kw: leader)
+    follow.publish_report([('waiting', 3, 60, 1)])
+    gauges = (follow.WAITING, follow.OLDEST, follow.OVERDUE)
+    assert all(next(iter(g.collect())).samples for g in gauges)
+    stop = asyncio.Event()
+
+    async def check():
+        assert all(not next(iter(g.collect())).samples for g in gauges)
+        stop.set()
+
+    monkeypatch.setattr(stop, 'wait', check)
+    await serving._supervise_archive_followup(stop)
+    assert leader.acquire.called is enabled
+
+
+def test_provisional_expiry_replaced_at_completion(store, monkeypatch):
+    ref = Mock()
+    monkeypatch.setattr(links, 'pending', lambda *a: ref)
+    links.register('owner', 'bundle', PATH, None)
+    initial = ref.create.call_args.args[0]
+    duration = links.LEDGER_RETENTION_DAYS * 86400
+    assert initial['expiry'] == initial['waiting_expiry'] == initial['since'] + duration
+    ref.create.side_effect = links.AlreadyExists('exists')
+    links.register('owner', 'bundle', PATH, None)
+    assert not {'waiting_expiry', 'expiry'}.intersection(ref.update.call_args.args[0])
+    tx = Mock()
+    links.publish(tx, [(ref, False, initial)], {}, completed_at=initial['since'] + 300)
+    patch = tx.update.call_args.args[1]
+    assert patch['ready_expiry'] == patch['expiry'] == initial['expiry'] + 300
+    assert patch['waiting_expiry'] is firestore.DELETE_FIELD
+
+
+def test_completed_empty_is_distinct_from_unknown_and_later_linkable(store):
+    ref = waiting(store, state='ready', ids=[])
+    b, blob = bucket()
+    blob.metadata = {}
+    follow.deliver(store, b, snapshot(ref))
+    assert blob.metadata[links.FINAL] == '[]'
+    assert follow.storage._archive_linked(blob.metadata) is False
+    assert ref.path not in store.rows
+    ref = waiting(store, state='ready', ids=['source'])
+    follow.deliver(store, b, snapshot(ref))
+    assert links.final_ids(blob.metadata) == {'source'}
+    assert follow.storage._archive_linked(blob.metadata) is True
+
+
+def test_alias_empty_requires_completed_authority(store):
+    ref = waiting(store, hint='source')
+    canonical = follow.record_identity('owner', 'source')[0]
+    store.rows[(*USER, 'sync_content_ledger', 'bundle')] = {
+        'record_content_id': canonical,
+        'job_id': 'job',
+        'status': 'completed',
+        'result': {},
+    }
+    b, blob = bucket()
+    for status in ('processing', 'completed'):
+        store.rows[(*USER, 'sync_content_ledger', canonical)] = {'job_id': 'job', 'status': status, 'result': {}}
+        snap = snapshot(ref)
+        snap.reference = Mock()
+        follow.deliver(store, b, snap)
+        patch = snap.reference.update.call_args.args[0]
+        assert patch.get('state', 'waiting') == ('ready' if status == 'completed' else 'waiting')
+    blob.patch.assert_not_called()
+
+
+def test_redirect_cycle_is_counted_daily(store, monkeypatch):
+    ref = waiting(store, state='ready', ids=['source'])
+    store.rows[SOURCE] = {'sync_merged_into': 'source'}
+    b, blob = bucket()
+    snap = snapshot(ref)
+    snap.reference = Mock()
+    monkeypatch.setattr(follow, 'db', store)
+    monkeypatch.setattr(follow.storage, 'get_private_cloud_sync_bucket', lambda: b)
+    start = follow.time.time()
+    follow.reconcile(snap)
+    change = snap.reference.update.call_args.args[0]
+    assert change['state'] == 'unresolved' and change['due'] >= start + 86400
+    blob.patch.assert_not_called()
+
+
+@pytest.mark.parametrize('status', [None, 'processing', 'abandoned'])
+def test_no_completion_keeps_waiter_while_object_exists(store, status):
+    ref = waiting(store, attempts=20)
+    if status:
+        store.rows[(*USER, 'sync_content_ledger', 'bundle')] = {'status': status}
+    snap = snapshot(ref)
+    snap.reference = Mock()
+    b, blob = bucket()
+    blob.exists.return_value = True
+    start = follow.time.time()
+    follow.deliver(store, b, snap)
+    change = snap.reference.update.call_args.args[0]
+    assert 'state' not in change and change['due'] >= start + 86400
+    snap.reference.delete.assert_not_called()
+    blob.patch.assert_not_called()

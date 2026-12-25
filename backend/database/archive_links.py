@@ -47,8 +47,11 @@ def register(uid, content, path, hint):
     if hint:
         fields['hint'] = hint
     ref = pending(db, uid, content)
+    now = time.time()
+    expiry = now + LEDGER_RETENTION_DAYS * 86400
+    initial = {**fields, 'since': now, 'waiting_since': now, 'expiry': expiry, 'waiting_expiry': expiry}
     try:
-        ref.create({**fields, 'since': time.time(), 'waiting_since': time.time()})
+        ref.create(initial)
     except AlreadyExists:
         # Replays cannot discard a terminal result or reset the oldest age.
         try:
@@ -56,7 +59,7 @@ def register(uid, content, path, hint):
         except NotFound:
             # Delivery retired it between create and update. A concurrent
             # re-creation can safely make this upload retry before GCS.
-            ref.create({**fields, 'since': time.time(), 'waiting_since': time.time()})
+            ref.create(initial)
 
 
 def destinations(result):
@@ -88,7 +91,7 @@ def publish(transaction, rows, result, previous=None, *, partial=False, complete
         ids = destinations(result)
         fields = {'due': time.time(), 'state': 'ready', 'partial': partial, 'offset': 0}
         fields.update(transition(prior, 'ready'))
-        if completed_at is not None and not partial and not prior.get('expiry'):
+        if completed_at is not None and not partial:
             fields['expiry'] = fields['ready_expiry'] = completed_at + LEDGER_RETENTION_DAYS * 86400
         if suppressed(result):
             fields['suppressed'] = True
@@ -138,6 +141,10 @@ def manual_target(client, uid, cid, tx):
     return targets.pop() if len(rows) <= 10 and len(targets) == 1 else None
 
 
+class UnresolvedRedirect(ValueError):
+    pass
+
+
 def resolve(client, uid, cid, tx=None, edges=None):
     """Resolve a server redirect or proven manual cleanup. Absence proves nothing."""
     owner = client.collection('users').document(uid)
@@ -161,4 +168,4 @@ def resolve(client, uid, cid, tx=None, edges=None):
         if edges is not None:
             edges[cid] = target
         cid = target
-    raise ValueError('unresolved archive redirect')
+    raise UnresolvedRedirect('unresolved archive redirect')

@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _next_counts = 0.0
 
 
-def patch(blob, uid, ids, uncertain):
+def patch(blob, uid, ids, uncertain, *, completed_empty=False):
     if not blob.name.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/')) or any(
         part in ('', '.', '..') for part in blob.name.split('/')
     ):
@@ -31,10 +31,10 @@ def patch(blob, uid, ids, uncertain):
     metadata = dict(blob.metadata or {})
     previous = links.final_ids(metadata)
     combined = sorted(previous | set(ids))
-    if not combined:
+    if not combined and not completed_empty:
         return previous
     metadata[links.FINAL] = json.dumps(combined, separators=(',', ':'))
-    if uncertain or len(combined) > 1:
+    if combined and (uncertain or bool(previous - set(ids))):
         metadata[links.UNCERTAIN] = 'true'
     if metadata != blob.metadata:
         blob.metadata = metadata
@@ -97,14 +97,14 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
                     'state': 'unresolved',
                     'unresolved_since': row['since'],
                     'edges': resolved,
-                    'due': now + 3600,
+                    'due': now + 86400,
                     **({'unresolved_expiry': row['expiry']} if row.get('expiry') else {}),
                 },
             )
             tx.update(ref, {'offset': row.get('offset', 0) + 1, 'due': now})
         elif changed or unknown:
             tx.update(
-                ref, {**links.transition(row, 'unresolved'), 'edges': resolved, 'due': now + (1 if changed else 3600)}
+                ref, {**links.transition(row, 'unresolved'), 'edges': resolved, 'due': now + (1 if changed else 86400)}
             )
         elif row.get('offset', 0) + 1 < len(row['paths']):
             tx.update(ref, {'offset': row.get('offset', 0) + 1, 'edges': resolved, 'due': now})
@@ -138,13 +138,23 @@ def deliver(client, bucket, snapshot):
         # Cache hit, live alias, Go handback, or admission still pending.
         ledger = sync_content_document(client, uid, row['content']).get().to_dict() or {}
         canonical = ledger.get('record_content_id')
+        authoritative = not canonical
         if canonical and row.get('hint') and canonical == record_identity(uid, row['hint'])[0]:
             # A coverage alias can be a snapshot of an unfinished recording.
             latest = sync_content_document(client, uid, canonical).get().to_dict() or {}
-            if latest.get('status') == 'completed' and latest.get('job_id') == ledger.get('job_id'):
+            if (
+                latest.get('status') == 'completed'
+                and latest.get('job_id')
+                and latest['job_id'] == ledger.get('job_id')
+            ):
+                authoritative = True
                 ledger = latest
         result = ledger.get('result') or {}
-        if ledger.get('status') != 'completed':
+        if (
+            ledger.get('status') != 'completed'
+            or not isinstance(ledger.get('result'), dict)
+            or (not authoritative and not links.destinations(result) and not links.suppressed(result))
+        ):
             attempts = row.get('attempts', 0) + 1
             delay = min(86400, 60 * 2 ** min(attempts, 11))
             if time.time() - row['since'] > 600 and not any(
@@ -171,19 +181,25 @@ def deliver(client, bucket, snapshot):
             option=option,
         )
         return
-    if not ids and not suppressed:
-        if partial:
-            ref.update({**links.transition(row, 'waiting'), 'due': time.time() + 300}, option=option)
-        else:
-            ref.delete(option=option)
+    if not ids and not suppressed and partial:
+        ref.update({**links.transition(row, 'waiting'), 'due': time.time() + 300}, option=option)
+        return
+    name = row['paths'][row.get('offset', 0)]
+    blob = bucket.blob(name, generation=row.get('generation'))
+    if row['state'] == 'unresolved' and not blob.exists(timeout=5, retry=None):
+        settle(client, snapshot, blob, set(), {}, False, uncertain, partial)
         return
     edges = dict(row.get('edges', {}))
     for cid in ids:
         links.resolve(client, uid, cid, edges=edges)
-    name = row['paths'][row.get('offset', 0)]
-    blob = bucket.blob(name, generation=row.get('generation'))
     try:
-        applied = patch(blob, uid, ids.union(edges.values()), uncertain)
+        applied = patch(
+            blob,
+            uid,
+            ids.union(edges.values()),
+            uncertain or len(ids) > 1,
+            completed_empty=not ids and not suppressed and not partial,
+        )
     except NotFound:
         if time.time() - row['since'] < 600:
             raise
@@ -198,6 +214,11 @@ def reconcile(snapshot):
     try:
         with storage.owner_storage_write_gate(row['owner'], bucket):
             deliver(db, bucket, snapshot)
+    except links.UnresolvedRedirect:
+        snapshot.reference.update(
+            {**links.transition(row, 'unresolved'), 'due': time.time() + 86400},
+            option=db.write_option(last_update_time=snapshot.update_time),
+        )
     except Exception:
         snapshot.reference.update(
             {'due': time.time() + 300}, option=db.write_option(last_update_time=snapshot.update_time)
@@ -211,13 +232,27 @@ OLDEST = Gauge('omi_sync_archive_oldest_seconds', 'Age of oldest outstanding arc
 OVERDUE = Gauge('omi_sync_archive_overdue_rows', 'Archive work over 30 days beyond original expiry', ['cause'])
 
 
+def clear_report():
+    global _next_counts
+    _next_counts = 0.0
+    for gauge in (WAITING, OLDEST, OVERDUE):
+        gauge.clear()
+
+
 def report(work, now):
+    results = []
     for state in ('waiting', 'ready', 'unresolved', 'missed'):
         since = state + '_since'
         oldest = next(work.order_by(since).select([since]).limit(1).stream(), None)
         age = max(0, now - oldest.to_dict()[since]) if oldest else 0
         count = work.where(filter=FieldFilter('state', '==', state)).count().get()[0][0].value
         overdue = work.where(filter=FieldFilter(state + '_expiry', '<', now - 30 * 86400)).count().get()[0][0].value
+        results.append((state, count, age, overdue))
+    return results
+
+
+def publish_report(rows):
+    for state, count, age, overdue in rows:
         WAITING.labels(state).set(count)
         OLDEST.labels(state).set(age)
         OVERDUE.labels(state).set(overdue)
@@ -247,5 +282,5 @@ async def sweep():
             break
     if time.monotonic() >= _next_counts:
         _next_counts = time.monotonic() + 600
-        await run_blocking(storage_executor, report, work, time.time())
+        publish_report(await run_blocking(storage_executor, report, work, time.time()))
     return bool(page)
