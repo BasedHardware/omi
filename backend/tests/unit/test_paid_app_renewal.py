@@ -216,3 +216,35 @@ def test_a_live_subscription_is_reported_when_the_entitlement_cache_is_cold(monk
     assert result['subscription'] is not None
     assert result['subscription']['id'] == 'sub_1'
     assert result['subscription']['status'] == 'active'
+
+
+class _Subscription(dict):
+    def to_dict(self):
+        return dict(self)
+
+
+@pytest.mark.parametrize('status_filter,status_query', [('all', ''), ('active', " AND status:'active'")])
+def test_a_buyer_with_no_cached_customer_is_found_by_search(monkeypatch, status_filter, status_query):
+    """The newest 100 subscriptions of the whole account need not include this buyer's."""
+    queries, cached = [], []
+    found = [
+        _Subscription(id='sub_old', created=1, customer='cus_1'),
+        _Subscription(id='sub_new', created=2, customer='cus_2'),
+    ]
+
+    def _search(query, limit):
+        queries.append(query)
+        return type('Page', (), {'auto_paging_iter': lambda self: iter(found)})()
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'search', staticmethod(_search))
+    monkeypatch.setattr(
+        payment.stripe.Subscription, 'list', staticmethod(lambda **kwargs: type('Page', (), {'data': []})())
+    )
+    monkeypatch.setattr(apps_utils, 'get_user_app_subscription_customer_id', lambda app_id, uid: None)
+    monkeypatch.setattr(apps_utils, 'set_user_app_subscription_customer_id', lambda *args: cached.append(args))
+
+    subscription = apps_utils.find_app_subscription('app-1', "user'1", status_filter)
+
+    assert subscription is not None and subscription['id'] == 'sub_new'
+    assert queries == ["metadata['uid']:'user\\'1' AND metadata['app_id']:'app-1'" + status_query]
+    assert cached == [('app-1', "user'1", 'cus_2')]
