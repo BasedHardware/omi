@@ -28,6 +28,13 @@
       "description": "Before and after: an API key that could not be revoked",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-tasks-refresh-failed.png",
+      "platform": "mobile-ios",
+      "description": "Before and after: a Tasks refresh that failed over a loaded list",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
