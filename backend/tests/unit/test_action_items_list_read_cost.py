@@ -31,6 +31,7 @@ from database import conversation_markers
 import database.action_items_cache as ai_cache
 import routers.action_items as action_items_router
 import utils.action_items_list_guard as guard
+from utils.other.list_budget import ListReadBudget
 
 
 class _FakeRedis:
@@ -119,11 +120,9 @@ def fake_redis(monkeypatch):
     return fake
 
 
-class _Budget:
-    truncated = False
-
-    def observe(self, _outcome):
-        return None
+class _Budget(ListReadBudget):
+    def __init__(self):
+        super().__init__(deadline_monotonic=1e20)
 
 
 @pytest.fixture(autouse=True)

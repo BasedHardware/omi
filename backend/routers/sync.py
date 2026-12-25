@@ -74,7 +74,7 @@ from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
-from utils.sync import capture_end, upload_retry_mark as retry_mark
+from utils.sync import capture_end, pre_connection_gate, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
 from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
@@ -986,6 +986,10 @@ async def sync_local_files_v2(
                 'detail': 'Sync is briefly pausing safely; local audio was not consumed',
             },
         )
+    if repair_identity is None:
+        if stored := await pre_connection_gate.answer(uid, files, supplied_conversation_id, capture_received_at):
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            return stored
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.

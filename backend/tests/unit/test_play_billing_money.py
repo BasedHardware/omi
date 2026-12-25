@@ -767,7 +767,7 @@ def test_the_account_wipe_purges_play_records_after_billing_and_before_the_user_
     billing = source.index('_cancel_subscription_for_account_deletion(uid)')
     purge = source.index('play_publisher.purge_account_records(uid, play_cancel_confirmed_since)')
     assert source.index('play_cancel_confirmed_since = datetime.now(timezone.utc)') < billing
-    assert billing < purge < source.index('users_db.delete_user_data(uid)')
+    assert billing < purge < source.index('users_db.delete_user_data(')
 
 
 @pytest.mark.parametrize('past_due', [False, True])
