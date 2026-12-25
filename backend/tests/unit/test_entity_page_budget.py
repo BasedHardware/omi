@@ -104,7 +104,7 @@ def test_ordinary_projection(harness, url):
     result = http.get(url)
     assert result.status_code == 200, result.text
     assert HEADER not in result.headers
-    assert (db.docs, db.queries.total()) == ((14, 7) if url == PAGE else (6, 2))
+    assert (db.docs, db.queries.total()) == ((14, 7) if url == PAGE else (7, 2))
     if url == PAGE:
         assert result.json()['people'][0]['name'] == 'Sam'
     else:
@@ -147,7 +147,7 @@ def test_explicit_before_citations(harness, monkeypatch):
         db.rows['knowledge_nodes', key] = dict(id=key, node_type='organization', conversation_ids=['c'])
     result = http.get(CHIPS)
     assert {r['entity_id'] for r in result.json()['entities']} == {'work', 'person:s', 'person:other', 'a'}
-    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '8')
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '9')
     result = http.get(CHIPS)
     assert result.headers[HEADER] == 'true'
     assert {r['entity_id'] for r in result.json()['entities']} == {'work', 'person:s', 'person:other'}
@@ -209,15 +209,16 @@ def _titles(response):
     return [row['title'] for row in response.json()['recent_conversations']]
 
 
+@pytest.mark.parametrize('stored', ['d', 'older-id'])
 @pytest.mark.parametrize('extra', [0, 12])
-def test_page_leaves_out_deleted_conversations(harness, extra):
+def test_page_leaves_out_deleted_conversations(harness, extra, stored):
     http, db = harness
     db.rows['conversations', 'c'] = _conversation('c', 'Kept')
-    db.rows['conversations', 'd'] = _conversation('d', 'Deleted')
+    db.rows['conversations', 'd'] = dict(_conversation('d', 'Deleted'), id=stored)
     for index in range(extra):
         db.rows['conversations', f'e{index:02}'] = _conversation(f'e{index:02}', 'Kept')
     assert 'Deleted' in _titles(http.get(PAGE))
-    db.rows['deleted_conversations', 'd'] = dict(id='d')
+    db.rows['deleted_conversations', stored] = dict(id=stored)
     result = http.get(PAGE)
     assert result.status_code == 200, result.text
     assert _titles(result) == ['Kept'] * min(10, extra + 1)
@@ -236,3 +237,25 @@ def test_page_without_marker_reads_hides_titles(harness, monkeypatch):
     result = http.get(PAGE)
     assert result.status_code == 200 and result.headers[HEADER] == 'true'
     assert not db.batches['deleted_conversations'] and 'Unchecked' not in result.text
+
+
+@pytest.mark.parametrize('stored', ['c', 'older-id'])
+def test_conversation_entities_need_an_existing_conversation(harness, monkeypatch, stored):
+    http, db = harness
+    db.rows['conversations', 'c']['id'] = stored
+    db.rows['knowledge_nodes', 'person:s'] = dict(id='person:s', node_type='person', label='Sam')
+    assert http.get(CHIPS).json()['entities'][0]['entity_id'] == 'person:s'
+    db.rows['deleted_conversations', stored] = dict(id=stored)
+    before = db.queries.total()
+    result = http.get(CHIPS)
+    assert result.status_code == 404 and 'person:s' not in result.text
+    assert db.queries.total() == before
+    del db.rows['deleted_conversations', stored]
+    db.markers_down = True
+    result = http.get(CHIPS)
+    assert result.status_code == 503 and 'person:s' not in result.text
+    db.markers_down = False
+    # The row uses up the only read, so the check itself cannot run.
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '1')
+    result = http.get(CHIPS)
+    assert result.status_code == 503 and 'person:s' not in result.text

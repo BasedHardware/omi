@@ -253,6 +253,7 @@ def _title(conversation: dict) -> str:
 def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
     """Read a bounded page with speech for speaker links and without photos."""
     fields = [
+        'id',
         'recording',
         'created_at',
         'started_at',
@@ -275,17 +276,18 @@ def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
     ]
     query = store.user(uid).collection('conversations').where(filter=FieldFilter('discarded', '==', False))
     query = query.order_by('created_at', direction='DESCENDING').select(fields).limit(100)
-    result = {}
+    result, ids = {}, {}
     for snapshot in query.stream():
         conversation = conversations.document_data_with_revision(snapshot)
         if conversation is None:
             continue
+        ids[snapshot.id] = {snapshot.id, conversation.get('id') or snapshot.id}
         conversation['id'] = snapshot.id
         conversation = conversations.prepare_conversation_for_read(conversation, uid)
         if conversations.is_visible_conversation(conversation):
             result[snapshot.id] = conversation
-    removed = conversation_markers.deleted_ids(uid, result, client=store.client())
-    return {cid: conversation for cid, conversation in result.items() if cid not in removed}
+    removed = conversation_markers.deleted_ids(uid, [key for cid in result for key in ids[cid]], client=store.client())
+    return {cid: conversation for cid, conversation in result.items() if removed.isdisjoint(ids[cid])}
 
 
 def _entity_ids_for_conversation(conversation: dict) -> list[str]:
@@ -321,12 +323,18 @@ def _citation_ids(uid, cid, reads):
 
 def conversation_entities(uid: str, conversation_id: str, *, budget: ListReadBudget) -> list[EntityRef]:
     raw = conversations.get_conversation_raw_snapshot(uid, _id(conversation_id), budget=budget)
+    ids = [conversation_id]
     if raw:
+        ids.append(raw.get('id') or conversation_id)
         raw['id'] = conversation_id
     with _nested_reads(budget):
         conversation = read_product_conversation(conversations.prepare_conversation_for_read, raw, uid)
-    if not conversation or not conversations.is_visible_conversation(conversation):
-        raise store.ReviewNotFound('Conversation not found')
+        if (
+            not conversation
+            or not conversations.is_visible_conversation(conversation)
+            or conversation_markers.deleted_ids(uid, ids, client=store.client())
+        ):
+            raise store.ReviewNotFound('Conversation not found')
     reads = _Projection(budget)
     refs = {}
     seen = set()
