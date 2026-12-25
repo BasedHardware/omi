@@ -992,6 +992,9 @@ class ActionItemsProvider extends ChangeNotifier {
     return success;
   }
 
+  /// A deleted task can still be undone.
+  bool get hasStagedDeletes => _stagedDeletes.isNotEmpty;
+
   @visibleForTesting
   bool isDeleteStaged(String id) => _stagedDeletes.containsKey(id);
 
