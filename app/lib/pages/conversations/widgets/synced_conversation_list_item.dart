@@ -96,7 +96,8 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
                               maxLines: 1,
                             )
                           : Text(
-                              presentableConversationTitleOrFallback(conversation, context.l10n),
+                              presentableConversationTitleOrFallback(conversation, context.l10n,
+                                  dates: OmiDateFormat.of(context)),
                               style: Theme.of(context).textTheme.titleLarge,
                               maxLines: 1,
                             ),

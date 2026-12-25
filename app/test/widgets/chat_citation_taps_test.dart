@@ -12,6 +12,7 @@ import 'package:omi/pages/chat/widgets/ai_message.dart';
 import 'package:omi/pages/chat/widgets/jump_to_latest_button.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/ui/format/omi_date_format.dart';
 
 void main() {
   ServerMessage messageWithMemories({int memoryCount = 3, ChatEvidenceReferenceEnvelope? evidence}) {
@@ -85,6 +86,19 @@ void main() {
     expect(citation, findsOneWidget);
     expect(find.ancestor(of: citation, matching: find.byType(SelectionArea)), findsNothing);
     expect(find.ancestor(of: find.byType(MarkdownBody), matching: find.byType(SelectionArea)), findsOneWidget);
+  });
+
+  testWidgets('a citation without a name shows its date', (tester) async {
+    final message = messageWithMemories(memoryCount: 2);
+    message.memories.first.structured.title = '';
+    await pumpCitations(tester, message: message);
+    await tester.tap(find.byKey(const ValueKey('chat-sources-toggle')).first);
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('chat-citation-convo-0'));
+    final context = tester.element(row);
+    final date = OmiDateFormat.of(context).dateTime(message.memories.first.createdAt.toLocal());
+    expect(find.descendant(of: row, matching: find.text('🧠 $date')), findsOneWidget);
+    expect(find.text('🧠 Conversation 1'), findsOneWidget);
   });
 
   testWidgets('a memories message renders one source list and all attached citations', (tester) async {

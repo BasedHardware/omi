@@ -227,7 +227,15 @@ void main() {
           presentableConversationTitleOrFallback(
               _conversation(title: '[s01234]', segments: [_segment('Ship the beta on Friday.')]), l10n),
           'Ship the beta on Friday.');
-      expect(presentableConversationTitleOrFallback(_conversation(), l10n), isEmpty);
+    });
+
+    test('secondary surfaces name an untitled conversation as its own page does', () {
+      final spoken = _conversation(segments: [_segment('Ship the beta on Friday.')]);
+      expect(presentableConversationTitleOrFallback(spoken, l10n), 'Ship the beta on Friday.');
+      final silent = _conversation();
+      expect(presentableConversationTitleOrFallback(silent, l10n), recordingFallbackTitle(silent, l10n));
+      expect(recordingFallbackTitle(silent, l10n), isNotEmpty);
+      expect(recordingDateTitle(silent.startedAt ?? silent.createdAt, l10n), recordingFallbackTitle(silent, l10n));
     });
 
     test('a title that is only debris falls back like an untitled one', () {

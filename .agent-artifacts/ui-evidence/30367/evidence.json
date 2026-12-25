@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before-search-results.png",
+      "platform": "mobile-ios",
+      "description": "Before (merge-base 17ba5fcc): global search results, the two conversations with a withheld title have a blank name. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-after-search-results.png",
+      "platform": "mobile-ios",
+      "description": "After (627148a1): global search results, one withheld title shows its first words, the one without words shows its date. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-before-search-starred.png",
+      "platform": "mobile-ios",
+      "description": "Before (merge-base 17ba5fcc): Starred list in global search, the two withheld titles are blank. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-after-search-starred.png",
+      "platform": "mobile-ios",
+      "description": "After (627148a1): Starred list in global search, first words and date in place of the withheld titles. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-before-synced.png",
+      "platform": "mobile-ios",
+      "description": "Before (merge-base 17ba5fcc): synced recordings, the two withheld titles are blank. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-after-synced.png",
+      "platform": "mobile-ios",
+      "description": "After (627148a1): synced recordings, first words and date in place of the withheld titles. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-before-person.png",
+      "platform": "mobile-ios",
+      "description": "Before (merge-base 17ba5fcc): a person's conversations, the two withheld titles are blank. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "008-mobile-ios-after-person.png",
+      "platform": "mobile-ios",
+      "description": "After (627148a1): a person's conversations, first words and date in place of the withheld titles. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "009-mobile-ios-before-chat-sources.png",
+      "platform": "mobile-ios",
+      "description": "Before (merge-base 17ba5fcc): sources of a chat answer, the source with a withheld title has a blank name. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "010-mobile-ios-after-chat-sources.png",
+      "platform": "mobile-ios",
+      "description": "After (627148a1): sources of a chat answer, the source with a withheld title shows its date. iPhone 17 Pro simulator, iOS 27.2, synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "011-desktop-macos-before-conversation-rows.png",
+      "platform": "desktop-macos",
+      "description": "Before (merge-base 17ba5fcc): conversation rows in a test window, both withheld titles read as failed or untitled. Synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "012-desktop-macos-after-conversation-rows.png",
+      "platform": "desktop-macos",
+      "description": "After (627148a1): conversation rows in a test window, withheld titles show first words or the time, a title that really failed keeps its badge. Synthetic data.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

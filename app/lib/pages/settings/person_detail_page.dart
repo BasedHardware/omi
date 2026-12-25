@@ -373,7 +373,8 @@ class _ConversationRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      presentableConversationTitleOrFallback(conversation, context.l10n),
+                      presentableConversationTitleOrFallback(conversation, context.l10n,
+                          dates: OmiDateFormat.of(context)),
                       style: OmiType.body,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

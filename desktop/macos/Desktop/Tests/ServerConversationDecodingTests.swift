@@ -3,7 +3,9 @@ import XCTest
 @testable import Omi_Computer
 
 final class ServerConversationDecodingTests: XCTestCase {
-  private func decodeConversation(_ extraFields: String, status: String = "completed") throws -> ServerConversation {
+  private func decodeConversation(
+    _ extraFields: String, status: String = "completed", title: String = "Test conversation"
+  ) throws -> ServerConversation {
     let json = """
       {
         "id": "conversation-1",
@@ -11,7 +13,7 @@ final class ServerConversationDecodingTests: XCTestCase {
         "started_at": "2026-06-25T10:00:00Z",
         "finished_at": "2026-06-25T10:01:00Z",
         "structured": {
-          "title": "Test conversation",
+          "title": "\(title)",
           "overview": "Overview",
           "emoji": "🧪",
           "category": "other",
@@ -64,6 +66,37 @@ final class ServerConversationDecodingTests: XCTestCase {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     return try decoder.decode(ConversationSearchResult.self, from: Data(json.utf8))
+  }
+
+  /// Part of the recording was deleted: the server sends the words that remain, without the old name.
+  func testWithheldNameIsNotAFailedTitle() throws {
+    let words =
+      ",\n\"transcript_segments\": [{\"id\": \"s\", \"text\": \"We ship the beta on Friday\", \"start\": 0, \"end\": 2, \"is_user\": false}]"
+    let reduced = try decodeConversation(words + ",\n\"v3_derived\": true", title: "")
+    XCTAssertEqual(reduced.displayState, .nameWithheld)
+    XCTAssertEqual(reduced.displayTitle, "We ship the beta on Friday")
+    XCTAssertFalse(reduced.canReprocess)
+    var starred = ConversationPendingMutation()
+    starred.setStarred(true)
+    XCTAssertEqual(ConversationReconciliationPolicy.apply(mutation: starred, to: reduced).displayState, .nameWithheld)
+
+    // The cached row reads the same before the server answers, and loses the state when a name comes back.
+    var cached = TranscriptionSessionRecord.from(reduced)
+    XCTAssertEqual(cached.toServerConversation(segments: [])?.displayState, .nameWithheld)
+    // An older answer still carries the name and summary written from the deleted part.
+    let older = try decodeConversation(words)
+    XCTAssertFalse(cached.hasHydratableServerFields(from: older))
+    cached.hydrateMissingFields(from: older)
+    XCTAssertEqual(cached.toServerConversation(segments: [])?.displayState, .nameWithheld)
+    cached.updateFrom(try decodeConversation(words + ",\n\"v3_derived\": true"))
+    XCTAssertEqual(cached.toServerConversation(segments: [])?.displayState, .titled("Test conversation"))
+
+    // A name the server failed to write stays recoverable, and so does an older conversation.
+    let failed = try decodeConversation(words + ",\n\"v3_derived\": true, \"summary_retryable\": true", title: "")
+    XCTAssertEqual(failed.displayState, .untitledRecoverable)
+    XCTAssertTrue(failed.canReprocess)
+    XCTAssertEqual(try decodeConversation(words, title: "").displayState, .untitledRecoverable)
+    XCTAssertEqual(try decodeConversation(words + ",\n\"v3_derived\": true").displayState, .titled("Test conversation"))
   }
 
   func testOptionalHomeStepDecodesWithoutChangingPipelineStatus() throws {

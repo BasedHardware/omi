@@ -29,6 +29,9 @@ enum ConversationDisplayState: Equatable {
   /// recoverable content — usually a silent LLM failure. Surface a reprocess
   /// affordance.
   case untitledRecoverable
+  /// The server withholds the name, for example because part of the recording was deleted. Nothing
+  /// failed and a retry cannot help, so the row reads by its first words or its time.
+  case nameWithheld
   /// Empty/very short capture — genuinely nothing to title. No CTA.
   case untitledEmpty
   /// Pipeline reported failure. Reprocess affordance offered.
@@ -235,6 +238,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
       && lhs.audioTimelineVersion == rhs.audioTimelineVersion
       && lhs.createdFromSegments == rhs.createdFromSegments
       && lhs.meetingIdentity == rhs.meetingIdentity
+      && lhs.titleWithheld == rhs.titleWithheld
   }
 
   let id: String
@@ -284,6 +288,9 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   let deferred: Bool
   /// Cross-surface event membership; nil for a conversation captured by one surface.
   var captureGroup: ServerCaptureGroup?
+  /// The server names every recording it finishes and says `summary_retryable` when that failed. One
+  /// that is finished, nameless and not retryable had its name withheld.
+  var titleWithheld = false
 
   enum CodingKeys: String, CodingKey {
     case id
@@ -310,6 +317,11 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case folderId = "folder_id"
     case inputDeviceName = "input_device_name"
     case deferred
+  }
+
+  /// Read from the response only; never written back.
+  private enum ServerOnlyKeys: String, CodingKey {
+    case v3Derived = "v3_derived"
   }
 
   init(from decoder: Decoder) throws {
@@ -368,6 +380,10 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     tileState = wire.tileState
     deferred = wire.deferred ?? false
     captureGroup = wire.captureGroup.map(ServerCaptureGroup.init)
+    let serverOnly = try decoder.container(keyedBy: ServerOnlyKeys.self)
+    titleWithheld =
+      (try? serverOnly.decodeIfPresent(Bool.self, forKey: .v3Derived)) == true
+      && wire.summaryRetryable != true && status == .completed && structured.title.isEmpty
   }
 
   // Date helpers shared with Event/Structured adapters.
@@ -435,7 +451,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     inputDeviceName: String?,
     deferred: Bool = false,
     localSummary: ConversationLocalSummary? = nil,
-    captureGroup: ServerCaptureGroup? = nil
+    captureGroup: ServerCaptureGroup? = nil,
+    titleWithheld: Bool = false
   ) {
     self.id = id
     self.createdAt = createdAt
@@ -467,6 +484,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     self.inputDeviceName = inputDeviceName
     self.deferred = deferred
     self.captureGroup = captureGroup
+    self.titleWithheld = titleWithheld
   }
 
   /// Returns the title from structured data, or a fallback.
@@ -517,6 +535,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
       if !title.isEmpty {
         return .titled(title)
       }
+      if titleWithheld { return .nameWithheld }
       // Heuristic: a "real" conversation has at least one transcript segment
       // long enough to plausibly have content (≥ 5 words). Below that, it's
       // probably ambient/accidental capture and we shouldn't push reprocess.
@@ -565,7 +584,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   var displayTitle: String {
     switch displayState {
     case .titled(let title): return title
-    case .processing, .awaitingFirstOpen: return provisionalTitle
+    case .processing, .awaitingFirstOpen, .nameWithheld: return provisionalTitle
     // Matches the badge's waiting copy; rows/header that show the badge skip
     // the title text so the pill is not duplicated beside itself. Plain-string
     // callers (Spine tiles, link lists, accessibility) still get honest copy.
