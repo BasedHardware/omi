@@ -387,3 +387,30 @@ def test_deepgram_blocked_closestream_send_is_bounded():
         assert asyncio.all_tasks() == {asyncio.current_task()}
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status, refused", [(401, True), (402, True), (403, True), (429, False), (503, False)])
+def test_refused_key_raises_while_other_failures_retry(status, refused):
+    from websockets.datastructures import Headers
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+
+    async def _test():
+        attempts = 0
+
+        def connect(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise InvalidStatus(Response(status, "refused", Headers()))
+            raise asyncio.CancelledError
+
+        async def no_wait(_delay):
+            return None
+
+        with patch("websockets.connect", side_effect=connect), patch("asyncio.sleep", no_wait):
+            with pytest.raises(InvalidStatus if refused else asyncio.CancelledError):
+                await DeepgramTranscriber("bad-key").run(asyncio.Queue())
+        assert attempts == (1 if refused else 2)
+
+    asyncio.run(_test())

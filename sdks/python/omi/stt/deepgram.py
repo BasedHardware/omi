@@ -101,5 +101,9 @@ class DeepgramTranscriber:
                             task.cancel()
                         await asyncio.gather(*tasks, return_exceptions=True)
             except Exception as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in (401, 402, 403):
+                    # A refused key or an unpaid account does not recover by itself.
+                    raise
                 print(f"Deepgram error: {exc}")
                 await asyncio.sleep(1)
