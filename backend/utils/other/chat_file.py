@@ -18,6 +18,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 import database.chat as chat_db
+import database.users as users_db
 from models.chat import ChatFileVideo, ChatSession, FileChat, chat_file_is_document
 from utils import encryption
 from utils.executors import db_executor, run_blocking
@@ -107,6 +108,42 @@ def _openai_file_ids(files_data: List[Dict[str, Any]]) -> List[str]:
         if isinstance(strip_file_id, str) and strip_file_id:
             ids.append(strip_file_id)
     return ids
+
+
+def delete_chat_files(uid: str, files_data: List[Dict[str, Any]]) -> int:
+    """Delete attachments at OpenAI, then the rows that name them. Returns the rows kept.
+
+    A row is the only record of its provider file, so it stays until that file is gone
+    and the account wipe tries it again.
+    """
+    left = set(FileChatTool.cleanup(_openai_file_ids(files_data)))
+    gone = [row for row in files_data if not left.intersection(_openai_file_ids([row]))]
+    chat_db.delete_multi_files(uid, gone)
+    return len(files_data) - len(gone)
+
+
+def delete_chat_session_files(uid: str, session_id: str, file_ids: Sequence[str]) -> None:
+    """Delete the attachments of one cleared or deleted chat, and unlink them from it."""
+    # get_chat_files with no ids answers with every file the account owns.
+    if not file_ids:
+        return
+    # Unlinked first: a file the provider keeps must not be readable from the cleared chat.
+    chat_db.remove_files_from_chat_session(uid, session_id, list(file_ids))
+    delete_chat_files(uid, chat_db.get_chat_files(uid, list(file_ids)))
+
+
+def delete_all_chat_files(uid: str) -> int:
+    """Account wipe step. Returns how many files are still at the provider.
+
+    Their ids move to the deletion record, because the rest of the wipe removes the
+    rows. The wipe is not complete until that list is empty, and each retry works on it.
+    """
+    pending = users_db.get_pending_chat_provider_files(uid)
+    file_ids = list(dict.fromkeys([*pending, *_openai_file_ids(chat_db.get_chat_files(uid))]))
+    left = FileChatTool.cleanup(file_ids)
+    if left != pending:
+        users_db.set_pending_chat_provider_files(uid, left)
+    return len(left)
 
 
 _async_openai: AsyncOpenAI | None = None
@@ -616,21 +653,32 @@ class FileChatTool:
             window[1],
         )
 
-    def cleanup(self) -> None:
+    @staticmethod
+    def cleanup(file_ids: Sequence[str]) -> List[str]:
+        """Delete files at OpenAI and return the ids still there. A file it no longer has counts as deleted.
+
+        A refusal is about one file. Any other failure (no key, no connection, an outage)
+        would meet every file, so the rest wait for the next attempt instead of timing out in turn.
+        """
+        left: List[str] = []
+        for position, file_id in enumerate(file_ids):
+            try:
+                openai.files.delete(file_id, timeout=30.0)
+            except openai.NotFoundError:
+                continue
+            except Exception as error:
+                left.append(file_id)
+                logger.error(
+                    'file chat file deletion failed error_type=%s provider_key=%s',
+                    type(error).__name__,
+                    # The client raises the bare base class only when it has no key.
+                    'missing' if type(error) is openai.OpenAIError else 'set',
+                )
+                if not isinstance(error, (openai.BadRequestError, openai.PermissionDeniedError)):
+                    return left + list(file_ids[position + 1 :])
+        return left
+
+    def delete_session_files(self) -> None:
         """Cleanup chat session files on OpenAI. Thread/assistant deletes are gone with Assistants."""
         logger.info("start cleanup chat with file")
-        # Only this session's files: get_chat_files with no ids answers with every
-        # file the account owns, so clearing one chat wiped attachments from the rest.
-        file_ids = list(self.chat_session.file_ids or [])
-        if not file_ids:
-            return
-        files = chat_db.get_chat_files(self.uid, file_ids)
-        if files:
-            # Delete OpenAI objects from raw docs first — do not gate on FileChat validation,
-            # or a malformed doc with openai_file_id leaks after Firestore delete (#9608 follow-up).
-            for openai_file_id in _openai_file_ids(files):
-                try:
-                    openai.files.delete(openai_file_id, timeout=30.0)
-                except Exception as error:
-                    logger.error('file chat file deletion failed error_type=%s', type(error).__name__)
-            chat_db.delete_multi_files(self.uid, files)
+        delete_chat_session_files(self.uid, self.chat_session_id, list(self.chat_session.file_ids or []))

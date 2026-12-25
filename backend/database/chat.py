@@ -1031,6 +1031,12 @@ def add_files_to_chat_session(uid: str, chat_session_id: str, file_ids: List[str
     _update_chat_session_if_exists(uid, chat_session_id, {"file_ids": firestore.ArrayUnion(file_ids)}, "file link")
 
 
+def remove_files_from_chat_session(uid: str, chat_session_id: str, file_ids: List[str]) -> None:
+    _update_chat_session_if_exists(
+        uid, chat_session_id, {"file_ids": firestore.ArrayRemove(file_ids)}, "file link removal"
+    )
+
+
 # **************************************
 # ********* MIGRATION HELPERS **********
 # **************************************

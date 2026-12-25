@@ -264,6 +264,7 @@ from pydantic import BaseModel, Field, ValidationError  # noqa: E402
 _ensure_package_path("models", BACKEND_DIR / "models")
 _ensure_package_path("utils", BACKEND_DIR / "utils")
 _ensure_package_path("utils.other", BACKEND_DIR / "utils" / "other")
+_stub_module("utils.other.chat_file").delete_chat_session_files = MagicMock()
 
 from routers.chat_sessions import SaveMessageRequest, RateMessageRequest  # noqa: E402
 from routers.focus_sessions import CreateFocusSessionRequest  # noqa: E402

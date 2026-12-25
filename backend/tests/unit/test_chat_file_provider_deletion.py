@@ -1,0 +1,131 @@
+"""Chat attachments leave the provider with their chat or account, and an outage holds back neither."""
+
+from types import SimpleNamespace
+
+import httpx
+import openai
+import pytest
+
+import database.chat as chat_db
+import database.users as users_db
+from routers import chat_sessions
+from testing.e2e.fakes.firestore import setup_fake_firestore, teardown_fake_firestore
+from utils.other import chat_file
+
+UID = 'uid-1'
+
+
+class Provider:
+    def __init__(self, files):
+        self.files = set(files)
+        self.refused = set()
+        self.down = None
+        self.calls = []
+
+    def delete(self, file_id, timeout):
+        self.calls.append(file_id)
+        request = httpx.Request('DELETE', 'https://provider.invalid/files')
+        if self.down:
+            raise self.down
+        if file_id in self.refused:
+            raise openai.BadRequestError('no', response=httpx.Response(400, request=request), body=None)
+        if file_id not in self.files:
+            raise openai.NotFoundError('gone', response=httpx.Response(404, request=request), body=None)
+        self.files.remove(file_id)
+
+
+@pytest.fixture
+def world(monkeypatch):
+    rows = {
+        'photo': {'id': 'photo', 'openai_file_id': 'file-photo'},
+        'video': {'id': 'video', 'openai_file_id': 'file-sheet', 'video': {'strip_file_id': 'file-strip'}},
+        'elsewhere': {'id': 'elsewhere', 'openai_file_id': 'file-elsewhere'},
+    }
+    provider = Provider({'file-photo', 'file-sheet', 'file-strip', 'file-elsewhere'})
+    sessions = {'s1': {'id': 's1', 'file_ids': ['photo', 'video']}}
+    monkeypatch.setattr(chat_file.openai, 'files', provider)
+    monkeypatch.setattr(
+        chat_db, 'get_chat_files', lambda uid, ids=None: [r for k, r in rows.items() if not ids or k in ids]
+    )
+    monkeypatch.setattr(chat_db, 'delete_multi_files', lambda uid, gone: [rows.pop(r['id']) for r in gone])
+    monkeypatch.setattr(chat_db, 'get_chat_session_by_id', lambda uid, sid: sessions.get(sid))
+    monkeypatch.setattr(
+        chat_db, 'delete_chat_session', lambda uid, sid, cascade_messages=False: sessions.pop(sid, None)
+    )
+    unlinked = []
+    monkeypatch.setattr(chat_db, 'remove_files_from_chat_session', lambda uid, sid, ids: unlinked.append((sid, ids)))
+    monkeypatch.setattr(chat_sessions, 'submit_with_context', lambda _pool, fn, *args: fn(*args))
+    record = []
+    monkeypatch.setattr(users_db, 'get_pending_chat_provider_files', lambda uid: list(record))
+    monkeypatch.setattr(
+        users_db, 'set_pending_chat_provider_files', lambda uid, ids: record.__setitem__(slice(None), ids)
+    )
+    return SimpleNamespace(rows=rows, provider=provider, sessions=sessions, unlinked=unlinked, record=record)
+
+
+NO_KEY = openai.OpenAIError('The api_key client option must be set')
+OUTAGE = openai.APITimeoutError(request=httpx.Request('DELETE', 'https://provider.invalid/files'))
+
+
+def test_deleting_one_chat_deletes_only_its_files(world):
+    for _ in range(2):
+        assert chat_sessions.delete_chat_session('s1', uid=UID) == {'status': 'ok'}
+    assert world.sessions == {}
+    assert world.provider.files == {'file-elsewhere'}
+    assert set(world.rows) == {'elsewhere'}
+
+
+def test_a_file_the_provider_refuses_keeps_its_row_but_leaves_the_chat(world):
+    world.provider.refused = {'file-strip'}
+    assert chat_sessions.delete_chat_session('s1', uid=UID) == {'status': 'ok'}
+    assert set(world.rows) == {'video', 'elsewhere'}
+    assert world.unlinked == [('s1', ['photo', 'video'])]
+
+
+def test_deleting_a_chat_does_not_wait_for_the_provider(world, monkeypatch):
+    waiting = []
+    monkeypatch.setattr(chat_sessions, 'submit_with_context', lambda _pool, fn, *args: waiting.append((fn, args)))
+    assert chat_sessions.delete_chat_session('s1', uid=UID) == {'status': 'ok'}
+    assert world.sessions == {} and world.provider.calls == []
+    [(run, args)] = waiting
+    run(*args)
+    assert world.provider.files == {'file-elsewhere'}
+
+
+@pytest.mark.parametrize('down', [NO_KEY, OUTAGE])
+def test_account_wipe_moves_what_is_left_to_the_deletion_record_after_one_failure(world, down, caplog):
+    world.provider.down = down
+    assert chat_file.delete_all_chat_files(UID) == 4
+    assert len(world.provider.calls) == 1, 'an outage is met once, not once per file'
+    assert set(world.record) == world.provider.files
+    assert f"provider_key={'missing' if down is NO_KEY else 'set'}" in caplog.text
+
+    world.rows.clear()  # the rest of the wipe removes the rows
+    world.provider.down = None
+    assert chat_file.delete_all_chat_files(UID) == 0
+    assert world.record == [] and world.provider.files == set()
+
+
+def test_account_wipe_passes_a_refused_file_and_can_be_repeated(world):
+    world.provider.refused = {'file-strip'}
+    for _ in range(2):
+        assert chat_file.delete_all_chat_files(UID) == 1
+        assert world.record == ['file-strip'] and world.provider.files == {'file-strip'}
+
+
+def test_the_deletion_record_keeps_the_list_until_it_is_empty(monkeypatch):
+    store = setup_fake_firestore()
+    monkeypatch.setattr(users_db, 'account_deletion_firestore_client', lambda: store)
+    monkeypatch.setattr(
+        users_db, 'account_deletion_document', lambda uid, **_kw: store.collection('account_deletions').document(uid)
+    )
+    try:
+        record = store.collection('account_deletions').document(UID)
+        record.set({'wipe_status': 'running'})
+        users_db.set_pending_chat_provider_files(UID, ['file-1', 'file-2'])
+        assert users_db.get_pending_chat_provider_files(UID) == ['file-1', 'file-2']
+        users_db.set_pending_chat_provider_files(UID, [])
+        assert record.get().to_dict() == {'wipe_status': 'running'}
+        assert users_db.get_pending_chat_provider_files(UID) == []
+    finally:
+        teardown_fake_firestore()

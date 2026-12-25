@@ -39,6 +39,10 @@ class _ChatDb:
         for file_data in files_data:
             self.files.pop(file_data['id'], None)
 
+    def remove_files_from_chat_session(self, _uid, session_id, file_ids):
+        session = self.sessions[session_id]
+        session['file_ids'] = [file_id for file_id in session['file_ids'] if file_id not in file_ids]
+
 
 @pytest.fixture
 def chat_db(monkeypatch):
@@ -56,16 +60,17 @@ def chat_db(monkeypatch):
 def test_clearing_one_chat_keeps_the_other_sessions_files(chat_db):
     fake, deleted = chat_db
 
-    chat_file.FileChatTool('u1', 'session-a').cleanup()
+    chat_file.FileChatTool('u1', 'session-a').delete_session_files()
 
     assert sorted(fake.files) == ['file-b']
+    assert fake.sessions['session-a']['file_ids'] == []
     assert deleted == ['openai-a']
 
 
 def test_clearing_a_chat_without_files_deletes_nothing(chat_db):
     fake, deleted = chat_db
 
-    chat_file.FileChatTool('u1', 'session-empty').cleanup()
+    chat_file.FileChatTool('u1', 'session-empty').delete_session_files()
 
     assert sorted(fake.files) == ['file-a', 'file-b']
     assert deleted == []

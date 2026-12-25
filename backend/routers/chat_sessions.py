@@ -19,6 +19,7 @@ import database.llm_usage as llm_usage_db
 from database.users import set_chat_message_rating_score
 from models.chat import Message
 from models.feedback import MAX_COMMENT_LENGTH, FeedbackReason, FeedbackSurface
+from utils.executors import postprocess_executor, submit_with_context
 from utils.feedback import record_chat_message_feedback
 from models.chat_session import (
     ChatSessionResponse,
@@ -33,6 +34,7 @@ from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.other import chat_file_thumbnails, endpoints as auth
+from utils.other.chat_file import delete_chat_session_files
 from utils.product_metrics import record_product_event
 from utils import feature_activity
 from config.on_demand_gates import CHAT
@@ -176,8 +178,16 @@ def delete_chat_session(
     session_id: str,
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    session = chat_db.get_chat_session_by_id(uid, session_id)
     chat_db.delete_chat_session(uid, session_id, cascade_messages=True)
+    _delete_session_files(uid, session)
     return {'status': 'ok'}
+
+
+def _delete_session_files(uid: str, session: dict | None) -> None:
+    """The chat is already gone for the person, so the provider's answer is not waited for."""
+    if session and session.get('file_ids'):
+        submit_with_context(postprocess_executor, delete_chat_session_files, uid, session['id'], session['file_ids'])
 
 
 # ============================================================================
@@ -288,6 +298,8 @@ def delete_messages(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     count = chat_db.delete_messages(uid, app_id=app_id, session_id=session_id)
+    if session_id:
+        _delete_session_files(uid, chat_db.get_chat_session_by_id(uid, session_id))
     return {'status': 'ok', 'deleted_count': count}
 
 

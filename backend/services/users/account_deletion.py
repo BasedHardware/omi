@@ -68,6 +68,7 @@ from utils.other import endpoints as auth
 from utils.memory.canonical_memory_adapter import purge_canonical_derived_user_data
 from utils.memory.memory_service import MemoryService
 from utils.memory.memory_system import delete_canonical_memory_maintenance_registry_entry
+from utils.other.chat_file import delete_all_chat_files
 from utils.other.lake_wipe import destroy_owner_lake_keys, purge_owner_lake_content
 from utils.other.storage import delete_all_conversation_recordings, delete_all_user_storage_objects
 from utils.retrieval.frame_request_storage import (
@@ -248,6 +249,18 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
             result['operational_hold_blocked'] = True
         else:
             logger.error(f'delete_account purge owner storage failed for {uid}: {sanitize(str(e))}')
+
+    try:
+        # Chat attachments also live in OpenAI's file store. The recursive user wipe removes the
+        # rows that name them; whatever is still there is kept on the deletion record, which
+        # holds back completion but nothing else. Only failing to keep that list stops the wipe.
+        files_left = delete_all_chat_files(uid)
+        if files_left:
+            record_failure('best_effort_failures', 'chat_provider_files', RuntimeError(f'{files_left} files left'))
+            logger.error(f'delete_account left {files_left} chat files at the provider for {uid}')
+    except Exception as e:
+        record_failure('required_failures', 'chat_provider_files', e)
+        logger.error(f'delete_account purge chat provider files failed for {uid}: {sanitize(str(e))}')
 
     try:
         redis_db.delete_speech_profile_duration(uid)
@@ -700,6 +713,16 @@ def background_wipe_user_data(
             heartbeat()
             if users_db.mark_user_deletion_wipe_completed(uid) is False:
                 logger.warning('delete_account completion deferred for outstanding provider cleanup')
+                _emit_deletion_telemetry(
+                    uid,
+                    ACCOUNT_DELETION_WIPE_FAILED,
+                    {
+                        'failed_operations': [f['operation'] for f in _purge_failures(purge_result)[1]]
+                        or ['provider_cleanup'],
+                        'retry_count': max(0, retry_count),
+                        'terminal': terminal,
+                    },
+                )
                 return False
         except Exception as e:
             logger.error(f'delete_account wipe status persist failed for {uid}: {sanitize(str(e))}')

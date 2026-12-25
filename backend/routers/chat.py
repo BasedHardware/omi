@@ -347,7 +347,7 @@ def clear_chat_messages(
     if chat_session and chat_session.get('id'):
         try:
             fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
+            fc_tool.delete_session_files()
         except ValueError:
             # Session not found, continue with cleanup
             pass
@@ -1718,7 +1718,7 @@ def clear_chat_messages_v1(
     if chat_session and chat_session.get('id'):
         try:
             fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
+            fc_tool.delete_session_files()
         except ValueError:
             # Session not found, continue with cleanup
             pass
