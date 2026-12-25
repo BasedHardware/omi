@@ -373,16 +373,7 @@ def _extract_and_index(
     total = 0
     for chunk, post_ids in chunks:
         try:
-            if llm is None:
-                extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets')
-            else:
-                extracted = extract_memories_from_text(
-                    uid,
-                    chunk,
-                    'twitter_tweets',
-                    strict=True,
-                    llm=llm,
-                )
+            extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets', strict=True, llm=llm)
         except MemoryExtractionError as exc:
             # A provider 5xx on this chunk means the extractor never produced a
             # batch — not "this chunk has no memories". Do not acknowledge the
@@ -586,7 +577,6 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             else None
         )
         if extraction_llm is None:
-            # Flag-off and manual/OAuth callers retain the exact legacy call.
             memories_created = await run_blocking(db_executor, _extract_and_index, uid, pending_posts)
         else:
             memories_created = await run_blocking(
