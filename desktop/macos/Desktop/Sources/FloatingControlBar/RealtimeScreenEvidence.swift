@@ -121,6 +121,16 @@ struct RealtimeScreenEvidence {
   var isReadyForProviderDelivery: Bool {
     jpeg != nil && descriptor.canVerifyCurrentScreen
   }
+
+  /// The picture to hand over now, or nil: it belongs to the turn that is still active, and the
+  /// switch has not been turned off since key-down.
+  func jpegForDelivery(
+    activeTurnID: VoiceTurnID?,
+    sharingEnabled: Bool = ChatToolExecutor.isChatScreenshotSharingEnabled
+  ) -> Data? {
+    guard sharingEnabled, descriptor.turnID == activeTurnID, descriptor.canVerifyCurrentScreen else { return nil }
+    return jpeg
+  }
 }
 
 /// The provider-facing form retains only the opaque evidence descriptor and the exact JPEG

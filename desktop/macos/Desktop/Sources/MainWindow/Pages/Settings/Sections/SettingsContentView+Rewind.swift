@@ -107,11 +107,9 @@ extension SettingsContentView {
               .scaledFont(size: OmiType.subheading, weight: .medium)
               .foregroundColor(Ink.primary)
 
-            Text(
-              "Sends up to 8 screenshots from each meeting to Omi and OpenAI to pick the best for your note. Anyone you share the note with can see them."
-            )
-            .scaledFont(size: OmiType.body)
-            .foregroundColor(Ink.secondary)
+            Text(ScreenPrivacyText.meetingScreenshots)
+              .scaledFont(size: OmiType.body)
+              .foregroundColor(Ink.secondary)
           }
 
           Spacer()
@@ -140,11 +138,9 @@ extension SettingsContentView {
                 .scaledFont(size: OmiType.subheading, weight: .medium)
                 .foregroundColor(Ink.primary)
 
-              Text(
-                "Omi takes no pictures while one of these apps is in front. If you ask about another app, a picture of the whole screen can still show them."
-              )
-              .scaledFont(size: OmiType.body)
-              .foregroundColor(Ink.secondary)
+              Text(ScreenPrivacyText.excludedApps)
+                .scaledFont(size: OmiType.body)
+                .foregroundColor(Ink.secondary)
             }
 
             Spacer()

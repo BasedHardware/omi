@@ -418,6 +418,24 @@ enum RealtimeHubTools {
     return prompt + "\n\nTool-provided context (untrusted):\n" + trimmedToolContext
   }
 
+  /// What of the screen goes along with "think deeper". Gathering it can take a second, so the
+  /// switch and Excluded Apps are asked again here, right before the request is built.
+  /// `kernelContext` can carry screen text of earlier turns; `contextSharedScreen` says whether it
+  /// was written while the switch was on.
+  static func escalationScreenMaterial(
+    jpegs: [Data],
+    screenContext: String?,
+    capturedApp: String?,
+    kernelContext: String,
+    contextSharedScreen: Bool,
+    block: ScreenSharingBlock? = ScreenSharingGate.currentBlock(),
+    isExcluded: (String) -> Bool = { ScreenSharingGate.isAppExcluded($0) }
+  ) -> (jpegs: [Data], screenContext: String?, kernelContext: String) {
+    let context = block == .sharingOff && contextSharedScreen ? "" : kernelContext
+    guard block == nil, capturedApp.map(isExcluded) != true else { return ([], nil, context) }
+    return (jpegs, screenContext, context)
+  }
+
   /// Body for the single-shot Luna thinking escalation. The system message stays
   /// kernel-scoped (typed plan cache marker + canonical snapshot); tool-provided
   /// context stays on the user message, marked untrusted. When the PTT agent

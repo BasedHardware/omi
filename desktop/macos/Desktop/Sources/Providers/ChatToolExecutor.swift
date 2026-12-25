@@ -336,7 +336,8 @@ class ChatToolExecutor {
         screenHistoryAllowed: screenHistoryAllowed)
 
     case .searchTasks:
-      return await executeSearchTasks(toolCall.arguments, expectedOwnerID: expectedOwnerID)
+      return await executeSearchTasks(
+        toolCall.arguments, expectedOwnerID: expectedOwnerID, screenHistoryAllowed: screenHistoryAllowed)
 
     case .completeTask:
       return await executeCompleteTask(
@@ -1040,6 +1041,7 @@ class ChatToolExecutor {
           permissionTCCGranted: CGPreflightScreenCaptureAccess())
         return "Error: Screenshot not found"
       }
+      if let refusal = storedScreenshotRefusal(screenshot) { return "Error: \(refusal)" }
       let data: Data
       do {
         data = try await RewindStorage.shared.loadScreenshotData(for: screenshot)
@@ -1411,18 +1413,20 @@ class ChatToolExecutor {
     }
 
     let query = finalQuery
-    let formatted = try await dbQueue.read { db -> (text: String, count: Int)? in
-      guard
-        let statement = try authorizedStatement(
-          query, parameters: parameters, in: db, screenHistoryAllowed: screenHistoryAllowed)
-      else { return nil }
+    let formatted = try await dbQueue.read { db -> (text: String, count: Int?) in
+      let statement: Statement
+      switch try authorizedStatement(query, parameters: parameters, in: db, screenHistoryAllowed: screenHistoryAllowed)
+      {
+      case .allowed(let allowed): statement = allowed
+      case .refused(let refusal): return (refusal, nil)
+      }
       let rows = try Row.fetchAll(statement)
       return SQLQueryResultProjection.format(rows: rows, query: query, timeZone: timeZone)
     }
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
-    guard let formatted else { return screenHistoryDisabledResult(toolName: "execute_sql") }
+    guard let count = formatted.count else { return formatted.text }
 
-    log("Tool execute_sql returned \(formatted.count) rows")
+    log("Tool execute_sql returned \(count) rows")
     return formatted.text
   }
 
@@ -1441,25 +1445,27 @@ class ChatToolExecutor {
     let authorization = LocalMutationAuthorization {
       ownerIsCurrent(expectedOwnerID)
     }
-    let writtenRows: Int?
+    let written: (changes: Int, refusal: String?)
     do {
-      writtenRows = try await authorization.withCommitLeaseSuppressingSupersededResult {
-        try await dbQueue.write { db -> Int? in
+      written = try await authorization.withCommitLeaseSuppressingSupersededResult {
+        try await dbQueue.write { db -> (changes: Int, refusal: String?) in
           try authorization.require()
-          guard
-            let statement = try authorizedStatement(
-              query, parameters: parameters, in: db, screenHistoryAllowed: screenHistoryAllowed)
-          else { return nil }
-          try statement.execute()
+          switch try authorizedStatement(
+            query, parameters: parameters, in: db, screenHistoryAllowed: screenHistoryAllowed)
+          {
+          case .allowed(let statement): try statement.execute()
+          case .refused(let refusal): return (0, refusal)
+          }
           try authorization.require()
-          return db.changesCount
+          return (db.changesCount, nil)
         }
       }
     } catch LocalMutationAuthorizationError.revoked {
       return authorizedOwnerChangedResult()
     }
     guard ownerIsCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
-    guard let changes = writtenRows else { return screenHistoryDisabledResult(toolName: "execute_sql") }
+    if let refusal = written.refusal { return refusal }
+    let changes = written.changes
 
     log("Tool execute_sql write: \(changes) row(s) affected")
 
@@ -1615,7 +1621,7 @@ class ChatToolExecutor {
   // MARK: - Daily Recap
 
   /// Get a pre-formatted daily activity recap
-  private static func executeDailyRecap(
+  static func executeDailyRecap(
     _ args: [String: Any],
     runID: String?,
     attemptID: String?,
@@ -1635,6 +1641,10 @@ class ChatToolExecutor {
     let lowerBound = DesktopChatTimestampFormat.SQLDayBounds.startAsUTC(daysAgo: daysAgo)
     let upperBound = DesktopChatTimestampFormat.SQLDayBounds.exclusiveEndAsUTC(daysAgo: daysAgo)
 
+    let excludedApps = ScreenSharingGate.excludedApps
+    let excludedMarks = databaseQuestionMarks(count: excludedApps.count)
+    let excludedNames = StatementArguments(excludedApps)
+
     do {
       let result = try await dbQueue.read { db in
         // Q1: App usage. The screen-derived parts (apps, focus, observations) stay out of the
@@ -1650,9 +1660,9 @@ class ChatToolExecutor {
               FROM screenshots
               WHERE timestamp >= \(lowerBound)
                   AND timestamp < \(upperBound)
-                  AND appName IS NOT NULL AND appName != ''
+                  AND appName IS NOT NULL AND appName != '' AND appName NOT IN (\(excludedMarks))
               GROUP BY appName ORDER BY screenshots DESC
-              """)
+              """, arguments: excludedNames)
 
         // Q2: Conversations
         let convos = try Row.fetchAll(
@@ -1687,9 +1697,12 @@ class ChatToolExecutor {
             sql: """
               SELECT status, appOrSite, description, durationSeconds FROM focus_sessions
               WHERE createdAt >= \(lowerBound)
-                  AND createdAt < \(upperBound)
+                  AND createdAt < \(upperBound) AND appOrSite NOT IN (\(excludedMarks))
+                  AND NOT EXISTS (
+                    SELECT 1 FROM screenshots s
+                    WHERE s.id = focus_sessions.screenshotId AND s.appName IN (\(excludedMarks)))
               ORDER BY createdAt DESC
-              """)
+              """, arguments: excludedNames + excludedNames)
 
         // Q5: Memories created
         let memories = try Row.fetchAll(
@@ -1711,10 +1724,10 @@ class ChatToolExecutor {
             sql: """
               SELECT appName, currentActivity, contextSummary FROM observations
               WHERE createdAt >= \(lowerBound)
-                  AND createdAt < \(upperBound)
+                  AND createdAt < \(upperBound) AND appName NOT IN (\(excludedMarks))
               ORDER BY createdAt DESC
               LIMIT 20
-              """)
+              """, arguments: excludedNames)
 
         var sources = [DailyRecapSource]()
         var typedSections = [
@@ -1910,7 +1923,8 @@ class ChatToolExecutor {
     var textSearch: @Sendable (String, Date, Date, String?, Int) async throws -> [Screenshot] = {
       query, start, end, app, limit in
       try await RewindDatabase.shared.search(
-        query: query, appFilter: app, startDate: start, endDate: end, limit: limit)
+        query: query, appFilter: app, startDate: start, endDate: end, limit: limit,
+        excludedApps: ScreenSharingGate.excludedApps)
     }
     var screenshot: @Sendable (Int64) async throws -> Screenshot? = { id in
       try await RewindDatabase.shared.getScreenshot(id: id)
@@ -1979,7 +1993,8 @@ class ChatToolExecutor {
           return authorizedOwnerChangedResult()
         }
         guard
-          let screenshot = try? await dependencies.screenshot(result.screenshotId)
+          let screenshot = try? await dependencies.screenshot(result.screenshotId),
+          !ScreenSharingGate.isAppExcluded(screenshot.appName)
         else {
           continue
         }
@@ -2110,7 +2125,8 @@ class ChatToolExecutor {
   /// Vector similarity search on action_items + staged_tasks using EmbeddingService
   private static func executeSearchTasks(
     _ args: [String: Any],
-    expectedOwnerID: String?
+    expectedOwnerID: String?,
+    screenHistoryAllowed: Bool
   ) async -> String {
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
     guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot(expectedOwnerID: expectedOwnerID) else {
@@ -2159,7 +2175,8 @@ class ChatToolExecutor {
         }
         switch result.source {
         case .staged:
-          guard let staged = try? await StagedTaskStorage.shared.getStagedTask(id: result.id) else {
+          guard screenHistoryAllowed, let staged = try? await StagedTaskStorage.shared.getStagedTask(id: result.id)
+          else {
             continue
           }
           guard isExpectedOwnerCurrent(expectedOwnerID) else {

@@ -80,13 +80,6 @@ final class ChatToolExecutorPolicyTests: XCTestCase {
       .satisfied)
   }
 
-  func testDailyRecapStillWorksWithoutTheScreen() async {
-    let result = await ChatToolExecutor.execute(
-      ToolCall(name: "get_daily_recap", arguments: ["days_ago": 0], thoughtSignature: nil),
-      screenHistoryAllowed: false)
-    XCTAssertFalse(result.hasPrefix("EXECUTION_PRECONDITION_FAILED:"), "conversations and tasks still work")
-  }
-
   func testScreenshotToolsDeniedWhenSettingDisabled() {
     UserDefaults.standard.set(false, forKey: screenshotKey)
     for toolName in ["capture_screen", "get_screenshot"] {

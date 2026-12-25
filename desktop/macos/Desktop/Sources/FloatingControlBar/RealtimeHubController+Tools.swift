@@ -43,18 +43,24 @@ extension RealtimeHubController {
       screenContext = "OCR text of the screen at the moment they pressed the key:\n\(ocr)"
     }
     let publicWebEvidence = invocationTurnID.flatMap { turnPublicWebEvidence?.evidence(for: $0) }
+    let screen = RealtimeHubTools.escalationScreenMaterial(
+      jpegs: screenJPEGs,
+      screenContext: screenContext,
+      capturedApp: screenEvidence?.descriptor.frontmostApp,
+      kernelContext: context.rendered,
+      contextSharedScreen: prefetchedVoiceContextSharedScreen)
     let body = RealtimeHubTools.escalationBody(
       query: query,
       kernelSemanticGuidance: context.semanticGuidance,
-      kernelContext: context.rendered,
+      kernelContext: screen.kernelContext,
       stableCacheIdentity: context.stableCacheIdentity,
       dynamicContextIdentity: context.dynamicContextIdentity,
       contextPlanID: context.planID,
       toolContext: toolContext,
-      screenContext: screenContext,
+      screenContext: screen.screenContext,
       publicWebEvidence: publicWebEvidence,
       thinkingLevel: thinkingLevel,
-      screenJPEGs: screenJPEGs)
+      screenJPEGs: screen.jpegs)
     let t0 = Date()
     do {
       let answer = try await APIClient.shared.thinkDeeperForVoice(
@@ -67,7 +73,7 @@ extension RealtimeHubController {
       let ms = Int(Date().timeIntervalSince(t0) * 1000)
       log(
         "RealtimeHub: think_deeper ← \(RealtimeHubTools.escalationModel) "
-          + "effort=\(thinkingLevel.lunaReasoningEffort) images=\(screenJPEGs.count) "
+          + "effort=\(thinkingLevel.lunaReasoningEffort) images=\(screen.jpegs.count) "
           + "OK in \(ms)ms (\(answer.count) chars)")
       return .succeeded(answer)
     } catch AuthError.userChangedDuringRequest {

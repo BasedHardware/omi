@@ -36,6 +36,7 @@ import {
 } from "./context-snapshot.js";
 import { repairPersistedAgentSpawnJournals } from "./agent-spawn-journal.js";
 import { renderAttachmentsSection } from "./attachment-prompt.js";
+import { screenTextLeftOutNote } from "./screen-sharing.js";
 import {
   materializeExternalSurfaceRunJournal,
   type ExternalSurfaceJournalChange,
@@ -445,6 +446,7 @@ export class KernelCore {
           availability: "unavailable",
           turnId: toolInput.turnId,
           evidenceId: toolInput.evidenceId,
+          ...screenTextLeftOutNote(),
         };
       }
       // `found` means the stable descriptor was present. `available` is the
@@ -498,7 +500,7 @@ export class KernelCore {
       });
       lease.assertCurrentAuthority();
       const { matches, offset, nextOffset, hasMore, scanned } = result;
-      return { matches, offset, nextOffset, hasMore, scanned };
+      return { matches, offset, nextOffset, hasMore, scanned, ...screenTextLeftOutNote() };
     } finally {
       lease.release();
     }

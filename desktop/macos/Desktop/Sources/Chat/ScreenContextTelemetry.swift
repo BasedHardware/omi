@@ -865,7 +865,7 @@ enum ScreenContextWorkContextBuilder {
     var latestCaptureAgeSeconds: Int?
     let activeChunk = await VideoChunkEncoder.shared.currentChunkPath
 
-    if let recent = try? await RewindDatabase.shared.getRecentScreenshots(limit: 25) {
+    if let recent = try? await recentShareableScreenshots() {
       latestCaptureAgeSeconds = recent.first.map { max(0, Int(now.timeIntervalSince($0.timestamp))) }
       var firstUnavailable: ScreenContextFailureCode?
       for shot in recent {
@@ -940,7 +940,7 @@ enum ScreenContextWorkContextBuilder {
       let c = calendar.dateComponents([.hour, .minute], from: date)
       return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
     }
-    if let shots = try? await RewindDatabase.shared.getScreenshotsSampled(from: start, to: now, targetCount: 80) {
+    if let shots = try? await timelineShareableScreenshots(from: start, to: now) {
       var runs: [(app: String, window: String, start: String, end: String, frames: Int)] = []
       for shot in shots {
         let window = normalizeWindow(shot.windowTitle ?? "")
@@ -982,6 +982,17 @@ enum ScreenContextWorkContextBuilder {
     payload["freshness_threshold_seconds"] = staleThresholdSeconds
     payload["generated_at"] = formatter.string(from: now)
     return payload
+  }
+
+  /// Stored frames the work context may use: none from an app on the Excluded Apps list, also when
+  /// the frame is older than the exclusion.
+  static func recentShareableScreenshots() async throws -> [Screenshot] {
+    try await RewindDatabase.shared.getRecentScreenshots(limit: 25, excludedApps: ScreenSharingGate.excludedApps)
+  }
+
+  static func timelineShareableScreenshots(from start: Date, to end: Date) async throws -> [Screenshot] {
+    try await RewindDatabase.shared.getScreenshotsSampled(
+      from: start, to: end, targetCount: 80, excludedApps: ScreenSharingGate.excludedApps)
   }
 
   // MARK: - Work-history index (cheap path)

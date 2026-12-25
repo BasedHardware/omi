@@ -48,7 +48,8 @@ extension ChatToolExecutor {
     var result = ScreenTextFallback()
     let hits =
       ((try? await RewindDatabase.shared.search(
-        query: query, appFilter: appFilter, startDate: startDate, endDate: endDate, limit: limit)) ?? [])
+        query: query, appFilter: appFilter, startDate: startDate, endDate: endDate, limit: limit,
+        excludedApps: ScreenSharingGate.excludedApps)) ?? [])
       .sorted { $0.timestamp > $1.timestamp }
     log("Tool semantic_search: text fallback returned \(hits.count) results")
     let displayTimeZone = TimeZone.current

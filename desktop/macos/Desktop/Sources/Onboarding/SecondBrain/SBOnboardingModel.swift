@@ -320,11 +320,11 @@ final class SBOnboardingModel: ObservableObject {
       // "Every few seconds" rather than a number: the interval is a setting
       // (`RewindSettings.captureInterval`, 3s by default, tripled on battery).
       // The history is a local store, but screen text is synced to the account, and pictures go out
-      // for meeting notes, questions about the screen, and the paid task and memory assistants. So
-      // this names what is sent instead of promising that anything stays here. Those two assistants
-      // have no switch of their own; the sentence says so by not offering one.
+      // for meeting notes, questions about the screen, and the paid task, memory and suggestion
+      // assistants. So this names what is sent instead of promising that anything stays here. Tasks
+      // and memories have no switch in Settings, so the sentence does not offer one.
       return
-        "Let me see your screen. I'll take a picture every few seconds so you can scrub back to anything you saw. That's Rewind. The history is saved on this Mac. I send the text, and some pictures, to Omi and its AI providers so I can help. On paid plans I also find tasks and memories on your screen by myself. That is on by default and sends screen text and pictures. You can pause Rewind anytime in the top bar."
+        "Let me see your screen. I'll take a picture every few seconds so you can scrub back to anything you saw. That's Rewind. The history is saved on this Mac. I send the text, and some pictures, to Omi and its AI providers so I can help. On paid plans I also find tasks, memories and suggestions on your screen by myself. That is on by default and sends screen text and pictures. You can pause Rewind anytime in the top bar."
     case .files:
       return
         "Let me read your files, so I can point to your real documents. Read-only, it stays on this Mac, and you can turn it off anytime."

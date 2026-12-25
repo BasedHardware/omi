@@ -23,6 +23,7 @@ import {
   MAX_CONVERSATION_EVIDENCE_CONTEXT_TOTAL_SNIPPET_CHARS,
 } from "./conversation-evidence.js";
 import { conversationOperationReceipts } from "./conversation-operations.js";
+import { shareableSource, shareableTurn } from "./screen-sharing.js";
 import type { AgentExecutionRole, AgentStore } from "./types.js";
 
 const ACTIVE_RUN_STATUSES = [
@@ -262,7 +263,7 @@ export function buildContextSnapshot(
             0,
           ),
         );
-        return {
+        return shareableTurn({
           turnId: String(row.turn_id),
           turnSeq: Number(row.turn_seq),
           role: String(row.role),
@@ -274,7 +275,7 @@ export function buildContextSnapshot(
           ...answerTextCompletedField(row.metadata_json),
           ...(evidenceContext.evidence.length > 0 ? { evidence: evidenceContext.evidence } : {}),
           ...(evidenceContext.evidenceReadRequired ? { evidenceReadRequired: true } : {}),
-        };
+        });
       }).reverse()
     : [];
   const totalTurnCount = conversationId
@@ -305,7 +306,7 @@ export function buildContextSnapshot(
     if (seenSources.has(source)) return [];
     seenSources.add(source);
     const expired = row.expires_at_ms != null && Number(row.expires_at_ms) <= nowMs;
-    return [{
+    return [shareableSource({
       source: source as ContextSourceKind,
       sourceRevision: String(row.source_revision),
       outcome: expired ? "unavailable" : String(row.outcome) as ContextSourceOutcome,
@@ -313,7 +314,7 @@ export function buildContextSnapshot(
       expiresAtMs: nullableNumber(row.expires_at_ms),
       payloadHash: String(row.payload_hash),
       payload: expired ? {} : parseObject(String(row.payload_json)),
-    }];
+    })];
   });
   for (const source of SOURCE_KIND_ORDER) {
     if (seenSources.has(source)) continue;
@@ -435,9 +436,9 @@ export function inheritContextSnapshotForSession(
     totalTurnCount: admitted.contextPlan.totalTurnCount,
     snapshotGeneration: admitted.snapshotGeneration,
     baseMaterial: {
-      recentTurns: admitted.recentTurns,
+      recentTurns: admitted.recentTurns.map(shareableTurn),
       recentOperations: admitted.recentOperations ?? [],
-      sourceOutcomes: admitted.sourceOutcomes,
+      sourceOutcomes: admitted.sourceOutcomes.map(shareableSource),
       activeRuns: admitted.activeRuns,
       recentCompletedRuns: admitted.recentCompletedRuns,
     },

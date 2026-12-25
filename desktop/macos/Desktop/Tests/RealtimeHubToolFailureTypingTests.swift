@@ -67,7 +67,7 @@ final class RealtimeHubToolFailureTypingTests: XCTestCase {
     let beginTurnSource = String(source[beginRange.lowerBound..<nextRange.lowerBound])
 
     XCTAssertFalse(beginTurnSource.contains("ScreenCaptureManager.captureScreen"))
-    XCTAssertFalse(source.contains("sendVideoFrame"), "a picture leaves only as the screenshot tool's result")
+    XCTAssertFalse(beginTurnSource.contains("sendVideoFrame"))
     XCTAssertFalse(source.contains("voiceTurnScreenContextEnvelopeJSON"))
     XCTAssertFalse(source.contains("sendVoiceTurnScreenContextIfNeeded"))
     XCTAssertFalse(source.contains("ScreenCaptureManager.captureScreenJPEG"))

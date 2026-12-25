@@ -72,6 +72,11 @@ final class NotchCardVoiceDelivery {
     scheduleDelivery()
   }
 
+  /// The card's text was written while the screen could be shared; it can name apps and windows.
+  func dropPendingCard() {
+    pendingCard = nil
+  }
+
   // MARK: - Delivery
 
   private func scheduleDelivery() {

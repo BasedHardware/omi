@@ -34,6 +34,27 @@ enum ScreenSharingGate {
     return RewindCaptureExclusionGeneration.isExcluded(appName)
   }
 
+  /// The Excluded Apps list, for readers of stored history: frames from before an app was excluded
+  /// stay on this Mac, but chat, voice and outside agents do not get them.
+  nonisolated static var excludedApps: Set<String> {
+    _ = RewindSettings.shared  // Loads the saved list on first use.
+    return RewindCaptureExclusionGeneration.excludedApps()
+  }
+
+  /// Called when the switch is flipped. The kernel hears it right away, so it also holds for a run
+  /// that is still going. Turning it off replaces the voice session too: the old one still has the
+  /// pictures and screen text it was sent earlier.
+  @MainActor
+  static func switchChanged(sharingEnabled: Bool = ChatToolExecutor.isChatScreenshotSharingEnabled) {
+    if !sharingEnabled { NotchCardVoiceDelivery.shared.dropPendingCard() }
+    Task { @MainActor in
+      await AgentRuntimeProcess.shared.syncScreenSharing()
+      guard !sharingEnabled, RealtimeHubController.shared.hasLiveVoiceSession else { return }
+      _ = await RealtimeHubController.shared.refreshVoiceContextSnapshot()
+      RealtimeHubController.shared.requestSessionHandoff(reason: .voiceContextFreshness)
+    }
+  }
+
   /// The app the user is looking at. Omi's own window can be in front when the question is typed
   /// in the main chat; the app right behind it is then the one that counts.
   nonisolated static func frontAppNameIgnoringOmi() -> String? {

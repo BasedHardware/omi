@@ -619,9 +619,7 @@ extension RealtimeHubController {
       if let sharingOff = sharingOffScreenshotResult(for: invocation.turnID) { return .succeeded(sharingOff) }
       let evidence = captureResult[0]
       guard let evidence,
-        evidence.descriptor.turnID == VoiceTurnCoordinator.shared.activeTurnID,
-        let jpeg = evidence.jpeg,
-        evidence.descriptor.canVerifyCurrentScreen
+        let jpeg = evidence.jpegForDelivery(activeTurnID: VoiceTurnCoordinator.shared.activeTurnID)
       else {
         guard
           let failureEvidence = RealtimeScreenEvidenceToolExecutionPolicy.failureEvidence(

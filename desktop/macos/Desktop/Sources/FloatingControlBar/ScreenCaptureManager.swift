@@ -8,18 +8,23 @@ class ScreenCaptureManager {
   /// Every chat, voice, and dictation picture starts here, so this is where "Screen Sharing in
   /// Chat" and Excluded Apps are enforced. Callers that need to explain the refusal ask
   /// `ScreenSharingGate` themselves first.
-  static func captureScreenImage(displayID requestedDisplayID: CGDirectDisplayID? = nil) -> CGImage? {
-    if let block = ScreenSharingGate.currentBlock() {
+  static func captureScreenImage(
+    displayID requestedDisplayID: CGDirectDisplayID? = nil,
+    block: ScreenSharingBlock? = ScreenSharingGate.currentBlock(),
+    hasPermission: () -> Bool = { CGPreflightScreenCaptureAccess() },
+    grab: (CGDirectDisplayID) -> CGImage? = { CGDisplayCreateImage($0) }
+  ) -> CGImage? {
+    if let block {
       log("ScreenCaptureManager: capture skipped reason=\(block)")
       return nil
     }
-    guard CGPreflightScreenCaptureAccess() else {
+    guard hasPermission() else {
       log("ScreenCaptureManager: Screen recording permission not granted, skipping capture")
       return nil
     }
 
     let displayID = requestedDisplayID ?? displayIDUnderMouse()
-    guard let image = CGDisplayCreateImage(displayID) else {
+    guard let image = grab(displayID) else {
       log("ScreenCaptureManager: Could not capture screen (display \(displayID))")
       return nil
     }

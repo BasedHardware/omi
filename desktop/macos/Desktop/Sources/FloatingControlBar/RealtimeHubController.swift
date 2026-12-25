@@ -102,6 +102,7 @@ final class RealtimeHubController: NSObject, RealtimeHubSessionDelegate {
   /// (a) Pure cache of the typed kernel voice-context snapshot. Rebuild via
   /// `refreshVoiceContextSnapshot` / `fetchVoiceContextSnapshot` on relaunch.
   var prefetchedVoiceContext = ""
+  var prefetchedVoiceContextSharedScreen = true  // Screen Sharing in Chat when it was fetched
   var prefetchedVoiceContextSessionID = ""
   var prefetchedVoiceContextFreshnessIdentity = ""
   var prefetchedVoiceContextPlanID = ""

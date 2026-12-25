@@ -455,6 +455,9 @@ final class LocalAgentAPIServer: @unchecked Sendable {
       )
       return errorResponse("screenshot_not_found: \(screenshotID)", statusCode: 404)
     }
+    if let refusal = ChatToolExecutor.storedScreenshotRefusal(screenshot) {
+      return errorResponse(refusal, statusCode: 403)
+    }
 
     do {
       let imageData = try await loadScreenshotDataEnsuringStorage(for: screenshot)

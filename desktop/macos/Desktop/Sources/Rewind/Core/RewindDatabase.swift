@@ -2978,7 +2978,8 @@ actor RewindDatabase {
   /// Get screenshots sampled evenly across a date range, ordered ASC (oldest first).
   /// Returns all rows within `targetCount`; otherwise samples evenly while retaining both endpoints.
   func getScreenshotsSampled(
-    from startDate: Date, to endDate: Date, targetCount: Int, appFilter: String? = nil
+    from startDate: Date, to endDate: Date, targetCount: Int, appFilter: String? = nil,
+    excludedApps: Set<String> = []
   ) throws -> [Screenshot] {
     guard let dbQueue = dbQueue else {
       throw RewindError.databaseNotInitialized
@@ -2989,6 +2990,7 @@ actor RewindDatabase {
       if let appFilter {
         request = request.filter(Column("appName") == appFilter)
       }
+      request = request.filter(!Array(excludedApps).contains(Column("appName")))
 
       // Count only rows eligible for the timeline, so sparse app filters get a full sample.
       let totalCount = try request.fetchCount(db)
@@ -3107,13 +3109,14 @@ actor RewindDatabase {
   }
 
   /// Get recent screenshots
-  func getRecentScreenshots(limit: Int = 50) throws -> [Screenshot] {
+  func getRecentScreenshots(limit: Int = 50, excludedApps: Set<String> = []) throws -> [Screenshot] {
     guard let dbQueue = dbQueue else {
       throw RewindError.databaseNotInitialized
     }
 
     return try dbQueue.read { db in
       try Screenshot
+        .filter(!Array(excludedApps).contains(Column("appName")))
         .order(Column("timestamp").desc)
         .limit(limit)
         .fetchAll(db)
@@ -3240,12 +3243,14 @@ actor RewindDatabase {
   ///   - startDate: Optional start date for time range
   ///   - endDate: Optional end date for time range
   ///   - limit: Maximum results to return
+  ///   - excludedApps: Apps left out, before the limit applies
   func search(
     query: String,
     appFilter: String? = nil,
     startDate: Date? = nil,
     endDate: Date? = nil,
-    limit: Int = 100
+    limit: Int = 100,
+    excludedApps: Set<String> = []
   ) throws -> [Screenshot] {
     guard let dbQueue = dbQueue else {
       throw RewindError.databaseNotInitialized
@@ -3269,6 +3274,10 @@ actor RewindDatabase {
       if let app = appFilter {
         sql += " AND screenshots.appName = ?"
         arguments.append(app)
+      }
+      if !excludedApps.isEmpty {
+        sql += " AND screenshots.appName NOT IN (\(databaseQuestionMarks(count: excludedApps.count)))"
+        arguments.append(contentsOf: Array(excludedApps))
       }
 
       // Time range filtering

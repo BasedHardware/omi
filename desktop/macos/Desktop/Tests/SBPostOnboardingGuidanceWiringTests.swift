@@ -302,7 +302,7 @@ final class SBPostOnboardingGuidanceWiringTests: XCTestCase {
   }
 
   /// Screen text is synced to the account, and pictures go out for meeting notes, for questions about
-  /// the screen, and for the paid task and memory assistants. Any "stays on this Mac" here would be
+  /// the screen, and for the paid task, memory and suggestion assistants. Any "stays on this Mac" here would be
   /// false, so the step has to say what is sent and to whom.
   func testTheScreenStepSaysWhatIsSent() {
     let message = makeModel().message(for: .screen)
@@ -313,12 +313,13 @@ final class SBPostOnboardingGuidanceWiringTests: XCTestCase {
     XCTAssertTrue(message.contains("I send the text, and some pictures, to Omi and its AI providers"))
   }
 
-  /// The task and memory assistants run on their own for paid plans and their settings are hidden,
-  /// so the step has to disclose them and must not offer a switch that does not exist.
+  /// The task, memory and suggestion assistants run on their own for paid plans, so the step has to
+  /// disclose them. Tasks and memories have no visible switch, so it must not promise one.
   func testTheScreenStepDisclosesTheAssistantsPaidPlansRun() {
     let message = makeModel().message(for: .screen)
 
-    XCTAssertTrue(message.contains("On paid plans I also find tasks and memories on your screen by myself"))
+    XCTAssertTrue(
+      message.contains("On paid plans I also find tasks, memories and suggestions on your screen by myself"))
     XCTAssertTrue(message.contains("on by default and sends screen text and pictures"))
   }
 

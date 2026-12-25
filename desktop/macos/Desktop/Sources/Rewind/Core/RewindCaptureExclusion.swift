@@ -164,6 +164,12 @@ enum RewindCaptureExclusionGeneration {
     return state.excludedApps.contains(appName)
   }
 
+  static func excludedApps() -> Set<String> {
+    state.condition.lock()
+    defer { state.condition.unlock() }
+    return state.excludedApps
+  }
+
   /// Seeds the in-memory state once during settings initialization.
   static func setInitialExcludedApps(_ apps: Set<String>) {
     state.condition.lock()

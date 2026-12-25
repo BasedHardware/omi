@@ -465,10 +465,8 @@ extension SettingsContentView {
           }
 
           VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-            privacyBullet("Usage analytics are linked to your account, including your name and email")
-            privacyBullet(
-              "AI providers process your data to run Omi. On paid plans Omi finds tasks and memories on your screen by itself. This is on by default and sends screen text and pictures."
-            )
+            privacyBullet(ScreenPrivacyText.analytics)
+            privacyBullet(ScreenPrivacyText.assistants)
           }
         }
       }
