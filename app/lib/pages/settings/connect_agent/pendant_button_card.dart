@@ -1,3 +1,6 @@
+// Top-level Pendant Button card in Connect an Agent (TestFlight only).
+// Owns displaying the active pendant voice destination and running one-tap delivery tests.
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/mcp_api.dart';
