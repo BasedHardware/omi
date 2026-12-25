@@ -16,7 +16,6 @@ from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Upload
 from pydantic import BaseModel, Field
 
 from config.reliability_experiments import AUDIO_RESEND_FLAG_KEY, enabled
-from database.audio_resend import PAGES
 from utils.batch_pipeline import resent_audio
 from utils.batch_pipeline.go_session_audio import transient
 from utils.executors import db_executor, run_blocking, sync_executor
@@ -30,7 +29,7 @@ router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
 MAX_FILES = 20
 MAX_BODY = 24 * MB  # Five minutes of raw 16 kHz sound and what its first and last file add around it.
-MAX_PAGE = PAGES - 1
+MAX_PAGE = 99
 
 _owner = auth.with_rate_limit(auth.get_current_user_uid, 'sync:audio_resend')
 

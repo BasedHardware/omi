@@ -551,7 +551,7 @@ def test_only_the_approved_input_is_written(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr('sys.argv', base)
     with pytest.raises(SystemExit):
         loader.main()
-    assert len(asked) == 2 and loader.PAGES == audio_resend.PAGES
+    assert len(asked) == 2 and loader.PAGES == audio_resend.PAGES == audio_resend_endpoint.MAX_PAGE + 1
 
 
 def test_a_phone_says_how_much_it_still_has_and_nothing_else(http, phone):
