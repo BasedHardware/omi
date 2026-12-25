@@ -1052,3 +1052,15 @@ source revisions, prompt, [language](changes/2026-12-09-v3-outline-output-langua
 Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cache, first to evict.
 `off` skips replay and drops reserve rows on the next successful pass. Count hits separately from
 [model dispatches](changes/2026-12-10-v3-outline-call-attribution.md). A miss can still stop at admission.
+
+### Pendant gap repair
+
+`POST /v1/sync/audio/journal-gaps` requires the owner, the `pendant_journal` rule (off when absent),
+cloud storage consent and two published regional Listen receipts. Send `conversation_id`,
+`recording_session_id`, source UUID `capture_root`, `clock_epoch`, `first_frame`, `attempt` (0–2),
+and 1–3000 base64 mono 20 ms Opus `frames` (1.5 MiB decoded total). Both receipts carry `path` and
+`generation`. The `before_receipt` carries exclusive `end_frame` and `end_ts`. The `after_receipt`
+carries `start_frame` and `start_ts`. The frame offset from the first edge determines the piece clock.
+Allow up to one second of overlap at the second edge. A matching published pack returns its full
+`audio_custody` event even after close. New pieces require an open recording through publication.
+The account limits are 60 requests per minute and 500 per 24 hours.

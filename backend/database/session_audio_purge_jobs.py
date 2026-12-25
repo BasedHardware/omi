@@ -9,7 +9,8 @@ owes the same for each source it removes, and for its target when it is rolled b
 A Go playable-audio save owes the same for its target before its first upload, and retires it once the target
 is still live after its last one. That covers an account wipe, where the target goes without a delete of its own.
 
-A run erases stored audio chunks and nothing else: it is not a delete, and the owner may have kept the
+A gap upload owes only its two named, unpublished objects, even on a kept recording.
+An ordinary run erases stored audio chunks and nothing else: it is not a delete, and the owner may have kept the
 conversation's memories and tasks. That is why it is not a flag on ``conversation_erasure_jobs``, whose
 older runners would ignore the flag and cascade. Outcomes per target and mixed-version behaviour:
 docs/listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md.
@@ -107,10 +108,15 @@ def schedule(
         writer.delete(_delete_ref(client, uid, card))
 
 
-def owe(uid: str, conversation_id: str, *, due_in_seconds: float = PASSES[0].total_seconds()) -> str:
+def owe(
+    uid: str, conversation_id: str, *, gap_path: str | None = None, due_in_seconds: float = PASSES[0].total_seconds()
+) -> str:
     """Owe the erasure of what the caller is about to upload; returns the id only the caller can retire."""
     job = uuid4().hex
-    _ref(get_firestore_client(), job).create(_row(uid, [conversation_id], timedelta(seconds=due_in_seconds)))
+    row = _row(uid, [conversation_id], timedelta(seconds=due_in_seconds))
+    if gap_path:
+        row['gap_path'] = gap_path
+    _ref(get_firestore_client(), job).create(row)
     return job
 
 
@@ -148,7 +154,7 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
     return user.collection(TOMBSTONES).document(conversation_id).get().exists
 
 
-def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], firestore_client: Any = None) -> str:
+def run(job: str, generation: int, *, erase: Callable[..., None], firestore_client: Any = None) -> str:
     """Run one dispatched obligation. Raises on a retryable failure, which leaves it owed.
 
     ``erase`` takes the account gate, which refuses under a legal hold or an account wipe. It is idempotent,
@@ -181,9 +187,15 @@ def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], f
 
         return run_transactional(client, commit, transient=True)
 
-    erasable = [cid for cid in conversation_ids if _erasable(client, uid, cid, conversation_ids[-1])]
+    # A gap-only obligation never authorizes chunk deletion, even if its recording has since gone.
+    gap_path = row.get('gap_path')
+    erasable = (
+        [] if gap_path else [cid for cid in conversation_ids if _erasable(client, uid, cid, conversation_ids[-1])]
+    )
     try:
-        if erasable:
+        if gap_path:
+            erase(uid, conversation_ids, gap_path=gap_path)
+        elif erasable:
             erase(uid, erasable)
     except LegalHoldActive:
         return finish('held', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))

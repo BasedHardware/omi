@@ -19,6 +19,7 @@ from prometheus_client import Counter
 from config.batch_conversation_speakers import batch_unit_scope
 from config.go_audio_saver import saver_chunks_only
 from config.refactor_modes import default_on
+from config.record_wal_storage import canonical_regional_bucket
 from database import conversations as conversations_db
 from database import (
     audio_purge,
@@ -33,6 +34,7 @@ from database.batch_account_authority_schema import account_recording_policy_den
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreStore
 from database.go_conversation_purge import GO_SESSION_BINDING
+from database.raw_live_routes import route_ref
 from database.record_projection_rebuild import go_only as _go_only
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
@@ -43,6 +45,7 @@ from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
 from utils.batch_pipeline.session_objects import fetch_session_audio
 from utils.conversations.final_pass_split import derived_piece_ids
 from utils.other import storage
+from utils.other.raw_live_source import receipt_bucket
 from utils.speakers import auto_enroll
 from utils.sync.stage import current_stage
 
@@ -570,11 +573,35 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
     return {**details, outcome: 1}
 
 
-def erase_saved_audio(uid: str, conversation_ids: list[str]) -> None:
+def _erase_unpublished_gap(uid: str, cid: str, path: str) -> None:
+    # The job identifies the pair, so a live recording never needs a conversation-wide sweep.
+    parts = path.split('/')
+    if len(parts) != 8 or parts[:3] != ['raw-live', uid, cid] or not parts[6].startswith('gap-'):
+        raise ValueError('invalid gap cleanup target')
+    regional = canonical_regional_bucket()
+    if not regional:
+        raise RuntimeError('regional storage unavailable')
+    bucket = receipt_bucket(storage.get_private_cloud_sync_bucket(), regional)
+    row = route_ref(get_firestore_client(), uid, path).get().to_dict() or {}
+    if row.get('published_for') or row.get('receipt'):
+        return
+    for name in (path.replace('raw-live/', 'audio-outbox/', 1), path):
+        blob = bucket.get_blob(name, timeout=10, retry=None)
+        if blob and (blob.metadata or {}).get('gap_intake') == 'pendant_journal_v1':
+            try:
+                audio_purge.delete_generation(blob)
+            except NotFound:
+                pass
+
+
+def erase_saved_audio(uid: str, conversation_ids: list[str], *, gap_path: str | None = None) -> None:
     """Erase the stored chunks of these conversations in this order, for the runner of ``session_audio_purge_jobs``.
 
     Not the delete path's purge: that also covers original recordings, which a survivor may still need.
     """
     with storage.audio_purge_gate(uid):
+        if gap_path:
+            (cid,) = conversation_ids
+            return _erase_unpublished_gap(uid, cid, gap_path)
         for conversation_id in conversation_ids:
             storage.delete_conversation_chunks(uid, conversation_id)

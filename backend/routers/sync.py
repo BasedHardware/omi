@@ -14,6 +14,7 @@ from utils.sync import future_capture_request, minimal_redrive, playback_build, 
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
+from routers import pendant_journal_gaps
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
@@ -345,6 +346,7 @@ async def _offer_shadow_upload(**kwargs) -> None:
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
 router.include_router(coverage_router)
 router.include_router(shared_receipt_http.router)
+router.include_router(pendant_journal_gaps.router)
 router.include_router(owner_cancel_router)
 
 
