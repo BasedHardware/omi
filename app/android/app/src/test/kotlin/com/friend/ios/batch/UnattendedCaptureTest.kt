@@ -73,6 +73,18 @@ class UnattendedCaptureTest {
         }
     }
 
+    @Test fun `an engine that died before it subscribed leaves that to native`() {
+        val phone = Phone(SWITCH to true)
+        assertNull(phone.capture.reconcile(deliverable = true))
+        assertEquals("device", phone.capture.reconcile(deliverable = true, engineEnded = true)?.deviceId)
+        assertTrue(phone.streaming)
+
+        val stopped = Phone(SWITCH to false)
+        assertNull(stopped.capture.reconcile(deliverable = false, engineEnded = true))
+        val muted = Phone(SWITCH to true, "capturePolicy" to policy(muted = true))
+        assertNull(muted.capture.reconcile(deliverable = true, engineEnded = true))
+    }
+
     @Test fun `every other capture choice stays as it was`() {
         for ((case, changes) in mapOf(
             "Background Mode off" to arrayOf<Pair<String, Any>>("backgroundModeEnabled" to false),
@@ -89,7 +101,7 @@ class UnattendedCaptureTest {
             "signed out" to arrayOf("uid" to ""),
             "another account's pendant" to arrayOf("nativeBleStreamConfig" to config(uid = "account-b")),
             "config of an older build" to arrayOf("nativeBleStreamConfig" to config(uid = "")),
-            "forgotten pendant" to arrayOf("nativeBleStreamConfig" to ""),
+            "no pendant configured" to arrayOf("nativeBleStreamConfig" to ""),
         )) for (streaming in listOf(true, false)) {
             val phone = Phone(*changes, SWITCH to streaming)
             assertNull(case, phone.capture.reconcile(deliverable = !streaming))

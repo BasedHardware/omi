@@ -27,6 +27,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -61,6 +62,7 @@ class OmiBleForegroundService : Service() {
         private const val DFU_SERVICE_UUID = "00001530-1212-efde-1523-785feabcd123"
         private const val PREFS_DIAGNOSTICS = "ble_diagnostics"
         private const val SERVER_RETRY_MS = 10 * 60_000L
+        private const val ACTION_RETRY_SERVER = "com.friend.ios.ble.RETRY_SERVER"
         private const val KEY_DISCONNECT_HISTORY = "disconnect_history"
         private const val KEY_RECONNECT_COUNT = "reconnect_count"
         private const val KEY_FAIL_TO_CONNECT_COUNT = "fail_to_connect_count"
@@ -230,15 +232,24 @@ class OmiBleForegroundService : Service() {
     // Main thread, like every read and write of these two.
     private var online = true
     private var serverUnreachable = false
-    private val retryServer = Runnable {
-        serverUnreachable = false
-        reconcileUnattendedCapture()
+    private val alarms by lazy { getSystemService(AlarmManager::class.java) }
+    private val retryServerAlarm by lazy {
+        PendingIntent.getBroadcast(
+            this, 0, Intent(ACTION_RETRY_SERVER).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+    private val retryServerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // The phone may sleep again once this ends; the subscription is posted to this thread first.
+            val pending = goAsync()
+            retryServer()
+            handler.post { pending.finish() }
+        }
     }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(available: Network) {
             online = true
-            handler.removeCallbacks(retryServer)
-            retryServer.run()
+            retryServer()
         }
 
         override fun onLost(lost: Network) {
@@ -439,17 +450,33 @@ class OmiBleForegroundService : Service() {
     /** Main thread. Nobody takes the audio: let the pendant keep it and try the server again later. */
     private fun onServerUnreachable() {
         serverUnreachable = true
-        if (reconcileUnattendedCapture()) handler.postDelayed(retryServer, SERVER_RETRY_MS)
-        else serverUnreachable = false
+        if (!reconcileUnattendedCapture()) {
+            serverUnreachable = false
+            return
+        }
+        // Without audio packets the phone sleeps, and a Handler delay would sleep with it.
+        alarms.setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SERVER_RETRY_MS, retryServerAlarm
+        )
     }
+
+    private fun retryServer(engineEnded: Boolean = false) {
+        if (serverUnreachable) alarms.cancel(retryServerAlarm)
+        serverUnreachable = false
+        reconcileUnattendedCapture(engineEnded)
+    }
+
+    /** Main thread. The Flutter engine is gone, and with it whatever it knew about the server. */
+    fun onFlutterEngineEnded() = retryServer(engineEnded = true)
 
     /**
      * Main thread. Call when the network, the server or the Flutter engine changed under a connected
      * pendant. Returns whether that changed what happens to its audio.
      */
-    fun reconcileUnattendedCapture(): Boolean {
+    private fun reconcileUnattendedCapture(engineEnded: Boolean = false): Boolean {
+        if (isDestroying) return false
         val streaming = online && !serverUnreachable
-        val config = unattendedCapture.reconcile(streaming) ?: return false
+        val config = unattendedCapture.reconcile(streaming, engineEnded) ?: return false
         val address = config.deviceId
         Log.i(TAG, "Background capture without the app: streaming=$streaming online=$online")
         if (!streaming) backgroundAudioStreamer.stop("undeliverable")
@@ -923,6 +950,7 @@ class OmiBleForegroundService : Service() {
             RECEIVER_NOT_EXPORTED
         )
         registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), RECEIVER_NOT_EXPORTED)
+        registerReceiver(retryServerReceiver, IntentFilter(ACTION_RETRY_SERVER), RECEIVER_NOT_EXPORTED)
         watchNetwork()
         bleManager.connectionListener = connectionListener
         bleManager.characteristicValueListener = object : OmiBleManager.CharacteristicValueListener {
@@ -1045,7 +1073,7 @@ class OmiBleForegroundService : Service() {
     override fun onDestroy() {
         Log.d(TAG, "Service destroying")
         isDestroying = true
-        handler.removeCallbacks(retryServer)
+        if (serverUnreachable) alarms.cancel(retryServerAlarm)
         backgroundAudioStreamer.stop("service_destroyed")
         batchAudioWriter.stop("service_destroyed")
         limitlessDrainEngine.stop("service_destroyed")
@@ -1069,6 +1097,7 @@ class OmiBleForegroundService : Service() {
         try { unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(bondStateReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(retryServerReceiver) } catch (_: Exception) {}
         try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
 
         super.onDestroy()

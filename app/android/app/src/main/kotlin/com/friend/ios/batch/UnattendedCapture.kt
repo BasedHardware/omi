@@ -21,15 +21,17 @@ internal class UnattendedCapture(
     private val settingsReader = NativeBleStreamSettingsReader(prefs)
 
     /**
-     * Sets the streaming switch to [deliverable] where that is allowed. Returns the device whose
-     * switch changed, or null.
+     * Sets the streaming switch to [deliverable] where that is allowed. Returns the device to
+     * subscribe to or let go of, or null. [engineEnded]: Dart may have died between setting the
+     * switch and subscribing, so a switch that is already on is returned too.
      */
-    fun reconcile(deliverable: Boolean): NativeBleStreamConfig? {
+    fun reconcile(deliverable: Boolean, engineEnded: Boolean = false): NativeBleStreamConfig? {
         if (flutterAlive() || !prefs.boolean("backgroundModeEnabled")) return null
-        if (prefs.boolean("nativeBleStreamingEnabled") == deliverable) return null
+        val unchanged = prefs.boolean("nativeBleStreamingEnabled") == deliverable
+        if (unchanged && !(engineEnded && deliverable)) return null
         val config = settingsReader.forwardableConfig() ?: return null
         if (!wanted(config) || (!deliverable && !storesUnheardAudio(firmware(config.deviceId)))) return null
-        setStreaming(deliverable)
+        if (!unchanged) setStreaming(deliverable)
         return config
     }
 

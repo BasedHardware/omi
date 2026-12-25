@@ -240,26 +240,51 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(listOf(7, 8), h.sockets.single().values())
     }
 
-    @Test fun `audio that no socket takes for 30 seconds is reported once per 30 seconds`() {
+    /** Frames every 100 ms for [ms]; returns how often the audio was reported as undeliverable. */
+    private fun Harness.speak(ms: Long, afterFrame: () -> Unit = {}): Int {
+        var reports = 0
+        repeat((ms / 100).toInt()) {
+            time += 100
+            frame()
+            afterFrame()
+            if (streamer.undeliverable()) reports++
+        }
+        return reports
+    }
+
+    @Test fun `audio that no socket takes is reported once per 30 seconds`() {
         val h = Harness()
         assertFalse("Nothing waits yet", h.streamer.undeliverable())
-        h.frame()
-        h.time += 29_999
-        assertFalse(h.streamer.undeliverable())
-        h.time += 1
-        assertTrue(h.streamer.undeliverable())
-        assertFalse(h.streamer.undeliverable())
-        h.time += 30_000
+        assertEquals(0, h.speak(30_000))
+        assertEquals(1, h.speak(100))
+        assertEquals(0, h.speak(29_900))
         h.sockets.single().open()
-        assertFalse("An open socket takes the audio", h.streamer.undeliverable())
+        assertEquals("An open socket takes the audio", 0, h.speak(60_000))
+    }
 
-        h.sockets.single().closeCleanly(1013)
-        h.frame()
-        h.time += 30_000
-        h.streamer.stop("disabled")
-        assertFalse("A stopped stream waits for nothing", h.streamer.undeliverable())
-        h.frame()
-        assertFalse("A new start counts from its own first frame", h.streamer.undeliverable())
+    @Test fun `a server that accepts the socket and closes it again counts as taking nothing`() {
+        val h = Harness()
+        val reports = h.speak(31_000) {
+            h.sockets.last().takeIf { !it.closed }?.run { open(); closeCleanly(1011); closed = true }
+        }
+        assertEquals(1, reports)
+        assertTrue("Refusals keep the 3 second backoff", h.sockets.size in 8..12)
+    }
+
+    @Test fun `a pause in the audio or a settled socket starts the count again`() {
+        val pause = Harness()
+        pause.speak(20_000)
+        pause.time += 60_000 // the link was down, or the pendant muted
+        assertEquals(0, pause.speak(20_000))
+
+        val settled = Harness()
+        settled.speak(20_000)
+        settled.sockets.single().open()
+        settled.speak(15_000)
+        settled.sockets.single().closeCleanly(1000)
+        assertEquals(0, settled.speak(20_000))
+        settled.streamer.stop("disabled")
+        assertEquals("A new start counts from its own first frame", 0, settled.speak(20_000))
     }
 
     @Test fun `policy revoked before onOpen cannot drain queued audio`() {
