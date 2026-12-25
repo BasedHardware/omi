@@ -15,7 +15,7 @@ from database import batch_pipeline_intake
 from database import sync_ledger  # noqa: F401  # warm legacy_dark's lazy ledger import outside the call budget
 from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline import admission  # noqa: F401  # warm its fair-use/backfill imports
-from utils.batch_pipeline import provider_stt, route_selection, vendor_route_contracts
+from utils.batch_pipeline import provider_stt, route_selection, vendor_admission, vendor_route_contracts
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt import ABANDON_SECONDS, RUNNING, ProviderSttStage, VendorCallFailure
 from utils.batch_pipeline.provider_stt_admission import PENDING, SttRoute, resolve_route
@@ -76,6 +76,7 @@ class Vendors:
         self.calls: list[str] = []
 
     def __call__(self, item, language, inspected, *, service):
+        next(vendor_admission.AudioDispatch().sync_auth_flow(None))  # where the real clients mark the send
         self.calls.append(service)
         plan = self.plans.get(service, [])
         error = plan.pop(0) if plan else None

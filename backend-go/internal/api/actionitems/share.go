@@ -69,7 +69,9 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 		return sharedWire{}, err
 	}
 	tasks := make([]sharedTaskWire, 0, len(rows))
+	gone := false
 	for _, row := range rows {
+		gone = gone || row == nil
 		if rules.Admit(row != nil, row) != rules.AccessAllowed {
 			continue
 		}
@@ -78,6 +80,10 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 			task.DueAt = stampOf(&due)
 		}
 		tasks = append(tasks, task)
+	}
+	// Departure AI-5 (docs/ports/actionitems/DESIGN.md): Python answers an empty list.
+	if gone && len(tasks) == 0 {
+		return sharedWire{}, errShareNotFound()
 	}
 	return sharedWire{SenderName: share.DisplayName, Tasks: tasks, Count: len(tasks)}, nil
 }
