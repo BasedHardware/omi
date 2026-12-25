@@ -10,7 +10,12 @@ content hash can change the answer in these ways, and each is ruled out for ever
 
 - the owner cancelled these bytes, or Go holds a receipt for them or for this recording (``has_deciding_receipt``);
 - these bytes were settled as a duplicate of this recording, which marks its conversation in the same transaction;
-- this file was already admitted under a repaired capture clock (any capture-clock anchor).
+- this file was already admitted under a repaired capture clock (any capture-clock anchor). That probe has its own
+  ops kill, ``CAPTURE_CLOCK_PREFIX_PROBE_ENABLED``; while it is off every upload takes the full route.
+
+The client's answer is the same. Two attribution labels are not: where the hash would find these bytes under an
+ordinary Go receipt or settled for another recording, the full route labels the 409 ``content_receipt_conflict`` or
+``receipt_status_missing``. This check never sees the bytes, so it labels it ``session_mismatch`` with a rollover outcome.
 
 A Python-custody owner is answered from any earlier content receipt, which only the hash can find, so it always
 takes the full route. ``SYNC_EARLY_SESSION_CONFLICT_ENABLED`` (ops kill, default on) turns this off.
@@ -157,11 +162,7 @@ def _snapshot_verdict(
         row.get('record_lane_owner') != live_upload.OWNER
         or row.get('source') != source
         or row.get('client_device_id') != device
-        or not row.get('private_cloud_sync_enabled')
-        or any(
-            row.get(field)
-            for field in ('deleted', 'sync_merged_into', 'uses_custom_stt', MERGE_TARGET_FIELD, SETTLED_FIELD)
-        )
+        or any(row.get(field) for field in ('deleted', 'sync_merged_into', MERGE_TARGET_FIELD, SETTLED_FIELD))
     ):
         return 'record', snapshot.exists
 
@@ -195,6 +196,8 @@ async def _decide(
         trailing_slack,
     ):
         return 'request', False
+    if not sync_capture_clock.prefix_probe_enabled():
+        return 'clock_anchor', False  # without that query a repaired clock cannot be ruled out
     assert conversation_id is not None and recording_session_id is not None
     await warm_go_intake()
 
@@ -211,7 +214,7 @@ async def _decide(
 
 
 async def refusal(*, qualifies: bool, names: Sequence[str], **request: Any) -> JSONResponse | None:
-    """The full route's own ``session_mismatch`` answer when it is certain, else None. Never raises."""
+    """The ``session_mismatch`` 409 when the full route could only answer the same 409, else None. Never raises."""
     reason: str | None
     bound = False
     if not default_on(SWITCH_ENV):

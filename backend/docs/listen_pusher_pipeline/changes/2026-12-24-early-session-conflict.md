@@ -11,7 +11,11 @@ owner in Go custody, one read-only snapshot checks the binding, owner pin, accou
 Record row, and any receipt that could change the answer. A probe then rules out a repaired
 capture clock. Any hit, other state or error takes the full route.
 
-The status, headers and body do not change, and neither do the refusal's attribution labels. An open live recording
+The status, headers and body do not change. Attribution labels change in two cases, because the early check never
+sees the bytes. Where the hash would find them under an ordinary Go receipt or settled for another recording, the full
+route labels the 409 `content_receipt_conflict` or `receipt_status_missing` with no rollover outcome. The early answer
+labels it `session_mismatch` with one. Expect those refusals to move between branches in
+`omi_sync_upload_responses_total` and to add to `omi_record_wal_handoff_rollover_total`. An open live recording
 (SCA-10615) keeps its paced 503 and retry header. Owners in Python custody always take the full route: an earlier
 receipt answers them, and only the hash can find it.
 
@@ -22,4 +26,5 @@ matrix. A qualifying upload whose binding matches costs one extra read, and a la
 probe selects by content hash, so the early check stands aside while `RECORD_WAL_ROLLOVER_SHADOW_PERMILLE` is set.
 
 **Switch:** `SYNC_EARLY_SESSION_CONFLICT_ENABLED` (ops kill, default on). Set it to `false` on backend-sync to stop
-the check. **Readback:** `omi_sync_early_session_conflict_total{outcome,reason}`.
+the check. `CAPTURE_CLOCK_PREFIX_PROBE_ENABLED=false` also stops it, before it reads anything, because it needs that
+probe (`fallthrough`, `clock_anchor`). **Readback:** `omi_sync_early_session_conflict_total{outcome,reason}`.

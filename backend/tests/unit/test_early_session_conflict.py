@@ -249,6 +249,9 @@ CASES = {
     'recording_privacy_off': Case(
         409, 'error', 'sync_batch_privacy_blocked', _patch(ROW_KEY, private_cloud_sync_enabled=False)
     ),
+    'recording_uses_custom_stt': Case(
+        409, 'error', 'sync_batch_privacy_blocked', _patch(ROW_KEY, uses_custom_stt=True)
+    ),
     'conversation_deleted': Case(409, 'error', 'sync_batch_privacy_blocked', _patch(ROW_KEY, deleted=True)),
     'owner_cancelled_these_bytes': Case(
         202, 'receipt', rows=_put(_content, {'status': 'owner_cancelled', 'job_id': 'bp_cancelled'})
@@ -519,9 +522,41 @@ def test_no_early_answer_stages_or_hashes(send, name):
     assert (answer.outcome, answer.staged, answer.hashed) == (HIT, 0, 0)
 
 
-@pytest.mark.parametrize('name', ['session_mismatch', 'binding_missing'])
-def test_the_refusal_keeps_its_existing_attribution(send, name):
-    assert send(CASES[name], switch=True).attribution == send(CASES[name], switch=False).attribution
+EARLY_LABELS = ('409', 'record_capture_conflict', 'session_mismatch', '-')
+# The hash lets the full route blame the receipt instead. The client sees the same 409; only these labels differ.
+RELABELLED = {
+    'same_bytes_accepted_as_an_ordinary_go_file': 'content_receipt_conflict',
+    'same_bytes_settled_for_another_recording': 'receipt_status_missing',
+}
+
+
+@pytest.mark.parametrize('name', [name for name, case in CASES.items() if case.outcome == HIT])
+def test_attribution_differs_only_where_the_hash_finds_another_receipt(send, name):
+    on, off = send(CASES[name], switch=True), send(CASES[name], switch=False)
+    rollover = 'skip_missing_binding' if name == 'binding_missing' else 'skip_target'
+    assert on.attribution == (*EARLY_LABELS, rollover, False, False)
+    if name in RELABELLED:
+        # The full route sets no rollover marker here.
+        assert off.attribution == ('409', 'record_capture_conflict', RELABELLED[name], '-')
+    else:
+        assert off.attribution == on.attribution
+
+
+@pytest.mark.parametrize('probe,outcome,early_probes', [('true', HIT, 1), ('false', 'clock_anchor', 0)])
+def test_the_clock_probe_switch_also_stops_the_early_check(send, monkeypatch, probe, outcome, early_probes):
+    monkeypatch.setenv(sync_capture_clock.PREFIX_PROBE_KILL_SWITCH_ENV, probe)
+    probes = []
+    get = fake.StrictFirestoreKeyRangeProbe.get
+    monkeypatch.setattr(
+        fake.StrictFirestoreKeyRangeProbe, 'get', lambda self, *a, **k: (probes.append(1), get(self, *a, **k))[1]
+    )
+    on = send(CASES['session_mismatch'], switch=True)
+    assert (on.outcome, len(probes)) == (outcome, early_probes)
+    off = send(CASES['session_mismatch'], switch=False)
+    assert (on.status, on.headers, on.body) == (off.status, off.headers, off.body)
+    if probe == 'false':
+        assert probes == []
+        assert (on.reads, on.staged, on.hashed) == (off.reads, off.staged, off.hashed)  # no read spent first
 
 
 def test_a_failed_read_takes_the_full_route(send, monkeypatch):
