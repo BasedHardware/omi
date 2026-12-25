@@ -123,6 +123,8 @@ OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
 # Bound transport failures separately from accepted worker claims. Holding the
 # job leaves its latest task valid; transport failure is not processing failure.
 MAX_UNCLAIMED_REPLAY_DISPATCHES = 5
+# How long a job that spent that budget waits before it gets a new one.
+REPLAY_DISPATCH_SUSPENSION = timedelta(hours=24)
 SYNC_REVISION_QUIET_SECONDS = 30
 SYNC_REVISION_MAX_REDISPATCHES = 3
 SYNC_REVISION_MAX_WAIT_SECONDS = 600
@@ -2833,12 +2835,15 @@ def _claim_finalization_replay_txn(
         if job.get('replay_observed_lease_epoch') == lease_epoch
         else 0
     )
+    suspended_at = job.get('replay_dispatch_suspended_at')
+    if isinstance(suspended_at, datetime) and suspended_at <= now - REPLAY_DISPATCH_SUSPENSION:
+        unclaimed_dispatches = 0  # The outage that spent the budget may be over; nothing else dispatches this job.
     if unclaimed_dispatches >= MAX_UNCLAIMED_REPLAY_DISPATCHES:
         # Do not manufacture a processing failure, cancel an accepted task, or
         # invalidate its generation. An eventual accepted lease restores its
         # own due marker and advances the epoch, resetting this budget.
         intent = _intent_from_job(job_ref.id, job)
-        if not isinstance(job.get('replay_dispatch_suspended_at'), datetime):
+        if not isinstance(suspended_at, datetime):
             transaction.update(
                 job_ref,
                 {
