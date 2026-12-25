@@ -196,9 +196,17 @@ func TestEnhancedHistoryAndThumbnailRefusal(t *testing.T) {
 	noCodec := New(b.Store, clock.Fixed{T: now}, func() string { return sessionID }, nil)
 	_, err = noCodec.Messages(t.Context(), call, req)
 	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
-	put(t, b, owner, "/messages/e", message("e", now, map[string]any{"text": "invalid", "data_protection_level": "enhanced"}))
+	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
+		"text": strings.Replace(envelope, "AAEC", "AAED", 1), "data_protection_level": "enhanced",
+	}))
 	_, err = store.Reconcile(t.Context(), call, req)
 	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
+	// A server version that stores this text plain keeps the row's level when it edits the text.
+	put(t, b, owner, "/messages/e", message("e", now, map[string]any{"text": "edited", "data_protection_level": "enhanced"}))
+	rows, err = store.Messages(t.Context(), call, req)
+	if err != nil || len(rows) != 1 || rows[0]["text"] != "edited" {
+		t.Fatalf("edited page = %v, %v", rows, err)
+	}
 	// Rich shapes are served (TestReconcileReplay pins their bytes); a thumbnail this store
 	// cannot sign refuses with its own counted reason instead of the history gate.
 	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
@@ -273,6 +281,12 @@ func TestProtectedPreviewIsReadAndCleared(t *testing.T) {
 	list, err := store.List(t.Context(), call, chatsessions.SessionList{Limit: 10})
 	if err != nil || len(list) != 2 || list[0].Preview == nil || *list[0].Preview != "synthetic plain text" || list[1].Preview != nil {
 		t.Fatalf("list = %+v, %v", list, err)
+	}
+	put(t, b, owner, "/chat_sessions/s2", map[string]any{
+		"title": "title", "preview": "newer", "preview_encrypted": envelope, "updated_at": now, "plugin_id": nil,
+	})
+	if two, err := store.Get(t.Context(), call, "s2"); err != nil || two.Preview == nil || *two.Preview != "newer" {
+		t.Fatalf("plain line next to a sealed one = %+v, %v", two, err)
 	}
 	if _, err := store.Clear(t.Context(), call, chatsessions.MessageScope{SessionID: "s1"}); err != nil {
 		t.Fatal(err)

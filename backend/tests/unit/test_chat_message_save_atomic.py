@@ -13,6 +13,11 @@ from google.cloud.firestore_v1 import DELETE_FIELD
 
 from database import chat
 from utils import encryption
+from utils.other.portability_read import (
+    PortabilityReadContext,
+    PortabilityReadVerificationError,
+    portability_read_scope,
+)
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 SESSION = ('users', 'synthetic-uid', 'chat_sessions', 'synthetic-session')
@@ -162,3 +167,18 @@ def test_a_retry_of_a_protected_row_without_a_payload_hash_is_recognised():
     assert chat.save_message('synthetic-uid', text='hello', **args)['created'] is False
     with pytest.raises(chat.ClientMessageIdPayloadConflict):
         chat.save_message('synthetic-uid', text='other', **args)
+
+
+def test_a_row_edited_by_a_server_that_stores_it_plain_stays_readable_and_exportable():
+    row = {'text': 'edited later', 'data_protection_level': 'enhanced'}
+    with portability_read_scope(PortabilityReadContext()):
+        assert chat.decrypt_message_payload(row, 'synthetic-uid')['text'] == 'edited later'
+        foreign = encryption.encrypt('hello', 'another-uid')
+        for damaged in (foreign, foreign[:-3]):
+            with pytest.raises(PortabilityReadVerificationError):
+                chat.decrypt_message_payload({**row, 'text': damaged}, 'synthetic-uid')
+
+
+def test_a_plain_list_line_is_newer_than_the_protected_one_next_to_it():
+    session = {'preview': 'newer', 'preview_encrypted': encryption.encrypt('older', 'synthetic-uid')}
+    assert chat._normalize_chat_session(session, 'synthetic-uid')['preview'] == 'newer'

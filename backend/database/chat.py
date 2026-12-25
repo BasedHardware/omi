@@ -118,6 +118,9 @@ def _decrypt_chat_data(chat_data: Dict[str, Any], uid: str) -> Dict[str, Any]:
 
     if 'text' in data and isinstance(data['text'], str):
         raw_text = data['text']
+        # A server version that stores this text plain keeps the row's level when it edits the text.
+        if not encryption.is_envelope(raw_text):
+            return data
         try:
             data['text'] = encryption.decrypt(raw_text, uid)
         except Exception:
@@ -149,8 +152,9 @@ def _protected_preview(uid: str, text: str, level: str) -> Dict[str, Any]:
 
 
 def _session_preview(session: Dict[str, Any], uid: str) -> Optional[str]:
+    # A protected line is written with an empty ``preview``, so a plain one next to it is newer.
     protected = session.get(PROTECTED_PREVIEW_FIELD)
-    if not isinstance(protected, str) or not protected:
+    if session.get('preview') or not isinstance(protected, str) or not protected:
         return session.get('preview')
     plain = encryption.decrypt(protected, uid)
     return plain if plain != protected else None  # decrypt answers its input when it cannot read it

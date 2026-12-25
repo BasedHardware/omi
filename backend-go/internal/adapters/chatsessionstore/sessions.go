@@ -20,11 +20,12 @@ func sessionRef(owner, id string) (docstore.Ref, error) {
 // Python's chat.save_message stores it. The plain field is then empty.
 const protectedPreview = "preview_encrypted"
 
-// sessionPreview is Python's _session_preview: a line that cannot be opened is left out.
+// sessionPreview is Python's _session_preview: a plain line is newer than the sealed one
+// next to it, and a line that cannot be opened is left out.
 func (s *Store) sessionPreview(owner string, fields map[string]any) *string {
-	sealed := textOr(fields[protectedPreview], "")
-	if sealed == "" {
-		return optionalText(fields["preview"])
+	plain, sealed := optionalText(fields["preview"]), textOr(fields[protectedPreview], "")
+	if sealed == "" || (plain != nil && *plain != "") {
+		return plain
 	}
 	text, err := s.messageText(owner, sealed, "enhanced")
 	if err != nil {
