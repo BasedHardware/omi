@@ -307,7 +307,8 @@ class PushToTalkManager: ObservableObject {
   // Double-tap detection
   private var lastOptionDownTime: TimeInterval = 0
   private var isHoldKeyDown = false
-  private var isRecheckingUsageLimit = false
+  /// Starts the newest press that waits for the usage limit to be read again. Nil when none waits.
+  private var startPressIfLimitLifted: (@MainActor () -> Void)?
   private var lastOptionUpTime: TimeInterval = 0
   /// Uptime of the last modifier-only quick tap that did not start a turn.
   private var lastModifierQuickTapTime: TimeInterval = 0
@@ -776,7 +777,12 @@ class PushToTalkManager: ObservableObject {
 
     case .idle, .finalizing, .awaitingResponse, .awaitingTools, .awaitingJournal, .playing,
       .terminal, .none:
-      break
+      // A tap that is waiting for the usage limit is still the first half of a double tap.
+      if startPressIfLimitLifted != nil, ShortcutSettings.shared.doubleTapForLock,
+        now - lastOptionDownTime < Self.tapToLockMaxHoldDuration
+      {
+        lastOptionUpTime = now
+      }
     }
   }
 
@@ -789,18 +795,21 @@ class PushToTalkManager: ObservableObject {
   /// popup and returns true so the caller early-returns.
   ///
   /// Only a press the cached quota refuses waits here, while that quota is read again: an upgrade
-  /// on another device lifts it. `startIfLifted` then starts the refused press.
+  /// on another device lifts it. A press made during the wait takes the place of the one before,
+  /// and the wait ends with `startIfLifted` for the newest press, or with the popup.
   private func isBlockedByUsageLimit(startIfLifted: @escaping @MainActor () -> Void) -> Bool {
     guard isPushToTalkUsageLimitBlocked else { return false }
-    guard !isRecheckingUsageLimit else { return true }
-    isRecheckingUsageLimit = true
+    let isWaiting = startPressIfLimitLifted != nil
+    startPressIfLimitLifted = startIfLifted
+    guard !isWaiting else { return true }
     let ownerID = RuntimeOwnerIdentity.currentOwnerId()
     Task { @MainActor in
       await FloatingBarUsageLimiter.shared.syncQuota(waitingAtMost: .seconds(2))
-      isRecheckingUsageLimit = false
+      let startNewestPress = startPressIfLimitLifted
+      startPressIfLimitLifted = nil
       guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
       guard isPushToTalkUsageLimitBlocked else {
-        startIfLifted()
+        startNewestPress?()
         return
       }
       log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
@@ -810,13 +819,23 @@ class PushToTalkManager: ObservableObject {
     return true
   }
 
+  /// A key released during the wait, or an automation press, must not open the microphone late.
+  /// It gets the same "Hold longer to record" hint as any press that was too short.
+  private func startHoldAfterLimitLifted() {
+    if isHoldKeyDown {
+      startListening()
+    } else if Self.admitsListeningStart(activeTurnID: currentVoiceTurnID, phase: phase) {
+      _ = voiceTurnCoordinator.begin(intent: .hold)
+      finishTooShortPTTTurnWithHint(reason: "released while the usage limit was read")
+    }
+  }
+
   private func startListening() {
     guard Self.admitsListeningStart(activeTurnID: currentVoiceTurnID, phase: phase) else {
       log("PushToTalkManager: startListening ignored — phase=\(String(describing: phase))")
       return
     }
-    // A key released during the wait, or an automation press, must not open the microphone late.
-    if isBlockedByUsageLimit(startIfLifted: { if self.isHoldKeyDown { self.startListening() } }) { return }
+    if isBlockedByUsageLimit(startIfLifted: { self.startHoldAfterLimitLifted() }) { return }
     _ = voiceTurnCoordinator.begin(intent: .hold)
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
