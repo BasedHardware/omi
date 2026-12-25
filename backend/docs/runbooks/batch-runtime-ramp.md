@@ -229,8 +229,12 @@ expire after 15 minutes. Changing `workerd` alone does not recall leases or alre
 
 [`mark_go_session_audio.py`](../../scripts/mark_go_session_audio.py) marks recordings that were published before
 saving existed as owing a save. `workerd` then saves them like new ones. The script's header explains its commands,
-its private files and every reason it ends by itself. Merging it runs nothing. Marking writes to the production
-ledger and needs its owner's approval each time.
+its private files and every reason it ends by itself. Merging it runs nothing.
+
+**Owner's approval.** The first `list` and the first `mark --apply` in production each need a separate, recorded yes from
+the owner of the ledger and from the owner of the release. `list` only reads, but it reads the whole ledger. The review
+and the merge of the script are not that yes, and neither is a yes to the other step. Every later `mark --apply` writes
+to the production ledger and needs the ledger owner's approval again.
 
 Before it:
 
