@@ -96,7 +96,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
-from utils.conversations.v3 import outline_replay, outline_reuse, quiet_late, size_park
+from utils.conversations.v3 import outline_replay, outline_reuse, quiet_late, recording_text, size_park
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -3301,8 +3301,13 @@ def _assert_erasure_permitted(uid):
     try:
         legal_holds.assert_account_deletion_permitted(uid)
     except legal_holds.LegalHoldActive:
-        metrics.AUDIO_PURGES.labels('held').inc()
+        _count_held()
         raise
+
+
+def _count_held():
+    metrics.AUDIO_PURGES.labels('held').inc()
+    recording_text.OUTCOMES.labels(recording_text.Outcome.HELD).inc()
 
 
 def purge_audio(uid, rid):
@@ -3311,8 +3316,9 @@ def purge_audio(uid, rid):
     Nothing is deleted under an active legal hold: the hold is checked before the
     claim, the inline intake purge runs under the account gate a synchronous user
     delete holds (its acquisition re-checks the hold), and every blob deletion runs
-    under one audio-deletion gate, which a hold cannot overtake. Each step is
-    idempotent and the pending bit clears last.
+    under one audio-deletion gate, which a hold cannot overtake. The words go under
+    that gate too if the owner made the deletion (``recording_text``). Each step is
+    idempotent and the pending bit clears last, once the batch files are gone as well.
     """
     _assert_erasure_permitted(uid)
     go_sources = store.go_purge_sources(uid, rid)
@@ -3340,7 +3346,7 @@ def purge_audio(uid, rid):
                 for owner in (rid, *claim.donor_ids):
                     batch_pipeline_purge.purge_batch_owner(uid, conversation_id=owner)
         except legal_holds.LegalHoldActive:
-            metrics.AUDIO_PURGES.labels('held').inc()
+            _count_held()
             raise
         except Exception:
             metrics.AUDIO_PURGES.labels('intakes_failed').inc()
@@ -3362,9 +3368,11 @@ def purge_audio(uid, rid):
                 storage.delete_conversation_audio_files(uid, donor)
             packs = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
             storage.delete_privacy_conversation_audio(uid, rid, **packs)
+            emptied = recording_text.erase(uid, rid)
     except legal_holds.LegalHoldActive:
-        metrics.AUDIO_PURGES.labels('held').inc()
+        _count_held()
         raise
+    recording_text.finish_files(uid, emptied)
     done = {'v3_audio_purge_pending': False, 'audio_files': []}
     if claim.donor_ids:
         # The donor list is the last identifier the erase needed; it goes with the pending bit.

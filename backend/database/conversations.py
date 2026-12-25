@@ -16,6 +16,7 @@ from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
+from database.batch_kept_files import STATE_FIELD as ERASURE_STATE_FIELD
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -3989,6 +3990,11 @@ def _update_conversation_once(
     ):
         return None
     changes_transcript = 'transcript_segments' in update_data
+    if current.get(ERASURE_STATE_FIELD):
+        from database.conversations_v3_text_erasure import holds_words
+
+        if holds_words(update_data):
+            return None  # Its owner deleted this recording. As for a row that is gone, nothing is written.
 
     if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
         raise transcript_multipart.InvalidMultipartTranscript('multipart updates require a transcript transaction')
@@ -5791,6 +5797,8 @@ def update_conversation_segments(
             return False
         current = doc_snapshot.to_dict() or {}
         tail_language[0] = None
+        if current.get(ERASURE_STATE_FIELD):
+            return False  # Its owner deleted this recording.
         v3_recording[0] = bool(current.get('recording'))
         if current.get('record_projection_revision') and segment_update_fields is None:
             # The durable record owns the finalized capture. A delayed socket

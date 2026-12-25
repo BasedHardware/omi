@@ -148,11 +148,25 @@ def test_close_is_true_only_when_workerd_says_nothing_waits(destination, monkeyp
         ('https://fixture.invalid/internal/batch/privacy/conversation-close', 'fixture-audience'),
         {'uid': 'fixture', 'conversation_id': 'conv'},
     )
-    send.side_effect = RuntimeError('409')
+    send.side_effect = batch_go_privacy.NoticeRejected('409')
     assert batch_go_privacy.close_conversation('fixture', 'conv') is False
+    assert batch_go_privacy.close_conversation('fixture', 'x' * 257) is True  # Go holds nothing it would refuse.
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     assert batch_go_privacy.close_conversation('fixture', 'conv') is False
     assert send.call_count == 2
+
+
+def test_a_workerd_that_does_not_answer_holds_up_one_close_not_every_one(destination, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(batch_go_privacy, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(batch_go_privacy, '_close_silent_until', 0.0)
+    send = MagicMock(side_effect=TimeoutError)
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    assert [batch_go_privacy.close_conversation('fixture', f'conv-{n}') for n in range(3)] == [False] * 3
+    assert send.call_count == 1
+    now[0] += batch_go_privacy.CLOSE_SILENT_SECONDS
+    send.side_effect = None
+    assert batch_go_privacy.close_conversation('fixture', 'conv') is True
 
 
 def test_generation_pushes_after_the_transaction_returns(monkeypatch):

@@ -28,7 +28,7 @@ from prometheus_client import Counter
 from config.batch_language_recovery import language_guarded, words_repair_eligible, REPAIR_EPOCH, REPAIR_PROVIDER
 from config.firestore_read_levers import lever_enabled
 from config.policy import RecoveryPolicy
-from config.record_wal_storage import canonical_archive_buckets
+from config.record_wal_storage import canonical_archive_buckets, private_archive_bucket
 from database import rpc_deadline
 from database import batch_pipeline_privacy_queries as queries
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed, privacy_owner_key
@@ -69,12 +69,18 @@ def batch_object_address(uid: str, uri: str, allowed_buckets: set[str]) -> tuple
     parsed = urlsplit(uri)
     bucket_name, path = parsed.netloc, parsed.path.lstrip('/')
     wal_original = bucket_name in canonical_archive_buckets() and path.startswith(f'record-wal/{uid}/')
+    phone_original = (
+        bool(parsed.fragment)
+        and bucket_name == private_archive_bucket()
+        and path.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/'))
+    )
     if (
         parsed.scheme != 'gs'
-        or (bucket_name not in allowed_buckets and not wal_original)
+        or (bucket_name not in allowed_buckets and not wal_original and not phone_original)
         or parsed.query
         or not (
             wal_original
+            or phone_original
             or path.startswith(
                 (
                     f'batch-pipeline/batch_pipeline_prod/owners/{privacy_owner_key(uid)}/',

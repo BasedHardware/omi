@@ -24,6 +24,8 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
+from database.batch_shared_units import SharedUnits
+from database.batch_unlabelled_originals import UnlabelledOriginals
 from database.batch_pipeline_staging import artifact_id
 from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
 from database.batch_pipeline_detach import detach_job as _detach_job
@@ -394,6 +396,8 @@ def purge_batch_owner(
     deleted = 0
     for namespace in namespaces:
         segments = set()
+        shared = SharedUnits(client, uid, namespace, [conversation_id] if conversation_id else [])
+        unlabelled = UnlabelledOriginals(client, uid, namespaces, shared)
         for table in (
             'jobs',
             'results',
@@ -423,6 +427,19 @@ def purge_batch_owner(
                         {**data, 'projection': result.get('projection') or data.get('projection')}, conversation_id
                     )
                     scope = intake_purge_scope(data, segments) if table == 'intakes' else None
+                    if matched and conversation_id is not None and data.get('kind') not in INTAKE_RECORD_WAL_KINDS:
+                        # What another conversation needs stays, by reads made just before this row goes.
+                        if shared.is_recording(conversation_id):
+                            shared = shared.again()
+                        if table in {'jobs', 'results'}:
+                            matched = not shared.keep_unit(conversation_id, data, snapshot.id)
+                        elif table == 'intakes':
+                            others = set(data.get('segment_ids') or []) - segments
+                            if others and shared.keep([conversation_id], data, *others):
+                                unlabelled.staying_with(data)
+                                matched = False
+                        else:
+                            matched = not shared.keep([conversation_id], data, data.get('segment_id'))
                     if not matched and not (
                         (table in {'artifacts', 'projections'} and data.get('segment_id') in segments) or scope
                     ):
@@ -431,6 +448,7 @@ def purge_batch_owner(
                         # A conversation purge reached a shared intake through some of its units:
                         # erase those units from it; the other conversations' units keep it.
                         # (An owner purge matches every row, so it never takes this branch.)
+                        unlabelled.staying_with(data)
                         erase_intake_segments(client, namespace, snapshot.reference, segments)
                         deleted += 1
                         continue
@@ -440,7 +458,9 @@ def purge_batch_owner(
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                         deleted += 1
                         continue
-                    for uri in _references(data):
+                    originals = unlabelled.going_with(data) if table == 'intakes' else []
+                    originals = unlabelled.confirmed(data, originals) if originals else []
+                    for uri in (*originals, *_references(data)):
                         delete_uri(uid, uri)
                     if table == 'jobs':
                         for uri in _references(result):
@@ -472,7 +492,13 @@ def purge_batch_owner(
                 data = snapshot.to_dict() or {}
                 if data.get('owner_key') == key:
                     continue  # Already handled above, including pending writes.
-                if not _belongs(data, conversation_id) and data.get('segment_id') not in segments:
+                if data.get('segment_id') not in segments and (
+                    not _belongs(data, conversation_id)
+                    or (
+                        conversation_id is not None
+                        and shared.again().keep([conversation_id], data, data.get('segment_id'))
+                    )
+                ):
                     continue
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                 deleted += 1

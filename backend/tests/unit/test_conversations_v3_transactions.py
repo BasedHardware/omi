@@ -584,14 +584,18 @@ def _go_notices(strict):
     return sorted(row['conversation_id'] for row in strict.rows.values() if row.get('go_owner') == 'synthetic')
 
 
+@pytest.mark.parametrize('bound', [True, False])
 @pytest.mark.parametrize('saved_phone_audio', [False, True])
-def test_purge_waits_for_unfinished_go_speech_then_erases_everything(strict, purge_world, go_batch, saved_phone_audio):
+def test_purge_waits_for_unfinished_go_speech_then_erases_everything(
+    strict, purge_world, go_batch, monkeypatch, saved_phone_audio, bound
+):
+    monkeypatch.setattr(store.go_conversation_purge, 'workerd_url', lambda: 'https://workerd.invalid')
     strict.rows[R] = {
         'recording': True,
         'status': 'completed',
         'claims': [],
         'v3_audio_purge_pending': True,
-        'sync_batch_session_id': 'r',
+        **({'sync_batch_session_id': 'r'} if bound else {}),
     }
     if saved_phone_audio:
         strict.rows[R].update({DEVICE_ORIGINAL_FIELD: 1, DEVICE_ORIGINAL_IDS_FIELD: ['saved']})
@@ -1032,6 +1036,9 @@ def test_dispatched_intake_purge_waits_for_its_obligation(strict, purge_world, m
     donor_obligation = ('conversation_batch_purge_jobs', purge_jobs.job_id('synthetic', 'donor'))
     # The donor owes its own obligation, behind its own tombstone.
     assert strict.rows[donor_obligation]['conversation_id'] == 'donor' and _tombstone('donor') in strict.rows
+    # Each also owes the delayed pass, which takes what a worker still writes around the first one.
+    late = [row['conversation_id'] for row in strict.rows.values() if row.get('post_window')]
+    assert sorted(late) == ['donor', 'r']
     del strict.rows[OBLIGATION]  # the obligation's owning run removes it after its last phase
     with pytest.raises(service.AudioPurgeIntakesPending):
         service.purge_audio('synthetic', 'r')

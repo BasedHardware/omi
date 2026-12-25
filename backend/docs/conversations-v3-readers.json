@@ -15,9 +15,17 @@
     "policy": "both",
     "reason": "Reads only the fence fields (claims, deleted spans, deleted, locked) of a v3 row's source recordings, by id and owner-scoped, before speaker inference."
   },
+  "backend/database/batch_kept_files.py:collection": {
+    "policy": "both",
+    "reason": "After an owner's delete: writes and clears the link to a file that stays, on an emptied recording. By id and scoped to the owner."
+  },
   "backend/database/batch_pipeline_privacy.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/database/batch_pipeline_privacy_queries.py:collection": {
+    "policy": "both",
+    "reason": "After an owner's delete: this person's emptied recordings that link to a file that stayed. Owner scoped, one field, bounded."
   },
   "backend/database/batch_pipeline_projection.py:collection": {
     "policy": "storage",
@@ -46,6 +54,10 @@
   "backend/database/batch_ramp.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/batch_shared_units.py:collection": {
+    "policy": "both",
+    "reason": "Before the batch purge of an owner's delete: whether another conversation still needs a shared unit. Owner-scoped point reads of lifecycle and claim fields."
   },
   "backend/database/batch_voice_evidence.py:collection": {
     "policy": "both",
@@ -162,6 +174,14 @@
   "backend/database/conversations_v3_sync_repair.py:collection": {
     "policy": "operator",
     "reason": "Explicit owner-scoped point reads of one sync redirect chain and its claimants, fenced by source/card revisions and tombstones."
+  },
+  "backend/database/conversations_v3_text_erasure.py:collection": {
+    "policy": "both",
+    "reason": "After an owner's delete: empties an already deleted recording, and the rows merged into it, of their words. Every lookup is by id and scoped to the owner."
+  },
+  "backend/database/conversations_v3_text_erasure.py:user_conversations": {
+    "policy": "both",
+    "reason": "After an owner's delete: empties an already deleted recording, and the rows merged into it, of their words. Every lookup is by id and scoped to the owner."
   },
   "backend/database/daily_summaries.py:collection": {
     "policy": "storage",

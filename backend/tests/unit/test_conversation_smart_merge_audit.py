@@ -555,7 +555,7 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     monkeypatch.setattr(
         merge_conversations.conversation_tombstones,
         'record_deletion',
-        lambda uid, cid: tombstones.append(cid),
+        lambda uid, cid, **kw: tombstones.append(cid),
     )
     monkeypatch.setattr(
         merge_conversations, '_delete_conversation_and_related_data', lambda uid, cid, **kw: purged.append(cid)

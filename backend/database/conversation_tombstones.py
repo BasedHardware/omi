@@ -18,6 +18,8 @@ from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+# Only the owner's own delete requests write this. A tombstone without it proves nothing about who deleted.
+OWNER_DELETED_FIELD = 'deleted_by_owner'
 
 
 class ConversationDeleteTargetChanged(RuntimeError):
@@ -89,13 +91,23 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def _tombstone_payload(conversation_id: str, row: dict, *, by_owner: bool) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
+        **({OWNER_DELETED_FIELD: True} if by_owner else {}),
     }
+
+
+def _owns_words(snapshot: Any, donor_of: str | None = None) -> bool:
+    """Whether the words of a row the owner deletes are its own, or those of the survivor deleted with it.
+
+    A merge may have removed the row already, or left it as a redirect. Its words are in the survivor then.
+    """
+    row = snapshot.to_dict() or {}
+    return snapshot.exists and row.get('sync_merged_into') in (None, donor_of)
 
 
 @cache_writer('tombstone_negative_cache')
@@ -172,18 +184,23 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row)
+            payload = _tombstone_payload(conversation_id, row, by_owner=_owns_words(row_snapshot))
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
             transaction.create(tombstone_ref, payload)
-        elif legal_hold_deferred:
-            # A held retry (or a cascade after a held non-cascade delete) must stay
-            # visible to release follow-up, and armed erasure is never un-armed.
+        else:
             existing = tombstone.to_dict() or {}
-            armed = existing.get('erasure_armed') is True or arm_erasure or prior_owed
-            if existing.get('legal_hold_deferred') is not True or existing.get('erasure_armed') is not armed:
-                transaction.update(tombstone_ref, {'legal_hold_deferred': True, 'erasure_armed': armed})
+            marked = existing.get(OWNER_DELETED_FIELD) or not _owns_words(row_snapshot)
+            changes = {} if marked else {OWNER_DELETED_FIELD: True}
+            if legal_hold_deferred:
+                # A held retry (or a cascade after a held non-cascade delete) must stay
+                # visible to release follow-up, and armed erasure is never un-armed.
+                armed = existing.get('erasure_armed') is True or arm_erasure or prior_owed
+                if existing.get('legal_hold_deferred') is not True or existing.get('erasure_armed') is not armed:
+                    changes.update({'legal_hold_deferred': True, 'erasure_armed': armed})
+            if changes:
+                transaction.update(tombstone_ref, changes)
         if row_snapshot.exists:
             updates: dict[str, str | bool] = {} if row.get('deleted') else {'deleted': True}
             if row.get('status') == 'processing' and parked_terminal_status_enabled():
@@ -192,7 +209,7 @@ def accept_deletion(
                 transaction.update(conversation_ref, updates)
         if owed is None:
             return
-        arm(transaction, client, uid, conversation_id, row)
+        arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
@@ -320,7 +337,20 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_exists: bool = False,
+    by_owner: bool = False,
+    donor_of: str | None = None,
+) -> None:
+    """Tombstone the row and owe its erasures.
+
+    ``by_owner``: the owner asked for this delete. A merge that removes a source leaves it out: the source's words
+    and the audio Go holds for it belong to the survivor. ``donor_of``: the survivor this merged source goes with.
+    """
+    from config.go_batch import workerd_url
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -355,10 +385,13 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 snapshot = reference.get(transaction=transaction)
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
+            marks = by_owner and _owns_words(row_snapshot, donor_of)
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, by_owner=marks))
+            elif marks and not (tombstone.to_dict() or {}).get(OWNER_DELETED_FIELD):
+                transaction.update(tombstone_ref, {OWNER_DELETED_FIELD: True})
             # A retried delete preserves the original tombstone and re-arms both passes.
-            arm(transaction, db, uid, conversation_id, row)
+            arm(transaction, db, uid, conversation_id, row, owner_deleted=by_owner)
             for reference, fields in obligations:
                 transaction.set(reference, fields, merge=True)
             if owes_audio:
@@ -367,25 +400,30 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
 
         row = _in_transaction(db, body)
     else:
-        row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
-        if row.get(GO_SESSION_BINDING):
+        row_snapshot = conversation_ref.get()
+        row = row_snapshot.to_dict() or {}
+        marks = by_owner and _owns_words(row_snapshot, donor_of)
+        tombstone_payload = _tombstone_payload(conversation_id, row, by_owner=marks)
+        if row.get(GO_SESSION_BINDING) or by_owner and workerd_url():
             try:
                 batch = db.batch()
                 batch.create(tombstone_ref, tombstone_payload)
-                arm(batch, db, uid, conversation_id, row)
+                arm(batch, db, uid, conversation_id, row, owner_deleted=by_owner)
                 batch.commit()
             except AlreadyExists:
                 # A retried delete preserves the original tombstone.
                 batch = db.batch()
-                arm(batch, db, uid, conversation_id, row)
+                if marks:
+                    batch.update(tombstone_ref, {OWNER_DELETED_FIELD: True})
+                arm(batch, db, uid, conversation_id, row, owner_deleted=by_owner)
                 batch.commit()
         else:
             try:
                 tombstone_ref.create(tombstone_payload)
             except AlreadyExists:
                 # Preserve the binding on retries after hard cleanup.
-                pass
+                if marks:
+                    tombstone_ref.update({OWNER_DELETED_FIELD: True})
     if deferred is not None and conversation_id not in deferred[1]:
         deferred[1].append(conversation_id)
     # Staged chunks are siblings, including when no conversation was ever created.

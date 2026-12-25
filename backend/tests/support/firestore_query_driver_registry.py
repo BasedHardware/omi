@@ -195,7 +195,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 
 BODY_DIGEST = {
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
-    'database.conversation_batch_purge_jobs.owner_batch': 'ea36dd77517de8410868747d1064cf99926e9bff7594125cdce2bc9868b64f38',
+    'database.conversation_batch_purge_jobs.owner_batch': 'fc605389924f3fffdea9c37f76767bd08942f4b7e78ea27d03fcc13c3990f274',
     'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
     'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
     'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
@@ -220,7 +220,7 @@ BODY_DIGEST = {
     'database.conversations_v3.record_blocked': '8c6178f67df430c398adec5cad7a92beec8200e8d906f7663bd6b4f92c92c9d9',
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
-    'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
+    'database.batch_pipeline_conversation_purge_scans._claim': '6ddee436eca5ffd9596cef9eeebeddee2d67aa4697c0c0b2bf45e6a295600ee6',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
     # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
@@ -243,7 +243,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': '758954fabc31385776764b182faa5af4c4fa798811802a72db66f7e9e27d6123',
+    'database.conversation_batch_purge_jobs.run_job': '7a6447652cf0dbe2f35127ca9f8e2ed2ce01e9b04df1f78c978ffeecd81af69a',
     'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -516,6 +516,7 @@ _add(
         domains={
             'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs', 'session_audio_purge_jobs'],
             'post_window': [False, True],
+            'recordings': [False, True],
         },
     )
 )
@@ -529,7 +530,7 @@ _add(
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops the pass between rows; the query is the same')},
         patchers=(
             _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
             lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),

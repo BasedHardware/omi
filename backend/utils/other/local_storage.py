@@ -8,6 +8,7 @@ import google_crc32c
 import fcntl
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import logging
 import os
 import shutil
@@ -74,6 +75,10 @@ class LocalBlob:
     @property
     def generation(self) -> int | None:
         return self.path.stat().st_mtime_ns if self.path.is_file() else None
+
+    @property
+    def time_created(self) -> datetime | None:
+        return datetime.fromtimestamp(self.path.stat().st_mtime, timezone.utc) if self.path.is_file() else None
 
     @property
     def _metadata_path(self) -> Path:

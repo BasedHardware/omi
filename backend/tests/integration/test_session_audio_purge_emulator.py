@@ -25,7 +25,7 @@ from tests.support.purge_dispatch import purge_tasks  # noqa: F401  (pytest fixt
 from utils import cloud_tasks
 from utils.batch_pipeline import go_session_audio
 from utils.conversations import deletion_batch_purge, merge_conversations
-from utils.conversations.v3 import service
+from utils.conversations.v3 import recording_text, service
 from utils.other import storage
 from utils.other.local_storage import LocalStorageClient
 from utils.sync.assignment import _donor_redirect_patch
@@ -328,6 +328,7 @@ def test_the_delete_request_owes_the_later_erasures_of_a_conversation_and_its_so
 def test_a_v3_delete_owes_one_row_for_the_card_and_its_recording(plane, route, bucket, sent, monkeypatch):
     """The real delete request, claim release and purge, then both passes and what they read."""
     _purge_world(plane, monkeypatch)
+    monkeypatch.setenv(conversation_batch_purge_jobs.TEXT_ERASURE_ENV, 'true')
     monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     monkeypatch.setattr(
         route.routes, 'delete_conversation_and_frame_evidence', lambda _uid, cid: _row(plane, cid).delete()
@@ -349,7 +350,8 @@ def test_a_v3_delete_owes_one_row_for_the_card_and_its_recording(plane, route, b
         assert rows() == {('first',)}  # Another card still shows the recording.
         assert client.delete('/v1/conversations/last?cascade=false').status_code == 204
         assert rows() == {('first',), ('last',)}
-    service.purge_audio(plane.uid, 'recording')
+    with pytest.raises(recording_text.RecordingFilesPending):
+        service.purge_audio(plane.uid, 'recording')  # The sound is gone; its batch files wait for their own purge.
     assert rows() == {('first', 'last', 'recording')}
     job, _ = _the_owed_row(plane)
 
