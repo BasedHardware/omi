@@ -3,7 +3,7 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
-from typing import Any
+from typing import Any, Callable
 
 from models import ExternalIntegrationCreateConversation, Conversation
 
@@ -99,6 +99,28 @@ class ZapierOAuthModel:
 DEFAULT_TIMEOUT = 10.0
 
 
+def _send(request: Callable[[], requests.Response]) -> tuple[requests.Response | None, dict | None]:
+    """Run ``request`` and return its response, or the error shape callers expect."""
+    resp: requests.Response | None = None
+    err = None
+    try:
+        resp = request()
+    except requests.exceptions.Timeout:
+        err = {"error": {"message": "Timeout"}}
+    except requests.exceptions.TooManyRedirects:
+        err = {"error": {"message": "TooManyRedirects"}}
+    except requests.exceptions.RequestException as e:
+        err = {"error": {"message": f"RequestException {type(e).__name__}"}}
+
+    if err is None and resp is not None and not (200 <= resp.status_code < 300):
+        resp_text = getattr(resp, "text", "") or f"HTTP_{resp.status_code}"
+        err = {"error": {"status": resp.status_code, "message": resp_text}}
+
+    if err is not None:
+        print(err)
+    return resp, err
+
+
 class ZapierClient:
     """
     Implementation of the Zapier APIs.
@@ -113,17 +135,15 @@ class ZapierClient:
         self.timeout = timeout
 
     def send_hook_conversation_created(self, target_url: str, conversation: ZapierCreateConversation):
-        resp: requests.Response | None = None
-        err = None
-        try:
-            payload = (
-                conversation.model_dump(mode="json")
-                if hasattr(conversation, "model_dump")
-                else conversation.dict()
-                if hasattr(conversation, "dict")
-                else conversation
-            )
-            resp = requests.post(
+        payload = (
+            conversation.model_dump(mode="json")
+            if hasattr(conversation, "model_dump")
+            else conversation.dict()
+            if hasattr(conversation, "dict")
+            else conversation
+        )
+        resp, err = _send(
+            lambda: requests.post(
                 target_url,
                 json=payload,
                 headers={
@@ -132,36 +152,8 @@ class ZapierClient:
                 },
                 timeout=self.timeout,
             )
-        except requests.exceptions.Timeout:
-            err = {
-                "error": {
-                    "message": "Timeout",
-                },
-            }
-        except requests.exceptions.TooManyRedirects:
-            err = {
-                "error": {
-                    "message": "TooManyRedirects",
-                },
-            }
-        except requests.exceptions.RequestException as e:
-            err = {
-                "error": {
-                    "message": f"RequestException {type(e).__name__}",
-                },
-            }
-
-        if err is None and resp is not None and not (200 <= resp.status_code < 300):
-            resp_text = getattr(resp, "text", "") or f"{resp}"
-            err = {
-                "error": {
-                    "status": resp.status_code,
-                    "message": resp_text,
-                },
-            }
-
+        )
         if err is not None:
-            print(err)
             return err
 
         return {"result": "{}"}
@@ -215,18 +207,16 @@ class OmiClient:
         return token
 
     def create_conversation(self, conversation: ExternalIntegrationCreateConversation, uid: str):
-        resp: requests.Response | None = None
-        err = None
         url = f"{self.base_url}/v2/integrations/{self.zapier_app_id}/user/conversations?uid={uid}"
-        try:
-            payload = (
-                conversation.model_dump(mode="json")
-                if hasattr(conversation, "model_dump")
-                else conversation.dict()
-                if hasattr(conversation, "dict")
-                else conversation
-            )
-            resp = requests.post(
+        payload = (
+            conversation.model_dump(mode="json")
+            if hasattr(conversation, "model_dump")
+            else conversation.dict()
+            if hasattr(conversation, "dict")
+            else conversation
+        )
+        resp, err = _send(
+            lambda: requests.post(
                 url,
                 json=payload,
                 headers={
@@ -236,46 +226,16 @@ class OmiClient:
                 },
                 timeout=self.timeout,
             )
-        except requests.exceptions.Timeout:
-            err = {
-                "error": {
-                    "message": "Timeout",
-                },
-            }
-        except requests.exceptions.TooManyRedirects:
-            err = {
-                "error": {
-                    "message": "TooManyRedirects",
-                },
-            }
-        except requests.exceptions.RequestException as e:
-            err = {
-                "error": {
-                    "message": f"RequestException {type(e).__name__}",
-                },
-            }
-
-        if err is None and resp is not None and not (200 <= resp.status_code < 300):
-            resp_text = getattr(resp, "text", "") or f"HTTP_{resp.status_code}"
-            err = {
-                "error": {
-                    "status": resp.status_code,
-                    "message": resp_text,
-                },
-            }
-
+        )
         if err is not None:
-            print(err)
             return err
 
         return {"result": "{}"}
 
     def get_latest_conversation(self, uid: str):
-        resp: requests.Response | None = None
-        err = None
         url = f"{self.base_url}/v2/integrations/{self.zapier_app_id}/conversations?uid={uid}&limit=1"
-        try:
-            resp = requests.get(
+        resp, err = _send(
+            lambda: requests.get(
                 url,
                 headers={
                     "Content-Type": "application/json",
@@ -284,36 +244,8 @@ class OmiClient:
                 },
                 timeout=self.timeout,
             )
-        except requests.exceptions.Timeout:
-            err = {
-                "error": {
-                    "message": "Timeout",
-                },
-            }
-        except requests.exceptions.TooManyRedirects:
-            err = {
-                "error": {
-                    "message": "TooManyRedirects",
-                },
-            }
-        except requests.exceptions.RequestException as e:
-            err = {
-                "error": {
-                    "message": f"RequestException {type(e).__name__}",
-                },
-            }
-
-        if err is None and resp is not None and not (200 <= resp.status_code < 300):
-            resp_text = getattr(resp, "text", "") or f"HTTP_{resp.status_code}"
-            err = {
-                "error": {
-                    "status": resp.status_code,
-                    "message": resp_text,
-                },
-            }
-
+        )
         if err is not None:
-            print(err)
             return err
 
         if resp is None:
