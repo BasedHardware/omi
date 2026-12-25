@@ -10,10 +10,14 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
 from firebase_admin.auth import UserNotFoundError
 from firebase_admin.exceptions import UnavailableError
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
 from database import conversation_tombstones, sync_capture_clock
+from database.conversation_disclosure import NO_SPEECH_TITLE
 from routers import conversations as routes, integration
+from tests.unit import test_go_merge_redirect as redirects
+from tests.unit.test_go_merge_redirect import delete  # noqa: F401
+from tests.unit.test_merge_own_audio import world  # noqa: F401
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store  # noqa: F401
 from utils.conversations import media_disclosure
 from utils.conversations.media_disclosure import project_card, visible_cards
@@ -180,11 +184,12 @@ def test_card_still_recording_keeps_its_place_and_state(store, app, endpoint):
 
 
 @both
-def test_card_without_speech_follows_the_shared_rule(store, app, endpoint):
-    row = _add(store, 'card', speech=[], sources=['source'])
-    _source(store, 'source', [_claim('card')])
-    alone = project_card(UID, 'card', dict(row, transcript_segments=[]))
-    assert ('card' in _by_id(app(endpoint))) == (alone is not None)
+def test_card_without_lines_is_shown_only_if_its_recording_had_no_speech(store, app, endpoint):
+    """Lines that are gone may still be retold by the title and the overview."""
+    for cid, title in (('silent', NO_SPEECH_TITLE), ('lost', 'card')):
+        _add(store, cid, speech=[], sources=[f'{cid}-source'])['structured'] = dict(title=title, overview='')
+        _source(store, f'{cid}-source', [_claim(cid)])
+    assert set(_by_id(app(endpoint))) == {'silent', 'visible'}
 
 
 @both
@@ -233,6 +238,8 @@ def test_marker_of_a_neighbor_card_cuts_before_the_span_is_written(store, app, e
 
 UNREADABLE = ['row_marker', 'source', 'neighbor_marker', 'partial_response', 'row_pairing', 'source_pairing']
 UNREADABLE += ['account', 'merged_source', 'merged_marker', 'donor_marker']
+# The same reads for a card that names no recordings.
+UNREADABLE += ['old_row_marker', 'old_merged_source', 'old_merged_marker', 'old_donor_marker']
 
 
 @both
@@ -240,6 +247,9 @@ UNREADABLE += ['account', 'merged_source', 'merged_marker', 'donor_marker']
 def test_unread_deletion_state_is_a_retry_and_then_the_card_is_back(store, app, monkeypatch, case, endpoint):
     card = _add(store, 'card', sources=['source'], external_data=_merge('first'))
     source = _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)], sync_merged_from=['donor'])
+    if case.startswith('old_'):
+        del card['v3_recording_ids']
+        card['sync_merged_from'], case = ['donor'], case.removeprefix('old_')
     assert _whole(_by_id(app(endpoint))['card'])
     target = dict(row_marker='card', partial_response='source', merged_source='first', merged_marker='first')
     target = target.get(case, case.removesuffix('_marker'))
@@ -485,6 +495,8 @@ UNCUT = ['whole', 'overlap_live', 'merged']
 # No deletion here, only a claim that does not cover every line. The link shows no line without a claim. An app
 # reads every live conversation of the account, so it gets the card as stored.
 APP_UNCUT = ['piece_unclaimed', 'neighbor_live', 'not_claimed']
+# One of its recordings is gone. An app gets nothing of the card.
+APP_NOTHING = ['one_audio_erased']
 
 
 def _install(store, shape, prefix=''):
@@ -517,7 +529,7 @@ def test_an_app_reads_what_the_shared_link_shows_and_every_undeleted_card(store,
     if shape in APP_UNCUT:
         assert _whole(row) and (shared is None or shared.structured.title == '')
         return
-    assert (row is None) == (shared is None)
+    assert (row is None) == (shared is None or shape in APP_NOTHING)
     if row is None:
         return
     fields = ('text', 'start', 'end', 'is_user')
@@ -541,6 +553,7 @@ def test_page_gives_the_same_cards_as_one_by_one_and_an_app_every_undeleted_card
     assert sum(card is None for card in single) == (1 if owner else 3)
     if not owner:
         single = [row if row['id'].removesuffix('-card') in APP_UNCUT else card for row, card in zip(rows, single)]
+        single = [None if row['id'].removesuffix('-card') in APP_NOTHING else card for row, card in zip(rows, single)]
     assert visible_cards(UID, rows, owner=owner) == [card for card in single if card is not None]
 
 
@@ -622,10 +635,6 @@ UNKNOWN = {
     'line_before_the_start': dict(speech=[*SPEECH, _line(-1, 1)]),
     'line_not_a_number': dict(speech=[*SPEECH, _line(float('nan'), 4)]),
     'line_out_of_range': dict(speech=[*SPEECH, _line(1, 1e300)]),
-    'merged_from_nothing': dict(external_data=_merge()),
-    'merged_from_a_bad_id': dict(external_data=_merge('first', 'a/b')),
-    'merged_without_a_list': dict(external_data=dict(merge_metadata=dict(merged_at='x'))),
-    'donors_not_a_list': dict(sync_merged_from='first'),
     'recording_missing': dict(other=[('card', 0, 10)]),
     'card_that_ends_before_it_starts': dict(),
     'neighbor_without_an_end': dict(claims=[('next', 20, 30), ('card', 0.2, 10)]),
@@ -633,7 +642,7 @@ UNKNOWN = {
 
 
 @pytest.mark.parametrize('case', UNKNOWN)
-def test_a_card_that_cannot_be_checked_follows_the_strict_rule(store, case):
+def test_a_card_whose_times_cannot_be_checked_follows_the_strict_rule(store, case):
     row = _stored(store, **{'claims': [('card', 0.2, 10)], **UNKNOWN[case]})
     if case == 'card_that_ends_before_it_starts':
         row['finished_at'] = _at(-5)
@@ -671,26 +680,107 @@ TOUCHED_BY_ORIGIN = {
 }
 
 
-@pytest.mark.parametrize('case', TOUCHED_BY_ORIGIN)
-def test_a_card_made_from_something_deleted_follows_the_strict_rule_whatever_the_times_say(store, case):
-    row = _stored(store, claims=[('card', 0.2, 10)], external_data=_merge('first', 'last'), sync_merged_from=['bridge'])
+# How the card names its recordings. A claim over the whole card says nothing about what else it was made from.
+RECORDED = {
+    'late_claim': dict(claims=[('card', 0.2, 10)]),
+    'full_claim': dict(claims=[('card', 0, 10)]),
+    'two_full_claims': dict(claims=[('card', 0, 10)], other=[('card', 0, 10)]),
+    'locked': dict(claims=[('card', 0, 10)], is_locked=True),
+    'none': dict(claims=[]),
+}
+
+
+def _recorded(store, recorded, **fields):
+    row = _stored(store, **RECORDED[recorded], **fields)
+    if recorded == 'none':
+        for stored in (row, store._rows['card']):
+            del stored['v3_recording_ids']
+    return row
+
+
+# A card that names no recording has none to lose, and a locked card is a blank row whatever became of its recording.
+ORIGINS = [
+    (case, recorded)
+    for case in TOUCHED_BY_ORIGIN
+    for recorded in RECORDED
+    if not (recorded == 'none' and 'recording' in case or recorded == 'locked' and case.startswith('recording'))
+]
+
+
+@pytest.mark.parametrize('case, recorded', ORIGINS)
+def test_an_app_gets_nothing_of_a_card_made_from_something_deleted_whatever_the_times_say(store, case, recorded):
+    row = _recorded(store, recorded, external_data=_merge('first', 'last'), sync_merged_from=['bridge'])
     store._rows['source']['sync_merged_from'] = ['donor']
+    mine = visible_cards(UID, [row], owner=True)
     assert visible_cards(UID, [row]) == [row]
     TOUCHED_BY_ORIGIN[case](store)
-    strict = project_card(UID, 'card', row)
-    assert strict is None or strict['structured']['title'] == ''
-    assert visible_cards(UID, [row]) == [strict] * (strict is not None)
+    assert visible_cards(UID, [row]) == []
+    if not case.startswith('recording'):
+        assert visible_cards(UID, [row], owner=True) == mine
 
 
-def test_a_merge_leaves_its_sources_behind_without_a_deletion(store):
-    """It removes them without a marker. One that Go wrote stays as a redirect to the merged card."""
+def test_an_app_gets_nothing_if_a_recording_of_the_card_was_merged_with_a_deleted_one(store):
+    """The card still names the recording it was made from, and that one moved into ``target``."""
+    row = dict(_row('card'), v3_recording_ids=_install(store, 'merged'), transcript_segments=SPEECH)
+    store._rows['target']['sync_merged_from'].append('donor')
+    assert visible_cards(UID, [row]) == [row]
+    store.tombstones.add('donor')
+    assert visible_cards(UID, [row]) == []
+
+
+ORIGINS_UNKNOWN = {
+    'merged_from_nothing': dict(external_data=_merge()),
+    'merged_from_a_bad_id': dict(external_data=_merge('first', 'a/b')),
+    'merged_without_a_list': dict(external_data=dict(merge_metadata=dict(merged_at='x'))),
+    'merge_not_readable': dict(external_data=dict(merge_metadata='first')),
+    'donors_not_a_list': dict(sync_merged_from='first'),
+    'donor_with_a_bad_id': dict(sync_merged_from=['first', 'a/b']),
+}
+
+
+@pytest.mark.parametrize('recorded', RECORDED)
+@pytest.mark.parametrize('case', ORIGINS_UNKNOWN)
+def test_an_app_gets_nothing_of_a_card_that_does_not_say_what_it_was_made_from(store, case, recorded):
+    row = _recorded(store, recorded, **ORIGINS_UNKNOWN[case])
+    assert visible_cards(UID, [row]) == []
+    assert visible_cards(UID, [row, store._rows['visible']]) == [store._rows['visible']]
+
+
+@pytest.mark.parametrize('left', ['nothing', 'redirect', 'marker'])
+def test_what_a_merge_leaves_behind_is_not_a_deletion(store, world, delete, left):
+    """The merge is the real one. ``merge_cleanup.go`` removes a source with a marker that names the merged card."""
+    for i, (cid, rid) in enumerate([('source', 'rec'), ('last', 'rec2')]):
+        world.v3(cid, rid, 200 * i, 10, 1)
+        world.rows[cid]['transcript_segments'] = [dict(SPEECH[2], id=cid, text=cid)]
+    world.merge('merged', 'source', 'last')
+    card = world.rows['merged']
+    assert card['external_data']['merge_metadata']['source_conversation_ids'] == ['source', 'last']
+    assert [line['text'] for line in card['transcript_segments']] == ['source', 'last']
+    if left == 'redirect':
+        documents = {redirects.SOURCE: redirects._source(), redirects.MERGED: card}
+        delete(documents)
+        world.rows['source'] = documents[redirects.SOURCE]
+        assert world.rows['source']['sync_merged_into'] == 'merged' and card['sync_merged_from'] == ['source']
+    if left == 'marker':
+        store.tombstones.add('source')
+        store.moved['source'] = 'merged'
+    store._rows.update(world.rows)
+    assert visible_cards(UID, [card]) == [card]
+    store.moved['source'] = 'elsewhere'
+    assert visible_cards(UID, [card]) == [card] * (left != 'marker')
+    store.moved.clear()
+    store.tombstones.add('last')
+    assert visible_cards(UID, [card]) == []
+
+
+def test_a_redirect_of_a_redirect_still_leads_to_the_merged_card(store):
     row = _stored(store, claims=[('card', 0.2, 10)], external_data=_merge('first', 'last'))
     _left(deleted=True, sync_merged_into='middle')(store)
     store._rows['middle'] = _row('middle', deleted=True, sync_merged_into='card')
     assert visible_cards(UID, [row]) == [row]
-    # A marker on such a redirect is not the owner's word, so the strict rule decides.
+    # The owner can delete a source that a merge already moved.
     store.tombstones.add('first')
-    assert visible_cards(UID, [row]) == [project_card(UID, 'card', row)] != [row]
+    assert visible_cards(UID, [row]) == []
 
 
 MERGES = {
@@ -712,8 +802,6 @@ def test_a_source_deleted_while_its_merge_runs_hides_the_merged_card_from_apps(s
     store.tombstones.add('first')
     if case == 'source_still_there':
         store._rows['first']['deleted'] = True
-    else:
-        assert project_card(UID, 'card', row) is row, 'the strict rule would show it whole'
     assert 'card' not in _by_id(app(endpoint)) and visible_cards(UID, [row]) == []
     # The owner's own read keeps its rule.
     mine = project_card(UID, 'card', row, owner=True)
@@ -777,11 +865,33 @@ def test_reads_do_not_grow_with_rows(store, monkeypatch, deleted):
     assert cost(100) == ([200, 1, 100, 100] if deleted else [200, 1])
 
 
+def test_a_big_page_is_read_in_batches_that_each_keep_the_time_limit(store):
+    rows = []
+    for i in range(250):
+        _source(store, f's{i}', [_claim(f'c{i}')])
+        rows.append(dict(_row(f'c{i}'), v3_recording_ids=[f's{i}'], transcript_segments=SPEECH))
+    store.collection = _with_queries(store)
+    read = store.get_all
+
+    def slow(refs, field_paths=None, **limits):
+        if len(refs) > 200:
+            raise DeadlineExceeded('synthetic')
+        return read(refs, field_paths, **limits)
+
+    store.get_all = slow
+    batches = _watched(store, fail_first=True)
+    assert visible_cards(UID, rows) == rows
+    # Only the batch that failed is read again.
+    assert [size for size, _ in batches] == [200, 200, 200, 100]
+    assert all(limits == dict(retry=None, timeout=2.0) for _, limits in batches)
+
+
 def test_page_without_recordings_reads_only_markers(store):
     batches = _watched(store)
     rows = [dict(_row(f'c{i}'), sync_merged_from=['donor']) for i in range(3)]
     assert visible_cards(UID, rows) == rows
-    assert visible_cards(UID, []) == [] and [size for size, _ in batches] == [3]
+    # The three cards and what was merged into them.
+    assert visible_cards(UID, []) == [] and [size for size, _ in batches] == [4]
 
 
 @pytest.mark.parametrize('owner, expected', [(False, [6, 2]), (True, [2, 1])])
