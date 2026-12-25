@@ -37,7 +37,8 @@ no more often than five minutes when caught up. Under a large owner population,
 the bounded due queue adds latency (about 55 minutes for 2,202 continuously
 held owners with one leader at this rate). There is no per-recording poll.
 
-The generation reads the commercial subscription and the support credit. It
+The generation reads the commercial subscription, a prepaid grant that gives the plan in effect, and
+the support credit. It
 hashes commercial authority/validity and the UTC usage month (plus the credit
 when present); expiry therefore changes discovery even without a commercial
 write. Other usage counters and profile fields do not. The hash keeps three
