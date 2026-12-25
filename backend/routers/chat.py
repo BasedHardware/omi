@@ -256,7 +256,8 @@ def send_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    data.text = drop_screen_text(data.text)
+    if x_app_platform in (None, 'windows'):  # only Windows apps send the block; 1.0.0 names no platform
+        data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
         'app',

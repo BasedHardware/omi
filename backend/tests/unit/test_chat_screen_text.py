@@ -137,6 +137,7 @@ def test_a_malformed_history_is_left_to_the_route(messages):
     drop_screen_text_from_messages(messages)
 
 
+@pytest.mark.parametrize('platform', ['windows', None])
 @pytest.mark.parametrize(
     'text, kept',
     [
@@ -145,18 +146,29 @@ def test_a_malformed_history_is_left_to_the_route(messages):
         (block('why do you send this?'), block('why do you send this?')),
     ],
 )
-def test_a_sent_message_reaches_the_turn_and_the_saved_chat_without_the_screen(monkeypatch, text, kept):
+def test_a_windows_message_reaches_the_turn_and_the_saved_chat_without_the_screen(monkeypatch, platform, text, kept):
+    assert text_after_sending(monkeypatch, platform, text) == kept
+
+
+@pytest.mark.parametrize('platform', ['ios', 'android', 'web', 'macos'])
+def test_a_block_pasted_in_another_app_is_saved_whole(monkeypatch, platform):
+    text = sent(f"{block('pasted')}\ntyped under it", 'question')
+    assert text_after_sending(monkeypatch, platform, text) == text
+    assert text_after_sending(monkeypatch, 'windows', text) == 'question'
+
+
+def text_after_sending(monkeypatch, platform, text):
     turns = []
     monkeypatch.setattr(chat, 'run_chat_turn', lambda uid, surface, session, data, *a, **k: turns.append(data) or {})
-    chat.send_message(SendMessageRequest(text=text), request=SimpleNamespace(headers={}), uid='u')
-    assert turns[0].text == kept
+    request = SimpleNamespace(headers={})
+    chat.send_message(SendMessageRequest(text=text), request=request, uid='u', x_app_platform=platform)
+    return turns[0].text
 
 
-def test_blocks_saved_earlier_do_not_reach_the_model_again(monkeypatch):
-    def saved(sender, text):
-        return dict(id='m', text=text, created_at=datetime.now(timezone.utc), sender=sender, type='text')
-
-    rows = [saved('human', 'next'), saved('ai', 'answer'), saved('human', sent(block('secret'), 'question'))]
+def test_only_the_apps_own_saved_block_is_cut_from_the_history_the_model_reads(monkeypatch):
+    rows = saved_rows()
+    rows[3]['text'] = sent(block('secret'), block('pasted'), 'question')
+    store(monkeypatch, rows)
     models = []
 
     async def model(uid, messages, *a, **k):
@@ -170,7 +182,7 @@ def test_blocks_saved_earlier_do_not_reach_the_model_again(monkeypatch):
         '_record_chat_quota_question': lambda *a, **k: None,
         '_persist_message': lambda *a: None,
         'get_available_app_by_id': lambda *a: None,
-        'chat_db': SimpleNamespace(get_cache_aligned_messages=lambda *a, **k: rows),
+        'chat_db': SimpleNamespace(get_cache_aligned_messages=chat_db.get_cache_aligned_messages),
         'execute_chat_stream': model,
     }.items():
         monkeypatch.setattr(chat_turn, name, value)
@@ -182,7 +194,7 @@ def test_blocks_saved_earlier_do_not_reach_the_model_again(monkeypatch):
     sink = SimpleNamespace(response=lambda stream, **k: stream)
     stream = chat_turn.run_chat_turn('u', 'app', None, SendMessageRequest(text='next'), sink, principal=MagicMock())
     asyncio.run(drain(stream))
-    assert models == [['question', 'answer', 'next']]
+    assert models == [[QUESTION, 'the old answer', '', sent(block('pasted'), 'question')]]
 
 
 def test_old_desktop_apps_send_saved_messages_for_the_profile_and_the_screen_is_cut(monkeypatch):
@@ -277,17 +289,21 @@ def replace(monkeypatch, target, **values):
         monkeypatch.setattr(target, name, value)
 
 
-@pytest.fixture
-def saved(monkeypatch):
-    """The stored rows. Whatever the test reads, they must be the same afterwards."""
-    rows = saved_rows()
-    before = copy.deepcopy(rows)
+def store(monkeypatch, rows):
     client = MagicMock()
     client.collection.return_value.document.return_value.collection.side_effect = lambda name: {
         'messages': SavedMessages(rows)
     }[name]
     replace(monkeypatch, chat_db, db=client)
     replace(monkeypatch, feedback_context, get_firestore_client=lambda: client)
+
+
+@pytest.fixture
+def saved(monkeypatch):
+    """The stored rows. Whatever the test reads, they must be the same afterwards."""
+    rows = saved_rows()
+    before = copy.deepcopy(rows)
+    store(monkeypatch, rows)
     yield rows
     assert rows == before
 
