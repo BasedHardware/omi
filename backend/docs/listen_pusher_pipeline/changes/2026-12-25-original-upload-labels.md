@@ -40,6 +40,9 @@ is kept.
   purge stopped after it erased where a unit's speech went. The file of an upload without speech keeps the link it has.
 - **The purge of a new data protection level** takes the intake rows first, while their units can still say where the
   speech went. If it stops halfway, the next attempt finds the labels complete.
+- **Two purges on one upload:** the transaction that takes units off the row notes who used the files, null if a unit
+  cannot say. If it finds that no other unit is left, it writes nothing. The purge then links the files of the whole
+  upload before the row goes: the inline one at once, the resumable one when it reads the page again.
 - **Lost links stay lost:** another upload of the same file knows only its own conversations, so it adds none.
 - **Finished before this change:** the row of such an upload does not say `originals_linked`, so the first purge that
   meets it still asks where its units went. The label alone could name only the conversation the phone had asked for.

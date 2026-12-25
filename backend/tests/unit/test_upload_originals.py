@@ -475,6 +475,33 @@ def test_a_unit_whose_purge_stopped_halfway_keeps_the_file_of_a_finished_upload(
     assert met() == ({'unnamed': 2} if again else {'awaited': 1})
 
 
+@pytest.mark.parametrize('then', ['finish', 'purge', 'delete'])
+def test_a_purged_unit_that_could_not_say_where_it_went_keeps_the_file(phone, then):
+    (path,) = phone.upload('job', 1000, conversation_id='conversation')
+    phone.rows[f'{NAMESPACE}_intakes', 'job'].update(originals_also_used_by=None, segment_ids=['unit-1'])
+    phone.place(unit_1=part('conversation'))
+    if then == 'finish':
+        phone.finish('job', 'conversation')
+    elif then == 'purge':
+        phone.purge('job', 'conversation')
+    phone.delete('conversation')
+    assert phone.label(path) == (('conversation', None) if then == 'delete' else LOST)
+
+
+def test_a_purge_says_so_if_another_one_erased_the_unit_and_left_it_on_the_row(phone):
+    phone.upload('job', 1000)
+    intake = phone.rows[f'{NAMESPACE}_intakes', 'job']
+    needed = lambda: upload_originals.still_needed_by(
+        phone.world.firestore, NAMESPACE, UID, intake, {'unit-0', 'unit-1'}, {'conversation'}
+    )
+    phone.place(unit_0=part('conversation'), unit_1=part('next'))
+    assert needed() == {'conversation', 'next'}
+    phone.rows[f'{NAMESPACE}_results', 'unit-1'] = {'projection_state': 'erased'}
+    assert needed() is None
+    intake['originals_linked'] = True
+    assert needed() == set()
+
+
 def test_a_step_that_repeats_owes_one_more_look_and_not_many(phone):
     (path,) = phone.upload('job', 1000)
     phone.rows[marker('conversation')] = BY_OWNER

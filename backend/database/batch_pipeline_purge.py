@@ -73,16 +73,24 @@ def placed_in(result: dict) -> set[str]:
     return {cid for cid in found if cid}
 
 
+def noted_users(upload: dict) -> set[str] | None:
+    """The conversations that purged units of this upload went to. None: one of the units could not say."""
+    noted = upload.get(INTAKE_ORIGINALS_USED_BY, ())
+    return None if noted is None else set(noted)
+
+
 def _users_of(client: Any, namespace: str, upload: dict) -> set[str] | None:
     if upload.get(INTAKE_ORIGINALS_LINKED):
         return set()
+    noted = noted_users(upload)
     results = [
         result_document(client, namespace, unit).get().to_dict() or {} for unit in upload.get('segment_ids') or ()
     ]
     states = {result.get('projection_state') for result in results}
-    if 'erased' in states or (states - {'ready'} and not (upload.get('expires_at') or 'completed' in states)):
+    unplaced = states - {'ready'} and not (upload.get('expires_at') or 'completed' in states)
+    if noted is None or 'erased' in states or unplaced:
         return None
-    return set(upload.get(INTAKE_ORIGINALS_USED_BY) or ()).union(*map(placed_in, results))
+    return noted.union(*map(placed_in, results))
 
 
 def upload_users(path: str, seen: dict | None = None) -> set[str] | None:
@@ -126,7 +134,8 @@ INTAKE_SEGMENT_MAPS = (
 )
 INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (frame_outcomes.RUNS_FIELD)
 INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
-# The conversations that an upload's purged units went to and that still need its files (utils.batch_pipeline.upload_originals).
+# The conversations that an upload's purged units went to and that still need its files, null if one of the units could
+# not say (utils.batch_pipeline.upload_originals).
 INTAKE_ORIGINALS_USED_BY = 'originals_also_used_by'
 INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
 
@@ -196,7 +205,7 @@ def erase_intake_segments(
     reference: Any,
     segments: AbstractSet[str],
     *,
-    also_used_by: AbstractSet[str] = frozenset(),
+    also_used_by: AbstractSet[str] | None = frozenset(),
     fence: Callable[[Any], None] | None = None,
     in_transaction: Callable[[Callable[[Any], Any]], Any] | None = None,
 ) -> str | None:
@@ -206,10 +215,12 @@ def erase_intake_segments(
     ``trimmed_intake``. ``fence`` re-proves the caller's deletion authority
     inside the same transaction; ``in_transaction`` is the caller's transaction
     runner (default: a new Firestore transaction on ``client``). ``also_used_by``
-    are the conversations for ``INTAKE_ORIGINALS_USED_BY``. The row and the
-    surviving jobs are read before the one write. Returns ``'deleted'``,
-    ``'trimmed'`` or None when the row is gone or holds none of ``segments``
-    (an idempotent replay).
+    are the conversations for ``INTAKE_ORIGINALS_USED_BY``, None if nobody can
+    say. The row and the surviving jobs are read before the one write. Returns
+    ``'deleted'``, ``'trimmed'`` or None when the row is gone or holds none of
+    ``segments`` (an idempotent replay). ``'unlinked'`` writes nothing: another
+    purge took every other unit since the caller read the row, so the caller
+    purges the whole row, and links its files first.
     """
 
     def trim(transaction):
@@ -221,6 +232,8 @@ def erase_intake_segments(
             return None
         keep = list(dict.fromkeys(segment for segment in ids if segment not in segments))
         if not keep:
+            if intake.get('raw_capture_paths') and not intake.get(INTAKE_ORIGINALS_LINKED):
+                return 'unlinked'
             transaction.delete(reference)
             return 'deleted'
         durations = {}
@@ -228,8 +241,11 @@ def erase_intake_segments(
             job = client.collection(f'{namespace}_jobs').document(segment).get(transaction=transaction)
             durations[segment] = _positive_seconds((job.to_dict() or {}).get('duration_seconds'))
         trimmed = trimmed_intake(intake, segments, durations)
-        if also_used_by:
-            trimmed[INTAKE_ORIGINALS_USED_BY] = sorted({*(intake.get(INTAKE_ORIGINALS_USED_BY) or ()), *also_used_by})
+        noted = noted_users(intake)
+        if noted is None or also_used_by is None:
+            trimmed[INTAKE_ORIGINALS_USED_BY] = None
+        elif also_used_by:
+            trimmed[INTAKE_ORIGINALS_USED_BY] = sorted(noted | also_used_by)
         transaction.set(reference, trimmed)
         return 'trimmed'
 
@@ -494,9 +510,11 @@ def purge_batch_owner(
                         used = upload_originals.still_needed_by(
                             client, namespace, uid, data, segments, purged, units=units
                         )
-                        erase_intake_segments(client, namespace, snapshot.reference, segments, also_used_by=used)
-                        deleted += 1
-                        continue
+                        ref = snapshot.reference
+                        if erase_intake_segments(client, namespace, ref, segments, also_used_by=used) != 'unlinked':
+                            deleted += 1
+                            continue
+                        data = ref.get().to_dict() or {}
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
                     if keeps_originals and table == 'jobs':

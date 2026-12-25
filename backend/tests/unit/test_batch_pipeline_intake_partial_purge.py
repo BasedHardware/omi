@@ -233,13 +233,34 @@ def test_erase_intake_segments_writes_nothing_once_authority_is_lost(monkeypatch
     assert client.rows[(f'{NS}_intakes', 'bp_shared')] == shared_intake()
 
 
-def test_erase_intake_segments_deletes_the_row_when_no_unit_survives(monkeypatch):
+@pytest.mark.parametrize('files', [{purge.INTAKE_ORIGINALS_LINKED: True}, {'raw_capture_paths': []}])
+def test_erase_intake_segments_deletes_the_row_when_no_unit_survives(monkeypatch, files):
     monkeypatch.setattr(purge, 'mirror_refresh', lambda *a: None)
-    client = _client(shared_intake())
+    client = _client({**shared_intake(), **files})
     reference = client.collection(f'{NS}_intakes').document('bp_shared')
     assert purge.erase_intake_segments(client, NS, reference, {PURGED, SURVIVOR, OTHER}) == 'deleted'
     assert (f'{NS}_intakes', 'bp_shared') not in client.rows
     assert purge.erase_intake_segments(client, NS, reference, {PURGED}) is None
+
+
+def test_erase_intake_segments_leaves_the_row_whose_files_still_wait_for_their_links(monkeypatch):
+    """The caller saw other units on it. They are gone by now, and with this row goes the only list of the files."""
+    monkeypatch.setattr(purge, 'mirror_refresh', lambda *a: None)
+    client = _client(shared_intake())
+    reference = client.collection(f'{NS}_intakes').document('bp_shared')
+    assert purge.erase_intake_segments(client, NS, reference, {PURGED, SURVIVOR, OTHER}) == 'unlinked'
+    assert client.rows[(f'{NS}_intakes', 'bp_shared')] == shared_intake()
+
+
+@pytest.mark.parametrize('first, last', [(None, {'c1'}), ({'c1'}, None), (None, None)])
+def test_a_unit_that_cannot_say_where_it_went_stays_on_the_note(monkeypatch, first, last):
+    monkeypatch.setattr(purge, 'mirror_refresh', lambda *a: None)
+    client = _client(shared_intake())
+    reference = client.collection(f'{NS}_intakes').document('bp_shared')
+    for unit, used in ((PURGED, first), (OTHER, last)):
+        assert purge.erase_intake_segments(client, NS, reference, {unit}, also_used_by=used) == 'trimmed'
+    row = client.rows[(f'{NS}_intakes', 'bp_shared')]
+    assert row[purge.INTAKE_ORIGINALS_USED_BY] is None and purge.noted_users(row) is None
 
 
 @pytest.mark.parametrize(
@@ -356,6 +377,25 @@ def test_a_trimmed_intake_names_who_else_needs_its_files(monkeypatch):
     _purge(client, 'c3')
     assert (f'{NS}_intakes', 'bp_shared') not in client.rows
     assert client.linked == [(['raw/one', 'raw/two'], {'c1', 'c2', 'next', 'c3'})]
+
+
+def test_a_purge_that_meets_another_one_on_the_last_unit_links_the_whole_upload(monkeypatch):
+    jobs = {PURGED: {'conversation_id': 'c1'}, SURVIVOR: {'conversation_id': 'c2'}, OTHER: {'conversation_id': 'c2'}}
+    client = _owner_plane(monkeypatch, jobs, shared_intake())
+    went_on = [{'conversation_id': cid} for cid in ('c1', 'next')]
+    placed = {'projection_state': 'ready', 'projection': {**went_on[0], 'size_rollover_outputs': went_on}}
+    client.rows[(f'{NS}_results', PURGED)] = {**result_of(PURGED), **placed}
+    trim, runs = purge.erase_intake_segments, iter(['c1'])
+
+    def meets(*args, **kwargs):
+        for cid in runs:
+            _purge(client, cid)  # After this one read the row, and before it takes its units off.
+        return trim(*args, **kwargs)
+
+    monkeypatch.setattr(purge, 'erase_intake_segments', meets)
+    _purge(client, 'c2')
+    assert (f'{NS}_intakes', 'bp_shared') not in client.rows
+    assert client.linked == [(['raw/one', 'raw/two'], {'c1', 'next', 'c2'})]
 
 
 def test_conversation_purge_still_deletes_an_intake_whose_units_are_all_purged(monkeypatch):

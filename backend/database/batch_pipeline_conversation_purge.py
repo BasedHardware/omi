@@ -87,7 +87,7 @@ class ArtifactUploadPending(Exception):
 
 
 class PurgeCheckpointed(Exception):
-    """The run budget ran out at a checkpoint; the next run resumes from it."""
+    """The run budget ran out at a checkpoint, or its page must be read again; the next run resumes from it."""
 
 
 class MemberProgress(Protocol):
@@ -304,7 +304,7 @@ def purge_conversations(
                 # those units from it in one fenced transaction; other conversations keep it.
                 from utils.batch_pipeline.upload_originals import still_needed_by
 
-                _erase_intake_segments(
+                outcome = _erase_intake_segments(
                     client,
                     namespace,
                     snapshot.reference,
@@ -313,6 +313,9 @@ def purge_conversations(
                     fence=authority.fence,
                     in_transaction=lambda body: _in_transaction(client, body),
                 )
+                if outcome == 'unlinked':
+                    # Replay this page outside this unit: a link takes the account gate itself.
+                    raise PurgeCheckpointed()
                 return
             if table == 'artifacts':
                 pending = _erase_artifact(

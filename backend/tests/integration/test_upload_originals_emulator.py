@@ -4,6 +4,7 @@ The archive writer, the projector, the conversation purge, the links and the lat
 bucket is local storage. Run as ``test_batch_pipeline_projection_firestore.py`` says.
 """
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import functools
 import json
@@ -21,7 +22,7 @@ from tests.integration.test_batch_pipeline_projection_firestore import active_ro
 from tests.integration.test_session_audio_purge_emulator import bucket, merge  # noqa: F401  (pytest fixtures)
 from tests.unit.test_conversation_purge_artifact_union import _Progress
 from tests.unit.test_upload_originals import met  # noqa: F401  (pytest fixture)
-from utils.batch_pipeline import go_session_audio
+from utils.batch_pipeline import go_session_audio, upload_originals
 from utils.other import storage
 from utils.other.local_storage import LocalBlob
 
@@ -352,6 +353,80 @@ def test_a_purge_of_one_conversation_that_stops_halfway_keeps_the_file(
     assert intake.get().exists is not named  # Only its own name still leads the second attempt to it.
     phone.delete(finished.named)
     assert phone.label(finished.path) == (('multiple', '[]') if named else (finished.named, None))
+
+
+class Waits(_Progress):
+    """``meanwhile`` happens once, where a real run waits for the account gate."""
+
+    meanwhile = None
+
+    @contextmanager
+    def unit(self):
+        happens, self.meanwhile = self.meanwhile, None
+        if happens:
+            happens()
+        with super().unit() as authority:
+            yield authority
+
+
+@pytest.fixture
+def two_parts(lane, phone):  # noqa: F811
+    """The first part went to ``first`` and on in ``next``, the second one to ``last``."""
+
+    def make(named=None):
+        batch = lane.seed(('a', 'b'), capture_at=1180.0)
+        path = phone.upload(batch, named)
+        for unit, went_to in zip(batch.ids, (('first', 'next'), ('last',))):
+            parts = {str(n): {'state': 'ready', 'conversation_id': cid} for n, cid in enumerate(went_to)}
+            row = {'segment_id': unit, 'owner_key': privacy_owner_key(lane.uid), 'projection_state': 'ready'}
+            lane.projector.store.ref('results', unit).set({**row, 'projection': parts['0'], 'projection_parts': parts})
+        for cid in ('first', 'next', 'last'):
+            lane.user.collection('conversations').document(cid).set({'id': cid})
+        return batch, path
+
+    return make
+
+
+@pytest.mark.parametrize('named', [None, 'first'])
+def test_two_deletions_that_meet_on_one_upload_keep_the_file_for_the_third_conversation(
+    lane, phone, two_parts, named  # noqa: F811
+):
+    batch, path = two_parts(named)
+
+    def run(cid, progress):
+        conversation_purge.purge_conversation(
+            lane.uid, cid, progress, firestore_client=lane.client, delete_uri=lambda *_: None
+        )
+
+    phone.tombstone('first'), phone.tombstone('last')
+    last = Waits()
+    last.meanwhile = lambda: run('first', Waits())
+    with pytest.raises(conversation_purge.PurgeCheckpointed):
+        run('last', last)  # It had seen both parts on the row.
+    assert lane.projector.store.ref('intakes', batch.binding.job_id).get().exists and phone.label(path) is not None
+    run('last', last)
+    assert phone.label(path) == ('multiple', '["first", "last", "next"]')
+    for cid in ('first', 'last'):
+        phone.delete(cid)
+    assert phone.label(path) == ('next', '["next"]')
+    phone.delete('next')
+    assert phone.label(path) is None
+
+
+def test_a_deletion_that_resumes_after_another_one_stopped_halfway_keeps_the_file(
+    lane, phone, stops, two_parts  # noqa: F811
+):
+    batch, path = two_parts()
+    # Planned for ``planned``, so both purges take the first part.
+    lane.projector.store.ref('jobs', batch.ids[0]).update({'conversation_id': 'planned'})
+    phone.tombstone('first'), phone.tombstone('planned')
+    resumed = Waits()
+    resumed.meanwhile = lambda: stops('artifacts', lane, conversation_id='first')
+    args, kwargs = (lane.uid, 'planned', resumed), {'firestore_client': lane.client, 'delete_uri': lambda *_: None}
+    conversation_purge.purge_conversation(*args, **kwargs)
+    upload_originals.link_finished(lane.projector.store, batch.binding, {'new_memories': ['last']})
+    phone.delete('last')
+    assert phone.label(path) == ('multiple', '[]')
 
 
 def test_the_end_of_an_account_links_nothing(lane, phone):  # noqa: F811
