@@ -44,6 +44,19 @@ import XCTest
     APIKeyService.persistEnrolledFingerprints([:])
   }
 
+  func testAKeyWithNoAnswerKeepsOnlyItsCurrentEnrollment() {
+    let keys: [BYOKProvider: String] = [.openrouter: "llm", .deepgram: "dg"]
+    let dg = APIKeyService.byokFingerprint("dg")
+    let llm = APIKeyService.byokFingerprint("llm")
+    func result(_ status: BYOKValidator.Status, enrolled: String) -> [String: String] {
+      APIKeyService.fingerprintsToEnroll(
+        keys: keys, statuses: [.openrouter: .ok, .deepgram: status], enrolled: ["deepgram": enrolled])
+    }
+    XCTAssertEqual(result(.transient("slow"), enrolled: dg), ["openrouter": llm, "deepgram": dg])
+    XCTAssertEqual(result(.transient("slow"), enrolled: "other key"), ["openrouter": llm])
+    XCTAssertEqual(result(.failed("no"), enrolled: dg), ["openrouter": llm])
+  }
+
   func testByokActiveRequiresSelectedLLMKey() {
     clearAllBYOKKeys()
     XCTAssertFalse(APIKeyService.isByokActive)

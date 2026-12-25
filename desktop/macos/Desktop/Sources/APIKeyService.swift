@@ -429,6 +429,22 @@ final class APIKeyService: ObservableObject {
     }
   }
 
+  /// Fingerprints to enroll after a check. A key whose provider gave no answer keeps the
+  /// enrollment it already has; enrolling replaces the whole set, so leaving it out would drop it.
+  nonisolated static func fingerprintsToEnroll(
+    keys: [BYOKProvider: String],
+    statuses: [BYOKProvider: BYOKValidator.Status],
+    enrolled: [String: String] = enrolledFingerprints()
+  ) -> [String: String] {
+    keys.reduce(into: [:]) { result, entry in
+      let fingerprint = byokFingerprint(entry.value)
+      guard let status = statuses[entry.key] else { return }
+      if status == .ok || (BYOKValidator.isTransient(status) && enrolled[entry.key.rawValue] == fingerprint) {
+        result[entry.key.rawValue] = fingerprint
+      }
+    }
+  }
+
   private static let reconcileLock = NSLock()
   private static var reconcileGeneration: UInt64 = 0
 
@@ -473,11 +489,7 @@ final class APIKeyService: ObservableObject {
 
     // Fingerprints must come from the captured snapshot, not a later UserDefaults
     // edit that raced the provider check.
-    let fingerprints = snapshot.reduce(into: [String: String]()) { result, entry in
-      if statuses[entry.key] == .ok {
-        result[entry.key.rawValue] = Self.byokFingerprint(entry.value)
-      }
-    }
+    let fingerprints = Self.fingerprintsToEnroll(keys: snapshot, statuses: statuses)
     do {
       try await APIClient.shared.activateBYOK(fingerprints: fingerprints)
       guard Self.isCurrentReconciliation(generation) else { return }
