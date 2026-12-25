@@ -118,7 +118,7 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
       }
     },
     clearWal: WalFileManager.clearAll,
-    clearPreferences: SharedPreferencesUtil().clear,
+    clearPreferences: () => SharedPreferencesUtil().clear(deletedUid: uid),
     rememberDeletedAccount: uid.isEmpty ? null : () => saveDeletedAccountUids(owners),
     forgetPairedDevices: (isCancelled) => forgetPairedDevicesForDeletedAccount(
       savedDeviceIds: savedDeviceIds,

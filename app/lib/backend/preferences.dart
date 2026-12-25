@@ -2108,9 +2108,13 @@ class SharedPreferencesUtil {
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
 
+  /// Server cancels still owed for recordings already deleted here. Each row names its owner.
+  static const walServerCancelTombstonesKey = 'walServerCancelTombstones';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
-  /// process death part-way through never loses a kept key.
-  Future<bool> clear({Set<String> keep = const {}}) async {
+  /// process death part-way through never loses a kept key. Memories still waiting to sync stay
+  /// under their owner's key until that owner signs in again; [deletedUid]'s go with the account.
+  Future<bool> clear({Set<String> keep = const {}, String? deletedUid}) async {
     _conversationCacheReadSession++;
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
@@ -2126,6 +2130,7 @@ class SharedPreferencesUtil {
     // not the account's: recordings still waiting here are refused under any other.
     // The reconnect display cap also belongs to this installation across accounts.
     final kept = {
+      walServerCancelTombstonesKey,
       ...keep,
       ownerStampPendingKey,
       deviceIdHashKey,
@@ -2134,6 +2139,7 @@ class SharedPreferencesUtil {
     };
     for (final key in prefs.getKeys().difference(kept)) {
       if (isRecordingWaitsKey(key)) continue;
+      if (key.startsWith('pendingMemories:') && key != _userScopedKey('pendingMemories', deletedUid ?? '')) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
