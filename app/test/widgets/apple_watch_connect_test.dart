@@ -228,7 +228,8 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
 
 /// The app's own, except that a page does not search by itself.
 class _Devices extends DeviceProvider {
-  _Devices() : super(bleDiagnosticsLoader: (_) async => throw StateError('no diagnostics'));
+  _Devices({super.deviceInfoConnectionLoader})
+      : super(bleDiagnosticsLoader: (_) async => throw StateError('no diagnostics'));
 
   @override
   Future<void> initiateConnection(String caller, {bool boundDeviceOnly = false}) async {
@@ -584,6 +585,43 @@ void main() {
           expect(capture.streamed, near == null ? isEmpty : [DeviceType.omi]);
         });
       }
+    }
+
+    watchTest('the saved Omi comes back in reach while the Watch connects: the Watch keeps the app', (tester) async {
+      phone.answer = _Answer.nothing;
+      await haveOmi(tester, near: false);
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expect(devices.capturedDeviceId, _watchId);
+
+      phone
+        ..omiNear = true
+        ..omiReady();
+      await settleRenderFrames(tester, frames: 25);
+      expect(devices.connectedDevice?.id, _watchId);
+      expect(SharedPreferencesUtil().btDevice.id, _omiId, reason: 'the Watch does not record yet');
+      phone.watchSays(tester, 'onRecordingStarted');
+      await settleRenderFrames(tester, frames: 5);
+      expectWatchStreamed(connected);
+    });
+
+    for (final omi in [false, true]) {
+      watchTest('a Watch whose device info cannot be read is saved as itself${omi ? ', not as the Omi' : ''}',
+          (tester) async {
+        devices.dispose();
+        onboarding.dispose();
+        devices = _Devices(
+          deviceInfoConnectionLoader: (id) async => id == _watchId ? null : await _service.ensureConnection(id),
+        )..bindProviders(capture, _Recordings());
+        onboarding = OnboardingProvider()..setDeviceProvider(devices);
+        if (omi) await haveOmi(tester, near: false);
+        final connected = await pumpConnectPage(tester);
+        await tapWatch(tester);
+        await settleRenderFrames(tester, frames: 25);
+        expectWatchStreamed(connected);
+        expect(SharedPreferencesUtil().btDevice.type, DeviceType.appleWatch);
+      });
     }
 
     watchTest('a Watch that records is still the saved device after a restart', (tester) async {
