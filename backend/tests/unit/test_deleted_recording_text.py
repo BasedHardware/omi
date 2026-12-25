@@ -190,6 +190,9 @@ def _both(*ids):
         # The unit does not say where its speech went.
         ({'conversation_id': 'captured'}, {'projection': {'conversation_id': 'gone'}}, None, None, UNPROVEN),
         ({**CAPTURED, 'conversation_ids': []}, {}, None, None, UNPROVEN),
+        # An upload into this very recording that never got further.
+        ({'conversation_id': 'gone'}, {}, None, None, None),
+        ({'conversation_id': 'gone', 'projection_binding': {}}, _both('living'), None, None, LIVING),
     ],
 )
 def test_the_id_of_the_capture_time_is_no_conversation_once_the_speech_has_one(job, result, row, record, reason):
@@ -211,7 +214,8 @@ def test_the_id_of_the_capture_time_is_no_conversation_once_the_speech_has_one(j
     shared = SharedUnits(_Store(rows), 'u', 'prod', ['gone'])
     assert shared.reason(['gone'], job, 'unit') is reason
     # The file was registered before the speech had a conversation, so it names the first id only.
-    assert shared.reason(['gone'], {'segment_id': 'unit', 'conversation_ids': ['captured']}, 'unit') is reason
+    artifact = {'segment_id': 'unit', 'conversation_ids': [job['conversation_id']]}
+    assert shared.reason(['gone'], artifact, 'unit') is reason
 
 
 @pytest.mark.parametrize('job, fed', [(CAPTURED, {'gone'}), ({'conversation_id': 'captured'}, {'captured'})])
