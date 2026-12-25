@@ -88,9 +88,12 @@ func (c *custodyCollector) Describe(ch chan<- *prometheus.Desc) {
 // and once they are older than custodyFresh. The pass counter always reports.
 func (c *custodyCollector) Collect(ch chan<- prometheus.Metric) {
 	c.passes.Collect(ch)
+	if !c.leader.Leading() {
+		return
+	}
 	c.unpublished.Collect(ch)
 	v := c.last.Load()
-	if v == nil || !c.leader.Leading() {
+	if v == nil {
 		return
 	}
 	ch <- prometheus.MustNewConstMetric(c.success, prometheus.GaugeValue, float64(v.at.Unix()))

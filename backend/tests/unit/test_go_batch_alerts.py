@@ -34,3 +34,13 @@ def test_route_age_alert_needs_old_audio_and_no_progress_and_a_second_rule_cover
         and bool(math_expression(cond, {'A': 2}))
         and not bool(math_expression(cond, {'A': 3}))
     )
+
+
+def test_work_that_retries_forever_is_reported_by_its_age():
+    for uid, metric, quiet, firing in (
+        ('omi-go-session-purge-overdue', 'omi_session_privacy_oldest_pending_purge_age_seconds', 86399, 86400),
+        ('omi-go-batch-unpublished-sessions', 'omi_go_batch_unpublished_sessions_over_1h', 0, 1),
+    ):
+        assert f'{metric}{{job="prod-omi-workerd"}}' in expr(RULES[uid])
+        cond = next(n for n in RULES[uid]['data'] if n['refId'] == 'C')['model']['expression']
+        assert not math_expression(cond, {'A': quiet}) and math_expression(cond, {'A': firing})
