@@ -85,7 +85,6 @@ MAX_TWEET_PAGES = 4  # ~4 * 100 = up to 400 recent tweets per sync
 MAX_BOOKMARK_PAGES = 2
 MEMORY_BATCH_CHARS = 8000  # group post text into ~8k-char chunks for extraction
 MAX_PENDING_MEMORY_EXTRACTION_POSTS = 200  # bounded incremental replay of durable raw sources
-MAX_MEMORY_CALLS_PER_SYNC = 10  # paid calls; the posts behind them wait for the next sync
 
 
 def is_oauth_configured() -> bool:
@@ -350,40 +349,44 @@ def _extract_and_index(
     *,
     llm: Optional[Any] = None,
     result_guard: Optional[Callable[[], None]] = None,
-    before_claim: Optional[Callable[[], None]] = None,
 ) -> int:
     """Run memory extraction over the given posts (grouped into chunks) and
-    vector-index the resulting memories. Returns memories created.
-
-    Each paid call is first counted on its posts (``claim_memory_extraction``).
-    ``before_claim`` may refuse by raising, at no cost to the posts."""
+    vector-index the resulting memories. Returns memories created."""
     if not posts:
         return 0
-    lines = {str(p['id']): f"{p.get('text', '')} (Posted: {p.get('created_at', '')})" for p in posts}
-    chunks: List[List[str]] = []
+    chunks: List[Tuple[str, List[str]]] = []
+    buf: List[str] = []
+    buf_ids: List[str] = []
     size = 0
-    for post_id, line in lines.items():
-        if not chunks or size + len(line) > MEMORY_BATCH_CHARS:
-            chunks.append([])
-            size = 0
-        chunks[-1].append(post_id)
+    for p in posts:
+        line = f"{p.get('text', '')} (Posted: {p.get('created_at', '')})"
+        if size + len(line) > MEMORY_BATCH_CHARS and buf:
+            chunks.append(('\n'.join(buf), buf_ids))
+            buf, buf_ids, size = [], [], 0
+        buf.append(line)
+        if p.get('id'):
+            buf_ids.append(str(p['id']))
         size += len(line)
+    if buf:
+        chunks.append(('\n'.join(buf), buf_ids))
 
     total = 0
-    for chunk_ids in chunks[:MAX_MEMORY_CALLS_PER_SYNC]:
-        if before_claim is not None:
-            before_claim()
-        post_ids = x_posts_db.claim_memory_extraction(uid, chunk_ids)
-        if not post_ids:
-            continue  # another sync has them, or the account was disconnected
-        chunk = '\n'.join(lines[post_id] for post_id in post_ids)
+    for chunk, post_ids in chunks:
         try:
-            # Strict: an unanswered call must not read as "no memories in these posts".
-            extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets', strict=True, llm=llm)
+            if llm is None:
+                extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets')
+            else:
+                extracted = extract_memories_from_text(
+                    uid,
+                    chunk,
+                    'twitter_tweets',
+                    strict=True,
+                    llm=llm,
+                )
         except MemoryExtractionError as exc:
             # A provider 5xx on this chunk means the extractor never produced a
             # batch — not "this chunk has no memories". Do not acknowledge the
-            # raw posts (they stay pending and a later sync replays them),
+            # raw posts (they stay pending and the next sync replays this chunk),
             # and keep extracting the remaining chunks so one provider blip does
             # not starve the batches behind it in the same cycle.
             logger.warning(
@@ -444,20 +447,6 @@ def _extract_and_index(
         # sync instead of being swallowed by raw-post deduplication.
         x_posts_db.mark_memory_extraction_completed(uid, post_ids)
     return total
-
-
-def _give_up(uid: str, posts: List[Dict]) -> None:
-    given_up = x_posts_db.give_up_memory_extraction(uid, [str(post['id']) for post in posts])
-    if not given_up:
-        return
-    logger.warning('x_connector: memory extraction given up uid=%s posts=%d', uid, given_up)
-    record_fallback(
-        component='other',
-        from_mode='x_memory_extraction',
-        to_mode='given_up',
-        reason='provider_5xx',
-        outcome='exhausted',
-    )
 
 
 # ----------------------------------------------------------------------------
@@ -542,7 +531,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                 }
                 for t in timeline.timeline
             ]
-            source = x_posts_db.SOURCE_PUBLIC_TIMELINE
+            source = 'rapidapi'
         except Exception as e:
             logger.error('x_connector: RapidAPI fallback failed for uid=%s (error_type=%s)', uid, type(e).__name__)
             await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
@@ -559,13 +548,11 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             return {'success': False, 'error': 'fetch_failed', 'new_posts': 0, 'memories_created': 0}
 
     try:
-        for post in new_posts:
-            post['fetched_from'] = source
         written = await run_blocking(db_executor, x_posts_db.save_x_posts, uid, new_posts)
         # Raw rows own extraction progress. This includes interrupted prior
         # writes (and legacy rows without a state), so canonical gate failures
         # replay incrementally rather than becoming invisible after raw dedupe.
-        pending_posts, over_limit = await run_blocking(
+        pending_posts = await run_blocking(
             db_executor,
             x_posts_db.get_pending_memory_extraction_posts,
             uid,
@@ -575,8 +562,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
         # tweets (not just the extracted memories) via the MCP search_x_posts tool.
         # Chunk to stay within Pinecone's per-upsert vector limit (~100).
         items_to_index = [
-            {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')}
-            for p in pending_posts + over_limit
+            {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')} for p in pending_posts
         ]
         for i in range(0, len(items_to_index), 100):
             try:
@@ -589,7 +575,6 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                     uid,
                     type(e).__name__,
                 )
-        await run_blocking(db_executor, _give_up, uid, over_limit)
         extraction_llm = (
             background_flex.llm_for_uid(
                 uid,
@@ -601,6 +586,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             else None
         )
         if extraction_llm is None:
+            # Flag-off and manual/OAuth callers retain the exact legacy call.
             memories_created = await run_blocking(db_executor, _extract_and_index, uid, pending_posts)
         else:
             memories_created = await run_blocking(
@@ -609,8 +595,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                 uid,
                 pending_posts,
                 llm=extraction_llm,
-                result_guard=background_flex.assert_result_current,
-                before_claim=background_flex.require_job_budget,
+                result_guard=background_flex.assert_result_current if background_flex else None,
             )
         post_count = await run_blocking(db_executor, x_posts_db.count_x_posts, uid)
 

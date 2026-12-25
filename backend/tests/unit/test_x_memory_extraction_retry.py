@@ -15,13 +15,6 @@ from utils import x_connector
 from utils.memory.promotion_flex import PromotionFlexDeferred
 
 
-@pytest.fixture(autouse=True)
-def claims(monkeypatch):
-    """Every post is free to send. The real claim is tested in test_x_memory_call_limits.py."""
-    monkeypatch.setattr(x_connector.x_posts_db, 'claim_memory_extraction', lambda _uid, post_ids: list(post_ids))
-    monkeypatch.setattr(x_connector.x_posts_db, 'give_up_memory_extraction', lambda _uid, post_ids: len(post_ids))
-
-
 async def _inline_run_blocking(_executor, func, *args, **kwargs):
     return func(*args, **kwargs)
 
@@ -46,7 +39,7 @@ async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_faile
     monkeypatch.setattr(
         x_connector.x_posts_db,
         'get_pending_memory_extraction_posts',
-        lambda _uid, _limit: ([post], []),
+        lambda _uid, _limit: [post],
     )
     monkeypatch.setattr(x_connector.x_posts_db, 'count_x_posts', lambda _uid: 1)
     monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', lambda *args: None)
@@ -77,7 +70,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
     acknowledgements = []
     memory = Memory(content='User prefers tea', category=MemoryCategory.interesting)
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [memory])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [memory])
     monkeypatch.setattr(
         x_connector.x_posts_db,
         'mark_memory_extraction_completed',
@@ -98,7 +91,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
 
     assert acknowledgements == []
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [])
     assert x_connector._extract_and_index('uid-1', [post]) == 0
     assert acknowledgements == [('uid-1', ['post-1'])]
 

@@ -18,16 +18,6 @@ This job has **no Google Sheets or Drive client, file IDs, or Workspace scopes**
 
 Interactive OAuth connect/callback still lives on the GKE API; this job needs the same OAuth + RapidAPI bindings so incremental sync can refresh expired access tokens and use the public-timeline fallback.
 
-### When the memory provider does not answer
-
-Posts stay stored and wait. The limits are in `database/x_posts.py` and `utils/x_connector.py`:
-
-- One post is part of at most **8** paid extraction calls, over about four days of scheduled syncs. The call is counted on the post before it is made (`memory_extraction_attempts`, `memory_extraction_retry_at`), so two syncs at once make one call.
-- One sync makes at most **10** paid extraction calls.
-- At most the newest **600** posts of one account wait. Older ones are given up.
-- A post given up has `memory_extraction_status: given_up`, never `completed`, and stays searchable. Each time, one `omi_fallback_event` with `to=given_up outcome=exhausted` is sent.
-- Nothing is sent or counted for a deleted post, a disconnected account or an account being deleted.
-
 ### Rollout order (no sync gap)
 
 Deploying a notifications-job image that no longer runs X sync **before** this job + Scheduler exist stops all incremental sync. Required sequence per environment:
