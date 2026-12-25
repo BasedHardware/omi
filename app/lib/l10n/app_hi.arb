@@ -5440,5 +5440,10 @@
     "freshKickerAlmostThere": "बस थोड़ा और",
     "freshUseOnMac": "अपने Mac पर Omi इस्तेमाल करें",
     "freshWhileYouWait": "इंतज़ार के दौरान",
-    "freshTrialReminder": "आपका ट्रायल खत्म होने से पहले हम आपको याद दिलाएँगे।"
+    "freshTrialReminder": "आपका ट्रायल खत्म होने से पहले हम आपको याद दिलाएँगे।",
+    "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
+    "planChangedNowMessage": "Your new plan is active now.",
+    "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
+    "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it."
 }

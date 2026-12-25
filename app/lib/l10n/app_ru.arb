@@ -5475,5 +5475,10 @@
     "freshKickerAlmostThere": "Почти готово",
     "freshUseOnMac": "Omi на вашем Mac",
     "freshWhileYouWait": "Пока вы ждёте",
-    "freshTrialReminder": "Мы напомним вам до окончания пробного периода."
+    "freshTrialReminder": "Мы напомним вам до окончания пробного периода.",
+    "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
+    "planChangedNowMessage": "Your new plan is active now.",
+    "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
+    "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it."
 }

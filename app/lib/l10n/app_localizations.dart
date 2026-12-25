@@ -31832,6 +31832,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We\'ll remind you before your trial ends.'**
   String get freshTrialReminder;
+
+  /// Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone number doesn’t look right. Check it, or add the country code.'**
+  String get phoneCallNumberInvalid;
+
+  /// Success message after a plan change that took effect and was charged immediately.
+  ///
+  /// In en, this message translates to:
+  /// **'Your new plan is active now.'**
+  String get planChangedNowMessage;
+
+  /// Success message after changing the plan during a free trial: the trial keeps its end date.
+  ///
+  /// In en, this message translates to:
+  /// **'Your free trial continues. Your new plan starts when it ends.'**
+  String get planChangedAfterTrialMessage;
+
+  /// Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.'**
+  String get planChangeScheduledMonthlyMessage;
+
+  /// Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open.
+  ///
+  /// In en, this message translates to:
+  /// **'This line changed while you were editing. Open it again to correct it.'**
+  String get transcriptLineChanged;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
