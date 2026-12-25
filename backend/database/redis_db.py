@@ -979,6 +979,18 @@ def cache_mcp_api_key(hashed_key: str, user_id: str, ttl: int = 3600) -> None:
     api_key_cache.fill_if_active(r, "mcp", hashed_key, [(f'mcp_api_key:{hashed_key}', user_id)], ttl)
 
 
+@try_catch_decorator
+def mark_app_delivery_settled(delivery_key: str, app_id: str, ttl: int = 7 * 24 * 60 * 60) -> None:
+    """Remember that this app answered this delivery, so a retry owed to another app skips it."""
+    r.set(f'app_delivery_settled:{delivery_key}:{app_id}', '1', ex=ttl)
+
+
+@try_catch_decorator
+def is_app_delivery_settled(delivery_key: str, app_id: str) -> bool:
+    """Whether this app already answered this delivery. A Redis error delivers again rather than never."""
+    return r.exists(f'app_delivery_settled:{delivery_key}:{app_id}') == 1
+
+
 def claim_mcp_key_first_use(key_id: str, ttl: int = 7 * 24 * 60 * 60) -> bool:
     """True for the first caller to report this MCP key's first use (telemetry only).
 

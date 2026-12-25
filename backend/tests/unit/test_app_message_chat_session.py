@@ -14,7 +14,10 @@ Seam: monkeypatch.setattr on database.chat module attributes; no sys.modules mut
 Firestore client construction.
 """
 
+from fake_firestore import MockFirestore
+
 import database.chat as chat_db
+from database import helpers
 
 
 def _capture(monkeypatch, session):
@@ -23,7 +26,7 @@ def _capture(monkeypatch, session):
     links: list = []
 
     monkeypatch.setattr(chat_db, 'get_chat_session', lambda uid, app_id=None: session)
-    monkeypatch.setattr(chat_db, 'add_message', lambda uid, data: stored.update(data))
+    monkeypatch.setattr(chat_db, 'add_message', lambda uid, data, document_id=None: stored.update(data))
     monkeypatch.setattr(
         chat_db,
         'add_message_to_chat_session',
@@ -60,3 +63,21 @@ def test_conversation_id_is_still_recorded(monkeypatch):
     chat_db.add_app_message('hello', 'app-1', 'uid-1', conversation_id='conv-9')
 
     assert stored['memories_id'] == ['conv-9']
+
+
+def test_a_repeated_delivery_stores_the_message_once(monkeypatch):
+    store = MockFirestore()
+    monkeypatch.setattr(chat_db, 'db', store)
+    monkeypatch.setattr(chat_db, 'get_chat_session', lambda uid, app_id=None: {'id': 'sess-1'})
+    links = []
+    monkeypatch.setattr(chat_db, 'add_message_to_chat_session', lambda uid, session, message: links.append(message))
+    monkeypatch.setattr(helpers.users_db, 'get_data_protection_level', lambda uid: 'standard')
+
+    for delivery_key, app_id in (('d1', 'app-1'), ('d1', 'app-1'), ('d2', 'app-1'), ('d1', 'app-2')):
+        chat_db.add_app_message('hello', app_id, 'uid-1', 'conv-9', delivery_key=delivery_key)
+
+    stored = [
+        doc.to_dict()['id'] for doc in store.collection('users').document('uid-1').collection('messages').stream()
+    ]
+    assert len(stored) == 3
+    assert links[0] == links[1] and set(links) == set(stored)

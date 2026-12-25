@@ -157,6 +157,8 @@ sys.modules["database.mem_db"].set_proactive_noti_sent_at = MagicMock()
 sys.modules["database.redis_db"].get_generic_cache = MagicMock(return_value=None)
 sys.modules["database.redis_db"].set_generic_cache = MagicMock()
 sys.modules["database.redis_db"].delete_app_cache_by_id = MagicMock()
+sys.modules["database.redis_db"].is_app_delivery_settled = MagicMock(return_value=False)
+sys.modules["database.redis_db"].mark_app_delivery_settled = MagicMock()
 sys.modules["database.redis_db"].r = MagicMock()
 sys.modules["database.redis_db"].get_proactive_noti_sent_at = MagicMock(return_value=None)
 sys.modules["database.redis_db"].set_proactive_noti_sent_at = MagicMock()
@@ -542,6 +544,70 @@ class TestDurableExternalIntegrationFanout:
             'reason': 'provider_5xx',
             'outcome': 'exhausted',
         }
+
+
+class TestRetryReachesOnlyUnansweredApps:
+    @pytest.mark.asyncio
+    async def test_an_app_that_answered_is_not_called_again_for_another_apps_retry(self):
+        """One failing app retries the whole fanout; the others must not save the conversation twice."""
+        apps = [_make_app(name, f'https://{name}.test/hook') for name in ('saved', 'refused', 'down')]
+        for app in apps:
+            app.triggers_on_conversation_creation.return_value = True
+        conversation = types.SimpleNamespace(id='c1', discarded=False, is_locked=False, source=None)
+        status = {'saved': 200, 'refused': 400, 'down': 503}
+        calls = []
+
+        async def post(url, **_kwargs):
+            name = next(name for name in status if name in url)
+            calls.append(name)
+            response = MagicMock(status_code=status[name], text='')
+            response.json.return_value = {'message': 'Saved your notes'} if name == 'saved' else {}
+            return response
+
+        settled = set()
+        redis_db = app_integrations.redis_db
+        with patch.object(app_integrations, 'get_available_apps', return_value=apps), patch.object(
+            app_integrations, 'get_webhook_client', return_value=types.SimpleNamespace(post=post)
+        ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
+            app_integrations, 'add_app_message', return_value='message'
+        ) as add_message, patch.object(
+            app_integrations, 'safe_request_target', side_effect=lambda url: (url, {'headers': {}, 'extensions': {}})
+        ), patch.object(
+            redis_db, 'mark_app_delivery_settled', side_effect=lambda *key: settled.add(key)
+        ), patch.object(
+            redis_db, 'is_app_delivery_settled', side_effect=lambda *key: key in settled
+        ):
+
+            async def deliver(key):
+                return await app_integrations.trigger_external_integrations(
+                    'uid-1', conversation, idempotency_key=key, require_delivery=True
+                )
+
+            with pytest.raises(app_integrations.ExternalIntegrationFanoutError):
+                await deliver('fanout-1')
+            assert sorted(calls) == ['down', 'refused', 'saved']
+            add_message.assert_called_once()
+
+            calls.clear()
+            status['down'] = 200
+            await deliver('fanout-1')
+            assert calls == ['down']
+            add_message.assert_called_once()
+
+            calls.clear()
+            await deliver('fanout-2')
+            assert sorted(calls) == ['down', 'refused', 'saved']
+
+            # Its words could not be stored: the app is not settled, and the retry stores them.
+            calls.clear()
+            add_message.reset_mock()
+            add_message.side_effect = [ConnectionError('sample'), 'message']
+            with pytest.raises(RuntimeError):
+                await deliver('fanout-3')
+            assert await deliver('fanout-3') == ['message']
+            assert calls.count('saved') == 2
+            assert calls.count('refused') == calls.count('down') == 1
+            assert [call.kwargs['delivery_key'] for call in add_message.call_args_list] == ['fanout-3', 'fanout-3']
 
 
 class TestSSRFConfigRejection:

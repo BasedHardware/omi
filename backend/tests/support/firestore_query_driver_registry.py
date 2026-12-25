@@ -1318,6 +1318,7 @@ _add(
             'request_id': (None, 'ownership fencing only; does not change query shape'),
             'owner_token': (None, 'ownership fencing only; does not change query shape'),
             'owner_epoch': (None, 'durable ownership fence only; does not change chat-session query shape'),
+            'delivery_key': (None, 'names the stored document only; does not change query shape'),
         },
     )
 )
