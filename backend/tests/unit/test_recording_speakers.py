@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from database import conversations as db, recording_speakers as decisions_db
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingTappedLine, RecordingVoice
 from routers.recording_speakers import edit
 from tests.unit.test_manual_speaker_assignments import world
@@ -43,6 +44,7 @@ def recording(world, monkeypatch):
     # The speaker-scope index holds every member of the recording.
     monkeypatch.setattr(service, 'scope_conversation_ids', lambda uid, scopes: ['c0', 'c1', 'c2'])
     monkeypatch.setattr(decisions_db, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(service, 'deleted_ids', lambda uid, ids: deleted_ids(uid, ids, client=store))
     return store
 
 
@@ -195,6 +197,88 @@ def test_recording_transcript_response_models_and_preserves_voice_proof(recordin
     assert response.status_code == 200
     line = response.json()['conversations'][0]['transcript_segments'][0]
     assert (line['speaker_id_scope'], line['stream_speaker']) == ('stream:1', 'SPEAKER_0')
+
+
+def speakers_client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import recording_speakers as routes
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
+    return TestClient(app)
+
+
+def shown_text(response):
+    assert response.status_code == 200
+    return {
+        row['id']: [line['text'] for line in row['transcript_segments']] for row in response.json()['conversations']
+    }
+
+
+@pytest.mark.parametrize('v3', [False, True])
+def test_an_open_conversation_that_no_longer_exists_is_not_found(recording, v3):
+    if v3:
+        recording.rows[('users', 'u', 'conversations', 'c1')]['v3_derived'] = True
+    recording.rows[('users', 'u', 'deleted_conversations', 'c1')] = {'id': 'c1'}
+    before = deepcopy(recording.rows)
+    with speakers_client() as client:
+        view = client.get('/v1/conversations/c1/recording-speakers')
+        rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
+    assert (view.status_code, view.json()) == (404, {'detail': 'Conversation not found'})
+    assert rename.status_code == 404
+    assert recording.rows == before
+
+
+def check_only_living_neighbours(store):
+    rename_body = request().model_dump()
+    store.rows[('users', 'u', 'deleted_conversations', 'c2')] = {'id': 'c2'}
+    before = deepcopy(store.rows[('users', 'u', 'conversations', 'c2')])
+    with speakers_client() as client:
+        view = client.get('/v1/conversations/c1/recording-speakers')
+        rename = client.patch('/v1/conversations/c1/recording-speakers', json=rename_body)
+    # The living conversations keep their own speakers and text.
+    assert shown_text(view) == {cid: ['Synthetic speech', 'Synthetic speech'] for cid in ['c0', 'c1']}
+    assert view.json()['coverage'] == 'partial'
+    assert {line['speaker_id'] for line in view.json()['conversations'][0]['transcript_segments']} == {4, 5}
+    assert rename.status_code == 200
+    assert {row['conversation_id'] for row in rename.json()['conversations']} == {'c0', 'c1'}
+    assert store.rows[('users', 'u', 'conversations', 'c2')] == before
+
+
+def test_the_view_returns_only_neighbours_that_still_exist(recording):
+    check_only_living_neighbours(recording)
+
+
+def test_legacy_neighbours_are_returned_only_while_they_exist(legacy_recording):
+    check_only_living_neighbours(legacy_recording[0])
+
+
+def test_a_failed_neighbour_check_keeps_the_open_conversation(recording, monkeypatch):
+    check = service.deleted_ids
+
+    def only_the_open_one(uid, ids):
+        if list(ids) != ['c1']:
+            raise ConversationMarkersUnavailable('Conversation visibility unavailable')
+        return check(uid, ['c1'])
+
+    monkeypatch.setattr(service, 'deleted_ids', only_the_open_one)
+    with speakers_client() as client:
+        view = client.get('/v1/conversations/c1/recording-speakers')
+    assert shown_text(view) == {'c1': ['Synthetic speech', 'Synthetic speech']}
+    assert view.json()['coverage'] == 'partial'
+
+
+def test_a_failed_check_of_the_open_conversation_can_be_retried(recording, monkeypatch):
+    def unavailable(uid, ids):
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable')
+
+    monkeypatch.setattr(service, 'deleted_ids', unavailable)
+    with speakers_client() as client:
+        view = client.get('/v1/conversations/c1/recording-speakers')
+        rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
+    assert view.status_code == rename.status_code == 503
 
 
 def test_v3_transcript_and_speaker_picker_never_expand_into_source_siblings(recording, monkeypatch):

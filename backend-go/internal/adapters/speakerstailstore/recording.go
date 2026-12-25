@@ -104,12 +104,12 @@ func (s *Store) members(ctx context.Context, c apix.Call, id string) (recording,
 		if e != nil {
 			return e
 		}
-		return rec.expand(tx, root, anchor)
+		return rec.expand(tx, uid, root, anchor)
 	})
 	return rec, fence(err)
 }
 
-func (rec *recording) expand(tx *docstore.Tx, root docstore.Ref, anchor row) error {
+func (rec *recording) expand(tx *docstore.Tx, uid string, root docstore.Ref, anchor row) error {
 	scopes := scopesOf(anchor)
 	if len(scopes) == 0 || len(scopes) > 30 {
 		return nil
@@ -120,6 +120,10 @@ func (rec *recording) expand(tx *docstore.Tx, root docstore.Ref, anchor row) err
 	}
 	if len(rows) > 64 {
 		return nil
+	}
+	gone, err := removed(tx, uid, root, rows)
+	if err != nil {
+		return err
 	}
 	count := len(array(anchor["transcript_segments"]))
 	indexed := false
@@ -133,7 +137,7 @@ func (rec *recording) expand(tx *docstore.Tx, root docstore.Ref, anchor row) err
 			indexed = true
 			continue
 		}
-		if m["deleted"] == true || m["is_locked"] == true || m["discarded"] == true || m["v3_derived"] == true {
+		if gone[str(m["id"])] || m["deleted"] == true || m["is_locked"] == true || m["discarded"] == true || m["v3_derived"] == true {
 			complete = false
 			continue
 		}
@@ -148,6 +152,33 @@ func (rec *recording) expand(tx *docstore.Tx, root docstore.Ref, anchor row) err
 		rec.coverage = "complete"
 	}
 	return nil
+}
+
+// removed names the conversations among rows that no longer exist for their owner.
+func removed(tx *docstore.Tx, uid string, root docstore.Ref, rows []docstore.ScanRow) (map[string]bool, error) {
+	if len(rows) == 0 {
+		return map[string]bool{}, nil
+	}
+	ids := make(map[docstore.Ref]string, len(rows))
+	refs := make([]docstore.Ref, 0, len(rows))
+	for _, doc := range rows {
+		id := path.Base(doc.Path)
+		ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
+		if err != nil {
+			return nil, err
+		}
+		ids[ref] = id
+		refs = append(refs, ref)
+	}
+	found, err := tx.ExistingChildren(root, "deleted_conversations", refs)
+	if err != nil {
+		return nil, err
+	}
+	gone := make(map[string]bool, len(found))
+	for ref := range found {
+		gone[ids[ref]] = true
+	}
+	return gone, nil
 }
 
 // Transcript projects recording members in chronological order.

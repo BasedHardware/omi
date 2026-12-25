@@ -157,7 +157,15 @@ func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	if err != nil {
 		return ref, nil, err
 	}
-	if len(m) == 0 || m["deleted"] == true {
+	marker, err := docstore.Doc("users", uid, "deleted_conversations", id)
+	if err != nil {
+		return ref, nil, err
+	}
+	gone, err := tx.Get(marker, &struct{}{})
+	if err != nil {
+		return ref, nil, err
+	}
+	if gone || len(m) == 0 || m["deleted"] == true {
 		return ref, nil, api.ErrMissing
 	}
 	if m["is_locked"] == true {

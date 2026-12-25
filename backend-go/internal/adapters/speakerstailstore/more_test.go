@@ -1,7 +1,9 @@
 package speakerstailstore
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +73,45 @@ func TestLegacyRecordingCoverage(t *testing.T) {
 	}
 	b.request(t, 7, "", "", 200, "sibling")
 	b.request(t, 8, `{"voice":{"speaker_id_scope":"scope","stream_speaker":"SPEAKER_03"},"is_user":true}`, "", 200, `"coverage":"partial"`)
+}
+
+func TestOnlyExistingConversationsAreReturned(t *testing.T) {
+	b := open(t)
+	root := "users/" + b.uid
+	for _, id := range []string{"c", "living", "removed"} {
+		b.put(t, root+"/conversations/"+id, row{
+			"recording_speaker_scopes": []string{"scope"}, "recording_speaker_scopes_at_creation": true,
+			"transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3", "text": "said in " + id}},
+		})
+	}
+	b.request(t, 7, "", "", 200, "said in removed")
+	b.put(t, root+"/deleted_conversations/removed", row{"conversation_id": "removed"})
+	raw, err := json.Marshal(b.request(t, 7, "", "", 200, `"coverage":"partial"`).Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if strings.Contains(body, "removed") || !strings.Contains(body, "said in c") || !strings.Contains(body, "said in living") {
+		t.Fatal("the view must hold exactly the conversations that still exist")
+	}
+	rename := `{"voice":{"speaker_id_scope":"scope","stream_speaker":"SPEAKER_03"},"is_user":true}`
+	b.request(t, 8, rename, "", 200, `"applied_count":2`)
+	if b.read(t, root+"/conversations/removed")["manual_speaker_assignments"] != nil {
+		t.Fatal("a removed conversation was edited")
+	}
+	b.put(t, root+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 7, "", "", 404, "")
+	b.request(t, 8, rename, "", 404, "")
+}
+
+func TestPromptsComeOnlyFromExistingConversations(t *testing.T) {
+	b := open(t)
+	b.seed(t)
+	b.put(t, "users/"+b.uid+"/conversations/removed", row{"created_at": b.store.Clock.Now(), "transcript_segments": []row{{"id": "s", "text": "gone"}}})
+	b.put(t, "users/"+b.uid+"/deleted_conversations/removed", row{"conversation_id": "removed"})
+	b.request(t, 2, "", "owner_excerpt=true", 200, "issued")
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 2, "", "owner_excerpt=true", 200, "no_candidates")
 }
 
 func TestNewPersonAndSkip(t *testing.T) {

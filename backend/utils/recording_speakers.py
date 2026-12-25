@@ -18,6 +18,7 @@ from config.recording_speakers import (
 )
 
 from database import conversations as conversations_db
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from database.recording_speakers import scope_conversation_ids, legacy_recording_conversation_ids
 from models.transcript_segment import TranscriptSegment
 from models.recording_speakers import RecordingSpeakerRequest
@@ -37,7 +38,7 @@ def _current_conversation(uid, conversation_id):
         if not row:
             break
         if not row.get('deleted'):
-            if is_relevance_discarded(row):
+            if is_relevance_discarded(row) or deleted_ids(uid, [conversation_id]):
                 raise LookupError('Conversation not found')
             return dict(row, id=conversation_id)
         conversation_id = row.get('sync_merged_into')
@@ -108,6 +109,13 @@ def _lineage(uid, anchor, extra_scopes):
         for row in rows
         if row and not row.get('deleted') and not row.get('is_locked') and not is_relevance_discarded(row)
     ]
+    others = [row['id'] for row in rows if row['id'] != conversation_id]
+    try:
+        gone = deleted_ids(uid, others)
+    except ConversationMarkersUnavailable:
+        # The open conversation is already checked; naming its lines still works without the others.
+        gone = set(others)
+    rows = [row for row in rows if row['id'] not in gone]
     if len(rows) != len(ids) or any(row.get(SCOPE_INDEX_AT_CREATION_FIELD) is not True for row in rows):
         coverage = 'partial'
     return rows, coverage
