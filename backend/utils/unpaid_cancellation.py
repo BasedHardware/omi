@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, cast
 
 import stripe
 from google.api_core.exceptions import GoogleAPIError
@@ -102,7 +102,7 @@ def _invoices(subscription_id: str) -> list[Mapping[str, Any]]:
         limit=100,
         expand=['data.payment_intent'],
     )
-    return listed['data']
+    return cast(list[Mapping[str, Any]], listed['data'])
 
 
 def _unpaid(invoice: Mapping[str, Any]) -> bool:
@@ -339,7 +339,7 @@ async def after_event(event: Mapping[str, Any], billed_plan: Optional[str] = Non
     503 and Stripe delivers the event again."""
     found, details, resumed = event['data']['object'], {}, False
     if event['type'] == 'customer.subscription.updated':
-        billed_plan, details = found['id'], found.get('metadata') or {}
+        billed_plan, details = str(found['id']), found.get('metadata') or {}
         changed = event['data'].get('previous_attributes') or {}
         resumed = _renews(found) and any(field in changed for field in _CANCEL_FIELDS)
         if ended(found) or not (requested(found) or resumed):

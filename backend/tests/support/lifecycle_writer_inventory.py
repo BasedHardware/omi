@@ -5077,6 +5077,11 @@ FIELD_SITES = {
             ('phone_number', 'status', 'validation_code', 'verification_sid'),
         ),
     ],
+    # Copies of a Stripe subscription read as if past due or ended; never stored, no recording involved.
+    'utils/unpaid_cancellation.py': [
+        ('_ended_unpaid', 'status', "'past_due'", ('status',)),
+        ('_paid_elsewhere', 'status', "'canceled'", ('status',)),
+    ],
     'utils/workers/consumer.py': [('http_response', 'status', 'result.outcome.value', ('reason', 'status'))],
     'utils/workers/retry.py': [('retry_response', 'status', "'retry'", ('reason', 'status'))],
     'utils/conversations/transcribing_hold.py': [
