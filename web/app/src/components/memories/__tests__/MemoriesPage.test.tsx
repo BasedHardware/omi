@@ -219,4 +219,17 @@ describe('MemoriesPage list layout', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
     await waitFor(() => expect(mocks.removeMemories).toHaveBeenCalledWith(['tea']));
   });
+
+  it('keeps loading older memories while a search is active', () => {
+    mocks.hasMore = true;
+    const { rerender } = render(<MemoriesPage />);
+    expect(screen.getByText('Memories loaded')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'tea' } });
+    expect(screen.getByTestId('memory-list')).toHaveAttribute('data-has-more', 'true');
+
+    // A failed page must not be requested again in a loop.
+    mocks.error = 'Failed to load more memories';
+    rerender(<MemoriesPage />);
+    expect(screen.getByTestId('memory-list')).toHaveAttribute('data-has-more', 'false');
+  });
 });

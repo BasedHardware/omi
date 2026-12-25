@@ -377,6 +377,9 @@ export function MemoriesPage() {
     setSelectedIds([]);
   }, []);
 
+  const isFiltering =
+    searchQuery !== '' || selectedTag !== null || activeCategories.length > 0;
+
   // Calculate max activity for chart scaling
   const maxActivity = Math.max(...activityData.map((d) => d.count), 1);
 
@@ -640,7 +643,10 @@ export function MemoriesPage() {
                         <MemoryList
                           memories={filteredMemories}
                           loading={loading}
-                          hasMore={hasMore && !searchQuery && !selectedTag}
+                          // Search and tags filter the loaded pages only, so keep loading until
+                          // matches fill the list. A failed page stops that instead of retrying.
+                          hasMore={hasMore && !(isFiltering && error)}
+                          filtered={isFiltering}
                           onLoadMore={loadMore}
                           onEdit={editMemory}
                           onDelete={removeMemory}
@@ -716,7 +722,9 @@ export function MemoriesPage() {
                       <div className="text-2xl font-bold text-white">
                         {memories.length}
                       </div>
-                      <div className="text-sm text-text-secondary">Total Memories</div>
+                      <div className="text-sm text-text-secondary">
+                        {hasMore ? 'Memories loaded' : 'Total Memories'}
+                      </div>
                       {recentMemoriesCount > 0 && (
                         <div className="mt-1 text-xs text-green-400">
                           +{recentMemoriesCount} this week
